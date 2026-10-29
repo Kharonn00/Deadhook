@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # SSRF & Network Security Controls
     ALLOW_PRIVATE_TARGETS: bool = False
 
+    # Observability & Prometheus Metrics
+    METRICS_ENABLED: bool = True
+    METRICS_SECRET_TOKEN: Optional[str] = None
+
     # Stripe Billing Configuration ($19/mo SaaS Pro Plan)
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""

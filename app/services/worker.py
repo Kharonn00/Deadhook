@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,7 @@ from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models import WebhookEvent, EventStatus, utcnow
 from app.services.dispatcher import dispatch_event
+from app.services.metrics import record_worker_sweep
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +48,8 @@ class RetryWorker:
             await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
     async def _process_due_retries(self):
+        start_time = time.perf_counter()
+        claimed_count = 0
         now = utcnow()
         async with AsyncSessionLocal() as session:
             # Fetch events that are in RETRYING state and due for execution
@@ -62,6 +66,7 @@ class RetryWorker:
             event_ids = result.scalars().all()
 
         if not event_ids:
+            record_worker_sweep(time.perf_counter() - start_time, 0)
             return
 
         logger.info(f"RetryWorker found {len(event_ids)} events due for retry.")
@@ -95,11 +100,15 @@ class RetryWorker:
                 # Another worker process or node already claimed this lease
                 continue
 
+            claimed_count += 1
+
             try:
                 async with AsyncSessionLocal() as dispatch_session:
                     await dispatch_event(dispatch_session, event_id, is_manual_replay=False)
             except Exception as exc:
                 logger.error(f"Error executing retry dispatch for event {event_id}: {exc}", exc_info=True)
+
+        record_worker_sweep(time.perf_counter() - start_time, claimed_count)
 
 
 retry_worker = RetryWorker()

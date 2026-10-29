@@ -15,6 +15,11 @@ from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
 from app.services.crypto import decrypt_payload, PayloadIntegrityError
 from app.services.ssrf import validate_target_url
+from app.services.metrics import (
+    record_delivery_attempt,
+    record_dead_letter,
+    record_rate_limit_exceeded,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +120,7 @@ async def dispatch_event(
     burst = getattr(endpoint, "rate_limit_burst", 10) or 10
     allowed, retry_after = await limiter.acquire(endpoint.id, rpm, burst)
     if not allowed:
+        record_rate_limit_exceeded()
         event.status = EventStatus.RETRYING
         event.next_retry_at = utcnow() + timedelta(seconds=max(retry_after, 0.5))
         event.last_error = f"Rate limited ({rpm} req/min). Rescheduled in {retry_after:.1f}s"
@@ -169,6 +175,13 @@ async def dispatch_event(
         )
         session.add(attempt)
         await session.commit()
+        record_delivery_attempt(
+            status_code_class="integrity_error",
+            is_success=False,
+            is_manual_replay=is_manual_replay,
+            latency_sec=latency_ms / 1000.0,
+        )
+        record_dead_letter(reason="integrity_error")
         await send_dead_letter_alert(event, endpoint, attempt)
         return False, integrity_err
 
@@ -255,6 +268,32 @@ async def dispatch_event(
     )
     session.add(attempt)
 
+    # Classify status code class and record delivery attempt metric
+    if status_code is not None:
+        if 200 <= status_code < 300:
+            status_code_class = "2xx"
+        elif 400 <= status_code < 500:
+            status_code_class = "4xx"
+        elif 500 <= status_code < 600:
+            status_code_class = "5xx"
+        else:
+            status_code_class = str(status_code)
+    elif "Target security validation error" in (error_msg or ""):
+        status_code_class = "security_error"
+    elif "timed out" in (error_msg or ""):
+        status_code_class = "timeout"
+    elif "Network connection error" in (error_msg or ""):
+        status_code_class = "network_error"
+    else:
+        status_code_class = "error"
+
+    record_delivery_attempt(
+        status_code_class=status_code_class,
+        is_success=is_success,
+        is_manual_replay=is_manual_replay,
+        latency_sec=latency_ms / 1000.0,
+    )
+
     # State Transition Logic
     event.last_status_code = status_code
     event.last_error = error_msg
@@ -271,6 +310,7 @@ async def dispatch_event(
         if is_permanent_4xx:
             event.status = EventStatus.DEAD_LETTER
             event.next_retry_at = None
+            record_dead_letter(reason="permanent_4xx")
             logger.warning(f"Event {event.id} moved to DEAD_LETTER (non-retryable HTTP {status_code})")
             await send_dead_letter_alert(
                 event.id, endpoint.name, target_url, attempt_num, status_code, error_msg
@@ -279,6 +319,7 @@ async def dispatch_event(
             # Retries exhausted
             event.status = EventStatus.DEAD_LETTER
             event.next_retry_at = None
+            record_dead_letter(reason="exhausted_retries")
             logger.warning(f"Event {event.id} moved to DEAD_LETTER (exhausted {endpoint.max_retries} retries)")
             await send_dead_letter_alert(
                 event.id, endpoint.name, target_url, attempt_num, status_code, error_msg

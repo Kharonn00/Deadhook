@@ -9,7 +9,7 @@ from pathlib import Path
 from app.config import settings
 from app.database import init_db
 from app.services.worker import retry_worker
-from app.routers import ingest, api, dashboard, auth, billing
+from app.routers import ingest, api, dashboard, auth, billing, metrics
 
 # Configure logging
 logging.basicConfig(
@@ -73,6 +73,7 @@ app.include_router(billing.router)
 app.include_router(ingest.router)
 app.include_router(api.router)
 app.include_router(dashboard.router)
+app.include_router(metrics.router)
 
 
 @app.get("/healthz", tags=["System"])

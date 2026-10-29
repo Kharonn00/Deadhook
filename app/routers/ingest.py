@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from fastapi import APIRouter, Request, HTTPException, Depends, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, or_
@@ -10,6 +11,7 @@ from app.models import Endpoint, WebhookEvent, EventStatus
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.provider import verify_provider_signature
+from app.services.metrics import record_ingest
 import app.database as db_module
 
 logger = logging.getLogger(__name__)
@@ -41,10 +43,15 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     5. Triggers immediate background dispatch to downstream destination.
     6. Responds HTTP 202 Accepted in < 15ms.
     """
+    start_time = time.perf_counter()
+    provider_name = "generic"
+    payload_size = 0
+
     content_length = request.headers.get("content-length")
     if content_length:
         try:
             if int(content_length) > MAX_BODY_BYTES:
+                record_ingest(provider_name, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, time.perf_counter() - start_time, 0)
                 raise HTTPException(
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                     detail=f"Payload exceeds maximum allowed size ({MAX_BODY_BYTES} bytes)",
@@ -57,12 +64,14 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     async for chunk in request.stream():
         payload_buffer.extend(chunk)
         if len(payload_buffer) > MAX_BODY_BYTES:
+            record_ingest(provider_name, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, time.perf_counter() - start_time, len(payload_buffer))
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 detail=f"Payload exceeds maximum allowed size ({MAX_BODY_BYTES} bytes)",
             )
 
     raw_payload = bytes(payload_buffer)
+    payload_size = len(raw_payload)
     headers_dict = dict(request.headers)
     query_params_dict = dict(request.query_params)
     source_ip = request.client.host if request.client else None
@@ -82,12 +91,16 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     endpoint = res.scalar_one_or_none()
 
     if not endpoint:
+        record_ingest(provider_name, status.HTTP_404_NOT_FOUND, time.perf_counter() - start_time, payload_size)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Webhook endpoint '{token_or_slug}' not found",
         )
 
+    provider_name = endpoint.provider or "generic"
+
     if not endpoint.is_active:
+        record_ingest(provider_name, status.HTTP_403_FORBIDDEN, time.perf_counter() - start_time, payload_size)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Webhook endpoint '{token_or_slug}' is inactive",
@@ -102,6 +115,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             secret=endpoint.provider_secret,
         )
         if not is_valid:
+            record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)
             logger.warning(
                 f"Rejected forged or unverified webhook for endpoint '{endpoint.slug}' (provider: {endpoint.provider})"
             )
@@ -129,6 +143,8 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     # Trigger async dispatch immediately without holding the inbound connection
     asyncio.create_task(_run_initial_dispatch(event_id))
+
+    record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
 
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,

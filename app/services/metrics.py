@@ -1,0 +1,155 @@
+"""Prometheus metrics collection module for DeadHook.
+
+All metric names follow Prometheus naming conventions.
+Labels use low-cardinality values to avoid memory leaks.
+"""
+
+import logging
+from typing import Optional
+from prometheus_client import Counter, Histogram
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+# --- Ingestion Metrics ---
+
+INGEST_REQUESTS_TOTAL = Counter(
+    "deadhook_ingest_requests_total",
+    "Total number of incoming webhook requests received at the ingest gateway.",
+    ["provider", "status_code"],
+)
+
+# Buckets focused around the 15ms (< 0.015s) SLO target
+INGEST_DURATION_SECONDS = Histogram(
+    "deadhook_ingest_duration_seconds",
+    "Time taken to process and persist an incoming webhook request.",
+    ["provider"],
+    buckets=(0.002, 0.005, 0.010, 0.015, 0.025, 0.050, 0.100, 0.250, 0.500, 1.000),
+)
+
+INGEST_PAYLOAD_BYTES = Histogram(
+    "deadhook_ingest_payload_bytes",
+    "Size of incoming webhook payloads in bytes.",
+    ["provider"],
+    buckets=(128, 512, 1024, 4096, 16384, 65536, 262144, 1048576),
+)
+
+# --- Delivery & Dispatcher Metrics ---
+
+DELIVERY_ATTEMPTS_TOTAL = Counter(
+    "deadhook_delivery_attempts_total",
+    "Total number of downstream delivery attempts.",
+    ["status_code_class", "is_success", "is_manual_replay"],
+)
+
+DELIVERY_LATENCY_SECONDS = Histogram(
+    "deadhook_delivery_latency_seconds",
+    "Downstream target response latency in seconds.",
+    ["is_success"],
+    buckets=(0.025, 0.050, 0.100, 0.250, 0.500, 1.000, 2.500, 5.000, 10.000),
+)
+
+DEAD_LETTER_EVENTS_TOTAL = Counter(
+    "deadhook_dead_letter_events_total",
+    "Total events moved to the dead-letter queue.",
+    ["reason"],
+)
+
+RATE_LIMIT_EXCEEDED_TOTAL = Counter(
+    "deadhook_rate_limit_exceeded_total",
+    "Total delivery attempts delayed by the token bucket rate limiter.",
+)
+
+# --- Background Worker Metrics ---
+
+WORKER_SWEEPS_TOTAL = Counter(
+    "deadhook_worker_sweeps_total",
+    "Total number of retry sweeper loop executions.",
+)
+
+WORKER_EVENTS_CLAIMED_TOTAL = Counter(
+    "deadhook_worker_events_claimed_total",
+    "Total retry events claimed with an atomic lease.",
+)
+
+WORKER_SWEEP_DURATION_SECONDS = Histogram(
+    "deadhook_worker_sweep_duration_seconds",
+    "Time taken to execute a retry sweeper scan in seconds.",
+    buckets=(0.005, 0.010, 0.025, 0.050, 0.100, 0.250, 0.500, 1.000, 2.500),
+)
+
+
+# --- Helper Functions for Instrumentation ---
+
+def record_ingest(
+    provider: Optional[str],
+    status_code: int,
+    duration_sec: float,
+    payload_bytes: int,
+) -> None:
+    """Record metrics for an incoming webhook ingest request."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        norm_provider = (provider or "generic").lower()
+        INGEST_REQUESTS_TOTAL.labels(provider=norm_provider, status_code=str(status_code)).inc()
+        INGEST_DURATION_SECONDS.labels(provider=norm_provider).observe(duration_sec)
+        INGEST_PAYLOAD_BYTES.labels(provider=norm_provider).observe(payload_bytes)
+    except Exception as exc:
+        logger.debug(f"Failed to record ingest metric: {exc}")
+
+
+def record_delivery_attempt(
+    status_code_class: str,
+    is_success: bool,
+    is_manual_replay: bool,
+    latency_sec: float,
+) -> None:
+    """Record metrics for a downstream delivery attempt."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        DELIVERY_ATTEMPTS_TOTAL.labels(
+            status_code_class=status_code_class,
+            is_success=str(is_success).lower(),
+            is_manual_replay=str(is_manual_replay).lower(),
+        ).inc()
+        DELIVERY_LATENCY_SECONDS.labels(
+            is_success=str(is_success).lower()
+        ).observe(latency_sec)
+    except Exception as exc:
+        logger.debug(f"Failed to record delivery metric: {exc}")
+
+
+def record_dead_letter(reason: str) -> None:
+    """Record an event transition to the dead-letter queue."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        DEAD_LETTER_EVENTS_TOTAL.labels(reason=reason).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record dead letter metric: {exc}")
+
+
+def record_rate_limit_exceeded() -> None:
+    """Record a rate limit delay event."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        RATE_LIMIT_EXCEEDED_TOTAL.inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record rate limit metric: {exc}")
+
+
+def record_worker_sweep(duration_sec: float, claimed_count: int) -> None:
+    """Record retry worker loop execution metrics."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        WORKER_SWEEPS_TOTAL.inc()
+        if claimed_count > 0:
+            WORKER_EVENTS_CLAIMED_TOTAL.inc(claimed_count)
+        WORKER_SWEEP_DURATION_SECONDS.observe(duration_sec)
+    except Exception as exc:
+        logger.debug(f"Failed to record worker sweep metric: {exc}")
