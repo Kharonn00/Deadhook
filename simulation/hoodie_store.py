@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
 # Configure logging
@@ -215,6 +215,13 @@ async def reset_state() -> Dict[str, str]:
     state.reset()
     logger.info("Store state counters reset.")
     return {"message": "Store state reset."}
+
+
+@app.get("/orders")
+@app.get("/webhooks/stripe")
+async def orders_browser_redirect():
+    """Redirect browser GET visits to the interactive store console."""
+    return RedirectResponse(url="/", status_code=303)
 
 
 @app.post("/webhooks/stripe")

@@ -184,6 +184,14 @@ Deadhook/
   - **Atomic Replay & Lease Expansion**: Row-level atomic claims on single and batch replay endpoints. Extended worker lease duration to 150 seconds.
   - **Automated SQLite Schema Migration**: Startup inspection auto-backfills missing columns on existing databases without data loss.
   - **11/11 Async Test Suite Passing**: Verified test coverage across multi-tenant isolation, cryptographic verification, and DLQ workflows.
+- [x] **End-to-End Live Integration & Chaos Recovery Suite**:
+  - Live harness in `simulation/test_e2e_live.py` verifying full pipeline across both servers (DeadHook on port 8000 and Hoodie Store on port 8001).
+  - Validates Cryptographic HMAC signature gate (401 on forged signature, 202 in <15ms on valid).
+  - Validates immediate 200 OK downstream delivery and byte-exact passthrough.
+  - Validates 503 downstream crash backoff scheduling with jitter.
+  - Validates 400 Bad Request DLQ routing.
+  - Validates 1-click single replay and multi-event batch DLQ recovery.
+  - Validates Server-Side Rendered (SSR) Dashboard, Endpoint Manager, and Event Inspector views.
 
 ---
 
@@ -232,6 +240,9 @@ python simulation/traffic_generator.py --provider github --url http://localhost:
 
 # Run test suite
 pytest -v
+
+# Run live end-to-end integration & chaos recovery suite
+python simulation/test_e2e_live.py
 
 # Access Dashboard
 # UI: http://localhost:8000/
