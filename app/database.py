@@ -70,6 +70,8 @@ def _migrate_sqlite_schema(sync_conn) -> None:
             "rate_limit_burst": "INTEGER DEFAULT 10",
             "provider": "VARCHAR(32) DEFAULT 'generic'",
             "provider_secret": "VARCHAR(255)",
+            "filter_events_include": "TEXT",
+            "filter_events_exclude": "TEXT",
         }
 
         for col, definition in col_defs.items():

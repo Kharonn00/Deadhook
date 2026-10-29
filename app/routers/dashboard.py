@@ -68,6 +68,7 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     retrying = counts_map.get(EventStatus.RETRYING, 0)
     dead_letter = counts_map.get(EventStatus.DEAD_LETTER, 0)
     pending = counts_map.get(EventStatus.PENDING, 0)
+    filtered = counts_map.get(EventStatus.FILTERED, 0)
     total_events = sum(counts_map.values())
 
     resolved_total = delivered + dead_letter
@@ -107,6 +108,7 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
                 "retrying": retrying,
                 "dead_letter": dead_letter,
                 "pending": pending,
+                "filtered": filtered,
                 "success_rate": round(success_rate, 1),
             },
             "events": events,

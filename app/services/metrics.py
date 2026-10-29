@@ -61,6 +61,12 @@ RATE_LIMIT_EXCEEDED_TOTAL = Counter(
     "Total delivery attempts delayed by the token bucket rate limiter.",
 )
 
+EVENTS_FILTERED_TOTAL = Counter(
+    "deadhook_events_filtered_total",
+    "Total webhook events dropped by endpoint filtering rules.",
+    ["provider"],
+)
+
 # --- Background Worker Metrics ---
 
 WORKER_SWEEPS_TOTAL = Counter(
@@ -140,6 +146,17 @@ def record_rate_limit_exceeded() -> None:
         RATE_LIMIT_EXCEEDED_TOTAL.inc()
     except Exception as exc:
         logger.debug(f"Failed to record rate limit metric: {exc}")
+
+
+def record_event_filtered(provider: Optional[str]) -> None:
+    """Record an event dropped by endpoint filtering rules."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        norm_provider = (provider or "generic").lower()
+        EVENTS_FILTERED_TOTAL.labels(provider=norm_provider).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record event filtered metric: {exc}")
 
 
 def record_worker_sweep(duration_sec: float, claimed_count: int) -> None:

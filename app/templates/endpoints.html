@@ -59,6 +59,21 @@
                 </div>
             </div>
 
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+                <div>
+                    <label for="ep-filter-include" class="block text-xs font-medium text-slate-300 mb-1">
+                        Include Event Patterns <span class="text-slate-500 font-normal">(optional, e.g. <code>payment_intent.*, push</code>)</span>
+                    </label>
+                    <input type="text" id="ep-filter-include" placeholder="e.g. payment_intent.*, orders/create" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label for="ep-filter-exclude" class="block text-xs font-medium text-slate-300 mb-1">
+                        Exclude Event Patterns <span class="text-slate-500 font-normal">(optional, e.g. <code>charge.updated, ping</code>)</span>
+                    </label>
+                    <input type="text" id="ep-filter-exclude" placeholder="e.g. charge.updated, ping" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+            </div>
+
             <div class="pt-2 flex justify-end">
                 <button type="submit" class="px-5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                     Create Endpoint
@@ -100,6 +115,16 @@
                             <span class="text-slate-600">•</span>
                             <span>Burst: <span class="text-slate-300 font-mono">{{ ep.rate_limit_burst }}</span></span>
                         </div>
+                        {% if ep.filter_events_include or ep.filter_events_exclude %}
+                        <div class="flex flex-wrap items-center gap-2 text-xs mt-2">
+                            {% if ep.filter_events_include %}
+                            <span class="text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-900/50">Allow: {{ ep.filter_events_include }}</span>
+                            {% endif %}
+                            {% if ep.filter_events_exclude %}
+                            <span class="text-rose-400 bg-rose-950/60 px-2 py-0.5 rounded border border-rose-900/50">Drop: {{ ep.filter_events_exclude }}</span>
+                            {% endif %}
+                        </div>
+                        {% endif %}
                     </div>
 
                     <div class="flex items-center gap-2">
@@ -313,6 +338,8 @@
             timeout_sec: parseFloat(document.getElementById('ep-timeout').value),
             rate_limit_per_minute: parseInt(document.getElementById('ep-rate-limit').value) || 60,
             rate_limit_burst: parseInt(document.getElementById('ep-burst').value) || 10,
+            filter_events_include: document.getElementById('ep-filter-include').value.trim() || null,
+            filter_events_exclude: document.getElementById('ep-filter-exclude').value.trim() || null,
         };
 
         try {

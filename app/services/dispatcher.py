@@ -15,10 +15,12 @@ from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
 from app.services.crypto import decrypt_payload, PayloadIntegrityError
 from app.services.ssrf import validate_target_url
+from app.services.filter import evaluate_event_filter
 from app.services.metrics import (
     record_delivery_attempt,
     record_dead_letter,
     record_rate_limit_exceeded,
+    record_event_filtered,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,6 +117,67 @@ async def dispatch_event(
         logger.warning(f"Endpoint {endpoint.slug} is inactive. Skipping dispatch for {event_id}")
         return False, "Endpoint inactive"
 
+    started_at = utcnow()
+    perf_start = time.perf_counter()
+
+    # Fail closed on payload integrity verification failure
+    try:
+        decrypted_content = decrypt_payload(event.raw_payload)
+    except PayloadIntegrityError as pie:
+        perf_end = time.perf_counter()
+        finished_at = utcnow()
+        latency_ms = round((perf_end - perf_start) * 1000, 2)
+        integrity_err = f"Integrity check failed: {pie}"
+        logger.critical(f"Aborting delivery of event {event_id}: {integrity_err}")
+
+        event.status = EventStatus.DEAD_LETTER
+        event.next_retry_at = None
+        event.last_error = integrity_err
+
+        attempt = DeliveryAttempt(
+            event_id=event.id,
+            attempt_number=event.attempts_count + 1,
+            target_url=endpoint.target_url,
+            started_at=started_at,
+            finished_at=finished_at,
+            latency_ms=latency_ms,
+            response_status_code=None,
+            response_headers=None,
+            response_body=None,
+            error_message=integrity_err,
+            is_success=False,
+            is_manual_replay=is_manual_replay,
+        )
+        session.add(attempt)
+        await session.commit()
+        record_delivery_attempt(
+            status_code_class="integrity_error",
+            is_success=False,
+            is_manual_replay=is_manual_replay,
+            latency_sec=latency_ms / 1000.0,
+        )
+        record_dead_letter(reason="integrity_error")
+        await send_dead_letter_alert(event, endpoint, attempt)
+        return False, integrity_err
+
+    # Event Filtering Gate: Drop unwanted events before rate limiting and delivery attempts
+    if not is_manual_replay:
+        should_drop, filter_reason = evaluate_event_filter(
+            endpoint=endpoint,
+            headers=event.headers or {},
+            payload=decrypted_content,
+        )
+        if should_drop:
+            event.status = EventStatus.FILTERED
+            event.next_retry_at = None
+            event.last_error = filter_reason
+            await session.commit()
+            record_event_filtered(endpoint.provider)
+            logger.info(
+                f"Event {event.id} dropped by filter for endpoint '{endpoint.slug}': {filter_reason}"
+            )
+            return True, filter_reason
+
     # Token Bucket Rate Limiting per Endpoint
     rpm = getattr(endpoint, "rate_limit_per_minute", 60) or 60
     burst = getattr(endpoint, "rate_limit_burst", 10) or 10
@@ -141,49 +204,6 @@ async def dispatch_event(
         attempt_num,
         is_manual_replay,
     )
-
-    started_at = utcnow()
-    perf_start = time.perf_counter()
-
-    # Fail closed on payload integrity verification failure
-    try:
-        decrypted_content = decrypt_payload(event.raw_payload)
-    except PayloadIntegrityError as pie:
-        perf_end = time.perf_counter()
-        finished_at = utcnow()
-        latency_ms = round((perf_end - perf_start) * 1000, 2)
-        integrity_err = f"Integrity check failed: {pie}"
-        logger.critical(f"Aborting delivery of event {event_id}: {integrity_err}")
-
-        event.status = EventStatus.DEAD_LETTER
-        event.next_retry_at = None
-        event.last_error = integrity_err
-
-        attempt = DeliveryAttempt(
-            event_id=event.id,
-            attempt_number=attempt_num,
-            target_url=target_url,
-            started_at=started_at,
-            finished_at=finished_at,
-            latency_ms=latency_ms,
-            response_status_code=None,
-            response_headers=None,
-            response_body=None,
-            error_message=integrity_err,
-            is_success=False,
-            is_manual_replay=is_manual_replay,
-        )
-        session.add(attempt)
-        await session.commit()
-        record_delivery_attempt(
-            status_code_class="integrity_error",
-            is_success=False,
-            is_manual_replay=is_manual_replay,
-            latency_sec=latency_ms / 1000.0,
-        )
-        record_dead_letter(reason="integrity_error")
-        await send_dead_letter_alert(event, endpoint, attempt)
-        return False, integrity_err
 
     status_code: Optional[int] = None
     resp_headers: Optional[Dict[str, Any]] = None

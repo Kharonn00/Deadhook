@@ -55,6 +55,8 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         rate_limit_burst=endpoint.rate_limit_burst,
         provider=endpoint.provider,
         provider_secret=("********" if endpoint.provider_secret else None) if mask_secret else endpoint.provider_secret,
+        filter_events_include=endpoint.filter_events_include,
+        filter_events_exclude=endpoint.filter_events_exclude,
         created_at=endpoint.created_at,
         updated_at=endpoint.updated_at,
     )
@@ -83,6 +85,7 @@ async def get_system_stats(
     retrying = counts_map.get(EventStatus.RETRYING, 0)
     dead_letter = counts_map.get(EventStatus.DEAD_LETTER, 0)
     pending = counts_map.get(EventStatus.PENDING, 0)
+    filtered = counts_map.get(EventStatus.FILTERED, 0)
     total_events = sum(counts_map.values())
 
     resolved_total = delivered + dead_letter
@@ -111,6 +114,7 @@ async def get_system_stats(
         retrying_events=retrying,
         dead_letter_events=dead_letter,
         pending_events=pending,
+        filtered_events=filtered,
         success_rate_percent=round(success_rate, 1),
         avg_latency_ms=round(avg_latency, 1),
         total_endpoints=total_endpoints,
@@ -145,6 +149,8 @@ async def create_endpoint(
         rate_limit_burst=payload.rate_limit_burst,
         provider=payload.provider,
         provider_secret=payload.provider_secret,
+        filter_events_include=payload.filter_events_include,
+        filter_events_exclude=payload.filter_events_exclude,
     )
     db.add(endpoint)
     await db.commit()

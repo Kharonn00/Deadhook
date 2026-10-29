@@ -18,6 +18,8 @@ class EndpointBase(BaseModel):
     rate_limit_burst: int = Field(10, ge=1, le=1000, description="Max burst allowance for simultaneous deliveries")
     provider: str = Field("generic", description="Webhook provider preset (generic, stripe, shopify, github)")
     provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
+    filter_events_include: Optional[str] = Field(None, max_length=500, description="Comma-separated event patterns to forward (e.g. 'payment_intent.*, push')")
+    filter_events_exclude: Optional[str] = Field(None, max_length=500, description="Comma-separated event patterns to drop (e.g. 'charge.updated, ping')")
 
 
 class EndpointCreate(EndpointBase):
@@ -35,6 +37,8 @@ class EndpointUpdate(BaseModel):
     rate_limit_burst: Optional[int] = Field(None, ge=1, le=1000)
     provider: Optional[str] = Field(None, description="Webhook provider preset (generic, stripe, shopify, github)")
     provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
+    filter_events_include: Optional[str] = Field(None, max_length=500)
+    filter_events_exclude: Optional[str] = Field(None, max_length=500)
 
 
 class EndpointResponse(EndpointBase):
@@ -123,6 +127,7 @@ class SystemStatsResponse(BaseModel):
     retrying_events: int
     dead_letter_events: int
     pending_events: int
+    filtered_events: int = 0
     success_rate_percent: float
     avg_latency_ms: float
     total_endpoints: int

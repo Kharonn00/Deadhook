@@ -34,6 +34,7 @@ class EventStatus(str, enum.Enum):
     RETRYING = "retrying"
     DEAD_LETTER = "dead_letter"
     MANUALLY_RESOLVED = "manually_resolved"
+    FILTERED = "filtered"
 
 
 class User(Base):
@@ -107,6 +108,8 @@ class Endpoint(Base):
     rate_limit_burst: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     provider: Mapped[str] = mapped_column(String(32), default="generic", server_default="generic")
     provider_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    filter_events_include: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    filter_events_exclude: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
