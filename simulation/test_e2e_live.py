@@ -8,6 +8,7 @@ Tests:
 5. 1-Click Replay from DLQ
 6. Batch Replay from DLQ
 7. UI Dashboard, Endpoints, and Event Inspector Verification
+8. Real-Time Webhook Event Filtering & Pre-Dispatch Rules
 """
 
 import asyncio
@@ -272,8 +273,111 @@ async def run_tests():
     assert "stripe-hoodie" in r_endpoints.text
     print("  [PASS] Endpoints management view rendered with active slug!")
 
+    # ---------------------------------------------------------
+    # TEST 8: Real-Time Webhook Event Filtering & Pre-Dispatch Rules
+    # ---------------------------------------------------------
+    print("\n[Test 8] Testing Real-Time Webhook Event Filtering & Pre-Dispatch Rules...")
+    # 8a. Configure include and exclude filter patterns on the endpoint
+    r_conf = await client.put(
+        f"{BASE_DEADHOOK}/api/endpoints/{SLUG}",
+        json={
+            "filter_events_include": "payment_intent.*,charge.*",
+            "filter_events_exclude": "*.refunded",
+        },
+        cookies=cookies,
+    )
+    assert r_conf.status_code == 200, f"Failed to set filters: {r_conf.text}"
+    print("  [FILTER] Configured endpoint filters: include='payment_intent.*,charge.*', exclude='*.refunded'")
+
+    # 8b. Allowed Event: charge.succeeded matches include and does not match exclude
+    p_allowed = generate_stripe_event(event_type="charge.succeeded", amount_cents=4500, customer_email="allowed@example.com")
+    b_allowed = json.dumps(p_allowed).encode("utf-8")
+    s_allowed = compute_stripe_signature(b_allowed, SECRET)
+    r_allowed = await client.post(
+        f"{BASE_DEADHOOK}/wh/{SLUG}",
+        content=b_allowed,
+        headers={"Content-Type": "application/json", "Stripe-Signature": s_allowed},
+    )
+    assert r_allowed.status_code == 202
+    evt_allowed_id = r_allowed.json()["event_id"]
+
+    await asyncio.sleep(0.8)
+    evt_allowed_db = await get_event_from_db(evt_allowed_id)
+    assert evt_allowed_db is not None
+    assert evt_allowed_db.status == EventStatus.DELIVERED, f"Expected DELIVERED, got {evt_allowed_db.status}"
+    print(f"  [PASS] Allowed event '{p_allowed['type']}' dispatched downstream with status DELIVERED!")
+
+    # 8c. Dropped Event by Exclude Rule: charge.refunded matches exclude pattern
+    p_excluded = generate_stripe_event(event_type="charge.refunded", amount_cents=4500, customer_email="refunded@example.com")
+    b_excluded = json.dumps(p_excluded).encode("utf-8")
+    s_excluded = compute_stripe_signature(b_excluded, SECRET)
+    r_excluded = await client.post(
+        f"{BASE_DEADHOOK}/wh/{SLUG}",
+        content=b_excluded,
+        headers={"Content-Type": "application/json", "Stripe-Signature": s_excluded},
+    )
+    assert r_excluded.status_code == 202
+    evt_excluded_id = r_excluded.json()["event_id"]
+
+    await asyncio.sleep(0.8)
+    evt_excluded_db = await get_event_from_db(evt_excluded_id)
+    assert evt_excluded_db is not None
+    assert evt_excluded_db.status == EventStatus.FILTERED, f"Expected FILTERED, got {evt_excluded_db.status}"
+    assert evt_excluded_db.attempts_count == 0, f"Expected 0 delivery attempts, got {evt_excluded_db.attempts_count}"
+    assert evt_excluded_db.last_error is not None and "matches exclude pattern" in evt_excluded_db.last_error
+    print(f"  [PASS] Excluded event '{p_excluded['type']}' dropped pre-dispatch with status FILTERED (0 attempts)!")
+
+    # 8d. Dropped Event by Include Rule: customer.created does not match include pattern
+    p_unmatched = generate_stripe_event(event_type="customer.created", amount_cents=0, customer_email="newuser@example.com")
+    b_unmatched = json.dumps(p_unmatched).encode("utf-8")
+    s_unmatched = compute_stripe_signature(b_unmatched, SECRET)
+    r_unmatched = await client.post(
+        f"{BASE_DEADHOOK}/wh/{SLUG}",
+        content=b_unmatched,
+        headers={"Content-Type": "application/json", "Stripe-Signature": s_unmatched},
+    )
+    assert r_unmatched.status_code == 202
+    evt_unmatched_id = r_unmatched.json()["event_id"]
+
+    await asyncio.sleep(0.8)
+    evt_unmatched_db = await get_event_from_db(evt_unmatched_id)
+    assert evt_unmatched_db is not None
+    assert evt_unmatched_db.status == EventStatus.FILTERED, f"Expected FILTERED, got {evt_unmatched_db.status}"
+    assert evt_unmatched_db.attempts_count == 0, f"Expected 0 delivery attempts, got {evt_unmatched_db.attempts_count}"
+    assert evt_unmatched_db.last_error is not None and "does not match include pattern" in evt_unmatched_db.last_error
+    print(f"  [PASS] Unmatched event '{p_unmatched['type']}' dropped pre-dispatch with status FILTERED (0 attempts)!")
+
+    # 8e. Operator Manual Replay Override: Replay the filtered event to verify filter bypass
+    r_replay = await client.post(
+        f"{BASE_DEADHOOK}/api/events/{evt_excluded_id}/replay",
+        cookies=cookies,
+    )
+    assert r_replay.status_code == 200, f"Replay failed: {r_replay.text}"
+    print(f"  [REPLAY] Manual replay triggered for filtered event {evt_excluded_id}")
+
+    await asyncio.sleep(0.8)
+    evt_replay_db = await get_event_from_db(evt_excluded_id)
+    assert evt_replay_db is not None
+    assert evt_replay_db.status in [EventStatus.DELIVERED, EventStatus.MANUALLY_RESOLVED], (
+        f"Expected DELIVERED or MANUALLY_RESOLVED after replay, got {evt_replay_db.status}"
+    )
+    assert evt_replay_db.attempts_count >= 1
+    print("  [PASS] Operator manual replay bypassed filter rules and delivered filtered event downstream!")
+
+    # 8f. Cleanup: Reset endpoint filters back to None
+    r_cleanup = await client.put(
+        f"{BASE_DEADHOOK}/api/endpoints/{SLUG}",
+        json={
+            "filter_events_include": None,
+            "filter_events_exclude": None,
+        },
+        cookies=cookies,
+    )
+    assert r_cleanup.status_code == 200, f"Failed to reset filters: {r_cleanup.text}"
+    print("  [CLEANUP] Endpoint filter rules reset to default (None).")
+
     print("\n" + "=" * 75)
-    print(">> ALL 7/7 LIVE INTEGRATION & CHAOS RECOVERY TESTS PASSED WITH 100% SUCCESS!")
+    print(">> ALL 8/8 LIVE INTEGRATION & CHAOS RECOVERY TESTS PASSED WITH 100% SUCCESS!")
     print("=" * 75)
 
     await client.aclose()
