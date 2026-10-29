@@ -49,6 +49,10 @@ pentest/
 *.log
 logs/
 
+# AI memory and developer session documents
+gemini.md
+GEMINI.md
+
 # Scratch & temporary workspace files
 scratch/
 tmp/
