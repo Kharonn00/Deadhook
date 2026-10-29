@@ -6,7 +6,20 @@
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![Tests](https://img.shields.io/badge/tests-11%20passed-brightgreen.svg)]()
+[![Live Demo](https://img.shields.io/badge/demo-live%20on%20render-brightgreen)](https://deadhook.onrender.com/)
 [![License](https://img.shields.io/badge/license-MIT-purple.svg)]()
+
+---
+
+## 🌐 Live Demo
+
+DeadHook is deployed and running live on Render:
+- **Live Application & Dashboard**: [https://deadhook.onrender.com/](https://deadhook.onrender.com/)
+- **Interactive API Documentation**: [https://deadhook.onrender.com/docs](https://deadhook.onrender.com/docs)
+- **Health Check**: [https://deadhook.onrender.com/healthz](https://deadhook.onrender.com/healthz)
+
+> [!NOTE]
+> On the Render free tier, the server sleeps after 15 minutes of inactivity. Please allow 30 to 50 seconds for the initial wake-up on first visit.
 
 ---
 
