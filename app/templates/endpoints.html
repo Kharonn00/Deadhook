@@ -1,0 +1,351 @@
+{% extends "base.html" %}
+
+{% block title %}Endpoints | DeadHook Webhook Proxy{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+    <div class="flex items-center justify-between">
+        <div>
+            <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Endpoints</h1>
+            <p class="text-slate-400 text-sm mt-1">Configure where DeadHook receives incoming webhooks and where it delivers them.</p>
+        </div>
+    </div>
+
+    <!-- Create New Endpoint Form -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">
+        <h2 class="text-base font-semibold text-slate-200 mb-4">Register New Endpoint</h2>
+        <form id="create-endpoint-form" onsubmit="handleCreateEndpoint(event)" class="space-y-4">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Endpoint Name</label>
+                    <input type="text" id="ep-name" required placeholder="e.g. Stripe Hoodie Payments" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Slug (Identifier)</label>
+                    <input type="text" id="ep-slug" required placeholder="e.g. stripe-hoodies" pattern="^[a-zA-Z0-9_-]+$" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Provider Preset</label>
+                    <select id="ep-provider" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                        <option value="generic">⚡ Generic Webhook</option>
+                        <option value="stripe">💳 Stripe</option>
+                        <option value="shopify">🛍️ Shopify</option>
+                        <option value="github">🐙 GitHub</option>
+                    </select>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Downstream Destination URL (Your App Server)</label>
+                <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Max Retries</label>
+                    <input type="number" id="ep-retries" value="5" min="0" max="20" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Timeout (seconds)</label>
+                    <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Rate Limit (req/min)</label>
+                    <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Burst Capacity</label>
+                    <input type="number" id="ep-burst" value="10" min="1" max="1000" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+            </div>
+
+            <div class="pt-2 flex justify-end">
+                <button type="submit" class="px-5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
+                    Create Endpoint
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Existing Endpoints List -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+        <div class="px-6 py-4 border-b border-slate-800">
+            <h2 class="text-base font-semibold text-slate-200">Configured Endpoints</h2>
+        </div>
+
+        <div class="divide-y divide-slate-800/80">
+            {% for ep in endpoints %}
+            <div class="p-6 space-y-4">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-base font-bold text-white">{{ ep.name }}</span>
+                            {% if ep.provider == 'stripe' %}
+                                <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">💳 Stripe</span>
+                            {% elif ep.provider == 'shopify' %}
+                                <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
+                            {% elif ep.provider == 'github' %}
+                                <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                            {% else %}
+                                <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-900 text-slate-400 border border-slate-800">⚡ Generic</span>
+                            {% endif %}
+                            <span class="px-2 py-0.5 rounded text-[11px] font-semibold {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
+                                {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
+                            </span>
+                        </div>
+                        <div class="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-3">
+                            <span>Destination: <span class="font-mono text-indigo-400">{{ ep.target_url }}</span></span>
+                            <span class="text-slate-600">•</span>
+                            <span>Limit: <span class="text-slate-300 font-mono">{{ ep.rate_limit_per_minute }}/min</span></span>
+                            <span class="text-slate-600">•</span>
+                            <span>Burst: <span class="text-slate-300 font-mono">{{ ep.rate_limit_burst }}</span></span>
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <button onclick="deleteEndpoint('{{ ep.id }}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
+                            Delete
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Webhook Ingest URLs -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                        <div class="text-[10px] uppercase font-semibold text-slate-500 mb-1">Secret Ingest URL (Recommended)</div>
+                        <div class="flex items-center justify-between gap-2">
+                            <code class="text-indigo-300 truncate">{{ base_url }}/wh/{{ ep.secret_token }}</code>
+                            <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="text-slate-400 hover:text-white shrink-0 font-medium">Copy</button>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
+                        <div class="text-[10px] uppercase font-semibold text-slate-500 mb-1">Friendly Slug URL</div>
+                        <div class="flex items-center justify-between gap-2">
+                            <code class="text-indigo-300 truncate">{{ base_url }}/wh/{{ ep.slug }}</code>
+                            <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.slug }}')" class="text-slate-400 hover:text-white shrink-0 font-medium">Copy</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% else %}
+            <div class="p-12 text-center text-slate-500 text-xs">
+                No endpoints yet. Fill out the form above to register your first endpoint!
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Developer API Keys Section -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+        <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+            <div>
+                <h2 class="text-base font-semibold text-slate-200">Developer API Keys</h2>
+                <p class="text-xs text-slate-400 mt-0.5">Use API keys to authenticate programmatic requests to the DeadHook REST API.</p>
+            </div>
+            <button onclick="openCreateKeyModal()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
+                + Generate API Key
+            </button>
+        </div>
+
+        <div id="api-keys-container" class="divide-y divide-slate-800/80">
+            <div class="p-8 text-center text-slate-500 text-xs">
+                Loading API keys...
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal for Creating API Key -->
+<div id="key-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Generate New API Key</h3>
+            <button onclick="closeCreateKeyModal()" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+
+        <div id="key-create-form-view">
+            <p class="text-xs text-slate-400 mb-4">Give your key a descriptive name to identify its usage (e.g., CLI, GitHub Actions, Microservice).</p>
+            <div class="space-y-3">
+                <div>
+                    <label class="block text-xs font-medium text-slate-300 mb-1">Key Name</label>
+                    <input type="text" id="new-key-name" placeholder="e.g. Production Pipeline" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button onclick="closeCreateKeyModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
+                    <button onclick="submitCreateKey()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Generate Key</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Single Reveal Secret Key View -->
+        <div id="key-revealed-view" class="hidden space-y-4">
+            <div class="p-3 bg-amber-950/60 border border-amber-800/60 rounded-lg text-amber-300 text-xs font-medium">
+                ⚠️ Make sure to copy your API key now. You will not be able to see it again!
+            </div>
+            <div>
+                <label class="block text-[10px] uppercase font-semibold text-slate-400 mb-1">Secret API Key</label>
+                <div class="flex items-center gap-2">
+                    <input type="text" id="revealed-secret-key" readonly class="w-full bg-slate-950 border border-indigo-700/60 rounded-lg px-3 py-2 font-mono text-xs text-indigo-300 select-all">
+                    <button onclick="copyToClipboard(document.getElementById('revealed-secret-key').value)" class="px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Copy</button>
+                </div>
+            </div>
+            <div class="flex justify-end pt-2">
+                <button onclick="finishKeyCreation()" class="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    async function loadApiKeys() {
+        const container = document.getElementById('api-keys-container');
+        try {
+            const res = await fetch('/api/keys');
+            if (res.status === 401) {
+                container.innerHTML = '<div class="p-8 text-center text-slate-500 text-xs">Log in to view and manage your developer API keys.</div>';
+                return;
+            }
+            const keys = await res.json();
+            if (!keys.length) {
+                container.innerHTML = '<div class="p-8 text-center text-slate-500 text-xs">No API keys created yet. Generate one above to access the DeadHook REST API.</div>';
+                return;
+            }
+
+            container.innerHTML = keys.map(k => `
+                <div class="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-sm font-bold text-white">${k.name}</span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-mono bg-indigo-950 text-indigo-300 border border-indigo-800/60">${k.key_prefix}</span>
+                            <span class="px-2 py-0.5 rounded text-[10px] font-semibold ${k.is_active ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400'}">
+                                ${k.is_active ? 'ACTIVE' : 'REVOKED'}
+                            </span>
+                        </div>
+                        <div class="text-[11px] text-slate-400 mt-1">
+                            Created: ${new Date(k.created_at).toLocaleDateString()} ${new Date(k.created_at).toLocaleTimeString()}
+                            ${k.last_used_at ? ` • Last used: ${new Date(k.last_used_at).toLocaleTimeString()}` : ' • Never used'}
+                        </div>
+                    </div>
+                    <div>
+                        <button onclick="revokeApiKey('${k.id}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
+                            Revoke
+                        </button>
+                    </div>
+                </div>
+            `).join('');
+        } catch (err) {
+            container.innerHTML = '<div class="p-8 text-center text-rose-400 text-xs">Failed to load API keys.</div>';
+        }
+    }
+
+    function openCreateKeyModal() {
+        document.getElementById('new-key-name').value = '';
+        document.getElementById('key-create-form-view').classList.remove('hidden');
+        document.getElementById('key-revealed-view').classList.add('hidden');
+        document.getElementById('key-modal').classList.remove('hidden');
+    }
+
+    function closeCreateKeyModal() {
+        document.getElementById('key-modal').classList.add('hidden');
+    }
+
+    async function submitCreateKey() {
+        const name = document.getElementById('new-key-name').value.trim();
+        if (!name) {
+            showToast("Please provide a name for the key", "error");
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/keys', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name })
+            });
+
+            if (res.ok) {
+                const data = await res.json();
+                document.getElementById('key-create-form-view').classList.add('hidden');
+                document.getElementById('revealed-secret-key').value = data.secret_key;
+                document.getElementById('key-revealed-view').classList.remove('hidden');
+                loadApiKeys();
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Error generating key", "error");
+            }
+        } catch (err) {
+            showToast("Network error generating API key", "error");
+        }
+    }
+
+    function finishKeyCreation() {
+        closeCreateKeyModal();
+        loadApiKeys();
+    }
+
+    async function revokeApiKey(keyId) {
+        if (!confirm("Are you sure you want to revoke this API key? Any service using it will be blocked.")) return;
+        try {
+            const res = await fetch(`/api/keys/${keyId}`, { method: 'DELETE' });
+            if (res.ok) {
+                showToast("API key revoked");
+                loadApiKeys();
+            } else {
+                showToast("Failed to revoke API key", "error");
+            }
+        } catch (err) {
+            showToast("Network error revoking API key", "error");
+        }
+    }
+
+    // Initialize keys on load
+    document.addEventListener('DOMContentLoaded', loadApiKeys);
+
+    async function handleCreateEndpoint(e) {
+        e.preventDefault();
+        const payload = {
+            name: document.getElementById('ep-name').value,
+            slug: document.getElementById('ep-slug').value,
+            target_url: document.getElementById('ep-target').value,
+            provider: document.getElementById('ep-provider').value,
+            max_retries: parseInt(document.getElementById('ep-retries').value),
+            timeout_sec: parseFloat(document.getElementById('ep-timeout').value),
+            rate_limit_per_minute: parseInt(document.getElementById('ep-rate-limit').value) || 60,
+            rate_limit_burst: parseInt(document.getElementById('ep-burst').value) || 10,
+        };
+
+        try {
+            const res = await fetch('/api/endpoints', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            if (res.ok) {
+                showToast("Endpoint created successfully!");
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Error creating endpoint", "error");
+            }
+        } catch (err) {
+            showToast("Network error creating endpoint", "error");
+        }
+    }
+
+    async function deleteEndpoint(epId) {
+        if (!confirm("Are you sure you want to delete this endpoint and all its buffered logs?")) return;
+        try {
+            const res = await fetch(`/api/endpoints/${epId}`, { method: 'DELETE' });
+            if (res.ok) {
+                showToast("Endpoint deleted");
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                showToast("Failed to delete endpoint", "error");
+            }
+        } catch (err) {
+            showToast("Network error deleting endpoint", "error");
+        }
+    }
+</script>
+{% endblock %}

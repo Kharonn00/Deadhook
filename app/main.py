@@ -1,0 +1,76 @@
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.config import settings
+from app.database import init_db
+from app.services.worker import retry_worker
+from app.routers import ingest, api, dashboard, auth, billing
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("deadhook")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logger.info("Initializing DeadHook storage & database...")
+    await init_db()
+
+    logger.info("Starting DeadHook background retry worker...")
+    await retry_worker.start()
+
+    yield
+
+    logger.info("Shutting down DeadHook background retry worker...")
+    await retry_worker.stop()
+    logger.info("DeadHook stopped.")
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    version=settings.APP_VERSION,
+    description="DeadHook: The Smart Mailbox, Webhook Buffer, and Dead-Letter Queue.",
+    lifespan=lifespan,
+)
+
+# CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Mount Routers
+app.include_router(auth.router)
+app.include_router(billing.router)
+app.include_router(ingest.router)
+app.include_router(api.router)
+app.include_router(dashboard.router)
+
+
+@app.get("/healthz", tags=["System"])
+async def health_check():
+    return {
+        "status": "healthy",
+        "service": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "worker_running": retry_worker.is_running,
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        "app.main:app",
+        host=settings.APP_HOST,
+        port=settings.APP_PORT,
+        reload=True,
+    )

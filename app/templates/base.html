@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}DeadHook | Smart Webhook Proxy & DLQ{% endblock %}</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        brand: {
+                            50: '#eef2ff',
+                            500: '#6366f1',
+                            600: '#4f46e5',
+                            700: '#4338ca',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+        body {
+            font-family: 'Plus Jakarta Sans', sans-serif;
+        }
+        code, pre {
+            font-family: 'JetBrains Mono', monospace;
+        }
+    </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col antialiased">
+    <!-- Top Navigation Bar -->
+    <nav class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex items-center justify-between h-16">
+                <div class="flex items-center space-x-3">
+                    <a href="/" class="flex items-center space-x-2.5">
+                        <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-indigo-500/25">
+                            🪝
+                        </div>
+                        <span class="text-xl font-bold tracking-tight text-white">Dead<span class="text-indigo-400">Hook</span></span>
+                    </a>
+                    <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">v1.0</span>
+                </div>
+
+                <div class="flex items-center space-x-6 text-sm">
+                    {% if user %}
+                    <a href="/dashboard" class="text-slate-300 hover:text-white font-medium transition">Dashboard</a>
+                    <a href="/endpoints-ui" class="text-slate-300 hover:text-white font-medium transition">Endpoints & Keys</a>
+                    <a href="/docs" target="_blank" class="text-slate-400 hover:text-indigo-400 font-medium transition flex items-center gap-1">
+                        Swagger API ↗
+                    </a>
+                    <div class="flex items-center gap-3 pl-3 border-l border-slate-800">
+                        {% if user.plan == 'pro' %}
+                        <button onclick="openPortal()" class="text-xs px-2.5 py-1 rounded-full font-semibold bg-indigo-900/60 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-800/60 transition flex items-center gap-1">
+                            <span>PRO</span>
+                            <span class="text-[10px] text-indigo-400">⚙️</span>
+                        </button>
+                        {% else %}
+                        <button onclick="startCheckout()" class="text-xs px-2.5 py-1 rounded-lg font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow-sm transition">
+                            Upgrade ($19/mo) ⚡
+                        </button>
+                        {% endif %}
+                        <span class="text-xs text-slate-400 max-w-[120px] truncate" title="{{ user.email }}">{{ user.email }}</span>
+                        <button onclick="handleLogout()" class="text-xs text-slate-400 hover:text-rose-400 transition font-medium">
+                            Log Out
+                        </button>
+                    </div>
+                    {% else %}
+                    <a href="/#pricing" class="text-slate-300 hover:text-white font-medium transition">Pricing</a>
+                    <a href="/docs" target="_blank" class="text-slate-400 hover:text-indigo-400 font-medium transition flex items-center gap-1">
+                        Swagger API ↗
+                    </a>
+                    <a href="/login" class="text-slate-300 hover:text-white font-medium transition">Log In</a>
+                    <a href="/register" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-lg shadow-indigo-600/30 transition">
+                        Get Started Free →
+                    </a>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {% block content %}{% endblock %}
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500">
+        DeadHook Webhook Proxy & DLQ • The Tireless Webhook Doorman
+    </footer>
+
+    <!-- Global Toast & Scripts -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-20 opacity-0 pointer-events-none px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2"></div>
+
+    <script>
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            if (type === 'success') {
+                toast.className = "fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 bg-emerald-600 text-white px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2";
+            } else {
+                toast.className = "fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 bg-rose-600 text-white px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2";
+            }
+            setTimeout(() => {
+                toast.classList.add('translate-y-20', 'opacity-0');
+            }, 3000);
+        }
+
+        async function copyToClipboard(text) {
+            try {
+                await navigator.clipboard.writeText(text);
+                showToast("Copied to clipboard!");
+            } catch (err) {
+                showToast("Failed to copy", "error");
+            }
+        }
+
+        async function replayEvent(eventId) {
+            try {
+                const res = await fetch(`/api/events/${eventId}/replay`, { method: 'POST' });
+                if (res.ok) {
+                    showToast(`Replay queued for ${eventId}`);
+                    setTimeout(() => window.location.reload(), 800);
+                } else {
+                    const data = await res.json();
+                    showToast(data.detail || "Replay failed", "error");
+                }
+            } catch (err) {
+                showToast("Network error triggering replay", "error");
+            }
+        }
+
+        async function batchReplayDLQ() {
+            if (!confirm("Are you sure you want to replay all Dead-Letter webhooks?")) return;
+            try {
+                const res = await fetch('/api/events/batch-replay', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ status: 'dead_letter' })
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    showToast(data.message);
+                    setTimeout(() => window.location.reload(), 1000);
+                } else {
+                    showToast(data.detail || "Batch replay failed", "error");
+                }
+            } catch (err) {
+                showToast("Error executing batch replay", "error");
+            }
+        }
+
+        async function handleLogout() {
+            try {
+                await fetch('/auth/logout', { method: 'POST' });
+                window.location.href = '/';
+            } catch (err) {
+                window.location.href = '/';
+            }
+        }
+
+        async function startCheckout() {
+            try {
+                showToast("Opening Stripe checkout...");
+                const res = await fetch('/api/billing/checkout', { method: 'POST' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.checkout_url) {
+                        window.location.href = data.checkout_url;
+                    }
+                } else {
+                    const err = await res.json();
+                    showToast(err.detail || "Checkout error", "error");
+                }
+            } catch (err) {
+                showToast("Network error starting checkout", "error");
+            }
+        }
+
+        async function openPortal() {
+            try {
+                showToast("Opening billing portal...");
+                const res = await fetch('/api/billing/portal', { method: 'POST' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.portal_url) {
+                        window.location.href = data.portal_url;
+                    }
+                } else {
+                    const err = await res.json();
+                    showToast(err.detail || "Billing portal error", "error");
+                }
+            } catch (err) {
+                showToast("Network error opening billing portal", "error");
+            }
+        }
+
+        async function simulatePlanToggle() {
+            try {
+                const res = await fetch('/api/billing/simulate-upgrade', { method: 'POST' });
+                if (res.ok) {
+                    const data = await res.json();
+                    showToast(data.message);
+                    setTimeout(() => window.location.reload(), 800);
+                }
+            } catch (err) {
+                showToast("Error toggling plan", "error");
+            }
+        }
+    </script>
+</body>
+</html>

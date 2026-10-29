@@ -1,0 +1,202 @@
+# 🪝 DeadHook
+
+> **The Smart Webhook Buffer, Proxy, and Dead-Letter Queue (DLQ).**  
+> *Never lose a customer order because your server took a nap.*
+
+[![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
+[![Tests](https://img.shields.io/badge/tests-11%20passed-brightgreen.svg)]()
+[![License](https://img.shields.io/badge/license-MIT-purple.svg)]()
+
+---
+
+## ⚡ The Problem: Webhook Amnesia
+
+When a customer buys an item on your store, Stripe sends a webhook:  
+`"Alex just paid $50. Deliver the hoodie!"`
+
+Your server might reboot during a code deploy. Your database might lock for twenty seconds.
+
+When this happens, your server drops the webhook. Stripe marks the delivery as failed. Alex pays for the item, but your store never creates the order.
+
+---
+
+## 🛡️ What DeadHook Does
+
+DeadHook sits between webhook emitters and your application server:
+
+1. **Instant Sign-off (`< 15ms`)**: DeadHook acknowledges webhooks instantly with `HTTP 202 Accepted`. It saves raw bytes to durable storage.
+2. **Cryptographic Passthrough**: DeadHook preserves exact payload bytes. HMAC signatures from Stripe, Shopify, and GitHub remain completely valid.
+3. **Immediate Forwarding**: DeadHook dispatches the webhook to your application server immediately.
+4. **Auto-Retry with Jitter**: If your server fails, DeadHook retries with exponential backoff and randomized jitter. This prevents server overload.
+5. **Dead-Letter Queue (DLQ)**: If retries exhaust or permanent errors occur (`400 Bad Request`), DeadHook moves the event to DLQ.
+6. **1-Click & Batch Replay**: Fix your application bug. Then replay single webhooks or release all dead letters with one click.
+
+---
+
+## 🌟 Key Features
+
+### 🚀 Production Hardening
+- **Token Bucket Rate Limiting**: Protect downstream servers against traffic spikes. Configure limits per endpoint.
+- **AES-256-GCM Payload Encryption**: Encrypt sensitive webhook data at rest. Uses unique 96-bit nonces with transparent decryption.
+- **Atomic Worker Leases**: Eliminate duplicate delivery across clustered worker processes using atomic database leases.
+
+### 🔌 Multi-Provider Support
+- **Stripe**: Built-in support for timestamped HMAC signatures (`Stripe-Signature`).
+- **Shopify**: Built-in verification for Base64 HMAC-SHA256 signatures (`X-Shopify-Hmac-SHA256`).
+- **GitHub**: Built-in verification for Hex HMAC-SHA256 signatures (`X-Hub-Signature-256`).
+- **Generic**: Works with any standard webhook emitter.
+
+### 💼 Commercial SaaS Ready
+- **Multi-Tenancy**: Isolated accounts with scrypt password hashing and HMAC-signed session cookies.
+- **Developer API Keys**: Generate SHA-256 hashed API keys for programmatic access.
+- **Stripe Billing Integration**: Native checkout flows, customer portal, and tier management ($0 Free vs $19/mo Pro).
+
+### 🎮 Flaky Store Simulation Harness
+- **Downstream Mock Store**: Includes a test server with chaos modes (`healthy`, `rebooting`, `rate_limited`, `slow`, `bad_request`).
+- **Multi-Provider Traffic Emitter**: Sends realistic Stripe charges, Shopify orders, and GitHub push events with real HMAC signatures.
+
+---
+
+## 📐 Architecture & State Flow
+
+```mermaid
+flowchart TD
+    Emitter["Webhook Emitters (Stripe, Shopify, GitHub)"] -->|POST /wh/:endpoint| Ingest["DeadHook Ingest Gateway (<15ms)"]
+    Ingest -->|Raw Bytes & Nonce| DB[(Encrypted Database Storage)]
+    Ingest -->|Async Dispatch| Dispatcher["Dispatcher Engine"]
+    Dispatcher --> RateCheck{"Token Bucket Rate Limit"}
+    RateCheck -->|Allowed| Forward["Forward to App Server"]
+    RateCheck -->|Rate Limited| Sweeper["Retry Worker with Leases"]
+    Forward -->|2xx OK| Delivered["DELIVERED"]
+    Forward -->|5xx / 429 / Timeout| RetrySchedule["Exponential Backoff + Jitter"]
+    RetrySchedule --> Sweeper
+    Sweeper --> Dispatcher
+    Forward -->|4xx Client Error / Max Retries| DLQ["DEAD LETTER QUEUE (DLQ)"]
+    DLQ --> Alert["Discord / Slack Webhook Alerts"]
+    DLQ --> Replay["1-Click & Batch Replay Engine"]
+    Replay --> Dispatcher
+```
+
+---
+
+## 🚀 Quickstart
+
+### 1. Prerequisites
+- Python 3.12 or newer.
+
+### 2. Setup & Installation
+```bash
+# Clone the repository
+git clone https://github.com/Kharonn00/Deadhook.git
+cd Deadhook
+
+# Create and activate virtual environment
+python -m venv .venv
+.\.venv\Scripts\activate      # Windows
+# source .venv/bin/activate   # Linux / macOS
+
+# Install dependencies
+pip install -r requirements.txt
+```
+
+### 3. Launch DeadHook Server
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+```
+
+- **Developer Dashboard**: [http://localhost:8000/](http://localhost:8000/)
+- **API Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
+- **Health Check**: [http://localhost:8000/healthz](http://localhost:8000/healthz)
+
+---
+
+## 🧪 Simulation Harness
+
+DeadHook includes a complete simulation suite to test failure recovery.
+
+### 1. Start the Flaky Hoodie Store
+In a separate terminal, launch the mock server:
+```bash
+python simulation/hoodie_store.py
+```
+Access the mock store chaos console at: [http://localhost:8001/](http://localhost:8001/)
+
+### 2. Emit Simulated Webhook Traffic
+Send signed webhooks to your DeadHook endpoint:
+
+```bash
+# Emit Stripe charge webhooks
+python simulation/traffic_generator.py --provider stripe --url http://localhost:8000/wh/stripe-hoodies --count 5
+
+# Emit Shopify order webhooks
+python simulation/traffic_generator.py --provider shopify --url http://localhost:8000/wh/shopify-orders --count 3
+
+# Emit GitHub push webhooks
+python simulation/traffic_generator.py --provider github --url http://localhost:8000/wh/github-repos --count 3
+```
+
+---
+
+## 🔌 API Summary
+
+| Method | Route | Description |
+|---|---|---|
+| `POST` | `/wh/{token_or_slug}` | High-speed webhook ingress gateway (`< 15ms` ACK) |
+| `GET` | `/api/stats` | Delivery rates, active retries, DLQ count, and latency |
+| `POST` | `/api/endpoints` | Register a new destination endpoint |
+| `GET` | `/api/endpoints` | List registered endpoints and ingress URLs |
+| `GET` | `/api/events` | List captured webhooks with status filters |
+| `GET` | `/api/events/{id}` | Inspect exact payload, headers, and attempt timeline |
+| `POST` | `/api/events/{id}/replay` | **1-Click Replay** single webhook event |
+| `POST` | `/api/events/batch-replay` | **Bulk Replay** all dead-letter webhooks |
+| `POST` | `/api/keys` | Create a hashed developer API key |
+| `POST` | `/api/billing/checkout` | Create Stripe checkout session for Pro upgrade |
+
+---
+
+## ⚙️ Configuration (`.env`)
+
+Copy `.env.example` to `.env` to configure your environment:
+
+```ini
+APP_NAME=DeadHook
+APP_PORT=8000
+BASE_URL=http://localhost:8000
+SECRET_KEY=change-this-to-a-secure-random-secret-key
+
+# Database (SQLite WAL or PostgreSQL)
+DATABASE_URL=sqlite+aiosqlite:///./deadhook.db
+
+# Security & Encryption
+ENCRYPT_PAYLOADS_AT_REST=true
+PAYLOAD_ENCRYPTION_KEY=
+
+# Concurrency & Leases
+WORKER_LEASE_DURATION_SEC=60.0
+
+# Retry Policy
+DEFAULT_MAX_RETRIES=5
+DEFAULT_BASE_RETRY_DELAY_SEC=5.0
+DEFAULT_MAX_RETRY_DELAY_SEC=3600.0
+DEFAULT_RETRY_JITTER_RATIO=0.25
+
+# Alerts
+ALERT_WEBHOOK_URL=
+```
+
+---
+
+## 🧪 Testing
+
+Run the test suite with pytest:
+
+```bash
+pytest -v
+```
+
+---
+
+## 📄 License
+
+This project is open-source under the MIT License.

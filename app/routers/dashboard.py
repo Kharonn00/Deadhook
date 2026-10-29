@@ -1,0 +1,201 @@
+from typing import Optional
+from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func, desc
+from sqlalchemy.orm import selectinload
+from pathlib import Path
+
+from app.database import get_db
+from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User
+from app.services.auth import get_optional_user
+from app.config import settings
+
+router = APIRouter(include_in_schema=False)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+
+
+@router.get("/", response_class=HTMLResponse)
+async def landing_or_dashboard(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Show the public marketing landing page to visitors, or dashboard to logged-in users."""
+    if user is None:
+        return templates.TemplateResponse(
+            request=request,
+            name="landing.html",
+            context={
+                "app_name": settings.APP_NAME,
+                "base_url": settings.BASE_URL,
+                "user": None,
+            },
+        )
+    return await render_dashboard(request, user, db)
+
+
+@router.get("/dashboard", response_class=HTMLResponse)
+async def dashboard_view(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Direct route for the live dashboard console."""
+    if user is None:
+        return RedirectResponse(url="/login")
+    return await render_dashboard(request, user, db)
+
+
+async def render_dashboard(request: Request, user: Optional[User], db: AsyncSession):
+    """Helper to query metrics and render the dashboard index view."""
+    # 1. Fetch Stats scoped to user
+    user_ep_subquery = None
+    if user:
+        user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
+
+    status_counts_stmt = select(WebhookEvent.status, func.count(WebhookEvent.id)).group_by(WebhookEvent.status)
+    if user_ep_subquery is not None:
+        status_counts_stmt = status_counts_stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+
+    counts_res = await db.execute(status_counts_stmt)
+    counts_map = dict(counts_res.all())
+
+    delivered = counts_map.get(EventStatus.DELIVERED, 0)
+    retrying = counts_map.get(EventStatus.RETRYING, 0)
+    dead_letter = counts_map.get(EventStatus.DEAD_LETTER, 0)
+    pending = counts_map.get(EventStatus.PENDING, 0)
+    total_events = sum(counts_map.values())
+
+    resolved_total = delivered + dead_letter
+    success_rate = (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
+
+    # 2. Fetch Recent Events scoped to user
+    events_stmt = (
+        select(WebhookEvent)
+        .options(selectinload(WebhookEvent.endpoint))
+        .order_by(desc(WebhookEvent.created_at))
+        .limit(30)
+    )
+    if user_ep_subquery is not None:
+        events_stmt = events_stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+
+    events_res = await db.execute(events_stmt)
+    events = events_res.scalars().all()
+
+    # 3. Fetch Endpoints scoped to user
+    endpoints_stmt = select(Endpoint).order_by(desc(Endpoint.created_at))
+    if user:
+        endpoints_stmt = endpoints_stmt.where(Endpoint.user_id == user.id)
+
+    ep_res = await db.execute(endpoints_stmt)
+    endpoints = ep_res.scalars().all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "base_url": settings.BASE_URL,
+            "user": user,
+            "stats": {
+                "total": total_events,
+                "delivered": delivered,
+                "retrying": retrying,
+                "dead_letter": dead_letter,
+                "pending": pending,
+                "success_rate": round(success_rate, 1),
+            },
+            "events": events,
+            "endpoints": endpoints,
+        },
+    )
+
+
+@router.get("/login", response_class=HTMLResponse)
+async def login_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the login form, or redirect to dashboard if authenticated."""
+    if user:
+        return RedirectResponse(url="/dashboard")
+    return templates.TemplateResponse(
+        request=request,
+        name="login.html",
+        context={"app_name": settings.APP_NAME, "user": None},
+    )
+
+
+@router.get("/register", response_class=HTMLResponse)
+async def register_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the registration form, or redirect to dashboard if authenticated."""
+    if user:
+        return RedirectResponse(url="/dashboard")
+    return templates.TemplateResponse(
+        request=request,
+        name="register.html",
+        context={"app_name": settings.APP_NAME, "user": None},
+    )
+
+
+@router.get("/events/{event_id}", response_class=HTMLResponse)
+async def event_detail_page(
+    event_id: str,
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = (
+        select(WebhookEvent)
+        .where(WebhookEvent.id == event_id)
+        .options(selectinload(WebhookEvent.endpoint), selectinload(WebhookEvent.attempts))
+    )
+    res = await db.execute(stmt)
+    event = res.scalar_one_or_none()
+    if not event:
+        raise HTTPException(status_code=404, detail="Webhook event not found")
+
+    if user and event.endpoint and event.endpoint.user_id and event.endpoint.user_id != user.id:
+        raise HTTPException(status_code=403, detail="Not authorized to view this event")
+
+    return templates.TemplateResponse(
+        request=request,
+        name="event_detail.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "user": user,
+            "event": event,
+        },
+    )
+
+
+@router.get("/endpoints-ui", response_class=HTMLResponse)
+async def endpoints_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+):
+    endpoints_stmt = select(Endpoint).order_by(desc(Endpoint.created_at))
+    if user:
+        endpoints_stmt = endpoints_stmt.where(Endpoint.user_id == user.id)
+
+    ep_res = await db.execute(endpoints_stmt)
+    endpoints = ep_res.scalars().all()
+
+    return templates.TemplateResponse(
+        request=request,
+        name="endpoints.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "base_url": settings.BASE_URL,
+            "user": user,
+            "endpoints": endpoints,
+        },
+    )

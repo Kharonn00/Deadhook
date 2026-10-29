@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+
+{% block title %}DeadHook — Webhook Buffer, Smart Proxy & Dead-Letter Queue{% endblock %}
+
+{% block content %}
+<div class="space-y-24 py-6">
+
+    <!-- Hero Section -->
+    <div class="text-center max-w-3xl mx-auto space-y-6 pt-8">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/80 border border-indigo-800/60 text-xs font-semibold text-indigo-300">
+            <span>🛡️ Resilient Webhook Buffer</span>
+            <span class="text-indigo-600">•</span>
+            <span>Stripe, Shopify, GitHub & Twilio</span>
+        </div>
+
+        <h1 class="text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-tight">
+            Never lose an order when your server <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-violet-400">takes a nap</span>.
+        </h1>
+
+        <p class="text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto">
+            Servers reboot during deployments and glitch during traffic spikes. DeadHook intercepts incoming webhooks in &lt;15ms, stores raw bytes safely, and retries with full jitter until your server is ready.
+        </p>
+
+        <div class="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
+            <a href="/register" class="w-full sm:w-auto px-6 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/30 transition text-center">
+                Start Free (No Credit Card) →
+            </a>
+            <a href="/dashboard" class="w-full sm:w-auto px-6 py-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold border border-slate-700 transition text-center">
+                Open Live Console ⚡
+            </a>
+        </div>
+    </div>
+
+    <!-- The Problem Visual Comparison -->
+    <div class="max-w-5xl mx-auto space-y-6">
+        <div class="text-center space-y-2">
+            <h2 class="text-2xl sm:text-3xl font-bold text-white">The "Server Takes a Nap" Problem</h2>
+            <p class="text-slate-400 text-sm">See how DeadHook protects your revenue during code deployments.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4">
+            <!-- Without DeadHook -->
+            <div class="bg-rose-950/20 border border-rose-900/40 rounded-xl p-6 space-y-4">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-rose-400">❌ Direct Webhooks (No DeadHook)</span>
+                    <span class="text-xs px-2 py-0.5 rounded bg-rose-900/50 text-rose-300 border border-rose-700/50">Data Loss</span>
+                </div>
+                <div class="space-y-3 text-sm text-slate-300">
+                    <div class="p-3 bg-slate-900/80 rounded border border-slate-800 font-mono text-xs">
+                        1. Stripe emits: <span class="text-indigo-300">charge.succeeded ($50.00)</span>
+                    </div>
+                    <div class="p-3 bg-slate-900/80 rounded border border-rose-900/40 font-mono text-xs text-rose-300">
+                        2. Your server is rebooting for deployment: <span class="font-bold">503 Service Unavailable</span>
+                    </div>
+                    <div class="p-3 bg-slate-900/80 rounded border border-rose-900/40 font-mono text-xs text-rose-400">
+                        3. Webhook bounces and is lost forever.
+                    </div>
+                </div>
+                <div class="text-xs text-rose-300 font-medium bg-rose-900/30 p-3 rounded">
+                    Result: Alex was charged $50, but your database has zero record of the order. Customer support ticket required.
+                </div>
+            </div>
+
+            <!-- With DeadHook -->
+            <div class="bg-emerald-950/20 border border-emerald-900/40 rounded-xl p-6 space-y-4">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">✅ Resilient (With DeadHook)</span>
+                    <span class="text-xs px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">Zero Loss</span>
+                </div>
+                <div class="space-y-3 text-sm text-slate-300">
+                    <div class="p-3 bg-slate-900/80 rounded border border-slate-800 font-mono text-xs">
+                        1. Stripe emits: <span class="text-indigo-300">charge.succeeded ($50.00)</span>
+                    </div>
+                    <div class="p-3 bg-slate-900/80 rounded border border-emerald-900/40 font-mono text-xs text-emerald-300">
+                        2. DeadHook replies <span class="font-bold">202 Accepted in 8ms</span> and buffers raw bytes.
+                    </div>
+                    <div class="p-3 bg-slate-900/80 rounded border border-emerald-900/40 font-mono text-xs text-emerald-300">
+                        3. Server finishes deployment. DeadHook delivers with valid HMAC signature.
+                    </div>
+                </div>
+                <div class="text-xs text-emerald-300 font-medium bg-emerald-900/30 p-3 rounded">
+                    Result: Order fulfilled automatically. Zero lost events. Zero customer support headaches.
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Core Features Grid -->
+    <div class="max-w-5xl mx-auto space-y-8">
+        <div class="text-center space-y-2">
+            <h2 class="text-2xl sm:text-3xl font-bold text-white">Engineered for Webhook Reliability</h2>
+            <p class="text-slate-400 text-sm">Every feature designed to prevent dropped events and server thundering herds.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">⚡</div>
+                <h3 class="text-lg font-bold text-white">&lt;15ms Ingest Gateway</h3>
+                <p class="text-sm text-slate-400">Commits raw bytes to durable storage and responds immediately with 202 Accepted to prevent provider timeouts.</p>
+            </div>
+
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🔐</div>
+                <h3 class="text-lg font-bold text-white">Cryptographic Passthrough</h3>
+                <p class="text-sm text-slate-400">Stores unparsed binary streams. Passes untouched bytes so Stripe-Signature and GitHub HMACs remain 100% valid.</p>
+            </div>
+
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">📈</div>
+                <h3 class="text-lg font-bold text-white">Exponential Backoff & Jitter</h3>
+                <p class="text-sm text-slate-400">Retries on 5xx, 429, or timeouts with full jitter to avoid crashing recovered servers under thundering herds.</p>
+            </div>
+
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🪝</div>
+                <h3 class="text-lg font-bold text-white">Dead-Letter Queue (DLQ)</h3>
+                <p class="text-sm text-slate-400">Exhausted retries or 400 Bad Requests move safely to DLQ with Discord or Slack alerts so nothing is forgotten.</p>
+            </div>
+
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🔁</div>
+                <h3 class="text-lg font-bold text-white">1-Click & Batch Replay</h3>
+                <p class="text-sm text-slate-400">Fix your bug, deploy the patch, and replay dead letters individually or in bulk with one click from the UI or API.</p>
+            </div>
+
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🔑</div>
+                <h3 class="text-lg font-bold text-white">API Key Authentication</h3>
+                <p class="text-sm text-slate-400">Automate endpoint creation and batch replays with tenant-isolated developer API keys.</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pricing Section -->
+    <div id="pricing" class="max-w-4xl mx-auto space-y-8">
+        <div class="text-center space-y-2">
+            <h2 class="text-2xl sm:text-3xl font-bold text-white">Simple, Predictable Pricing</h2>
+            <p class="text-slate-400 text-sm">Start free, upgrade when your webhook volume grows.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <!-- Free Tier -->
+            <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-8 space-y-6 flex flex-col justify-between">
+                <div class="space-y-4">
+                    <div class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Developer</div>
+                    <div class="flex items-baseline gap-1">
+                        <span class="text-4xl font-extrabold text-white">$0</span>
+                        <span class="text-slate-400 text-sm">/ month</span>
+                    </div>
+                    <p class="text-sm text-slate-400">For side projects, indie hackers, and local testing.</p>
+                    <ul class="space-y-2.5 text-sm text-slate-300 pt-2">
+                        <li class="flex items-center gap-2">✓ 10,000 webhooks / mo</li>
+                        <li class="flex items-center gap-2">✓ 3 destination endpoints</li>
+                        <li class="flex items-center gap-2">✓ 5 retries with exponential backoff</li>
+                        <li class="flex items-center gap-2">✓ 24-hour event retention</li>
+                        <li class="flex items-center gap-2">✓ Live developer dashboard</li>
+                    </ul>
+                </div>
+                <a href="/register" class="w-full block py-2.5 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-center font-semibold text-sm border border-slate-700 transition">
+                    Start Free
+                </a>
+            </div>
+
+            <!-- Pro Tier -->
+            <div class="bg-gradient-to-b from-indigo-950/60 to-slate-900/90 border-2 border-indigo-500/60 rounded-2xl p-8 space-y-6 flex flex-col justify-between relative shadow-2xl shadow-indigo-500/10">
+                <div class="absolute -top-3 right-6 px-3 py-1 bg-indigo-600 rounded-full text-xs font-bold text-white uppercase tracking-wider">
+                    Most Popular
+                </div>
+                <div class="space-y-4">
+                    <div class="text-xs font-semibold text-indigo-300 uppercase tracking-wider">SaaS Pro</div>
+                    <div class="flex items-baseline gap-1">
+                        <span class="text-4xl font-extrabold text-white">$19</span>
+                        <span class="text-slate-400 text-sm">/ month</span>
+                    </div>
+                    <p class="text-sm text-slate-400">For commercial apps where lost webhooks mean lost revenue.</p>
+                    <ul class="space-y-2.5 text-sm text-slate-200 pt-2">
+                        <li class="flex items-center gap-2">✓ <span class="font-semibold text-white">Unlimited</span> webhooks</li>
+                        <li class="flex items-center gap-2">✓ <span class="font-semibold text-white">Unlimited</span> endpoints</li>
+                        <li class="flex items-center gap-2">✓ Up to 20 custom retries</li>
+                        <li class="flex items-center gap-2">✓ 30-day payload retention & audit trail</li>
+                        <li class="flex items-center gap-2">✓ Discord & Slack DLQ instant alerts</li>
+                        <li class="flex items-center gap-2">✓ 1-Click batch replay from UI/API</li>
+                        <li class="flex items-center gap-2">✓ Developer API keys for automation</li>
+                    </ul>
+                </div>
+                <a href="/register" class="w-full block py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-center font-semibold text-sm shadow-lg shadow-indigo-600/30 transition">
+                    Get Started with Pro →
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom CTA -->
+    <div class="max-w-4xl mx-auto bg-gradient-to-r from-indigo-900/40 to-violet-900/40 border border-indigo-700/50 rounded-2xl p-8 sm:p-12 text-center space-y-4">
+        <h2 class="text-2xl sm:text-3xl font-bold text-white">Ready to stop losing customer webhooks?</h2>
+        <p class="text-slate-300 text-sm max-w-xl mx-auto">
+            Set up an endpoint in 30 seconds. Put DeadHook between Stripe and your store today.
+        </p>
+        <div class="pt-2">
+            <a href="/register" class="inline-block px-8 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/30 transition">
+                Create Free Account →
+            </a>
+        </div>
+    </div>
+
+</div>
+{% endblock %}

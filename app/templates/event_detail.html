@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+
+{% block title %}{{ event.id }} | DeadHook Webhook Inspector{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <!-- Breadcrumb & Actions -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div class="flex items-center gap-2 text-sm text-slate-400">
+            <a href="/" class="hover:text-white transition">Dashboard</a>
+            <span>/</span>
+            <span class="text-slate-200 font-mono">{{ event.id }}</span>
+        </div>
+        <div class="flex items-center gap-3">
+            <button onclick="replayEvent('{{ event.id }}')" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition flex items-center gap-1.5">
+                <span>↺</span> Replay This Webhook
+            </button>
+            <a href="/" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition">
+                Back
+            </a>
+        </div>
+    </div>
+
+    <!-- Overview Banner -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="space-y-1">
+                <div class="flex items-center gap-3">
+                    <span class="text-lg font-bold font-mono text-white">{{ event.id }}</span>
+                    {% if event.status.value == 'delivered' %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Delivered</span>
+                    {% elif event.status.value == 'retrying' %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-950 text-amber-400 border border-amber-800/50">Retrying</span>
+                    {% elif event.status.value == 'dead_letter' %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-950 text-rose-400 border border-rose-800/50">Dead Letter (DLQ)</span>
+                    {% else %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">{{ event.status.value }}</span>
+                    {% endif %}
+                </div>
+                <p class="text-xs text-slate-400">
+                    Endpoint: <span class="font-medium text-slate-300">{{ event.endpoint.name if event.endpoint else event.endpoint_id }}</span>
+                    &nbsp;•&nbsp; Forwarding to: <span class="font-mono text-indigo-400">{{ event.endpoint.target_url if event.endpoint else 'N/A' }}</span>
+                </p>
+                <div class="flex items-center gap-2 pt-1">
+                    {% if event.provider == 'stripe' %}
+                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">💳 Stripe</span>
+                    {% elif event.provider == 'shopify' %}
+                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
+                    {% elif event.provider == 'github' %}
+                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                    {% else %}
+                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
+                    {% endif %}
+                    {% if event.event_type %}
+                        <span class="font-mono text-xs text-indigo-300 font-semibold px-2 py-0.5 bg-indigo-950/60 rounded border border-indigo-900/50">{{ event.event_type }}</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="text-right text-xs space-y-1">
+                <div class="text-slate-400">Total Attempts: <span class="font-semibold text-white">{{ event.attempts_count }}</span></div>
+                {% if event.next_retry_at %}
+                <div class="text-amber-400 font-medium">Next Retry: {{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
+                {% endif %}
+                <div class="text-slate-500">Ingested: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Payload & Headers Grid -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Payload Card -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-300">Raw Webhook Payload (Exact Bytes Preserved)</span>
+                <button onclick="copyToClipboard(document.getElementById('payload-content').innerText)" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
+                    Copy
+                </button>
+            </div>
+            <div class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
+                <pre id="payload-content" class="text-xs text-slate-300 font-mono whitespace-pre-wrap">{{ event.payload_text }}</pre>
+            </div>
+        </div>
+
+        <!-- Headers Card -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+            <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-300">Inbound HTTP Headers</span>
+                <span class="text-[10px] text-slate-500 font-mono">{{ event.http_method }} • {{ event.content_type or 'no-type' }}</span>
+            </div>
+            <div class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
+                <table class="w-full text-left text-xs font-mono">
+                    <tbody class="divide-y divide-slate-800/60">
+                        {% for k, v in event.headers.items() %}
+                        <tr>
+                            <td class="py-1.5 pr-3 text-indigo-300 font-medium whitespace-nowrap align-top">{{ k }}</td>
+                            <td class="py-1.5 text-slate-300 break-all">{{ v }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Delivery Attempts Timeline -->
+    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+        <div class="px-6 py-4 border-b border-slate-800">
+            <h2 class="text-sm font-semibold text-slate-200">Delivery Attempt History</h2>
+            <p class="text-xs text-slate-400 mt-0.5">Chronological record of all live attempts and manual replays.</p>
+        </div>
+
+        <div class="divide-y divide-slate-800/80">
+            {% for att in event.attempts %}
+            <div class="p-6 space-y-3 hover:bg-slate-800/20 transition">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                    <div class="flex items-center gap-3">
+                        <span class="text-xs font-bold font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                            Attempt #{{ att.attempt_number }}
+                        </span>
+                        {% if att.is_manual_replay %}
+                        <span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800/50">
+                            Manual Replay
+                        </span>
+                        {% endif %}
+                        <span class="font-mono text-xs text-slate-400">→ {{ att.target_url }}</span>
+                    </div>
+
+                    <div class="flex items-center gap-4 text-xs">
+                        <span class="text-slate-400">{{ att.latency_ms }}ms</span>
+                        {% if att.is_success %}
+                            <span class="font-mono text-emerald-400 font-bold bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800/50">
+                                HTTP {{ att.response_status_code }} OK
+                            </span>
+                        {% else %}
+                            <span class="font-mono text-rose-400 font-bold bg-rose-950/80 px-2 py-0.5 rounded border border-rose-800/50">
+                                {% if att.response_status_code %}HTTP {{ att.response_status_code }}{% else %}FAILED{% endif %}
+                            </span>
+                        {% endif %}
+                        <span class="text-slate-500 text-[11px]">{{ att.started_at.strftime('%H:%M:%S UTC') }}</span>
+                    </div>
+                </div>
+
+                {% if att.error_message %}
+                <div class="p-3 bg-rose-950/30 border border-rose-900/50 rounded-lg text-xs font-mono text-rose-300">
+                    {{ att.error_message }}
+                </div>
+                {% endif %}
+
+                {% if att.response_body %}
+                <div class="bg-slate-950 rounded-lg p-3 border border-slate-800/60 text-xs font-mono">
+                    <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Downstream Response Body Preview</div>
+                    <pre class="text-slate-300 whitespace-pre-wrap max-h-40 overflow-y-auto">{{ att.response_body }}</pre>
+                </div>
+                {% endif %}
+            </div>
+            {% else %}
+            <div class="p-8 text-center text-slate-500 text-xs">
+                No delivery attempts recorded yet.
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}
