@@ -1,0 +1,20 @@
+.git
+.gitignore
+.dockerignore
+.env
+.env.*
+.venv
+__pycache__
+*.py[cod]
+
+# Exclude simulation harness and test suite from production containers
+simulation/
+tests/
+
+# Documentation, caches, and databases
+docs/
+*.md
+!README.md
+.pytest_cache/
+*.db
+*.log

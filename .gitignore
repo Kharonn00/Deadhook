@@ -38,3 +38,18 @@ build/
 *.swo
 .DS_Store
 Thumbs.db
+
+# Security audits & penetration testing reports
+*audit*.md
+*Audit*.md
+audits/
+pentest/
+
+# Application logs & diagnostics
+*.log
+logs/
+
+# Scratch & temporary workspace files
+scratch/
+tmp/
+temp/
