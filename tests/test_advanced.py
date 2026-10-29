@@ -196,3 +196,161 @@ async def test_batch_replay_dlq(auth_client, auth_user, setup_test_db):
     assert res.status_code == 200
     data = res.json()
     assert data["replayed_count"] == 3
+
+
+def test_filter_engine_pure_logic():
+    """Unit test verifying pattern matching, header extraction, and filter evaluation logic."""
+    from app.services.filter import (
+        evaluate_event_filter,
+        extract_event_type,
+        parse_patterns,
+        pattern_matches,
+    )
+    from app.models import Endpoint
+
+    # 1. Pattern parsing and glob matching
+    assert parse_patterns("payment_intent.*, customer.*") == ["payment_intent.*", "customer.*"]
+    assert parse_patterns(None) == []
+    assert pattern_matches("payment_intent.succeeded", ["payment_intent.*"]) is True
+    assert pattern_matches("charge.refunded", ["payment_intent.*"]) is False
+    assert pattern_matches("orders/create", ["orders/*"]) is True
+
+    # 2. Event type extraction: GitHub header fast-path
+    gh_headers = {"X-GitHub-Event": "push", "content-type": "application/json"}
+    assert extract_event_type("github", gh_headers, b'{"ref": "refs/heads/main"}') == "push"
+
+    # 3. Event type extraction: Shopify header fast-path
+    shopify_headers = {"X-Shopify-Topic": "orders/fulfilled"}
+    assert extract_event_type("shopify", shopify_headers, b"{}") == "orders/fulfilled"
+
+    # 4. Event type extraction: Stripe JSON body inspection
+    stripe_payload = b'{"type": "payment_intent.created", "data": {}}'
+    assert extract_event_type("stripe", {}, stripe_payload) == "payment_intent.created"
+
+    # 5. Event type extraction: Generic JSON body inspection
+    generic_payload = b'{"event": "user.signup"}'
+    assert extract_event_type("generic", {}, generic_payload) == "user.signup"
+
+    # 6. Evaluation with include/exclude rules
+    endpoint = Endpoint(
+        name="Filtered Store",
+        slug="filtered-store",
+        target_url="http://mock.local/webhook",
+        provider="stripe",
+        filter_events_include="payment_intent.*, charge.*",
+        filter_events_exclude="payment_intent.canceled",
+    )
+
+    # Allowed event
+    drop, reason = evaluate_event_filter(endpoint, {}, b'{"type": "payment_intent.succeeded"}')
+    assert drop is False
+    assert reason is None
+
+    # Excluded event (priority over include)
+    drop, reason = evaluate_event_filter(endpoint, {}, b'{"type": "payment_intent.canceled"}')
+    assert drop is True
+    assert "matched exclude rule" in reason
+
+    # Not included event
+    drop, reason = evaluate_event_filter(endpoint, {}, b'{"type": "customer.created"}')
+    assert drop is True
+    assert "did not match include rule" in reason
+
+
+@pytest.mark.asyncio
+async def test_filter_dispatcher_integration(setup_test_db):
+    """Verifies that the dispatcher drops filtered events before rate limits and delivery."""
+    from app import database
+
+    async with database.AsyncSessionLocal() as session:
+        ep = Endpoint(
+            name="Filter Test Store",
+            slug="filter-test-store",
+            target_url="http://mock.local/webhook",
+            provider="stripe",
+            filter_events_include="payment_intent.*",
+            filter_events_exclude="payment_intent.canceled",
+        )
+        session.add(ep)
+        await session.commit()
+        await session.refresh(ep)
+
+        # Event A: Allowed event (payment_intent.succeeded)
+        evt_allowed = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"content-type": "application/json"},
+            raw_payload=b'{"type": "payment_intent.succeeded"}',
+            status=EventStatus.PENDING,
+        )
+        # Event B: Excluded event (payment_intent.canceled)
+        evt_excluded = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"content-type": "application/json"},
+            raw_payload=b'{"type": "payment_intent.canceled"}',
+            status=EventStatus.PENDING,
+        )
+        # Event C: Not included event (customer.created)
+        evt_not_included = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"content-type": "application/json"},
+            raw_payload=b'{"type": "customer.created"}',
+            status=EventStatus.PENDING,
+        )
+        session.add_all([evt_allowed, evt_excluded, evt_not_included])
+        await session.commit()
+        await session.refresh(evt_allowed)
+        await session.refresh(evt_excluded)
+        await session.refresh(evt_not_included)
+
+        id_allowed = evt_allowed.id
+        id_excluded = evt_excluded.id
+        id_not_included = evt_not_included.id
+
+    mock_resp = httpx.Response(200, json={"received": True})
+    with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as mock_req:
+        mock_req.return_value = mock_resp
+
+        async with database.AsyncSessionLocal() as session:
+            # 1. Allowed event dispatches downstream
+            ok_a, _ = await dispatch_event(session, id_allowed)
+            assert ok_a is True
+            assert mock_req.call_count == 1
+
+            # 2. Excluded event is dropped without downstream call
+            mock_req.reset_mock()
+            ok_b, reason_b = await dispatch_event(session, id_excluded)
+            assert ok_b is True
+            assert "matched exclude rule" in reason_b
+            assert mock_req.call_count == 0
+
+            # 3. Non-included event is dropped without downstream call
+            mock_req.reset_mock()
+            ok_c, reason_c = await dispatch_event(session, id_not_included)
+            assert ok_c is True
+            assert "did not match include rule" in reason_c
+            assert mock_req.call_count == 0
+
+            # 4. Manual replay bypasses filtering
+            mock_req.reset_mock()
+            ok_replay, _ = await dispatch_event(session, id_not_included, is_manual_replay=True)
+            assert ok_replay is True
+            assert mock_req.call_count == 1
+
+    # Verify event database states
+    async with database.AsyncSessionLocal() as session:
+        db_a = await session.get(WebhookEvent, id_allowed)
+        assert db_a.status == EventStatus.DELIVERED
+        assert db_a.attempts_count == 1
+
+        db_b = await session.get(WebhookEvent, id_excluded)
+        assert db_b.status == EventStatus.FILTERED
+        assert db_b.attempts_count == 0
+        assert db_b.next_retry_at is None
+
+        db_c = await session.get(WebhookEvent, id_not_included)
+        assert db_c.status == EventStatus.DELIVERED
+        assert db_c.attempts_count == 1
+
