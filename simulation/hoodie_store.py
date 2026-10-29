@@ -218,6 +218,7 @@ async def reset_state() -> Dict[str, str]:
 
 
 @app.post("/webhooks/stripe")
+@app.post("/orders")
 async def receive_stripe_webhook(request: Request) -> Response:
     """Receive and process a webhook from DeadHook."""
     raw_body = await request.body()
@@ -314,7 +315,7 @@ def main() -> None:
     """Run the simulation server."""
     port = int(os.getenv("HOODIE_PORT", "8001"))
     logger.info(f"Starting Flaky Hoodie Store on port {port}...")
-    uvicorn.run("simulation.hoodie_store:app", host="0.0.0.0", port=port, reload=True)
+    uvicorn.run(app, host="0.0.0.0", port=port)
 
 
 if __name__ == "__main__":
