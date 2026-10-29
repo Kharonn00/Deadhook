@@ -1,0 +1,299 @@
+"""Pluggable Queue Broker interface and implementations.
+
+Provides an abstract BaseQueueBroker with:
+1. BuiltinQueueBroker: Default zero-dependency in-process tasks & database sweeper.
+2. RedisQueueBroker: High-throughput Redis lists and sorted-set delayed retries.
+"""
+
+from abc import ABC, abstractmethod
+import asyncio
+import logging
+import time
+from typing import Any, Dict, List, Optional
+
+import redis.asyncio as aioredis
+from redis.exceptions import RedisError
+
+from app.config import settings
+from app.services.metrics import (
+    record_queue_dequeue,
+    record_queue_enqueue,
+    record_queue_fallback,
+)
+
+logger = logging.getLogger(__name__)
+
+
+async def _dispatch_in_background(event_id: str) -> None:
+    """Fallback executor when running in-process or when Redis is unavailable."""
+    from app.database import AsyncSessionLocal
+    from app.services.dispatcher import dispatch_event
+
+    try:
+        async with AsyncSessionLocal() as session:
+            await dispatch_event(session, event_id, is_manual_replay=False)
+    except Exception as exc:
+        logger.error(
+            f"Error in background dispatch for event {event_id}: {exc}",
+            exc_info=True,
+        )
+
+
+class BaseQueueBroker(ABC):
+    """Abstract interface for DeadHook queue brokers."""
+
+    @property
+    @abstractmethod
+    def backend_name(self) -> str:
+        """Name of the broker backend."""
+        pass
+
+    @abstractmethod
+    async def start(self) -> None:
+        """Initialize connections and background resources."""
+        pass
+
+    @abstractmethod
+    async def stop(self) -> None:
+        """Close connections and release resources."""
+        pass
+
+    @abstractmethod
+    async def enqueue_dispatch(self, event_id: str) -> bool:
+        """Enqueue an event for immediate downstream delivery."""
+        pass
+
+    @abstractmethod
+    async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
+        """Enqueue an event for delayed retry."""
+        pass
+
+    @abstractmethod
+    async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
+        """Pull a batch of events ready for delivery."""
+        pass
+
+    @abstractmethod
+    async def sweep_due_retries(self, batch_size: int = 50) -> List[str]:
+        """Move due delayed retries into the active dispatch queue."""
+        pass
+
+    @abstractmethod
+    async def get_queue_depth(self) -> Dict[str, int]:
+        """Return the current depth of dispatch and retry queues."""
+        pass
+
+
+class BuiltinQueueBroker(BaseQueueBroker):
+    """Default broker using in-process tasks and SQL database retry sweeps.
+
+    Maintains zero external dependencies for local and single-instance deployments.
+    """
+
+    @property
+    def backend_name(self) -> str:
+        return "builtin"
+
+    async def start(self) -> None:
+        logger.info("Using BuiltinQueueBroker (in-process tasks + DB retry sweeps).")
+
+    async def stop(self) -> None:
+        pass
+
+    async def enqueue_dispatch(self, event_id: str) -> bool:
+        """Spawns an async in-process task for immediate delivery."""
+        asyncio.create_task(_dispatch_in_background(event_id))
+        record_queue_enqueue("builtin", True)
+        return True
+
+    async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
+        """Relies on next_retry_at in the SQL database for scheduled sweeps."""
+        return True
+
+    async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
+        """Builtin broker executes directly; dequeue returns empty list."""
+        return []
+
+    async def sweep_due_retries(self, batch_size: int = 50) -> List[str]:
+        """Builtin retries are handled by the RetryWorker database scanner."""
+        return []
+
+    async def get_queue_depth(self) -> Dict[str, int]:
+        return {"dispatch_queue": 0, "retry_queue": 0}
+
+
+LUA_PROMOTE_DUE_RETRIES = """
+local zset_key = KEYS[1]
+local queue_key = KEYS[2]
+local max_score = ARGV[1]
+local limit = tonumber(ARGV[2])
+
+local items = redis.call('ZRANGEBYSCORE', zset_key, 0, max_score, 'LIMIT', 0, limit)
+if #items > 0 then
+    for i, item in ipairs(items) do
+        redis.call('ZREM', zset_key, item)
+        redis.call('LPUSH', queue_key, item)
+    end
+end
+return items
+"""
+
+
+class RedisQueueBroker(BaseQueueBroker):
+    """High-throughput distributed queue broker backed by Redis.
+
+    Uses Redis Lists for immediate delivery and Sorted Sets for scheduled retries.
+    Automatically falls back to in-memory execution if Redis is unavailable.
+    """
+
+    def __init__(
+        self,
+        redis_url: Optional[str] = None,
+        dispatch_queue: Optional[str] = None,
+        retry_zset: Optional[str] = None,
+        max_connections: Optional[int] = None,
+    ):
+        self.redis_url = redis_url or settings.REDIS_URL or "redis://localhost:6379/0"
+        self.dispatch_queue = dispatch_queue or settings.REDIS_DISPATCH_QUEUE
+        self.retry_zset = retry_zset or settings.REDIS_RETRY_ZSET
+        self.max_connections = max_connections or settings.REDIS_MAX_CONNECTIONS
+        self._client: Optional[aioredis.Redis] = None
+        self._promote_script: Optional[Any] = None
+
+    @property
+    def backend_name(self) -> str:
+        return "redis"
+
+    async def start(self) -> None:
+        """Connects to Redis and registers Lua scripts."""
+        try:
+            self._client = aioredis.from_url(
+                self.redis_url,
+                max_connections=self.max_connections,
+                decode_responses=True,
+            )
+            await self._client.ping()
+            self._promote_script = self._client.register_script(LUA_PROMOTE_DUE_RETRIES)
+            logger.info(f"Connected to RedisQueueBroker at {self.redis_url}.")
+        except (RedisError, OSError) as exc:
+            logger.warning(
+                f"Failed to connect to Redis at {self.redis_url}: {exc}. "
+                "Enabling automatic in-memory fallback mode."
+            )
+            self._client = None
+            record_queue_fallback("redis_connection_failed")
+
+    async def stop(self) -> None:
+        """Closes the Redis connection pool."""
+        if self._client:
+            try:
+                await self._client.aclose()
+            except Exception as exc:
+                logger.debug(f"Error closing Redis client: {exc}")
+            self._client = None
+
+    async def enqueue_dispatch(self, event_id: str) -> bool:
+        """Pushes event_id to the Redis dispatch queue.
+
+        Falls back to in-process dispatch if Redis is down.
+        """
+        if self._client:
+            try:
+                await self._client.lpush(self.dispatch_queue, event_id)
+                record_queue_enqueue("redis", True)
+                return True
+            except (RedisError, OSError) as exc:
+                logger.warning(f"Redis enqueue_dispatch failed: {exc}. Falling back to in-memory dispatch.")
+                record_queue_fallback("redis_dispatch_failed")
+                record_queue_enqueue("redis", False)
+
+        # Fallback to in-memory execution
+        asyncio.create_task(_dispatch_in_background(event_id))
+        return True
+
+    async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
+        """Adds event_id to the Redis retry sorted set with execution timestamp score."""
+        if self._client:
+            try:
+                await self._client.zadd(self.retry_zset, {event_id: execute_at_timestamp})
+                return True
+            except (RedisError, OSError) as exc:
+                logger.warning(f"Redis enqueue_retry failed: {exc}. Retrying via database sweeper.")
+                record_queue_fallback("redis_retry_failed")
+
+        return False
+
+    async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
+        """Pops up to batch_size event IDs from the dispatch queue."""
+        if not self._client:
+            return []
+
+        try:
+            items = await self._client.lpop(self.dispatch_queue, count=batch_size)
+            if not items:
+                return []
+            if isinstance(items, str):
+                items = [items]
+
+            record_queue_dequeue("redis", len(items))
+            return items
+        except (RedisError, OSError) as exc:
+            logger.warning(f"Redis dequeue_dispatches error: {exc}")
+            record_queue_fallback("redis_dequeue_failed")
+            return []
+
+    async def sweep_due_retries(self, batch_size: int = 50) -> List[str]:
+        """Atomically moves due retries from the sorted set to the dispatch queue."""
+        if not self._client or not self._promote_script:
+            return []
+
+        now_ts = time.time()
+        try:
+            promoted = await self._promote_script(
+                keys=[self.retry_zset, self.dispatch_queue],
+                args=[now_ts, batch_size],
+            )
+            if promoted and isinstance(promoted, list):
+                return promoted
+            return []
+        except (RedisError, OSError) as exc:
+            logger.warning(f"Redis sweep_due_retries error: {exc}")
+            record_queue_fallback("redis_sweep_failed")
+            return []
+
+    async def get_queue_depth(self) -> Dict[str, int]:
+        """Queries lengths of Redis dispatch queue and retry sorted set."""
+        if not self._client:
+            return {"dispatch_queue": 0, "retry_queue": 0}
+
+        try:
+            dispatch_len = await self._client.llen(self.dispatch_queue)
+            retry_len = await self._client.zcard(self.retry_zset)
+            return {
+                "dispatch_queue": int(dispatch_len or 0),
+                "retry_queue": int(retry_len or 0),
+            }
+        except (RedisError, OSError):
+            return {"dispatch_queue": 0, "retry_queue": 0}
+
+
+# Global broker singleton management
+_broker_instance: Optional[BaseQueueBroker] = None
+
+
+def get_queue_broker() -> BaseQueueBroker:
+    """Returns the configured queue broker instance."""
+    global _broker_instance
+    if _broker_instance is None:
+        backend = (settings.QUEUE_BACKEND or "builtin").lower()
+        if backend == "redis" or (settings.REDIS_URL and backend != "builtin"):
+            _broker_instance = RedisQueueBroker()
+        else:
+            _broker_instance = BuiltinQueueBroker()
+    return _broker_instance
+
+
+def set_queue_broker(broker: Optional[BaseQueueBroker]) -> None:
+    """Override broker instance (primarily for tests)."""
+    global _broker_instance
+    _broker_instance = broker

@@ -29,6 +29,13 @@ class Settings(BaseSettings):
     WORKER_BATCH_SIZE: int = 50
     WORKER_LEASE_DURATION_SEC: float = 60.0
 
+    # Pluggable Queue Broker Configuration
+    QUEUE_BACKEND: str = "builtin"  # "builtin" or "redis"
+    REDIS_URL: Optional[str] = None  # e.g., "redis://localhost:6379/0"
+    REDIS_DISPATCH_QUEUE: str = "deadhook:queue:dispatch"
+    REDIS_RETRY_ZSET: str = "deadhook:queue:retries"
+    REDIS_MAX_CONNECTIONS: int = 20
+
     # Authentication & Session Security
     SECRET_KEY: str = "deadhook_insecure_default_secret_key_change_in_production"
     SESSION_COOKIE_NAME: str = "deadhook_session"

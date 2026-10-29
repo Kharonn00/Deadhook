@@ -85,6 +85,26 @@ WORKER_SWEEP_DURATION_SECONDS = Histogram(
     buckets=(0.005, 0.010, 0.025, 0.050, 0.100, 0.250, 0.500, 1.000, 2.500),
 )
 
+# --- Queue Broker Metrics ---
+
+QUEUE_ENQUEUED_TOTAL = Counter(
+    "deadhook_queue_enqueued_total",
+    "Total delivery events pushed to the queue broker.",
+    ["backend", "status"],
+)
+
+QUEUE_DEQUEUED_TOTAL = Counter(
+    "deadhook_queue_dequeued_total",
+    "Total delivery events pulled from the queue broker.",
+    ["backend"],
+)
+
+QUEUE_FALLBACK_TOTAL = Counter(
+    "deadhook_queue_fallback_total",
+    "Total times the queue fell back to in-memory dispatch or database sweep.",
+    ["reason"],
+)
+
 
 # --- Helper Functions for Instrumentation ---
 
@@ -170,3 +190,35 @@ def record_worker_sweep(duration_sec: float, claimed_count: int) -> None:
         WORKER_SWEEP_DURATION_SECONDS.observe(duration_sec)
     except Exception as exc:
         logger.debug(f"Failed to record worker sweep metric: {exc}")
+
+
+def record_queue_enqueue(backend: str, success: bool) -> None:
+    """Record a delivery event enqueued to the broker."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        status_label = "success" if success else "failed"
+        QUEUE_ENQUEUED_TOTAL.labels(backend=backend, status=status_label).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record queue enqueue metric: {exc}")
+
+
+def record_queue_dequeue(backend: str, count: int = 1) -> None:
+    """Record delivery events pulled from the broker."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        QUEUE_DEQUEUED_TOTAL.labels(backend=backend).inc(count)
+    except Exception as exc:
+        logger.debug(f"Failed to record queue dequeue metric: {exc}")
+
+
+def record_queue_fallback(reason: str) -> None:
+    """Record a fallback event from Redis to in-memory or database."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        QUEUE_FALLBACK_TOTAL.labels(reason=reason).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record queue fallback metric: {exc}")
+

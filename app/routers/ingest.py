@@ -12,21 +12,12 @@ from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.provider import verify_provider_signature
 from app.services.metrics import record_ingest
+from app.services.queue import get_queue_broker
 import app.database as db_module
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Ingest Gateway"])
-
-
-async def _run_initial_dispatch(event_id: str):
-    """Executes initial forward attempt in background immediately after ingestion."""
-    try:
-        session_factory = db_module.AsyncSessionLocal
-        async with session_factory() as session:
-            await dispatch_event(session, event_id, is_manual_replay=False)
-    except Exception as exc:
-        logger.error(f"Error in background initial dispatch for event {event_id}: {exc}", exc_info=True)
 
 
 MAX_BODY_BYTES = 1048576  # 1 MB maximum ingestion payload
@@ -141,8 +132,9 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     event_id = event.id
     endpoint_slug = endpoint.slug
 
-    # Trigger async dispatch immediately without holding the inbound connection
-    asyncio.create_task(_run_initial_dispatch(event_id))
+    # Enqueue event for delivery via the configured queue broker (builtin or Redis)
+    broker = get_queue_broker()
+    await broker.enqueue_dispatch(event_id)
 
     record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
 

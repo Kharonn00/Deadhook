@@ -16,6 +16,7 @@ from app.services.limiter import limiter
 from app.services.crypto import decrypt_payload, PayloadIntegrityError
 from app.services.ssrf import validate_target_url
 from app.services.filter import evaluate_event_filter
+from app.services.queue import get_queue_broker
 from app.services.metrics import (
     record_delivery_attempt,
     record_dead_letter,
@@ -116,6 +117,14 @@ async def dispatch_event(
     if not endpoint.is_active:
         logger.warning(f"Endpoint {endpoint.slug} is inactive. Skipping dispatch for {event_id}")
         return False, "Endpoint inactive"
+
+    if not is_manual_replay and event.status in (
+        EventStatus.DELIVERED,
+        EventStatus.DEAD_LETTER,
+        EventStatus.FILTERED,
+    ):
+        logger.info(f"Skipping dispatch for event {event_id}: already in terminal state {event.status}")
+        return True, f"Event already in terminal state: {event.status}"
 
     started_at = utcnow()
     perf_start = time.perf_counter()
@@ -347,12 +356,16 @@ async def dispatch_event(
         else:
             # Schedule next retry with exponential backoff & jitter
             delay_sec = calculate_next_backoff(event.attempts_count)
-            event.next_retry_at = utcnow() + timedelta(seconds=delay_sec)
+            target_retry_at = utcnow() + timedelta(seconds=delay_sec)
+            event.next_retry_at = target_retry_at
             event.status = EventStatus.RETRYING
             logger.info(
                 f"Event {event.id} scheduled for retry #{attempt_num + 1} in {delay_sec}s "
                 f"(Reason: {error_msg})"
             )
+            # Enqueue to Redis retry sorted set if Redis broker is active
+            broker = get_queue_broker()
+            await broker.enqueue_retry(event.id, target_retry_at.timestamp())
 
     await session.commit()
     return is_success, error_msg

@@ -9,6 +9,7 @@ from pathlib import Path
 from app.config import settings
 from app.database import init_db
 from app.services.worker import retry_worker
+from app.services.queue import get_queue_broker
 from app.routers import ingest, api, dashboard, auth, billing, metrics
 
 # Configure logging
@@ -24,6 +25,9 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing DeadHook storage & database...")
     await init_db()
 
+    broker = get_queue_broker()
+    await broker.start()
+
     logger.info("Starting DeadHook background retry worker...")
     await retry_worker.start()
 
@@ -31,6 +35,7 @@ async def lifespan(app: FastAPI):
 
     logger.info("Shutting down DeadHook background retry worker...")
     await retry_worker.stop()
+    await broker.stop()
     logger.info("DeadHook stopped.")
 
 

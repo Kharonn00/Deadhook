@@ -2,6 +2,7 @@ import asyncio
 import logging
 import time
 from datetime import timedelta
+from typing import Optional
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,6 +10,7 @@ from app.config import settings
 from app.database import AsyncSessionLocal
 from app.models import WebhookEvent, EventStatus, utcnow
 from app.services.dispatcher import dispatch_event
+from app.services.queue import get_queue_broker
 from app.services.metrics import record_worker_sweep
 
 logger = logging.getLogger(__name__)
@@ -17,23 +19,31 @@ logger = logging.getLogger(__name__)
 class RetryWorker:
     def __init__(self):
         self.is_running = False
-        self._task: asyncio.Task = None
+        self._task: Optional[asyncio.Task] = None
+        self._queue_task: Optional[asyncio.Task] = None
 
     async def start(self):
-        """Starts the background retry worker loop."""
+        """Starts the background retry worker loop and queue consumer."""
         self.is_running = True
         self._task = asyncio.create_task(self._run_loop())
-        logger.info("DeadHook RetryWorker started.")
+        broker = get_queue_broker()
+        if broker.backend_name == "redis":
+            self._queue_task = asyncio.create_task(self._run_queue_consumer_loop())
+        logger.info(f"DeadHook RetryWorker started (Queue backend: {broker.backend_name}).")
 
     async def stop(self):
-        """Stops the background retry worker cleanly."""
+        """Stops the background retry worker and consumer cleanly."""
         self.is_running = False
-        if self._task:
-            self._task.cancel()
+        tasks = [t for t in (self._task, self._queue_task) if t is not None]
+        for t in tasks:
+            t.cancel()
+        for t in tasks:
             try:
-                await self._task
+                await t
             except asyncio.CancelledError:
                 pass
+        self._task = None
+        self._queue_task = None
         logger.info("DeadHook RetryWorker stopped.")
 
     async def _run_loop(self):
@@ -46,6 +56,36 @@ class RetryWorker:
                 logger.error(f"Unexpected error in RetryWorker loop: {e}", exc_info=True)
 
             await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
+
+    async def _run_queue_consumer_loop(self):
+        """Dedicated consumer task pulling events from Redis dispatch queue."""
+        broker = get_queue_broker()
+        while self.is_running:
+            try:
+                # 1. Promote due retries from Redis sorted set to dispatch queue
+                await broker.sweep_due_retries(batch_size=settings.WORKER_BATCH_SIZE)
+
+                # 2. Dequeue events from Redis dispatch queue
+                event_ids = await broker.dequeue_dispatches(batch_size=settings.WORKER_BATCH_SIZE)
+                if event_ids:
+                    for event_id in event_ids:
+                        if not self.is_running:
+                            break
+                        try:
+                            async with AsyncSessionLocal() as session:
+                                await dispatch_event(session, event_id, is_manual_replay=False)
+                        except Exception as exc:
+                            logger.error(
+                                f"Error executing queue dispatch for event {event_id}: {exc}",
+                                exc_info=True,
+                            )
+                else:
+                    await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"Unexpected error in queue consumer loop: {e}", exc_info=True)
+                await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
     async def _process_due_retries(self):
         start_time = time.perf_counter()
