@@ -4,82 +4,63 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}DeadHook | Smart Webhook Proxy & DLQ{% endblock %}</title>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            darkMode: 'class',
-            theme: {
-                extend: {
-                    colors: {
-                        brand: {
-                            50: '#eef2ff',
-                            500: '#6366f1',
-                            600: '#4f46e5',
-                            700: '#4338ca',
-                        }
-                    }
-                }
-            }
-        }
-    </script>
+    <meta name="description" content="DeadHook buffers webhooks, retries failed deliveries with jitter, and keeps a dead-letter queue you can replay with one click.">
+    <meta name="theme-color" content="#05060d">
+    <meta property="og:title" content="DeadHook | Never lose a webhook">
+    <meta property="og:description" content="Buffer, retry and replay webhooks from Stripe, Shopify and GitHub.">
+    <meta property="og:type" content="website">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ccircle cx='17' cy='8' r='3' fill='none' stroke='white' stroke-width='2.6'/%3E%3Cpath d='M17 11v10a5 5 0 0 1-10 0' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
+    <!-- Fonts load in parallel with the page. "display=swap" shows text at once. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+    <!-- Compiled Tailwind file. Run "npm run build:css" after you change a class. -->
+    <link rel="stylesheet" href="/static/tailwind.css">
+    <link rel="stylesheet" href="/static/deadhook.css">
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
-        body {
-            font-family: 'Plus Jakarta Sans', sans-serif;
-        }
-        code, pre {
-            font-family: 'JetBrains Mono', monospace;
-        }
+        body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
+        code, pre, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
     </style>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col antialiased">
+<body class="text-slate-100 min-h-screen flex flex-col antialiased">
+    <a href="#main" class="dh-skip">Skip to main content</a>
     <!-- Top Navigation Bar -->
-    <nav class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+    <nav class="border-b border-slate-800/80 bg-slate-950/70 backdrop-blur sticky top-0 z-50" aria-label="Main">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex items-center justify-between h-16">
-                <div class="flex items-center space-x-3">
-                    <a href="/" class="flex items-center space-x-2.5">
-                        <div class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-indigo-500/25">
-                            🪝
-                        </div>
-                        <span class="text-xl font-bold tracking-tight text-white">Dead<span class="text-indigo-400">Hook</span></span>
-                    </a>
-                    <span class="text-xs px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">v1.0</span>
-                </div>
+                <a href="/" class="flex items-center gap-2.5" aria-label="DeadHook home">
+                    <span class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M12 7v9a4 4 0 0 1-8 0"/></svg>
+                    </span>
+                    <span class="text-xl font-bold tracking-tight text-white">Dead<span class="text-indigo-400">Hook</span></span>
+                    <span class="hidden sm:inline text-xs px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">v1.0</span>
+                </a>
 
-                <div class="flex items-center space-x-6 text-sm">
+                <!-- Menu button. It shows on small screens only. -->
+                <button id="nav-toggle" type="button" class="md:hidden dh-touch rounded-lg border border-slate-700 text-slate-200"
+                        aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu">
+                    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                </button>
+
+                <div id="nav-menu" class="hidden absolute left-0 right-0 top-16 flex-col gap-1 border-b border-slate-800 bg-slate-950 p-4 text-sm md:static md:flex md:flex-row md:items-center md:gap-6 md:border-0 md:bg-transparent md:p-0">
                     {% if user %}
-                    <a href="/dashboard" class="text-slate-300 hover:text-white font-medium transition">Dashboard</a>
-                    <a href="/endpoints-ui" class="text-slate-300 hover:text-white font-medium transition">Endpoints & Keys</a>
-                    <a href="/docs" target="_blank" class="text-slate-400 hover:text-indigo-400 font-medium transition flex items-center gap-1">
-                        Swagger API ↗
-                    </a>
-                    <div class="flex items-center gap-3 pl-3 border-l border-slate-800">
+                    <a href="/dashboard" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Dashboard</a>
+                    <a href="/endpoints-ui" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Endpoints &amp; Keys</a>
+                    <a href="/docs" target="_blank" rel="noopener" class="py-3 md:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
+                    <div class="flex flex-wrap items-center gap-3 pt-3 mt-2 border-t border-slate-800 md:border-t-0 md:border-l md:pt-0 md:mt-0 md:pl-4">
                         {% if user.plan == 'pro' %}
-                        <button onclick="openPortal()" class="text-xs px-2.5 py-1 rounded-full font-semibold bg-indigo-900/60 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-800/60 transition flex items-center gap-1">
-                            <span>PRO</span>
-                            <span class="text-[10px] text-indigo-400">⚙️</span>
-                        </button>
+                        <button onclick="openPortal()" class="dh-touch text-xs px-2.5 py-1 rounded-full font-semibold bg-indigo-900/60 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-800/60 transition">PRO · Billing</button>
                         {% else %}
-                        <button onclick="startCheckout()" class="text-xs px-2.5 py-1 rounded-lg font-bold bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white shadow-sm transition">
-                            Upgrade ($19/mo) ⚡
-                        </button>
+                        <button onclick="startCheckout()" class="dh-touch dh-btn-primary text-xs px-3 py-1.5 rounded-lg font-bold text-white">Upgrade · $19/mo</button>
                         {% endif %}
-                        <span class="text-xs text-slate-400 max-w-[120px] truncate" title="{{ user.email }}">{{ user.email }}</span>
-                        <button onclick="handleLogout()" class="text-xs text-slate-400 hover:text-rose-400 transition font-medium">
-                            Log Out
-                        </button>
+                        <span class="text-xs text-slate-400 max-w-[180px] truncate" title="{{ user.email }}">{{ user.email }}</span>
+                        <button onclick="handleLogout()" class="dh-touch text-xs text-slate-300 hover:text-rose-300 transition font-medium">Log out</button>
                     </div>
                     {% else %}
-                    <a href="/#pricing" class="text-slate-300 hover:text-white font-medium transition">Pricing</a>
-                    <a href="/docs" target="_blank" class="text-slate-400 hover:text-indigo-400 font-medium transition flex items-center gap-1">
-                        Swagger API ↗
-                    </a>
-                    <a href="/login" class="text-slate-300 hover:text-white font-medium transition">Log In</a>
-                    <a href="/register" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs shadow-lg shadow-indigo-600/30 transition">
-                        Get Started Free →
-                    </a>
+                    <a href="/#pricing" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Pricing</a>
+                    <a href="/docs" target="_blank" rel="noopener" class="py-3 md:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
+                    <a href="/login" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Log In</a>
+                    <a href="/register" class="dh-touch dh-btn-primary px-4 py-2 rounded-lg text-white font-semibold text-xs">Get started free →</a>
                     {% endif %}
                 </div>
             </div>
@@ -87,19 +68,33 @@
     </nav>
 
     <!-- Main Content -->
-    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <main id="main" tabindex="-1" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
         {% block content %}{% endblock %}
     </main>
 
     <!-- Footer -->
-    <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-500">
+    <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-400">
         DeadHook Webhook Proxy & DLQ • The Tireless Webhook Doorman
     </footer>
 
     <!-- Global Toast & Scripts -->
-    <div id="toast" class="fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-20 opacity-0 pointer-events-none px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2"></div>
+    <div id="toast" role="status" aria-live="polite" class="fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-20 opacity-0 pointer-events-none px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2"></div>
 
     <script>
+        // Menu button for small screens.
+        (function () {
+            const btn = document.getElementById('nav-toggle');
+            const menu = document.getElementById('nav-menu');
+            if (!btn || !menu) return;
+            btn.addEventListener('click', () => {
+                const open = btn.getAttribute('aria-expanded') === 'true';
+                btn.setAttribute('aria-expanded', String(!open));
+                btn.setAttribute('aria-label', open ? 'Open menu' : 'Close menu');
+                menu.classList.toggle('hidden', open);
+                menu.classList.toggle('flex', !open);
+            });
+        })();
+
         function showToast(message, type = 'success') {
             const toast = document.getElementById('toast');
             toast.textContent = message;
@@ -122,7 +117,9 @@
             }
         }
 
-        async function replayEvent(eventId) {
+        async function replayEvent(eventId, alreadyDelivered = false) {
+            // A delivered event can create a duplicate order. Ask first.
+            if (alreadyDelivered && !confirm("This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?")) return;
             try {
                 const res = await fetch(`/api/events/${eventId}/replay`, { method: 'POST' });
                 if (res.ok) {

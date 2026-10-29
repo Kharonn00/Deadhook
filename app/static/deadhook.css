@@ -1,0 +1,179 @@
+/* DeadHook visual layer.
+   Tailwind gives the utility classes. This file gives the design tokens,
+   the background, the hero animation, and the mobile table layout.
+   All motion stops when the user asks for reduced motion. */
+
+:root {
+  --dh-bg: #05060d;
+  --dh-ink: #e2e8f0;
+  --dh-accent-a: #818cf8;   /* indigo */
+  --dh-accent-b: #a78bfa;   /* violet */
+  --dh-accent-c: #22d3ee;   /* cyan */
+  --dh-ok: #34d399;
+  --dh-warn: #fbbf24;
+  --dh-bad: #fb7185;
+}
+
+html { scroll-behavior: smooth; }
+body { background: var(--dh-bg); }
+
+/* Background: soft color glows and a faint grid.
+   The layer is fixed and does not take clicks. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(60rem 30rem at 15% -10%, rgba(99, 102, 241, .22), transparent 60%),
+    radial-gradient(50rem 28rem at 95% 0%, rgba(34, 211, 238, .10), transparent 60%),
+    linear-gradient(rgba(148, 163, 184, .045) 1px, transparent 1px) 0 0 / 44px 44px,
+    linear-gradient(90deg, rgba(148, 163, 184, .045) 1px, transparent 1px) 0 0 / 44px 44px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%);
+}
+
+/* Skip link. It shows only when a keyboard user focuses it. */
+.dh-skip {
+  position: absolute; left: .75rem; top: -4rem; z-index: 100;
+  padding: .6rem 1rem; border-radius: .5rem;
+  background: #4f46e5; color: #fff; font-weight: 600;
+}
+.dh-skip:focus { top: .75rem; }
+
+/* One clear focus ring for all controls. */
+a:focus-visible, button:focus-visible, input:focus-visible,
+select:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--dh-accent-c);
+  outline-offset: 2px;
+}
+
+/* Gradient text for the main headline. */
+.dh-gradient-text {
+  background: linear-gradient(100deg, #a5b4fc 0%, #c4b5fd 45%, #67e8f9 100%);
+  -webkit-background-clip: text; background-clip: text;
+  color: transparent;
+}
+
+/* Cards with a glow on hover. */
+.dh-card {
+  position: relative;
+  background: linear-gradient(180deg, rgba(30, 41, 59, .55), rgba(15, 23, 42, .55));
+  border: 1px solid rgba(100, 116, 139, .25);
+  border-radius: .9rem;
+  transition: border-color .2s, box-shadow .2s, transform .2s;
+}
+.dh-card:hover {
+  border-color: rgba(129, 140, 248, .55);
+  box-shadow: 0 14px 40px -16px rgba(99, 102, 241, .55);
+  transform: translateY(-2px);
+}
+
+/* KPI cards get a thin colored line on top. */
+.dh-kpi { overflow: hidden; }
+.dh-kpi::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 2px;
+  background: var(--kpi, var(--dh-accent-a)); opacity: .8;
+}
+.dh-kpi-ok   { --kpi: var(--dh-ok); }
+.dh-kpi-warn { --kpi: var(--dh-warn); }
+.dh-kpi-bad  { --kpi: var(--dh-bad); }
+
+/* Primary button. */
+.dh-btn-primary {
+  background: linear-gradient(100deg, #4f46e5, #7c3aed);
+  box-shadow: 0 8px 24px -8px rgba(124, 58, 237, .65), inset 0 1px 0 rgba(255, 255, 255, .18);
+  transition: filter .15s, transform .15s, box-shadow .15s;
+}
+.dh-btn-primary:hover { filter: brightness(1.12); transform: translateY(-1px); }
+
+/* Live indicator in the dashboard header. */
+.dh-live-dot {
+  width: .5rem; height: .5rem; border-radius: 9999px; background: var(--dh-ok);
+  box-shadow: 0 0 0 0 rgba(52, 211, 153, .6);
+  animation: dh-pulse 2s infinite;
+}
+@keyframes dh-pulse {
+  70%  { box-shadow: 0 0 0 .5rem rgba(52, 211, 153, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+}
+
+/* ---------- Hero animation: "The server takes a nap" ---------- */
+.dh-flow { --loop: 10s; position: relative; max-width: 46rem; margin: 2.5rem auto 0; }
+.dh-flow-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; position: relative; }
+.dh-node {
+  position: relative; z-index: 1; text-align: center;
+  padding: 1rem .5rem; border-radius: .9rem;
+  background: rgba(15, 23, 42, .85);
+  border: 1px solid rgba(100, 116, 139, .35);
+}
+.dh-node b { display: block; font-size: .95rem; color: #fff; }
+.dh-node small { display: block; margin-top: .25rem; font-size: .75rem; color: #94a3b8; min-height: 1.1rem; position: relative; }
+.dh-node-hub { border-color: rgba(129, 140, 248, .7); box-shadow: 0 0 40px -8px rgba(99, 102, 241, .6); }
+.dh-track {
+  position: absolute; z-index: 0; top: 50%; left: 16.66%; right: 16.66%; height: 2px;
+  background: repeating-linear-gradient(90deg, rgba(129, 140, 248, .55) 0 8px, transparent 8px 16px);
+}
+.dh-packet {
+  position: absolute; z-index: 2; top: 50%; left: 16.66%;
+  width: .9rem; height: .9rem; border-radius: 9999px;
+  background: var(--dh-accent-c);
+  box-shadow: 0 0 18px 4px rgba(34, 211, 238, .7);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  animation: dh-packet var(--loop) ease-in-out infinite;
+}
+@keyframes dh-packet {
+  0%   { left: 16.66%; opacity: 0; }
+  4%   { left: 16.66%; opacity: 1; }
+  18%  { left: 50%;    opacity: 1; }
+  64%  { left: 50%;    opacity: 1; }
+  84%  { left: 83.33%; opacity: 1; }
+  90%  { left: 83.33%; opacity: 0; }
+  100% { left: 83.33%; opacity: 0; }
+}
+/* Two labels sit on top of each other in the server node. */
+.dh-srv-asleep, .dh-srv-awake { position: absolute; inset: 0; }
+.dh-srv-asleep { color: var(--dh-bad);  animation: dh-asleep var(--loop) steps(1, end) infinite; }
+.dh-srv-awake  { color: var(--dh-ok);   animation: dh-awake  var(--loop) steps(1, end) infinite; opacity: 0; }
+@keyframes dh-asleep { 0%, 61.9% { opacity: 1; } 62%, 100% { opacity: 0; } }
+@keyframes dh-awake  { 0%, 61.9% { opacity: 0; } 62%, 100% { opacity: 1; } }
+/* Three captions. Only one shows at a time. */
+.dh-caption { display: grid; margin-top: 1.25rem; text-align: center; font-size: .95rem; color: #cbd5e1; min-height: 3rem; }
+.dh-caption span { grid-area: 1 / 1; opacity: 0; }
+.dh-caption span:nth-child(1) { animation: dh-cap1 var(--loop) steps(1, end) infinite; }
+.dh-caption span:nth-child(2) { animation: dh-cap2 var(--loop) steps(1, end) infinite; }
+.dh-caption span:nth-child(3) { animation: dh-cap3 var(--loop) steps(1, end) infinite; }
+@keyframes dh-cap1 { 0%, 17.9% { opacity: 1; } 18%, 100% { opacity: 0; } }
+@keyframes dh-cap2 { 0%, 17.9% { opacity: 0; } 18%, 65.9% { opacity: 1; } 66%, 100% { opacity: 0; } }
+@keyframes dh-cap3 { 0%, 65.9% { opacity: 0; } 66%, 100% { opacity: 1; } }
+
+/* ---------- Mobile layout for the webhook table ---------- */
+@media (max-width: 767px) {
+  .dh-table thead { display: none; }
+  .dh-table, .dh-table tbody, .dh-table tr, .dh-table td { display: block; width: 100%; }
+  .dh-table tr { padding: .9rem 1rem; border-bottom: 1px solid rgba(51, 65, 85, .6); }
+  .dh-table td { display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+                 padding: .35rem 0 !important; text-align: right; }
+  .dh-table td::before {
+    content: attr(data-label); flex: none;
+    font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; color: #94a3b8; text-align: left;
+  }
+  .dh-table td[data-label="Actions"] { justify-content: flex-end; padding-top: .7rem !important; }
+  .dh-table td[data-label="Actions"]::before { content: none; }
+}
+
+/* Touch targets. Small controls get more room on touch screens. */
+@media (pointer: coarse) {
+  .dh-touch { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+}
+
+/* Reduced motion: stop all loops. Show the end state of the hero. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  .dh-packet { left: 83.33%; opacity: 1; }
+  .dh-srv-asleep { opacity: 0; }
+  .dh-srv-awake { opacity: 1; }
+  .dh-caption span:nth-child(3) { opacity: 1; }
+}

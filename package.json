@@ -1,0 +1,9 @@
+{
+  "name": "deadhook-frontend",
+  "private": true,
+  "scripts": {
+    "build:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --minify",
+    "watch:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --watch"
+  },
+  "devDependencies": { "tailwindcss": "3.4.17" }
+}

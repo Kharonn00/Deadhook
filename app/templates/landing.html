@@ -8,13 +8,13 @@
     <!-- Hero Section -->
     <div class="text-center max-w-3xl mx-auto space-y-6 pt-8">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/80 border border-indigo-800/60 text-xs font-semibold text-indigo-300">
-            <span>🛡️ Resilient Webhook Buffer</span>
+            <span>Resilient webhook buffer</span>
             <span class="text-indigo-600">•</span>
             <span>Stripe, Shopify, GitHub & Twilio</span>
         </div>
 
         <h1 class="text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-tight">
-            Never lose an order when your server <span class="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 to-violet-400">takes a nap</span>.
+            Never lose an order when your server <span class="dh-gradient-text">takes a nap</span>.
         </h1>
 
         <p class="text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto">
@@ -22,17 +22,35 @@
         </p>
 
         <div class="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
-            <a href="/register" class="w-full sm:w-auto px-6 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/30 transition text-center">
-                Start Free (No Credit Card) →
+            <a href="/register" class="dh-btn-primary w-full sm:w-auto px-6 py-3 rounded-lg text-white font-semibold text-center">
+                Start free · no credit card →
             </a>
-            <a href="/dashboard" class="w-full sm:w-auto px-6 py-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold border border-slate-700 transition text-center">
-                Open Live Console ⚡
+            <a href="#how" class="w-full sm:w-auto px-6 py-3 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-semibold border border-slate-700 transition text-center">
+                See how it works ↓
             </a>
         </div>
+
+    <!-- Hero animation. It shows the story in 10 seconds and loops. -->
+    <div class="dh-flow" role="img" aria-label="Animation. Stripe sends a webhook. Your server is asleep, so DeadHook answers 202 and keeps the webhook. When the server wakes up, DeadHook delivers it.">
+        <div class="dh-flow-grid" aria-hidden="true">
+            <div class="dh-track"></div>
+            <div class="dh-packet"></div>
+            <div class="dh-node"><b>Stripe</b><small>charge.succeeded</small></div>
+            <div class="dh-node dh-node-hub"><b>DeadHook</b><small>202 in 8 ms · buffered</small></div>
+            <div class="dh-node"><b>Your server</b>
+                <small><span class="dh-srv-asleep">asleep · 503</span><span class="dh-srv-awake">awake · 200 OK</span></small>
+            </div>
+        </div>
+        <p class="dh-caption" aria-hidden="true">
+            <span>1. Stripe sends the webhook.</span>
+            <span>2. Your server is asleep. DeadHook says 202 and keeps the exact bytes.</span>
+            <span>3. The server wakes up. DeadHook delivers with a valid signature.</span>
+        </p>
+    </div>
     </div>
 
     <!-- The Problem Visual Comparison -->
-    <div class="max-w-5xl mx-auto space-y-6">
+    <div id="how" class="max-w-5xl mx-auto space-y-6 scroll-mt-24">
         <div class="text-center space-y-2">
             <h2 class="text-2xl sm:text-3xl font-bold text-white">The "Server Takes a Nap" Problem</h2>
             <p class="text-slate-400 text-sm">See how DeadHook protects your revenue during code deployments.</p>
@@ -93,38 +111,38 @@
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">⚡</div>
+            <div class="dh-card p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></div>
                 <h3 class="text-lg font-bold text-white">&lt;15ms Ingest Gateway</h3>
                 <p class="text-sm text-slate-400">Commits raw bytes to durable storage and responds immediately with 202 Accepted to prevent provider timeouts.</p>
             </div>
 
-            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🔐</div>
+            <div class="dh-card p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
                 <h3 class="text-lg font-bold text-white">Cryptographic Passthrough</h3>
                 <p class="text-sm text-slate-400">Stores unparsed binary streams. Passes untouched bytes so Stripe-Signature and GitHub HMACs remain 100% valid.</p>
             </div>
 
-            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">📈</div>
+            <div class="dh-card p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div>
                 <h3 class="text-lg font-bold text-white">Exponential Backoff & Jitter</h3>
                 <p class="text-sm text-slate-400">Retries on 5xx, 429, or timeouts with full jitter to avoid crashing recovered servers under thundering herds.</p>
             </div>
 
-            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🪝</div>
+            <div class="dh-card p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg></div>
                 <h3 class="text-lg font-bold text-white">Dead-Letter Queue (DLQ)</h3>
                 <p class="text-sm text-slate-400">Exhausted retries or 400 Bad Requests move safely to DLQ with Discord or Slack alerts so nothing is forgotten.</p>
             </div>
 
-            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🔁</div>
+            <div class="dh-card p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></div>
                 <h3 class="text-lg font-bold text-white">1-Click & Batch Replay</h3>
                 <p class="text-sm text-slate-400">Fix your bug, deploy the patch, and replay dead letters individually or in bulk with one click from the UI or API.</p>
             </div>
 
-            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center text-xl text-indigo-400">🔑</div>
+            <div class="dh-card p-6 space-y-3">
+                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m16 7 3 3"/></svg></div>
                 <h3 class="text-lg font-bold text-white">API Key Authentication</h3>
                 <p class="text-sm text-slate-400">Automate endpoint creation and batch replays with tenant-isolated developer API keys.</p>
             </div>

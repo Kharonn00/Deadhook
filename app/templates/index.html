@@ -1,52 +1,52 @@
 {% extends "base.html" %}
 
 {% block content %}
-<div class="space-y-8">
+<div id="live-region" class="space-y-8">
     <!-- Header with Action -->
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
             <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Activity & DLQ</h1>
-            <p class="text-slate-400 text-sm mt-1">Live monitoring, buffer status, and automated retry management.</p>
+            <p class="text-slate-400 text-sm mt-1 flex items-center gap-2"><span class="dh-live-dot" aria-hidden="true"></span><span>Auto-refresh every 10 s · <span id="live-age">just now</span></span></p>
         </div>
         <div class="flex items-center gap-3">
             <button onclick="window.location.reload()" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
-                <span>🔄</span> Refresh
+                Refresh now
             </button>
             {% if stats.dead_letter > 0 %}
             <button onclick="batchReplayDLQ()" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg shadow-lg shadow-rose-900/30 transition flex items-center gap-1.5">
-                <span>⚡</span> Replay All Dead Letters ({{ stats.dead_letter }})
+                Replay all dead letters ({{ stats.dead_letter }})
             </button>
             {% endif %}
             <a href="/endpoints-ui" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
-                + New Endpoint
+                + New endpoint
             </a>
         </div>
     </div>
 
     <!-- KPI Metric Cards -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <!-- Total Ingested -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <div class="dh-card dh-kpi p-4 sm:p-5">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Total Ingested</span>
-                <span class="text-slate-500">📥</span>
+                <span class="text-slate-400" aria-hidden="true">📥</span>
             </div>
             <div class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.total }}</div>
             <div class="mt-2 text-xs text-slate-400">Buffered safely in DeadHook</div>
         </div>
 
         <!-- Delivered -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <div class="dh-card dh-kpi dh-kpi-ok p-4 sm:p-5">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-emerald-400 uppercase tracking-wider">Delivered</span>
-                <span class="text-emerald-500">✅</span>
+                <span class="text-emerald-500" aria-hidden="true">✅</span>
             </div>
             <div class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.delivered }}</div>
             <div class="mt-2 text-xs text-emerald-400/90 font-medium">{{ stats.success_rate }}% delivery success rate</div>
         </div>
 
         <!-- In-Flight / Retrying -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <div class="dh-card dh-kpi dh-kpi-warn p-4 sm:p-5">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-amber-400 uppercase tracking-wider">Retrying</span>
                 <span class="relative flex h-3 w-3">
@@ -61,10 +61,10 @@
         </div>
 
         <!-- Dead Letter Queue (DLQ) -->
-        <div class="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <div class="dh-card dh-kpi dh-kpi-bad p-4 sm:p-5">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-rose-400 uppercase tracking-wider">Dead Letters</span>
-                <span class="text-rose-500">🚨</span>
+                <span class="text-rose-500" aria-hidden="true">🚨</span>
             </div>
             <div class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.dead_letter }}</div>
             <div class="mt-2 text-xs text-rose-400/90 font-medium">Exhausted retries / actionable</div>
@@ -72,7 +72,7 @@
     </div>
 
     <!-- Active Endpoints Banner -->
-    <div class="bg-slate-900 border border-slate-800 rounded-xl p-5">
+    <div class="dh-card p-5">
         <h2 class="text-sm font-semibold text-slate-200 mb-3">Your Ingress Endpoints</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {% for ep in endpoints %}
@@ -82,28 +82,28 @@
                         <div class="flex items-center gap-1.5 truncate">
                             <span class="font-semibold text-slate-200 truncate">{{ ep.name }}</span>
                             {% if ep.provider == 'stripe' %}
-                                <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">Stripe</span>
+                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">Stripe</span>
                             {% elif ep.provider == 'shopify' %}
-                                <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Shopify</span>
+                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Shopify</span>
                             {% elif ep.provider == 'github' %}
-                                <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">GitHub</span>
+                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">GitHub</span>
                             {% endif %}
                         </div>
-                        <span class="px-2 py-0.5 rounded text-[10px] shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
+                        <span class="px-2 py-0.5 rounded text-xs shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
                             {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
                         </span>
                     </div>
                     <div class="text-slate-400 mt-1 truncate" title="{{ ep.target_url }}">→ {{ ep.target_url }}</div>
                 </div>
                 <div class="mt-3 pt-2 border-t border-slate-800/60 flex items-center justify-between text-slate-400">
-                    <span class="font-mono text-[11px] truncate text-indigo-300">/wh/{{ ep.slug }}</span>
+                    <span class="font-mono text-xs truncate text-indigo-300">/wh/{{ ep.slug }}</span>
                     <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="hover:text-white text-indigo-400 font-medium">
                         Copy Ingest URL
                     </button>
                 </div>
             </div>
             {% else %}
-            <div class="col-span-full py-6 text-center text-slate-500 text-xs">
+            <div class="col-span-full py-6 text-center text-slate-400 text-xs">
                 No endpoints configured yet. <a href="/endpoints-ui" class="text-indigo-400 underline">Create your first endpoint</a> to start receiving webhooks.
             </div>
             {% endfor %}
@@ -111,14 +111,14 @@
     </div>
 
     <!-- Webhook Stream Table -->
-    <div class="bg-slate-900 border border-slate-800 rounded-xl shadow-sm overflow-hidden">
+    <div class="dh-card overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
             <h2 class="text-base font-semibold text-slate-200">Recent Webhooks</h2>
             <span class="text-xs text-slate-400">Showing last {{ events|length }} events</span>
         </div>
 
         <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
+            <table class="dh-table w-full text-left text-xs">
                 <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
                     <tr>
                         <th class="py-3 px-6">Status</th>
@@ -134,63 +134,63 @@
                     {% for evt in events %}
                     <tr class="hover:bg-slate-800/30 transition">
                         <!-- Status Pill -->
-                        <td class="py-4 px-6 whitespace-nowrap">
+                        <td data-label="Status" class="py-4 px-6 whitespace-nowrap">
                             {% if evt.status.value == 'delivered' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
                                     <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Delivered
                                 </span>
                             {% elif evt.status.value == 'retrying' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
                                     <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Retrying
                                 </span>
                             {% elif evt.status.value == 'dead_letter' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
                                     <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
                                 </span>
                             {% else %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-800 text-slate-300">
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">
                                     {{ evt.status.value }}
                                 </span>
                             {% endif %}
                         </td>
 
                         <!-- Event ID -->
-                        <td class="py-4 px-4 font-mono text-slate-300">
+                        <td data-label="Event ID" class="py-4 px-4 font-mono text-slate-300">
                             <a href="/events/{{ evt.id }}" class="hover:text-indigo-400 underline decoration-slate-600 underline-offset-2">
                                 {{ evt.id }}
                             </a>
                         </td>
 
                         <!-- Endpoint & Provider -->
-                        <td class="py-4 px-4 text-slate-300">
+                        <td data-label="Endpoint" class="py-4 px-4 text-slate-300">
                             <div class="font-medium text-slate-200">{{ evt.endpoint.name if evt.endpoint else evt.endpoint_id }}</div>
                             <div class="flex items-center gap-1.5 mt-1">
                                 {% if evt.provider == 'stripe' %}
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-violet-950/80 text-violet-400 border border-violet-800/40">💳 Stripe</span>
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950/80 text-violet-400 border border-violet-800/40">💳 Stripe</span>
                                 {% elif evt.provider == 'shopify' %}
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/40">🛍️ Shopify</span>
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/40">🛍️ Shopify</span>
                                 {% elif evt.provider == 'github' %}
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
                                 {% else %}
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
                                 {% endif %}
                                 {% if evt.event_type %}
-                                    <span class="font-mono text-[10px] text-slate-400 bg-slate-950 px-1 py-0.5 rounded border border-slate-800">{{ evt.event_type }}</span>
+                                    <span class="font-mono text-xs text-slate-400 bg-slate-950 px-1 py-0.5 rounded border border-slate-800">{{ evt.event_type }}</span>
                                 {% endif %}
                             </div>
                         </td>
 
                         <!-- Attempts -->
-                        <td class="py-4 px-4 text-slate-300">
+                        <td data-label="Attempts" class="py-4 px-4 text-slate-300">
                             <span class="font-semibold">{{ evt.attempts_count }}</span>
-                            <span class="text-slate-500">/{{ evt.endpoint.max_retries if evt.endpoint else 5 }}</span>
+                            <span class="text-slate-400">/{{ evt.endpoint.max_retries if evt.endpoint else 5 }}</span>
                             {% if evt.manual_replay_count > 0 %}
-                            <span class="text-[10px] text-indigo-400">({{ evt.manual_replay_count }} replays)</span>
+                            <span class="text-xs text-indigo-400">({{ evt.manual_replay_count }} replays)</span>
                             {% endif %}
                         </td>
 
                         <!-- Last Status -->
-                        <td class="py-4 px-4">
+                        <td data-label="Last status" class="py-4 px-4">
                             {% if evt.last_status_code %}
                                 {% if evt.last_status_code >= 200 and evt.last_status_code < 300 %}
                                     <span class="font-mono text-emerald-400">{{ evt.last_status_code }} OK</span>
@@ -198,30 +198,30 @@
                                     <span class="font-mono text-rose-400">{{ evt.last_status_code }}</span>
                                 {% endif %}
                             {% else %}
-                                <span class="text-slate-500">
+                                <span class="text-slate-400">
                                     {{ evt.last_error if evt.last_error else "Pending" }}
                                 </span>
                             {% endif %}
                         </td>
 
                         <!-- Timestamp -->
-                        <td class="py-4 px-4 text-slate-400">
+                        <td data-label="Received" class="py-4 px-4 text-slate-400">
                             {{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') if evt.created_at else '' }}
                         </td>
 
                         <!-- Actions -->
-                        <td class="py-4 px-6 text-right whitespace-nowrap space-x-2">
-                            <button onclick="replayEvent('{{ evt.id }}')" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
+                        <td data-label="Actions" class="py-4 px-6 text-right whitespace-nowrap space-x-2">
+                            <button onclick="replayEvent('{{ evt.id }}', {{ 'true' if evt.status.value == 'delivered' else 'false' }})" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
                                 ↺ Replay
                             </button>
-                            <a href="/events/{{ evt.id }}" class="px-2.5 py-1 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
+                            <a href="/events/{{ evt.id }}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
                                 Inspect
                             </a>
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="py-12 text-center text-slate-500">
+                        <td colspan="7" class="py-12 text-center text-slate-400">
                             No webhooks received yet. Send a test webhook to any endpoint above!
                         </td>
                     </tr>
@@ -231,4 +231,30 @@
         </div>
     </div>
 </div>
+<script>
+    // Refresh the dashboard data every 10 seconds.
+    // Do nothing when the tab is hidden. Keep the page if the request fails.
+    (function () {
+        const EVERY_MS = 10000;
+        let lastOk = Date.now();
+        async function refresh() {
+            if (document.hidden) return;
+            try {
+                const res = await fetch('/dashboard', { credentials: 'same-origin' });
+                if (!res.ok) return;
+                const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+                const fresh = doc.getElementById('live-region');
+                const current = document.getElementById('live-region');
+                if (fresh && current) { current.replaceWith(fresh); lastOk = Date.now(); }
+            } catch (err) { /* Network error. Try again at the next tick. */ }
+        }
+        setInterval(refresh, EVERY_MS);
+        setInterval(() => {
+            const el = document.getElementById('live-age');
+            if (!el) return;
+            const s = Math.round((Date.now() - lastOk) / 1000);
+            el.textContent = s < 3 ? 'just now' : s + ' s ago';
+        }, 1000);
+    })();
+</script>
 {% endblock %}

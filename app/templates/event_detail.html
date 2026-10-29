@@ -6,13 +6,13 @@
 <div class="space-y-6">
     <!-- Breadcrumb & Actions -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div class="flex items-center gap-2 text-sm text-slate-400">
+        <nav aria-label="Breadcrumb" class="flex items-center gap-2 text-sm text-slate-400">
             <a href="/" class="hover:text-white transition">Dashboard</a>
             <span>/</span>
-            <span class="text-slate-200 font-mono">{{ event.id }}</span>
-        </div>
+            <span class="text-slate-200 font-mono" aria-current="page">{{ event.id }}</span>
+        </nav>
         <div class="flex items-center gap-3">
-            <button onclick="replayEvent('{{ event.id }}')" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition flex items-center gap-1.5">
+            <button onclick="replayEvent('{{ event.id }}', {{ 'true' if event.status.value == 'delivered' else 'false' }})" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition flex items-center gap-1.5">
                 <span>↺</span> Replay This Webhook
             </button>
             <a href="/" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition">
@@ -22,11 +22,11 @@
     </div>
 
     <!-- Overview Banner -->
-    <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">
+    <div class="dh-card p-6 shadow-sm">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div class="space-y-1">
                 <div class="flex items-center gap-3">
-                    <span class="text-lg font-bold font-mono text-white">{{ event.id }}</span>
+                    <h1 class="text-lg font-bold font-mono text-white">{{ event.id }}</h1>
                     {% if event.status.value == 'delivered' %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Delivered</span>
                     {% elif event.status.value == 'retrying' %}
@@ -43,13 +43,13 @@
                 </p>
                 <div class="flex items-center gap-2 pt-1">
                     {% if event.provider == 'stripe' %}
-                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">💳 Stripe</span>
+                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">💳 Stripe</span>
                     {% elif event.provider == 'shopify' %}
-                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
+                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
                     {% elif event.provider == 'github' %}
-                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
                     {% else %}
-                        <span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
+                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
                     {% endif %}
                     {% if event.event_type %}
                         <span class="font-mono text-xs text-indigo-300 font-semibold px-2 py-0.5 bg-indigo-950/60 rounded border border-indigo-900/50">{{ event.event_type }}</span>
@@ -62,7 +62,7 @@
                 {% if event.next_retry_at %}
                 <div class="text-amber-400 font-medium">Next Retry: {{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
                 {% endif %}
-                <div class="text-slate-500">Ingested: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
+                <div class="text-slate-400">Ingested: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
             </div>
         </div>
     </div>
@@ -70,25 +70,25 @@
     <!-- Payload & Headers Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Payload Card -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div class="dh-card overflow-hidden flex flex-col">
             <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
                 <span class="text-xs font-semibold text-slate-300">Raw Webhook Payload (Exact Bytes Preserved)</span>
                 <button onclick="copyToClipboard(document.getElementById('payload-content').innerText)" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
                     Copy
                 </button>
             </div>
-            <div class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
+            <div tabindex="0" role="region" aria-label="Raw webhook payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
                 <pre id="payload-content" class="text-xs text-slate-300 font-mono whitespace-pre-wrap">{{ event.payload_text }}</pre>
             </div>
         </div>
 
         <!-- Headers Card -->
-        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden flex flex-col">
+        <div class="dh-card overflow-hidden flex flex-col">
             <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
                 <span class="text-xs font-semibold text-slate-300">Inbound HTTP Headers</span>
-                <span class="text-[10px] text-slate-500 font-mono">{{ event.http_method }} • {{ event.content_type or 'no-type' }}</span>
+                <span class="text-xs text-slate-400 font-mono">{{ event.http_method }} • {{ event.content_type or 'no-type' }}</span>
             </div>
-            <div class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
+            <div tabindex="0" role="region" aria-label="Raw webhook payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
                 <table class="w-full text-left text-xs font-mono">
                     <tbody class="divide-y divide-slate-800/60">
                         {% for k, v in event.headers.items() %}
@@ -104,7 +104,7 @@
     </div>
 
     <!-- Delivery Attempts Timeline -->
-    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+    <div class="dh-card overflow-hidden shadow-sm">
         <div class="px-6 py-4 border-b border-slate-800">
             <h2 class="text-sm font-semibold text-slate-200">Delivery Attempt History</h2>
             <p class="text-xs text-slate-400 mt-0.5">Chronological record of all live attempts and manual replays.</p>
@@ -119,7 +119,7 @@
                             Attempt #{{ att.attempt_number }}
                         </span>
                         {% if att.is_manual_replay %}
-                        <span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800/50">
+                        <span class="text-xs font-semibold px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800/50">
                             Manual Replay
                         </span>
                         {% endif %}
@@ -137,7 +137,7 @@
                                 {% if att.response_status_code %}HTTP {{ att.response_status_code }}{% else %}FAILED{% endif %}
                             </span>
                         {% endif %}
-                        <span class="text-slate-500 text-[11px]">{{ att.started_at.strftime('%H:%M:%S UTC') }}</span>
+                        <span class="text-slate-400 text-xs">{{ att.started_at.strftime('%H:%M:%S UTC') }}</span>
                     </div>
                 </div>
 
@@ -149,13 +149,13 @@
 
                 {% if att.response_body %}
                 <div class="bg-slate-950 rounded-lg p-3 border border-slate-800/60 text-xs font-mono">
-                    <div class="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Downstream Response Body Preview</div>
-                    <pre class="text-slate-300 whitespace-pre-wrap max-h-40 overflow-y-auto">{{ att.response_body }}</pre>
+                    <div class="text-xs text-slate-400 uppercase tracking-wider mb-1">Downstream Response Body Preview</div>
+                    <pre tabindex="0" aria-label="Downstream response body" class="text-slate-300 whitespace-pre-wrap max-h-40 overflow-y-auto">{{ att.response_body }}</pre>
                 </div>
                 {% endif %}
             </div>
             {% else %}
-            <div class="p-8 text-center text-slate-500 text-xs">
+            <div class="p-8 text-center text-slate-400 text-xs">
                 No delivery attempts recorded yet.
             </div>
             {% endfor %}
