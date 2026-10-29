@@ -9,11 +9,24 @@ from app.services.dispatcher import dispatch_event
 
 
 @pytest.mark.asyncio
-async def test_dashboard_pages(client, setup_test_db):
+async def test_dashboard_pages(auth_client, client, auth_user, setup_test_db):
     from app import database
 
+    # 1. Unauthenticated landing page test
+    r_landing = await client.get("/")
+    assert r_landing.status_code == 200
+    assert "text/html" in r_landing.headers["content-type"]
+    assert "Log In" in r_landing.text
+
+    # Unauthenticated dashboard redirects to login
+    r_redir = await client.get("/endpoints-ui")
+    assert r_redir.status_code == 307
+    assert r_redir.headers["location"] == "/login"
+
+    # 2. Seed data owned by authenticated test user
     async with database.AsyncSessionLocal() as session:
         ep = Endpoint(
+            user_id=auth_user.id,
             name="Demo Store",
             slug="demo-store",
             target_url="http://localhost:5000/webhook",
@@ -33,19 +46,19 @@ async def test_dashboard_pages(client, setup_test_db):
         await session.refresh(evt)
         evt_id = evt.id
 
-    # 1. Main Dashboard
-    r_home = await client.get("/")
+    # 3. Authenticated Dashboard
+    r_home = await auth_client.get("/")
     assert r_home.status_code == 200
     assert "text/html" in r_home.headers["content-type"]
     assert "Webhook Activity" in r_home.text
 
-    # 2. Endpoints UI
-    r_ep = await client.get("/endpoints-ui")
+    # 4. Authenticated Endpoints UI
+    r_ep = await auth_client.get("/endpoints-ui")
     assert r_ep.status_code == 200
     assert "Demo Store" in r_ep.text
 
-    # 3. Event Detail Inspector
-    r_detail = await client.get(f"/events/{evt_id}")
+    # 5. Authenticated Event Detail Inspector
+    r_detail = await auth_client.get(f"/events/{evt_id}")
     assert r_detail.status_code == 200
     assert evt_id in r_detail.text
 
@@ -152,11 +165,12 @@ async def test_non_retryable_400_moves_straight_to_dlq(setup_test_db):
 
 
 @pytest.mark.asyncio
-async def test_batch_replay_dlq(client, setup_test_db):
+async def test_batch_replay_dlq(auth_client, auth_user, setup_test_db):
     from app import database
 
     async with database.AsyncSessionLocal() as session:
         ep = Endpoint(
+            user_id=auth_user.id,
             name="Batch Store",
             slug="batch-store",
             target_url="http://mock.local/webhook",
@@ -177,8 +191,8 @@ async def test_batch_replay_dlq(client, setup_test_db):
             )
         await session.commit()
 
-    # Trigger batch replay
-    res = await client.post("/api/events/batch-replay", json={"status": "dead_letter"})
+    # Trigger batch replay with authenticated client
+    res = await auth_client.post("/api/events/batch-replay", json={"status": "dead_letter"})
     assert res.status_code == 200
     data = res.json()
     assert data["replayed_count"] == 3

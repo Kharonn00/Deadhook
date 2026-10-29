@@ -117,6 +117,8 @@ Deadhook/
   - `timeout_sec`: Float (Default 10.0s)
   - `rate_limit_per_minute`: Integer (Default 60)
   - `rate_limit_burst`: Integer (Default 10)
+  - `provider`: String (generic, stripe, shopify, github)
+  - `provider_secret`: String (255) (Nullable, stores provider signing secret)
   - `is_active`: Boolean
 - **`webhook_events`**:
   - `id`: `evt_{uuid16}` (Primary Key)
@@ -173,6 +175,15 @@ Deadhook/
   - **Cryptographic Verification**: Native verification helpers for `X-Shopify-Hmac-SHA256` (Base64) and `X-Hub-Signature-256` (Hex) with timing attack prevention.
   - **Developer UI Presets**: Provider dropdown selector, brand badges on endpoint cards, activity tables, and event inspection view.
   - **Multi-Provider Simulation CLI**: Extended `simulation/traffic_generator.py` supporting realistic Stripe charges, Shopify orders, and GitHub push events.
+- [x] **Adversarial Security Audit & Production Hardening (Track 5)**:
+  - **Authentication & Tenant Isolation**: Replaced optional auth with strict `get_current_user` across all `/api/*` management routes. Enforced unconditional scoping on all database queries.
+  - **Provider Signature Verification at Ingest**: Cryptographic HMAC verification for Stripe, Shopify, and GitHub with 300s timestamp tolerance. Forged webhooks rejected with `HTTP 401`.
+  - **SSRF Protection & Redirect Validation**: Implemented `validate_target_url` blocking loopback, RFC 1918, and cloud metadata (`169.254.0.0/16`). Replaced automatic redirects with per-hop IP validation.
+  - **Fail-Closed Security Primitives**: Prevented cleartext persistence on encryption error and prevented forwarding ciphertext downstream on decryption tampering (`PayloadIntegrityError`). Fail-closed billing webhooks in production.
+  - **CORS & DoS Hardening**: Explicit CORS origin allowlist. Enforced 1 MB streaming ingress body cap (`HTTP 413`) and truncated response streaming reads to 4096 bytes.
+  - **Atomic Replay & Lease Expansion**: Row-level atomic claims on single and batch replay endpoints. Extended worker lease duration to 150 seconds.
+  - **Automated SQLite Schema Migration**: Startup inspection auto-backfills missing columns on existing databases without data loss.
+  - **11/11 Async Test Suite Passing**: Verified test coverage across multi-tenant isolation, cryptographic verification, and DLQ workflows.
 
 ---
 
@@ -192,7 +203,10 @@ When continuing this project in future sessions, pick from these priority tracks
 ### Track 4: Provider Presets & Integrations (Shopify & GitHub) [COMPLETED]
 - Provider presets, cryptographic signature verification, UI brand badges, and multi-provider simulation emitter implemented and verified.
 
-### Track 5: Distributed Queue & Cloud Observability (Future Roadmap)
+### Track 5: Adversarial Security & Ingress Hardening [COMPLETED]
+- Multi-tenant API authentication, fail-closed crypto, SSRF guard, ingest signature verification, and atomic replay claims.
+
+### Track 6: Distributed Queue & Cloud Observability (Future Roadmap)
 - **Redis / Celery / Arq Queue Backend**: Optional pluggable Redis broker for ultra-high-throughput deployments (> 10,000 req/sec).
 - **OpenTelemetry & Prometheus Metrics**: `/metrics` exporter endpoint for Grafana monitoring dashboards.
 - **Webhook Payload Transformation / Filter Rules**: User-defined regex or JSONPath filtering to drop noisy events before hitting destination servers.

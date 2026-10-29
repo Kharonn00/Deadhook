@@ -17,7 +17,11 @@ async def test_health_check(client):
 
 
 @pytest.mark.asyncio
-async def test_create_and_list_endpoint(client):
+async def test_create_and_list_endpoint(auth_client, client):
+    # Unauthenticated request must be rejected with 401
+    unauth_res = await client.get("/api/endpoints")
+    assert unauth_res.status_code == 401
+
     payload = {
         "name": "Stripe Hoodie Shop",
         "slug": "stripe-hoodies",
@@ -25,16 +29,16 @@ async def test_create_and_list_endpoint(client):
         "max_retries": 3,
         "timeout_sec": 5.0,
     }
-    # Create
-    create_res = await client.post("/api/endpoints", json=payload)
+    # Create with authenticated client
+    create_res = await auth_client.post("/api/endpoints", json=payload)
     assert create_res.status_code == 201
     data = create_res.json()
     assert data["slug"] == "stripe-hoodies"
     assert "secret_token" in data
     assert "ingest_url" in data
 
-    # List
-    list_res = await client.get("/api/endpoints")
+    # List with authenticated client
+    list_res = await auth_client.get("/api/endpoints")
     assert list_res.status_code == 200
     endpoints = list_res.json()
     assert len(endpoints) == 1
@@ -205,11 +209,12 @@ async def test_dispatcher_retries_and_dlq(setup_test_db):
 
 
 @pytest.mark.asyncio
-async def test_replay_dead_letter_event(client, setup_test_db):
+async def test_replay_dead_letter_event(auth_client, auth_user, setup_test_db):
     from app import database
 
     async with database.AsyncSessionLocal() as session:
         ep = Endpoint(
+            user_id=auth_user.id,
             name="DLQ Store",
             slug="dlq-store",
             target_url="http://mock-destination.local/webhook",
@@ -233,8 +238,8 @@ async def test_replay_dead_letter_event(client, setup_test_db):
         await session.refresh(event)
         event_id = event.id
 
-    # Call replay endpoint
-    replay_res = await client.post(f"/api/events/{event_id}/replay")
+    # Call replay endpoint with authenticated client
+    replay_res = await auth_client.post(f"/api/events/{event_id}/replay")
     assert replay_res.status_code == 200
     data = replay_res.json()
     assert data["status"] == "replaying"

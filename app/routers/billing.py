@@ -98,8 +98,16 @@ async def stripe_billing_webhook(
     """Receive and process Stripe billing webhooks."""
     raw_payload = await request.body()
 
-    # Verify signature if webhook secret is configured
-    if settings.STRIPE_WEBHOOK_SECRET:
+    # Fail closed on missing or invalid signature
+    if not settings.STRIPE_WEBHOOK_SECRET:
+        if not settings.DEBUG:
+            logger.critical("Stripe billing webhook received but STRIPE_WEBHOOK_SECRET is unconfigured.")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Billing webhook processor is unconfigured. Cryptographic verification is required in production.",
+            )
+        logger.warning("STRIPE_WEBHOOK_SECRET is unset. Allowing unverified billing event strictly in DEBUG mode.")
+    else:
         if not stripe_signature or not verify_stripe_signature(
             raw_payload,
             stripe_signature,

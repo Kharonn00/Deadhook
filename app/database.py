@@ -52,7 +52,37 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
+def _migrate_sqlite_schema(sync_conn) -> None:
+    """Safely backfills missing columns in existing SQLite installations without data loss."""
+    raw_conn = sync_conn.connection
+    cursor = raw_conn.cursor()
+    try:
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='endpoints';")
+        if not cursor.fetchone():
+            return
+
+        cursor.execute("PRAGMA table_info(endpoints);")
+        existing_cols = {row[1] for row in cursor.fetchall()}
+
+        col_defs = {
+            "user_id": "VARCHAR(36)",
+            "rate_limit_per_minute": "INTEGER DEFAULT 60",
+            "rate_limit_burst": "INTEGER DEFAULT 10",
+            "provider": "VARCHAR(32) DEFAULT 'generic'",
+            "provider_secret": "VARCHAR(255)",
+        }
+
+        for col, definition in col_defs.items():
+            if col not in existing_cols:
+                logger.info(f"Adding missing column '{col}' to 'endpoints' table...")
+                cursor.execute(f"ALTER TABLE endpoints ADD COLUMN {col} {definition};")
+    finally:
+        cursor.close()
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if "sqlite" in settings.DATABASE_URL:
+            await conn.run_sync(_migrate_sqlite_schema)
     logger.info("Database tables initialized successfully.")

@@ -1,4 +1,5 @@
 import asyncio
+from html import escape as html_escape
 import logging
 import os
 import random
@@ -168,10 +169,11 @@ async def index() -> str:
     orders_html = ""
     for order in list(state.recent_orders)[:10]:
         status_color = "green" if order["status_code"] == 200 else "red"
+        event_id_str = html_escape(str(order.get('event_id') or 'N/A'))
         orders_html += f"""
         <tr class="border-b">
             <td class="py-2">{time.strftime('%H:%M:%S', time.localtime(order['timestamp']))}</td>
-            <td class="py-2 font-mono text-sm">{order.get('event_id') or 'N/A'}</td>
+            <td class="py-2 font-mono text-sm">{event_id_str}</td>
             <td class="py-2"><span class="px-2 py-1 rounded text-white text-xs bg-{status_color}-600">{order['status_code']}</span></td>
             <td class="py-2 text-sm text-gray-600">{order['details'].get('mode', '')}</td>
         </tr>

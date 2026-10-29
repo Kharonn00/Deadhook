@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from app.database import Base, get_db
 import app.database as db_module
 from app.main import app
+from app.models import User
+from app.services.auth import hash_password, create_session_token
+from app.config import settings
 
 TEST_DB_FILE = "test_deadhook.db"
 TEST_DB_URL = f"sqlite+aiosqlite:///{TEST_DB_FILE}"
@@ -28,6 +31,7 @@ async def setup_test_db():
     # Point application session factory and engine to test engine
     db_module.AsyncSessionLocal = TestSessionLocal
     db_module.engine = test_engine
+    settings.ALLOW_PRIVATE_TARGETS = True
 
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -42,4 +46,32 @@ async def setup_test_db():
 async def client():
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest_asyncio.fixture
+async def auth_user(setup_test_db):
+    async with TestSessionLocal() as session:
+        user = User(
+            id="usr_test123",
+            email="testuser@example.com",
+            hashed_password=hash_password("Password123!"),
+            plan="free",
+            is_active=True,
+        )
+        session.add(user)
+        await session.commit()
+        await session.refresh(user)
+        return user
+
+
+@pytest_asyncio.fixture
+async def auth_client(auth_user):
+    transport = httpx.ASGITransport(app=app)
+    token = create_session_token(auth_user.id)
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        cookies={settings.SESSION_COOKIE_NAME: token},
+    ) as c:
         yield c

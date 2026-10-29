@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import logging
+import time
 from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,16 @@ def verify_provider_signature(
         if not timestamp or not signatures:
             return False
 
+        # Verify timestamp is within 300-second tolerance window
+        try:
+            ts_int = int(timestamp)
+            current_ts = int(time.time())
+            if abs(current_ts - ts_int) > 300:
+                logger.warning(f"Stripe signature timestamp rejected (skew > 300s): {timestamp}")
+                return False
+        except (ValueError, TypeError):
+            return False
+
         signed_payload = f"{timestamp}.".encode("utf-8") + payload
         expected_sig = hmac.new(secret_bytes, signed_payload, hashlib.sha256).hexdigest()
 
@@ -105,7 +116,8 @@ def verify_provider_signature(
 
         return hmac.compare_digest(expected_sig, sig_header.strip())
 
-    return True
+    # Fail closed for unsupported or generic provider when a secret was supplied
+    return False
 
 
 def extract_event_type(

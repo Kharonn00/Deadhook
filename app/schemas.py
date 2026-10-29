@@ -17,6 +17,7 @@ class EndpointBase(BaseModel):
     rate_limit_per_minute: int = Field(60, ge=1, le=10000, description="Max delivery attempts per minute to target")
     rate_limit_burst: int = Field(10, ge=1, le=1000, description="Max burst allowance for simultaneous deliveries")
     provider: str = Field("generic", description="Webhook provider preset (generic, stripe, shopify, github)")
+    provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
 
 
 class EndpointCreate(EndpointBase):
@@ -33,6 +34,7 @@ class EndpointUpdate(BaseModel):
     rate_limit_per_minute: Optional[int] = Field(None, ge=1, le=10000)
     rate_limit_burst: Optional[int] = Field(None, ge=1, le=1000)
     provider: Optional[str] = Field(None, description="Webhook provider preset (generic, stripe, shopify, github)")
+    provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
 
 
 class EndpointResponse(EndpointBase):

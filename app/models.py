@@ -106,6 +106,7 @@ class Endpoint(Base):
     rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     rate_limit_burst: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     provider: Mapped[str] = mapped_column(String(32), default="generic", server_default="generic")
+    provider_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -163,8 +164,11 @@ class WebhookEvent(Base):
     @property
     def decrypted_payload(self) -> bytes:
         """Returns the decrypted payload bytes."""
-        from app.services.crypto import decrypt_payload
-        return decrypt_payload(self.raw_payload)
+        from app.services.crypto import decrypt_payload, PayloadIntegrityError
+        try:
+            return decrypt_payload(self.raw_payload)
+        except PayloadIntegrityError:
+            return b"<Integrity check failed: corrupted ciphertext>"
 
     @property
     def payload_text(self) -> str:

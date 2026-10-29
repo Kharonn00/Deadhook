@@ -1,9 +1,10 @@
 import asyncio
 import logging
+from datetime import timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, desc
+from sqlalchemy import select, func, or_, desc, update
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db, AsyncSessionLocal
@@ -21,7 +22,7 @@ from app.schemas import (
     SystemStatsResponse,
 )
 from app.services.dispatcher import dispatch_event
-from app.services.auth import get_optional_user
+from app.services.auth import get_current_user
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -30,15 +31,21 @@ router = APIRouter(prefix="/api", tags=["Management API"])
 
 
 # Helper to format endpoint response with full ingest URL
-def _format_endpoint(endpoint: Endpoint) -> EndpointResponse:
-    ingest_url = f"{settings.BASE_URL}/wh/{endpoint.secret_token}"
+def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointResponse:
+    if mask_secret and endpoint.secret_token:
+        secret_display = f"{endpoint.secret_token[:6]}...{endpoint.secret_token[-4:]}"
+        ingest_url = f"{settings.BASE_URL}/wh/{secret_display}"
+    else:
+        secret_display = endpoint.secret_token
+        ingest_url = f"{settings.BASE_URL}/wh/{endpoint.secret_token}"
+
     return EndpointResponse(
         id=endpoint.id,
         user_id=endpoint.user_id,
         name=endpoint.name,
         slug=endpoint.slug,
         target_url=endpoint.target_url,
-        secret_token=endpoint.secret_token,
+        secret_token=secret_display,
         ingest_url=ingest_url,
         description=endpoint.description,
         is_active=endpoint.is_active,
@@ -47,6 +54,7 @@ def _format_endpoint(endpoint: Endpoint) -> EndpointResponse:
         rate_limit_per_minute=endpoint.rate_limit_per_minute,
         rate_limit_burst=endpoint.rate_limit_burst,
         provider=endpoint.provider,
+        provider_secret=("********" if endpoint.provider_secret else None) if mask_secret else endpoint.provider_secret,
         created_at=endpoint.created_at,
         updated_at=endpoint.updated_at,
     )
@@ -56,20 +64,18 @@ def _format_endpoint(endpoint: Endpoint) -> EndpointResponse:
 
 @router.get("/stats", response_model=SystemStatsResponse)
 async def get_system_stats(
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Returns real-time system metrics, delivery rates, and DLQ counts scoped to user."""
-    # Build endpoint filter
-    user_ep_subquery = None
-    if user:
-        user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
+    user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
 
     # Counts by status
-    status_counts_stmt = select(WebhookEvent.status, func.count(WebhookEvent.id)).group_by(WebhookEvent.status)
-    if user_ep_subquery is not None:
-        status_counts_stmt = status_counts_stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
-
+    status_counts_stmt = (
+        select(WebhookEvent.status, func.count(WebhookEvent.id))
+        .where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+        .group_by(WebhookEvent.status)
+    )
     counts_res = await db.execute(status_counts_stmt)
     counts_map = dict(counts_res.all())
 
@@ -83,18 +89,19 @@ async def get_system_stats(
     success_rate = (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
 
     # Average latency of successful delivery attempts
-    avg_latency_stmt = select(func.avg(DeliveryAttempt.latency_ms)).where(DeliveryAttempt.is_success == True)
-    if user_ep_subquery is not None:
-        user_evt_subquery = select(WebhookEvent.id).where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
-        avg_latency_stmt = avg_latency_stmt.where(DeliveryAttempt.event_id.in_(user_evt_subquery))
-
+    user_evt_subquery = select(WebhookEvent.id).where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+    avg_latency_stmt = (
+        select(func.avg(DeliveryAttempt.latency_ms))
+        .where(
+            DeliveryAttempt.is_success == True,
+            DeliveryAttempt.event_id.in_(user_evt_subquery),
+        )
+    )
     avg_lat_res = await db.execute(avg_latency_stmt)
     avg_latency = avg_lat_res.scalar() or 0.0
 
     # Total endpoints
-    endpoints_stmt = select(func.count(Endpoint.id))
-    if user:
-        endpoints_stmt = endpoints_stmt.where(Endpoint.user_id == user.id)
+    endpoints_stmt = select(func.count(Endpoint.id)).where(Endpoint.user_id == user.id)
     ep_res = await db.execute(endpoints_stmt)
     total_endpoints = ep_res.scalar() or 0
 
@@ -115,7 +122,7 @@ async def get_system_stats(
 @router.post("/endpoints", response_model=EndpointResponse, status_code=status.HTTP_201_CREATED)
 async def create_endpoint(
     payload: EndpointCreate,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new destination endpoint and generates a unique webhook ingress URL."""
@@ -126,7 +133,7 @@ async def create_endpoint(
         raise HTTPException(status_code=400, detail=f"Endpoint with slug '{payload.slug}' already exists")
 
     endpoint = Endpoint(
-        user_id=user.id if user else None,
+        user_id=user.id,
         name=payload.name,
         slug=payload.slug,
         target_url=payload.target_url,
@@ -137,62 +144,61 @@ async def create_endpoint(
         rate_limit_per_minute=payload.rate_limit_per_minute,
         rate_limit_burst=payload.rate_limit_burst,
         provider=payload.provider,
+        provider_secret=payload.provider_secret,
     )
     db.add(endpoint)
     await db.commit()
     await db.refresh(endpoint)
-    return _format_endpoint(endpoint)
+    return _format_endpoint(endpoint, mask_secret=False)
 
 
 @router.get("/endpoints", response_model=List[EndpointResponse])
 async def list_endpoints(
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists registered endpoints scoped to the requesting user."""
-    stmt = select(Endpoint).order_by(Endpoint.created_at.desc())
-    if user:
-        stmt = stmt.where(Endpoint.user_id == user.id)
+    """Lists registered endpoints scoped strictly to the requesting user."""
+    stmt = select(Endpoint).where(Endpoint.user_id == user.id).order_by(Endpoint.created_at.desc())
     res = await db.execute(stmt)
     endpoints = res.scalars().all()
-    return [_format_endpoint(ep) for ep in endpoints]
+    return [_format_endpoint(ep, mask_secret=True) for ep in endpoints]
 
 
 @router.get("/endpoints/{id_or_slug}", response_model=EndpointResponse)
 async def get_endpoint(
     id_or_slug: str,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Gets endpoint by ID or slug with user authorization check."""
-    stmt = select(Endpoint).where(or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug))
+    stmt = select(Endpoint).where(
+        or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+        Endpoint.user_id == user.id,
+    )
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
-    if user and endpoint.user_id and endpoint.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to access this endpoint")
-
-    return _format_endpoint(endpoint)
+    return _format_endpoint(endpoint, mask_secret=False)
 
 
 @router.put("/endpoints/{id_or_slug}", response_model=EndpointResponse)
 async def update_endpoint(
     id_or_slug: str,
     payload: EndpointUpdate,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Updates configuration for an existing endpoint with authorization check."""
-    stmt = select(Endpoint).where(or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug))
+    stmt = select(Endpoint).where(
+        or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+        Endpoint.user_id == user.id,
+    )
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
-
-    if user and endpoint.user_id and endpoint.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to modify this endpoint")
 
     update_data = payload.model_dump(exclude_unset=True)
     for field, value in update_data.items():
@@ -200,24 +206,24 @@ async def update_endpoint(
 
     await db.commit()
     await db.refresh(endpoint)
-    return _format_endpoint(endpoint)
+    return _format_endpoint(endpoint, mask_secret=False)
 
 
 @router.delete("/endpoints/{id_or_slug}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_endpoint(
     id_or_slug: str,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Deletes an endpoint with authorization check."""
-    stmt = select(Endpoint).where(or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug))
+    stmt = select(Endpoint).where(
+        or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+        Endpoint.user_id == user.id,
+    )
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
-
-    if user and endpoint.user_id and endpoint.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to delete this endpoint")
 
     await db.delete(endpoint)
     await db.commit()
@@ -232,15 +238,17 @@ async def list_events(
     status: Optional[EventStatus] = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Lists webhooks with filtering by endpoint, status, and tenant isolation."""
-    stmt = select(WebhookEvent).order_by(WebhookEvent.created_at.desc())
-
-    if user:
-        user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
-        stmt = stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+    user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
+    stmt = (
+        select(WebhookEvent)
+        .where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+        .options(selectinload(WebhookEvent.endpoint))
+        .order_by(WebhookEvent.created_at.desc())
+    )
 
     if endpoint_id:
         stmt = stmt.where(WebhookEvent.endpoint_id == endpoint_id)
@@ -256,7 +264,7 @@ async def list_events(
 @router.get("/events/{event_id}", response_model=EventDetailResponse)
 async def get_event_detail(
     event_id: str,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Fetches complete webhook detail with tenant authorization check."""
@@ -267,11 +275,8 @@ async def get_event_detail(
     )
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
-    if not event:
+    if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
-
-    if user and event.endpoint and event.endpoint.user_id and event.endpoint.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to view this event")
 
     return EventDetailResponse(
         id=event.id,
@@ -308,10 +313,10 @@ async def _run_replay_async(event_id: str):
 @router.post("/events/{event_id}/replay", response_model=ReplayResponse)
 async def replay_single_event(
     event_id: str,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """1-Click Replay: Instantly re-queues and dispatches any webhook event."""
+    """1-Click Replay: Atomically claims and re-queues a webhook event for delivery."""
     stmt = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
@@ -319,16 +324,38 @@ async def replay_single_event(
     )
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
-    if not event:
+    if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
 
-    if user and event.endpoint and event.endpoint.user_id and event.endpoint.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to replay this event")
+    claim_now = utcnow()
+    lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
 
-    event.status = EventStatus.PENDING
-    event.next_retry_at = None
-    event.manual_replay_count += 1
+    # Atomic claim: prevent duplicate delivery from rapid concurrent clicks
+    claim_stmt = (
+        update(WebhookEvent)
+        .where(
+            WebhookEvent.id == event_id,
+            or_(
+                WebhookEvent.status != EventStatus.RETRYING,
+                WebhookEvent.next_retry_at <= claim_now,
+                WebhookEvent.next_retry_at.is_(None),
+            ),
+        )
+        .values(
+            status=EventStatus.PENDING,
+            next_retry_at=lease_expiry,
+            manual_replay_count=WebhookEvent.manual_replay_count + 1,
+        )
+    )
+    claim_res = await db.execute(claim_stmt)
     await db.commit()
+
+    if claim_res.rowcount == 0:
+        return ReplayResponse(
+            event_id=event.id,
+            status="in_flight",
+            message=f"Event {event.id} is already in flight",
+        )
 
     # Trigger replay asynchronously
     asyncio.create_task(_run_replay_async(event.id))
@@ -343,37 +370,51 @@ async def replay_single_event(
 @router.post("/events/batch-replay", response_model=BatchReplayResponse)
 async def batch_replay_events(
     payload: BatchReplayRequest,
-    user: Optional[User] = Depends(get_optional_user),
+    user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Replays dead-lettered webhooks with tenant scoping."""
+    """Replays dead-lettered webhooks with tenant scoping and batch bounding."""
     target_status = payload.status or EventStatus.DEAD_LETTER
-    stmt = select(WebhookEvent).where(WebhookEvent.status == target_status)
-
-    if user:
-        user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
-        stmt = stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+    user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
+    stmt = (
+        select(WebhookEvent.id)
+        .where(
+            WebhookEvent.status == target_status,
+            WebhookEvent.endpoint_id.in_(user_ep_subquery),
+        )
+        .limit(500)
+    )
 
     if payload.endpoint_id:
         stmt = stmt.where(WebhookEvent.endpoint_id == payload.endpoint_id)
 
     res = await db.execute(stmt)
-    events = res.scalars().all()
+    event_ids = res.scalars().all()
 
-    replayed_ids = []
-    for event in events:
-        event.status = EventStatus.PENDING
-        event.next_retry_at = None
-        event.manual_replay_count += 1
-        replayed_ids.append(event.id)
+    if not event_ids:
+        return BatchReplayResponse(
+            replayed_count=0,
+            message=f"No events with status '{target_status.value}' found for replay",
+        )
 
+    lease_expiry = utcnow() + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
+    claim_stmt = (
+        update(WebhookEvent)
+        .where(WebhookEvent.id.in_(event_ids))
+        .values(
+            status=EventStatus.PENDING,
+            next_retry_at=lease_expiry,
+            manual_replay_count=WebhookEvent.manual_replay_count + 1,
+        )
+    )
+    await db.execute(claim_stmt)
     await db.commit()
 
-    # Trigger async replay for each
-    for eid in replayed_ids:
+    # Trigger async replay for each event
+    for eid in event_ids:
         asyncio.create_task(_run_replay_async(eid))
 
     return BatchReplayResponse(
-        replayed_count=len(replayed_ids),
-        message=f"Queued {len(replayed_ids)} events with status '{target_status.value}' for immediate replay",
+        replayed_count=len(event_ids),
+        message=f"Queued {len(event_ids)} events with status '{target_status.value}' for immediate replay",
     )

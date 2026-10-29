@@ -74,7 +74,9 @@ class RetryWorker:
             claimed = False
             async with AsyncSessionLocal() as lease_session:
                 lease_now = utcnow()
-                lease_expiry = lease_now + timedelta(seconds=settings.WORKER_LEASE_DURATION_SEC)
+                # Ensure lease covers slowest possible dispatch timeout (120s max + 30s buffer)
+                lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 150.0)
+                lease_expiry = lease_now + timedelta(seconds=lease_duration)
                 claim_stmt = (
                     update(WebhookEvent)
                     .where(

@@ -9,6 +9,7 @@ from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
+from app.services.provider import verify_provider_signature
 import app.database as db_module
 
 logger = logging.getLogger(__name__)
@@ -26,16 +27,42 @@ async def _run_initial_dispatch(event_id: str):
         logger.error(f"Error in background initial dispatch for event {event_id}: {exc}", exc_info=True)
 
 
-@router.api_route("/wh/{token_or_slug}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
+MAX_BODY_BYTES = 1048576  # 1 MB maximum ingestion payload
+
+
+@router.api_route("/wh/{token_or_slug}", methods=["POST", "PUT", "PATCH", "DELETE"])
 async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession = Depends(get_db)):
     """High-throughput Ingestion Gateway.
     
-    1. Captures raw byte payload, headers, and query parameters.
-    2. Persists to durable storage immediately.
-    3. Triggers immediate background dispatch to downstream destination.
-    4. Responds HTTP 202 Accepted in < 15ms.
+    1. Enforces strict 1 MB body-size cap to protect memory.
+    2. Captures raw byte payload, headers, and query parameters.
+    3. Verifies cryptographic signature if endpoint has provider_secret configured.
+    4. Persists to durable storage immediately.
+    5. Triggers immediate background dispatch to downstream destination.
+    6. Responds HTTP 202 Accepted in < 15ms.
     """
-    raw_payload = await request.body()
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BODY_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Payload exceeds maximum allowed size ({MAX_BODY_BYTES} bytes)",
+                )
+        except ValueError:
+            pass
+
+    # Read bytes incrementally up to MAX_BODY_BYTES to prevent memory exhaustion
+    payload_buffer = bytearray()
+    async for chunk in request.stream():
+        payload_buffer.extend(chunk)
+        if len(payload_buffer) > MAX_BODY_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Payload exceeds maximum allowed size ({MAX_BODY_BYTES} bytes)",
+            )
+
+    raw_payload = bytes(payload_buffer)
     headers_dict = dict(request.headers)
     query_params_dict = dict(request.query_params)
     source_ip = request.client.host if request.client else None
@@ -65,6 +92,23 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Webhook endpoint '{token_or_slug}' is inactive",
         )
+
+    # Cryptographic signature gate: verify provider HMAC if provider_secret is configured
+    if endpoint.provider_secret:
+        is_valid = verify_provider_signature(
+            provider=endpoint.provider,
+            payload=raw_payload,
+            headers=headers_dict,
+            secret=endpoint.provider_secret,
+        )
+        if not is_valid:
+            logger.warning(
+                f"Rejected forged or unverified webhook for endpoint '{endpoint.slug}' (provider: {endpoint.provider})"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Cryptographic signature verification failed for provider '{endpoint.provider}'",
+            )
 
     event = WebhookEvent(
         endpoint_id=endpoint.id,

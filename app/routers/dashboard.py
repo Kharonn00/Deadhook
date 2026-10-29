@@ -152,6 +152,9 @@ async def event_detail_page(
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if user is None:
+        return RedirectResponse(url="/login")
+
     stmt = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
@@ -159,11 +162,8 @@ async def event_detail_page(
     )
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
-    if not event:
+    if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
-
-    if user and event.endpoint and event.endpoint.user_id and event.endpoint.user_id != user.id:
-        raise HTTPException(status_code=403, detail="Not authorized to view this event")
 
     return templates.TemplateResponse(
         request=request,
@@ -182,10 +182,14 @@ async def endpoints_page(
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    endpoints_stmt = select(Endpoint).order_by(desc(Endpoint.created_at))
-    if user:
-        endpoints_stmt = endpoints_stmt.where(Endpoint.user_id == user.id)
+    if user is None:
+        return RedirectResponse(url="/login")
 
+    endpoints_stmt = (
+        select(Endpoint)
+        .where(Endpoint.user_id == user.id)
+        .order_by(desc(Endpoint.created_at))
+    )
     ep_res = await db.execute(endpoints_stmt)
     endpoints = ep_res.scalars().all()
 

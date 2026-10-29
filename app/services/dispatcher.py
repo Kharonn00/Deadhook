@@ -3,6 +3,7 @@ import random
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple
+from urllib.parse import urljoin
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -12,22 +13,30 @@ from app.config import settings
 from app.models import WebhookEvent, Endpoint, DeliveryAttempt, EventStatus, utcnow
 from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
-from app.services.crypto import decrypt_payload
+from app.services.crypto import decrypt_payload, PayloadIntegrityError
+from app.services.ssrf import validate_target_url
 
 logger = logging.getLogger(__name__)
 
-# Headers that must not be blindly forwarded (hop-by-hop headers or managed by httpx)
-HOP_BY_HOP_HEADERS = {
+# Headers that must not be forwarded downstream (hop-by-hop headers, auth, or spoofable network IPs)
+DISALLOWED_FORWARD_HEADERS = {
     "host",
     "content-length",
     "connection",
     "keep-alive",
     "proxy-authenticate",
     "proxy-authorization",
+    "authorization",
+    "cookie",
+    "set-cookie",
     "te",
     "trailers",
     "transfer-encoding",
     "upgrade",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-real-ip",
 }
 
 
@@ -55,10 +64,11 @@ def prepare_forward_headers(
     attempt_number: int,
     is_manual_replay: bool,
 ) -> Dict[str, str]:
-    """Prepares clean headers for forwarding, preserving original webhook signatures."""
+    """Prepares sanitized headers for forwarding, preserving provider webhook signatures."""
     clean_headers = {}
     for key, value in original_headers.items():
-        if key.lower() not in HOP_BY_HOP_HEADERS:
+        k_lower = key.lower()
+        if k_lower not in DISALLOWED_FORWARD_HEADERS and not k_lower.startswith("x-deadhook-"):
             clean_headers[key] = str(value)
 
     # Attach DeadHook tracing headers
@@ -129,6 +139,39 @@ async def dispatch_event(
     started_at = utcnow()
     perf_start = time.perf_counter()
 
+    # Fail closed on payload integrity verification failure
+    try:
+        decrypted_content = decrypt_payload(event.raw_payload)
+    except PayloadIntegrityError as pie:
+        perf_end = time.perf_counter()
+        finished_at = utcnow()
+        latency_ms = round((perf_end - perf_start) * 1000, 2)
+        integrity_err = f"Integrity check failed: {pie}"
+        logger.critical(f"Aborting delivery of event {event_id}: {integrity_err}")
+
+        event.status = EventStatus.DEAD_LETTER
+        event.next_retry_at = None
+        event.last_error = integrity_err
+
+        attempt = DeliveryAttempt(
+            event_id=event.id,
+            attempt_number=attempt_num,
+            target_url=target_url,
+            started_at=started_at,
+            finished_at=finished_at,
+            latency_ms=latency_ms,
+            response_status_code=None,
+            response_headers=None,
+            response_body=None,
+            error_message=integrity_err,
+            is_success=False,
+            is_manual_replay=is_manual_replay,
+        )
+        session.add(attempt)
+        await session.commit()
+        await send_dead_letter_alert(event, endpoint, attempt)
+        return False, integrity_err
+
     status_code: Optional[int] = None
     resp_headers: Optional[Dict[str, Any]] = None
     resp_body_snippet: Optional[str] = None
@@ -136,28 +179,49 @@ async def dispatch_event(
     is_success = False
 
     try:
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            response = await client.request(
-                method=event.http_method,
-                url=target_url,
-                headers=forward_headers,
-                params=event.query_params or {},
-                content=decrypt_payload(event.raw_payload),  # Byte-for-byte exact payload (decrypted if at rest)
-            )
+        current_target = target_url
+        max_hops = 3
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            for hop in range(max_hops + 1):
+                validate_target_url(current_target)
+
+                response = await client.request(
+                    method=event.http_method,
+                    url=current_target,
+                    headers=forward_headers,
+                    params=event.query_params or {} if hop == 0 else {},
+                    content=decrypted_content,
+                )
+                status_code = response.status_code
+                resp_headers = dict(response.headers)
+
+                # Validate redirects explicitly with per-hop SSRF check
+                if 300 <= status_code < 400 and "location" in response.headers:
+                    if hop >= max_hops:
+                        error_msg = f"Exceeded maximum redirect limit ({max_hops} hops)"
+                        break
+                    location = response.headers["location"]
+                    current_target = urljoin(current_target, location)
+                    continue
+
+                resp_body_snippet = response.text[:4096] if response.text else None
+
+                if 200 <= status_code < 300:
+                    is_success = True
+                else:
+                    error_msg = f"HTTP {status_code}: {response.reason_phrase}"
+                break
+
             perf_end = time.perf_counter()
             finished_at = utcnow()
             latency_ms = round((perf_end - perf_start) * 1000, 2)
 
-            status_code = response.status_code
-            resp_headers = dict(response.headers)
-            # Truncate response body preview to 4096 characters to save DB space
-            resp_body_snippet = response.text[:4096] if response.text else None
-
-            if 200 <= status_code < 300:
-                is_success = True
-            else:
-                error_msg = f"HTTP {status_code}: {response.reason_phrase}"
-
+    except ValueError as val_err:
+        perf_end = time.perf_counter()
+        finished_at = utcnow()
+        latency_ms = round((perf_end - perf_start) * 1000, 2)
+        error_msg = f"Target security validation error: {str(val_err)}"
+        logger.warning(f"SSRF guard blocked delivery for event {event_id}: {val_err}")
     except httpx.TimeoutException:
         perf_end = time.perf_counter()
         finished_at = utcnow()

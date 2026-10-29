@@ -14,6 +14,11 @@ NONCE_LENGTH = 12
 TAG_LENGTH = 16
 
 
+class PayloadIntegrityError(Exception):
+    """Raised when an encrypted payload fails authentication or cannot be decrypted."""
+    pass
+
+
 def _derive_key() -> bytes:
     """
     Derives a 256-bit (32-byte) key for AES-GCM.
@@ -63,15 +68,16 @@ def encrypt_payload(payload: bytes) -> bytes:
         ciphertext = cipher.encrypt(nonce, payload, None)
         return MAGIC_PREFIX + nonce + ciphertext
     except Exception as exc:
-        logger.error(f"Failed to encrypt payload at rest: {exc}")
-        # In case of encryption failure, return raw payload so data is not lost
-        return payload
+        logger.critical(f"Failed to encrypt payload at rest: {exc}", exc_info=True)
+        # Fail closed: never persist cleartext when encryption at rest is enabled
+        raise RuntimeError("Payload encryption failed. Refusing to store cleartext data.") from exc
 
 
 def decrypt_payload(payload: bytes) -> bytes:
     """
     Decrypts an AES-256-GCM encrypted payload.
     If the payload is not encrypted (e.g. legacy row), returns it untouched.
+    Raises PayloadIntegrityError if ciphertext or authentication tag has been tampered with.
     """
     if not payload:
         return b""
@@ -88,6 +94,6 @@ def decrypt_payload(payload: bytes) -> bytes:
         ciphertext = payload[len(MAGIC_PREFIX) + NONCE_LENGTH:]
         return cipher.decrypt(nonce, ciphertext, None)
     except Exception as exc:
-        logger.error(f"Failed to decrypt payload with current key: {exc}")
-        # Return raw payload so downstream processes can attempt fallback
-        return payload
+        logger.critical(f"Integrity check failed for stored encrypted payload: {exc}")
+        # Fail closed: never return corrupted or raw ciphertext downstream
+        raise PayloadIntegrityError("Payload integrity check failed (corrupted or tampered ciphertext)") from exc

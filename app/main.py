@@ -39,10 +39,24 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS
+# CORS: Explicit origin allowlist (disallows wildcard with credentials)
+allowed_origins = [
+    settings.BASE_URL,
+    "http://localhost:8000",
+    "http://127.0.0.1:8000",
+    "http://localhost:3000",
+]
+if settings.DEBUG:
+    allowed_origins.extend([
+        "http://localhost:8001",
+        "http://127.0.0.1:8001",
+        "http://localhost:8002",
+        "http://127.0.0.1:8002",
+    ])
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

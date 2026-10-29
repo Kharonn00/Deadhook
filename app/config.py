@@ -41,6 +41,9 @@ class Settings(BaseSettings):
     # Optional alerting for Dead Letter events (Discord, Slack, or generic webhook)
     ALERT_WEBHOOK_URL: Optional[str] = None
 
+    # SSRF & Network Security Controls
+    ALLOW_PRIVATE_TARGETS: bool = False
+
     # Stripe Billing Configuration ($19/mo SaaS Pro Plan)
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
