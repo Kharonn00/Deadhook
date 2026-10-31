@@ -16,7 +16,7 @@ from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.limiter import limiter
-from app.services.provider import verify_provider_signature
+from app.services.provider import verify_provider_signature, extract_event_type
 from app.services.metrics import record_ingest
 from app.services.queue import get_queue_broker
 from app.services.broadcaster import broadcaster
@@ -337,6 +337,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         await broker.enqueue_dispatch(eid)
 
     # Broadcast real-time ingestion update to web dashboard for root event
+    extracted_event_type = extract_event_type(provider_name, stored_headers, raw_payload)
     await broadcaster.broadcast_event(
         user_id=endpoint.user_id,
         event_data={
@@ -348,6 +349,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 "endpoint_slug": endpoint_slug,
                 "destination_name": None,
                 "provider": provider_name,
+                "event_type": extracted_event_type,
                 "status": "pending",
                 "http_method": request.method,
                 "attempts_count": 0,
@@ -371,6 +373,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     "destination_name": dest.name,
                     "parent_event_id": event_id,
                     "provider": provider_name,
+                    "event_type": extracted_event_type,
                     "status": "pending",
                     "http_method": request.method,
                     "attempts_count": 0,

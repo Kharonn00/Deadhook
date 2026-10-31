@@ -75,7 +75,11 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     resolved_total = delivered + dead_letter
     success_rate = (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
 
-    # 2. Fetch Recent Events scoped to user
+    # 2. Fetch Recent Events scoped to user (with optional query filters)
+    filter_status = (request.query_params.get("status") or "").strip()
+    filter_endpoint_id = (request.query_params.get("endpoint_id") or "").strip()
+    filter_q = (request.query_params.get("q") or "").strip()
+
     events_stmt = (
         select(WebhookEvent)
         .options(selectinload(WebhookEvent.endpoint))
@@ -84,6 +88,15 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     )
     if user_ep_subquery is not None:
         events_stmt = events_stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+    if filter_status:
+        try:
+            events_stmt = events_stmt.where(WebhookEvent.status == EventStatus(filter_status))
+        except ValueError:
+            filter_status = ""
+    if filter_endpoint_id:
+        events_stmt = events_stmt.where(WebhookEvent.endpoint_id == filter_endpoint_id)
+    if filter_q:
+        events_stmt = events_stmt.where(WebhookEvent.id.ilike(f"%{filter_q}%"))
 
     events_res = await db.execute(events_stmt)
     events = events_res.scalars().all()
@@ -114,6 +127,10 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
             },
             "events": events,
             "endpoints": endpoints,
+            "filter_status": filter_status,
+            "filter_endpoint_id": filter_endpoint_id,
+            "filter_q": filter_q,
+            "nav_active": "dashboard",
         },
     )
 
@@ -263,6 +280,16 @@ async def endpoints_page(
     ep_res = await db.execute(endpoints_stmt)
     endpoints = ep_res.scalars().all()
 
+    endpoint_event_counts: dict[str, int] = {}
+    if endpoints:
+        counts_stmt = (
+            select(WebhookEvent.endpoint_id, func.count(WebhookEvent.id))
+            .where(WebhookEvent.endpoint_id.in_([ep.id for ep in endpoints]))
+            .group_by(WebhookEvent.endpoint_id)
+        )
+        counts_res = await db.execute(counts_stmt)
+        endpoint_event_counts = dict(counts_res.all())
+
     return templates.TemplateResponse(
         request=request,
         name="endpoints.html",
@@ -271,7 +298,9 @@ async def endpoints_page(
             "base_url": settings.BASE_URL,
             "user": user,
             "endpoints": endpoints,
+            "endpoint_event_counts": endpoint_event_counts,
             "tunnel_manager": tunnel_manager,
+            "nav_active": "endpoints",
         },
     )
 

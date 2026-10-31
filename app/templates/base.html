@@ -44,8 +44,8 @@
 
                 <div id="nav-menu" class="hidden absolute left-0 right-0 top-16 flex-col gap-1 border-b border-slate-800 bg-slate-950 p-4 text-sm md:static md:flex md:flex-row md:items-center md:gap-6 md:border-0 md:bg-transparent md:p-0">
                     {% if user %}
-                    <a href="/dashboard" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Dashboard</a>
-                    <a href="/endpoints-ui" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Endpoints &amp; Keys</a>
+                    <a href="/dashboard" {% if nav_active == 'dashboard' %}aria-current="page"{% endif %} class="py-3 md:py-0 {% if nav_active == 'dashboard' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Dashboard</a>
+                    <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %} class="py-3 md:py-0 {% if nav_active == 'endpoints' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Endpoints &amp; Keys</a>
                     <a href="/docs" target="_blank" rel="noopener" class="py-3 md:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
                     <div class="flex flex-wrap items-center gap-3 pt-3 mt-2 border-t border-slate-800 md:border-t-0 md:border-l md:pt-0 md:mt-0 md:pl-4">
                         {% if user.plan == 'pro' %}
@@ -69,6 +69,10 @@
 
     <!-- Main Content -->
     <main id="main" tabindex="-1" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
+        <div id="session-banner" role="alert" hidden class="mb-6 sticky top-20 z-40 rounded-lg border border-amber-700 bg-amber-950 px-4 py-3 text-sm text-amber-200 flex items-center justify-between gap-4 shadow-lg">
+            <span>Your session has expired. Live updates and actions are paused.</span>
+            <a href="/login?next=/dashboard" class="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-semibold text-xs shrink-0 transition">Log in again</a>
+        </div>
         {% block content %}{% endblock %}
     </main>
 
@@ -90,7 +94,7 @@
         // Ensure all AJAX fetch requests carry X-Requested-With for CSRF protection
         (function() {
             const originalFetch = window.fetch;
-            window.fetch = function(url, options = {}) {
+            window.fetch = async function(url, options = {}) {
                 options = options || {};
                 options.headers = options.headers || {};
                 if (options.headers instanceof Headers) {
@@ -102,9 +106,30 @@
                 } else {
                     options.headers['X-Requested-With'] = 'XMLHttpRequest';
                 }
-                return originalFetch(url, options);
+                const res = await originalFetch(url, options);
+                const path = window.location.pathname;
+                const isAuthPage = path === '/login' || path === '/register' || path.startsWith('/auth/');
+                if (!isAuthPage && (res.status === 401 || (res.redirected && res.url && res.url.includes('/login')))) {
+                    const banner = document.getElementById('session-banner');
+                    if (banner) banner.hidden = false;
+                }
+                return res;
             };
         })();
+
+        // Restore flash toast saved before a page reload.
+        document.addEventListener('DOMContentLoaded', () => {
+            try {
+                const raw = sessionStorage.getItem('dh_flash');
+                if (raw) {
+                    sessionStorage.removeItem('dh_flash');
+                    const parsed = JSON.parse(raw);
+                    if (parsed && parsed.message) {
+                        showToast(parsed.message, parsed.type || 'success');
+                    }
+                }
+            } catch (e) { /* Ignore storage errors */ }
+        });
 
         // Menu button for small screens.
         (function () {
@@ -122,15 +147,27 @@
 
         function showToast(message, type = 'success') {
             const toast = document.getElementById('toast');
+            if (!toast) return;
+            if (window._toastTimer) {
+                clearTimeout(window._toastTimer);
+            }
             toast.textContent = message;
             if (type === 'success') {
-                toast.className = "fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 bg-emerald-600 text-white px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2";
+                toast.className = "fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 bg-emerald-700 text-white px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2";
             } else {
-                toast.className = "fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 bg-rose-600 text-white px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2";
+                toast.className = "fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-0 opacity-100 bg-rose-700 text-white px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2";
             }
-            setTimeout(() => {
+            const duration = type === 'error' ? 6000 : 3500;
+            window._toastTimer = setTimeout(() => {
                 toast.classList.add('translate-y-20', 'opacity-0');
-            }, 3000);
+            }, duration);
+        }
+
+        function reloadWithToast(message, type = 'success') {
+            try {
+                sessionStorage.setItem('dh_flash', JSON.stringify({ message, type }));
+            } catch (e) { /* Ignore storage errors */ }
+            window.location.reload();
         }
 
         async function copyToClipboard(text) {
@@ -149,8 +186,14 @@
                 const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
                 const res = await fetch(url, { method: 'POST' });
                 if (res.ok) {
-                    showToast(`Replay queued for ${eventId}`);
-                    setTimeout(() => window.location.reload(), 800);
+                    if (document.getElementById('events-tbody')) {
+                        showToast(`Replay queued for ${eventId}`);
+                        if (typeof window.refreshDashboardStats === 'function') {
+                            window.refreshDashboardStats();
+                        }
+                    } else {
+                        reloadWithToast(`Replay queued for ${eventId}`);
+                    }
                 } else {
                     const data = await res.json();
                     showToast(data.detail || "Replay failed", "error");
@@ -161,6 +204,10 @@
         }
 
         async function batchReplayDLQ() {
+            if (typeof window.openDlqDialog === 'function') {
+                window.openDlqDialog();
+                return;
+            }
             if (!confirm("Are you sure you want to replay all Dead-Letter webhooks?")) return;
             try {
                 const res = await fetch('/api/events/batch-replay', {
@@ -170,8 +217,7 @@
                 });
                 const data = await res.json();
                 if (res.ok) {
-                    showToast(data.message);
-                    setTimeout(() => window.location.reload(), 1000);
+                    reloadWithToast(data.message);
                 } else {
                     showToast(data.detail || "Batch replay failed", "error");
                 }
@@ -240,13 +286,59 @@
                 const res = await fetch('/api/billing/simulate-upgrade', { method: 'POST' });
                 if (res.ok) {
                     const data = await res.json();
-                    showToast(data.message);
-                    setTimeout(() => window.location.reload(), 800);
+                    reloadWithToast(data.message);
                 }
             } catch (err) {
                 showToast("Error toggling plan", "error");
             }
         }
+
+        function parseUtcTimestamp(isoStr) {
+            if (!isoStr) return NaN;
+            const trimmed = String(isoStr).trim().replace(' ', 'T');
+            const normalized = (trimmed.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(trimmed))
+                ? trimmed
+                : `${trimmed}Z`;
+            return Date.parse(normalized);
+        }
+
+        function formatRelativeTime(diffSec) {
+            if (diffSec < 5) return 'just now';
+            if (diffSec < 60) return `${diffSec}s ago`;
+            const mins = Math.floor(diffSec / 60);
+            if (mins < 60) return `${mins}m ago`;
+            const hours = Math.floor(mins / 60);
+            if (hours < 24) return `${hours}h ago`;
+            const days = Math.floor(hours / 24);
+            return `${days}d ago`;
+        }
+
+        function updateTimeElements() {
+            const now = Date.now();
+            document.querySelectorAll('time[data-relative]').forEach((el) => {
+                const ts = parseUtcTimestamp(el.getAttribute('datetime'));
+                if (Number.isNaN(ts)) return;
+                const diffSec = Math.max(0, Math.round((now - ts) / 1000));
+                el.textContent = formatRelativeTime(diffSec);
+            });
+            document.querySelectorAll('time[data-countdown]').forEach((el) => {
+                const ts = parseUtcTimestamp(el.getAttribute('datetime'));
+                if (Number.isNaN(ts)) return;
+                const remSec = Math.round((ts - now) / 1000);
+                if (remSec <= 0) {
+                    el.textContent = '(due now)';
+                } else if (remSec < 60) {
+                    el.textContent = `(in ${remSec}s)`;
+                } else {
+                    const mins = Math.floor(remSec / 60);
+                    const secs = remSec % 60;
+                    el.textContent = `(in ${mins}m ${secs}s)`;
+                }
+            });
+        }
+        window.refreshRelativeTimes = updateTimeElements;
+        document.addEventListener('DOMContentLoaded', updateTimeElements);
+        setInterval(updateTimeElements, 1000);
     </script>
 </body>
 </html>

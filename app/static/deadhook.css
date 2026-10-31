@@ -44,8 +44,9 @@ body::before {
 
 /* One clear focus ring for all controls. */
 a:focus-visible, button:focus-visible, input:focus-visible,
-select:focus-visible, summary:focus-visible {
-  outline: 2px solid var(--dh-accent-c);
+select:focus-visible, textarea:focus-visible, summary:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--dh-accent-c) !important;
   outline-offset: 2px;
 }
 
@@ -69,6 +70,11 @@ select:focus-visible, summary:focus-visible {
   box-shadow: 0 14px 40px -16px rgba(99, 102, 241, .55);
   transform: translateY(-2px);
 }
+.dh-card-static:hover {
+  border-color: rgba(100, 116, 139, .25);
+  box-shadow: none;
+  transform: none;
+}
 
 /* KPI cards get a thin colored line on top. */
 .dh-kpi { overflow: hidden; }
@@ -90,9 +96,17 @@ select:focus-visible, summary:focus-visible {
 
 /* Live indicator in the dashboard header. */
 .dh-live-dot {
-  width: .5rem; height: .5rem; border-radius: 9999px; background: var(--dh-ok);
+  width: .5rem; height: .5rem; border-radius: 9999px; background: #64748b;
+  animation: none;
+}
+.dh-live-dot[data-state="live"] {
+  background: var(--dh-ok);
   box-shadow: 0 0 0 0 rgba(52, 211, 153, .6);
   animation: dh-pulse 2s infinite;
+}
+.dh-live-dot[data-state="degraded"] {
+  background: var(--dh-warn);
+  animation: none;
 }
 @keyframes dh-pulse {
   70%  { box-shadow: 0 0 0 .5rem rgba(52, 211, 153, 0); }

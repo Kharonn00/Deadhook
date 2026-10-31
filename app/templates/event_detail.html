@@ -22,7 +22,7 @@
     </div>
 
     <!-- Overview Banner -->
-    <div class="dh-card p-6 shadow-sm">
+    <div class="dh-card dh-card-static p-6 shadow-sm">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div class="space-y-1">
                 <div class="flex items-center gap-3">
@@ -31,10 +31,14 @@
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Delivered</span>
                     {% elif event.status.value == 'retrying' %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-950 text-amber-400 border border-amber-800/50">Retrying</span>
+                    {% elif event.status.value == 'pending' %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-950 text-sky-300 border border-sky-800/50">Pending</span>
                     {% elif event.status.value == 'dead_letter' %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-950 text-rose-400 border border-rose-800/50">Dead Letter (DLQ)</span>
                     {% elif event.status.value == 'filtered' %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Filtered</span>
+                    {% elif event.status.value == 'manually_resolved' %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800/50">Resolved</span>
                     {% else %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">{{ event.status.value }}</span>
                     {% endif %}
@@ -70,31 +74,37 @@
             <div class="text-right text-xs space-y-1">
                 <div class="text-slate-400">Total Attempts: <span class="font-semibold text-white">{{ event.attempts_count }}</span></div>
                 {% if event.next_retry_at %}
-                <div class="text-amber-400 font-medium">Next Retry: {{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
+                <div class="text-amber-400 font-medium">
+                    Next Retry: {{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
+                    <time data-countdown datetime="{{ event.next_retry_at.isoformat() }}" class="font-mono text-amber-300 ml-1"></time>
+                </div>
                 {% endif %}
-                <div class="text-slate-400">Ingested: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</div>
+                <div class="text-slate-400">
+                    Ingested: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
+                    (<time data-relative datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>)
+                </div>
             </div>
         </div>
     </div>
 
     {% if event.child_events %}
     <!-- Fan-Out Deliveries Card -->
-    <div class="dh-card p-5">
+    <div class="dh-card dh-card-static p-5">
         <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
             <span>🔀 Multi-Destination Deliveries</span>
-            <span class="text-slate-500 font-normal">({{ event.child_events | length }} Targets)</span>
+            <span class="text-slate-400 font-normal">({{ event.child_events | length }} Targets)</span>
         </h3>
         <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             {% for child in event.child_events %}
             <a href="/events/{{ child.id }}" class="p-3 rounded-lg bg-slate-950 border border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60 transition block space-y-1">
                 <div class="flex items-center justify-between">
                     <span class="font-mono text-xs text-indigo-300">{{ child.id }}</span>
-                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold {% if child.status.value == 'delivered' %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% elif child.status.value == 'retrying' %}bg-amber-950 text-amber-400 border border-amber-800/50{% elif child.status.value == 'dead_letter' %}bg-rose-950 text-rose-400 border border-rose-800/50{% else %}bg-slate-800 text-slate-300{% endif %}">
-                        {{ child.status.value }}
+                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold {% if child.status.value == 'delivered' %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% elif child.status.value == 'retrying' %}bg-amber-950 text-amber-400 border border-amber-800/50{% elif child.status.value == 'pending' %}bg-sky-950 text-sky-300 border border-sky-800/50{% elif child.status.value == 'dead_letter' %}bg-rose-950 text-rose-400 border border-rose-800/50{% elif child.status.value == 'filtered' %}bg-slate-800 text-slate-300 border border-slate-700{% elif child.status.value == 'manually_resolved' %}bg-indigo-950 text-indigo-300 border border-indigo-800/50{% else %}bg-slate-800 text-slate-300{% endif %}">
+                        {% if child.status.value == 'delivered' %}Delivered{% elif child.status.value == 'retrying' %}Retrying{% elif child.status.value == 'pending' %}Pending{% elif child.status.value == 'dead_letter' %}Dead Letter{% elif child.status.value == 'filtered' %}Filtered{% elif child.status.value == 'manually_resolved' %}Resolved{% else %}{{ child.status.value }}{% endif %}
                     </span>
                 </div>
                 <div class="text-xs text-cyan-400 font-semibold truncate">🎯 {{ child.destination_name or 'Destination' }}</div>
-                <div class="text-[11px] text-slate-500 font-mono truncate">{{ child.destination.target_url if child.destination else 'Custom Target' }}</div>
+                <div class="text-xs text-slate-400 font-mono truncate">{{ child.destination.target_url if child.destination else 'Custom Target' }}</div>
             </a>
             {% endfor %}
         </div>
@@ -103,11 +113,11 @@
 
     {% if transformed_payload_text %}
     <!-- Transformed Outbound Payload Card -->
-    <div class="dh-card overflow-hidden flex flex-col border-sky-800/60 bg-sky-950/20">
+    <div class="dh-card dh-card-static overflow-hidden flex flex-col border-sky-800/60 bg-sky-950/20">
         <div class="px-5 py-3 border-b border-sky-800/60 bg-sky-950/40 flex items-center justify-between">
             <div class="flex items-center gap-2">
                 <span class="text-xs font-semibold text-sky-300">🔄 Transformed Outbound Payload</span>
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-900/60 text-sky-200 border border-sky-700/50">Dispatched Downstream</span>
+                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-sky-900/60 text-sky-200 border border-sky-700/50">Dispatched Downstream</span>
             </div>
             <button onclick="copyToClipboard(document.getElementById('transformed-payload-content').innerText)" class="text-xs text-sky-400 hover:text-sky-300 font-medium">
                 Copy
@@ -122,12 +132,21 @@
     <!-- Payload & Headers Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Payload Card -->
-        <div class="dh-card overflow-hidden flex flex-col">
-            <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-300">Raw Webhook Payload (Exact Bytes Preserved)</span>
-                <button onclick="copyToClipboard(document.getElementById('payload-content').innerText)" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
-                    Copy
-                </button>
+        <div class="dh-card dh-card-static overflow-hidden flex flex-col">
+            <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold text-slate-300">Raw Webhook Payload (Exact Bytes Preserved)</span>
+                    <span class="px-1.5 py-0.5 rounded text-xs font-medium bg-slate-900 text-slate-300 border border-slate-700">🔒 Exact HMAC bytes preserved</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <div class="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5" role="group" aria-label="Payload display mode">
+                        <button id="payload-raw-btn" type="button" aria-pressed="true" class="px-2 py-0.5 text-xs font-semibold rounded bg-indigo-600 text-white transition">Raw</button>
+                        <button id="payload-pretty-btn" type="button" aria-pressed="false" class="px-2 py-0.5 text-xs font-semibold rounded text-slate-300 hover:text-white transition">Pretty</button>
+                    </div>
+                    <button onclick="copyToClipboard(document.getElementById('payload-content').innerText)" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
+                        Copy
+                    </button>
+                </div>
             </div>
             <div tabindex="0" role="region" aria-label="Raw webhook payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
                 <pre id="payload-content" class="text-xs text-slate-300 font-mono whitespace-pre-wrap">{{ event.payload_text }}</pre>
@@ -135,12 +154,12 @@
         </div>
 
         <!-- Headers Card -->
-        <div class="dh-card overflow-hidden flex flex-col">
+        <div class="dh-card dh-card-static overflow-hidden flex flex-col">
             <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
                 <span class="text-xs font-semibold text-slate-300">Inbound HTTP Headers</span>
                 <span class="text-xs text-slate-400 font-mono">{{ event.http_method }} • {{ event.content_type or 'no-type' }}</span>
             </div>
-            <div tabindex="0" role="region" aria-label="Raw webhook payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
+            <div tabindex="0" role="region" aria-label="Inbound HTTP headers" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
                 <table class="w-full text-left text-xs font-mono">
                     <tbody class="divide-y divide-slate-800/60">
                         {% for k, v in event.headers.items() %}
@@ -156,7 +175,7 @@
     </div>
 
     <!-- Delivery Attempts Timeline -->
-    <div class="dh-card overflow-hidden shadow-sm">
+    <div class="dh-card dh-card-static overflow-hidden shadow-sm">
         <div class="px-6 py-4 border-b border-slate-800">
             <h2 class="text-sm font-semibold text-slate-200">Delivery Attempt History</h2>
             <p class="text-xs text-slate-400 mt-0.5">Chronological record of all live attempts and manual replays.</p>
@@ -214,4 +233,39 @@
         </div>
     </div>
 </div>
+<script>
+    (function () {
+        const pre = document.getElementById('payload-content');
+        const rawBtn = document.getElementById('payload-raw-btn');
+        const prettyBtn = document.getElementById('payload-pretty-btn');
+        if (!pre || !rawBtn || !prettyBtn) return;
+
+        const exactRawText = pre.textContent;
+        let prettyText = null;
+        try {
+            prettyText = JSON.stringify(JSON.parse(exactRawText), null, 2);
+        } catch (e) {
+            prettyBtn.disabled = true;
+            prettyBtn.title = 'Payload is not valid JSON';
+            prettyBtn.classList.add('opacity-40', 'cursor-not-allowed');
+            return;
+        }
+
+        function setMode(mode) {
+            const isPretty = mode === 'pretty';
+            pre.textContent = isPretty ? prettyText : exactRawText;
+            prettyBtn.setAttribute('aria-pressed', String(isPretty));
+            rawBtn.setAttribute('aria-pressed', String(!isPretty));
+            prettyBtn.className = isPretty
+                ? 'px-2 py-0.5 text-xs font-semibold rounded bg-indigo-600 text-white transition'
+                : 'px-2 py-0.5 text-xs font-semibold rounded text-slate-300 hover:text-white transition';
+            rawBtn.className = !isPretty
+                ? 'px-2 py-0.5 text-xs font-semibold rounded bg-indigo-600 text-white transition'
+                : 'px-2 py-0.5 text-xs font-semibold rounded text-slate-300 hover:text-white transition';
+        }
+
+        rawBtn.addEventListener('click', () => setMode('raw'));
+        prettyBtn.addEventListener('click', () => setMode('pretty'));
+    })();
+</script>
 {% endblock %}

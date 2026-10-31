@@ -131,11 +131,14 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
 
 @router.get("/stats", response_model=SystemStatsResponse)
 async def get_system_stats(
+    endpoint_id: Optional[str] = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Returns real-time system metrics, delivery rates, and DLQ counts scoped to user."""
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
+    if endpoint_id:
+        user_ep_subquery = user_ep_subquery.where(Endpoint.id == endpoint_id)
 
     # Counts by status
     status_counts_stmt = (

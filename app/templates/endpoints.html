@@ -13,20 +13,25 @@
 
     <!-- Create New Endpoint Form -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl p-6 shadow-sm">
-        <h2 class="text-base font-semibold text-slate-200 mb-4">Register New Endpoint</h2>
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+            <h2 class="text-base font-semibold text-slate-200">Register New Endpoint</h2>
+            <span class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-950 border border-slate-700 text-slate-300 tabular-nums">
+                Endpoints: {{ endpoints|length }} / {{ '∞' if user.plan == 'pro' else '3' }} ({{ user.plan|upper }})
+            </span>
+        </div>
         <form id="create-endpoint-form" onsubmit="handleCreateEndpoint(event)" class="space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                     <label for="ep-name" class="block text-xs font-medium text-slate-300 mb-1">Endpoint Name</label>
-                    <input type="text" id="ep-name" required placeholder="e.g. Stripe Hoodie Payments" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <input type="text" id="ep-name" required placeholder="e.g. Stripe Hoodie Payments" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                 </div>
                 <div>
                     <label for="ep-slug" class="block text-xs font-medium text-slate-300 mb-1">Slug (Identifier)</label>
-                    <input type="text" id="ep-slug" required placeholder="e.g. stripe-hoodies" pattern="^[a-zA-Z0-9_-]+$" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <input type="text" id="ep-slug" required placeholder="e.g. stripe-hoodies" pattern="^[a-zA-Z0-9_-]+$" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
                 </div>
                 <div>
                     <label for="ep-provider" class="block text-xs font-medium text-slate-300 mb-1">Provider Preset</label>
-                    <select id="ep-provider" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <select id="ep-provider" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                         <option value="generic">⚡ Generic Webhook</option>
                         <option value="stripe">💳 Stripe</option>
                         <option value="shopify">🛍️ Shopify</option>
@@ -38,77 +43,109 @@
 
             <div>
                 <label for="ep-target" class="block text-xs font-medium text-slate-300 mb-1">Downstream Destination URL (Your App Server)</label>
-                <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
             </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                <div>
-                    <label for="ep-retries" class="block text-xs font-medium text-slate-300 mb-1">Max Retries</label>
-                    <input type="number" id="ep-retries" value="5" min="0" max="20" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+            <!-- Collapsible Section 1: Delivery & Rate-Limit Policy -->
+            <details class="group bg-slate-950/60 border border-slate-800 rounded-lg p-4">
+                <summary class="cursor-pointer text-xs font-semibold text-slate-300 flex items-center justify-between select-none">
+                    <span>⚙️ Delivery &amp; Rate-Limit Policy <span class="text-slate-400 font-normal ml-1">(defaults: 5 retries · 10s timeout · 60 req/min · burst 10)</span></span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                </summary>
+                <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mt-4">
+                    <div>
+                        <label for="ep-retries" class="block text-xs font-medium text-slate-300 mb-1">Max Retries</label>
+                        <input type="number" id="ep-retries" value="5" min="0" max="20" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label for="ep-timeout" class="block text-xs font-medium text-slate-300 mb-1">Timeout (seconds)</label>
+                        <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label for="ep-rate-limit" class="block text-xs font-medium text-slate-300 mb-1">Rate Limit (req/min)</label>
+                        <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label for="ep-burst" class="block text-xs font-medium text-slate-300 mb-1">Burst Capacity</label>
+                        <input type="number" id="ep-burst" value="10" min="1" max="1000" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    </div>
                 </div>
-                <div>
-                    <label for="ep-timeout" class="block text-xs font-medium text-slate-300 mb-1">Timeout (seconds)</label>
-                    <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-                </div>
-                <div>
-                    <label for="ep-rate-limit" class="block text-xs font-medium text-slate-300 mb-1">Rate Limit (req/min)</label>
-                    <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-                </div>
-                <div>
-                    <label for="ep-burst" class="block text-xs font-medium text-slate-300 mb-1">Burst Capacity</label>
-                    <input type="number" id="ep-burst" value="10" min="1" max="1000" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-                </div>
-            </div>
+            </details>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                <div>
-                    <label for="ep-filter-include" class="block text-xs font-medium text-slate-300 mb-1">
-                        Include Event Patterns <span class="text-slate-500 font-normal">(optional, e.g. <code>payment_intent.*, push</code>)</span>
-                    </label>
-                    <input type="text" id="ep-filter-include" placeholder="e.g. payment_intent.*, orders/create" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-                </div>
-                <div>
-                    <label for="ep-filter-exclude" class="block text-xs font-medium text-slate-300 mb-1">
-                        Exclude Event Patterns <span class="text-slate-500 font-normal">(optional, e.g. <code>charge.updated, ping</code>)</span>
-                    </label>
-                    <input type="text" id="ep-filter-exclude" placeholder="e.g. charge.updated, ping" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-                </div>
-            </div>
+            <!-- Collapsible Section 2: Event Filtering & Retention Policy -->
+            <details class="group bg-slate-950/60 border border-slate-800 rounded-lg p-4">
+                <summary class="cursor-pointer text-xs font-semibold text-slate-300 flex items-center justify-between select-none">
+                    <span>🔍 Event Filtering &amp; Retention Policy <span class="text-slate-400 font-normal ml-1">({% if user.plan == 'free' %}Free tier: 1d delivered · 7d DLQ{% else %}defaults: 7d delivered · 30d DLQ{% endif %} · JSONL archive)</span></span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                </summary>
+                <div class="space-y-4 mt-4">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="ep-filter-include" class="block text-xs font-medium text-slate-300 mb-1">
+                                Include Event Patterns <span class="text-slate-400 font-normal">(optional, e.g. <code>payment_intent.*, push</code>)</span>
+                            </label>
+                            <input type="text" id="ep-filter-include" placeholder="e.g. payment_intent.*, orders/create" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div>
+                            <label for="ep-filter-exclude" class="block text-xs font-medium text-slate-300 mb-1">
+                                Exclude Event Patterns <span class="text-slate-400 font-normal">(optional, e.g. <code>charge.updated, ping</code>)</span>
+                            </label>
+                            <input type="text" id="ep-filter-exclude" placeholder="e.g. charge.updated, ping" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                    </div>
 
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
-                <div>
-                    <label for="ep-retention-delivered" class="block text-xs font-medium text-slate-300 mb-1">
-                        Delivered Retention (days) <span class="text-slate-500 font-normal">(default: 7)</span>
-                    </label>
-                    <input type="number" id="ep-retention-delivered" value="7" min="1" max="3650" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label for="ep-retention-delivered" class="block text-xs font-medium text-slate-300 mb-1">
+                                Delivered Retention (days) <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}max: 1 on Free{% else %}default: 7{% endif %})</span>
+                            </label>
+                            <input type="number" id="ep-retention-delivered" value="{{ 1 if user.plan == 'free' else 7 }}" min="1" max="{{ 1 if user.plan == 'free' else 3650 }}" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div>
+                            <label for="ep-retention-dead-letter" class="block text-xs font-medium text-slate-300 mb-1">
+                                Dead-Letter Retention (days) <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}max: 7 on Free{% else %}default: 30{% endif %})</span>
+                            </label>
+                            <input type="number" id="ep-retention-dead-letter" value="{{ 7 if user.plan == 'free' else 30 }}" min="1" max="{{ 7 if user.plan == 'free' else 3650 }}" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div class="flex items-center pt-6">
+                            <label for="ep-archive-storage" class="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+                                <input type="checkbox" id="ep-archive-storage" checked class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-0">
+                                <span>Export to JSONL prior to deletion</span>
+                            </label>
+                        </div>
+                    </div>
+                    {% if user.plan == 'free' %}
+                    <p class="text-xs text-amber-300/90">
+                        Free plan caps retention at 1 day (delivered) and 7 days (dead-letter). Upgrade to Pro for up to 3,650 days of retention.
+                    </p>
+                    {% endif %}
                 </div>
-                <div>
-                    <label for="ep-retention-dead-letter" class="block text-xs font-medium text-slate-300 mb-1">
-                        Dead-Letter Retention (days) <span class="text-slate-500 font-normal">(default: 30)</span>
-                    </label>
-                    <input type="number" id="ep-retention-dead-letter" value="30" min="1" max="3650" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
-                </div>
-                <div class="flex items-center pt-6">
-                    <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
-                        <input type="checkbox" id="ep-archive-storage" checked class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span>Export to JSONL prior to deletion</span>
-                    </label>
-                </div>
-            </div>
+            </details>
 
-            <div>
-                <label for="ep-custom-headers" class="block text-xs font-medium text-slate-300 mb-1">
-                    Outbound Authentication & Custom Headers <span class="text-slate-500 font-normal">(optional JSON, e.g. <code>{"Authorization": "Bearer token123", "X-Api-Key": "secret"}</code>)</span>
-                </label>
-                <textarea id="ep-custom-headers" rows="2" placeholder='{"Authorization": "Bearer your_secret_token"}' class="w-full font-mono bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
-            </div>
+            <!-- Collapsible Section 3: Outbound Headers & Transformations -->
+            <details id="ep-advanced-security-details" class="group bg-slate-950/60 border border-slate-800 rounded-lg p-4">
+                <summary class="cursor-pointer text-xs font-semibold text-slate-300 flex items-center justify-between select-none">
+                    <span>🔐 Outbound Auth Headers &amp; Payload Transformations <span class="text-slate-400 font-normal ml-1">(optional JSON)</span></span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                </summary>
+                <div class="space-y-4 mt-4">
+                    <div>
+                        <label for="ep-custom-headers" class="block text-xs font-medium text-slate-300 mb-1">
+                            Outbound Authentication &amp; Custom Headers <span class="text-slate-400 font-normal">(optional JSON, e.g. <code>{"Authorization": "Bearer token123", "X-Api-Key": "secret"}</code>)</span>
+                        </label>
+                        <textarea id="ep-custom-headers" rows="2" aria-describedby="ep-custom-headers-err" placeholder='{"Authorization": "Bearer your_secret_token"}' class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+                        <p id="ep-custom-headers-err" role="alert" class="mt-1 hidden text-xs text-rose-300"></p>
+                    </div>
 
-            <div>
-                <label for="ep-transform-rules" class="block text-xs font-medium text-slate-300 mb-1">
-                    Payload Transformation Rules <span class="text-slate-500 font-normal">(optional JSON array, e.g. <code>[{"action": "rename", "from_path": "id", "to_path": "order_id"}]</code>)</span>
-                </label>
-                <textarea id="ep-transform-rules" rows="2" placeholder='[{"action": "mask", "path": "card.number"}]' class="w-full font-mono bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
-            </div>
+                    <div>
+                        <label for="ep-transform-rules" class="block text-xs font-medium text-slate-300 mb-1">
+                            Payload Transformation Rules <span class="text-slate-400 font-normal">(optional JSON array, e.g. <code>[{"action": "rename", "from_path": "id", "to_path": "order_id"}]</code>)</span>
+                        </label>
+                        <textarea id="ep-transform-rules" rows="2" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+                        <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden text-xs text-rose-300"></p>
+                    </div>
+                </div>
+            </details>
 
             <div class="pt-2 flex justify-end">
                 <button type="submit" class="px-5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
@@ -129,10 +166,12 @@
 
         <div class="divide-y divide-slate-800/80">
             {% for ep in endpoints %}
+            {% set eff_del = [ep.retention_days_delivered or 7, 1]|min if user.plan == 'free' else (ep.retention_days_delivered or 7) %}
+            {% set eff_dlq = [ep.retention_days_dead_letter or 30, 7]|min if user.plan == 'free' else (ep.retention_days_dead_letter or 30) %}
             <div class="p-6 space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <div>
-                        <div class="flex items-center gap-2">
+                        <div class="flex items-center gap-2 flex-wrap">
                             <span class="text-base font-bold text-white">{{ ep.name }}</span>
                             {% if ep.provider == 'stripe' %}
                                 <span class="px-2 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">💳 Stripe</span>
@@ -149,8 +188,8 @@
                                 {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
                             </span>
                             {% if tunnel_manager and tunnel_manager.has_active_forwarder(ep.id) %}
-                            <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-500/60 animate-pulse flex items-center gap-1">
-                                <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+                            <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-500/60 flex items-center gap-1.5">
+                                <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                                 TUNNEL ACTIVE
                             </span>
                             {% endif %}
@@ -162,7 +201,7 @@
                             <span class="text-slate-600">•</span>
                             <span>Burst: <span class="text-slate-300 font-mono">{{ ep.rate_limit_burst }}</span></span>
                             <span class="text-slate-600">•</span>
-                            <span>Retention: <span class="text-slate-300 font-mono">{{ ep.retention_days_delivered or 7 }}d delivered / {{ ep.retention_days_dead_letter or 30 }}d DLQ</span></span>
+                            <span>Retention: <span class="text-slate-300 font-mono">{{ eff_del }}d delivered / {{ eff_dlq }}d DLQ</span></span>
                             {% if ep.archive_cold_storage != False %}
                             <span class="text-slate-600">•</span>
                             <span class="text-indigo-400 font-mono">📦 JSONL Archive</span>
@@ -196,18 +235,30 @@
                         <!-- Secondary Fan-Out Destinations -->
                         {% if ep.destinations %}
                         <div class="mt-2.5 space-y-1.5">
-                            <div class="text-[11px] font-semibold uppercase text-slate-400 flex items-center gap-1.5">
+                            <div class="text-xs font-semibold uppercase text-slate-400 flex items-center gap-1.5">
                                 <span>🔀 Multi-Destination Fan-Out</span>
-                                <span class="text-slate-500 font-normal">({{ ep.destinations | length }} Secondary Target{% if ep.destinations | length > 1 %}s{% endif %}):</span>
+                                <span class="text-slate-400 font-normal">({{ ep.destinations | length }} Secondary Target{% if ep.destinations | length > 1 %}s{% endif %}):</span>
                             </div>
                             <div class="flex flex-wrap gap-2">
                                 {% for d in ep.destinations %}
                                 <div class="px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-xs flex items-center gap-2">
                                     <span class="text-cyan-400 font-medium">🎯 {{ d.name }}</span>
-                                    <span class="font-mono text-slate-400 truncate max-w-[220px]">{{ d.target_url }}</span>
-                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold {% if d.is_active %}text-emerald-400 bg-emerald-950/60{% else %}text-slate-500 bg-slate-900{% endif %}">
+                                    <span class="font-mono text-slate-400 truncate max-w-[220px]" title="{{ d.target_url }}">{{ d.target_url }}</span>
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold {% if d.is_active %}text-emerald-400 bg-emerald-950/60{% else %}text-slate-400 bg-slate-900{% endif %}">
                                         {{ "ACTIVE" if d.is_active else "PAUSED" }}
                                     </span>
+                                    <button type="button"
+                                        onclick="toggleDestination('{{ ep.id }}', '{{ d.id }}', {{ 'false' if d.is_active else 'true' }})"
+                                        class="text-slate-300 hover:text-white underline ml-1">
+                                        {{ "Pause" if d.is_active else "Resume" }}
+                                    </button>
+                                    <button type="button"
+                                        data-dest-name="{{ d.name }}"
+                                        onclick="deleteDestination('{{ ep.id }}', '{{ d.id }}', this.dataset.destName)"
+                                        aria-label="Delete destination {{ d.name }}"
+                                        class="text-rose-400 hover:text-rose-300 font-medium">
+                                        Remove
+                                    </button>
                                 </div>
                                 {% endfor %}
                             </div>
@@ -234,7 +285,10 @@
                         </button>
                         <button type="button"
                             data-ep-id="{{ ep.id }}"
-                            onclick="deleteEndpoint(this.dataset.epId)"
+                            data-ep-name="{{ ep.name }}"
+                            data-ep-slug="{{ ep.slug }}"
+                            data-ep-events="{{ endpoint_event_counts.get(ep.id, 0) if endpoint_event_counts is defined else 0 }}"
+                            onclick="openDeleteEndpointModal(this.dataset.epId, this.dataset.epName, this.dataset.epSlug, Number(this.dataset.epEvents || 0))"
                             class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
                             Delete
                         </button>
@@ -246,8 +300,15 @@
                     <div class="bg-slate-950 p-3 rounded-lg border border-slate-800">
                         <div class="text-xs uppercase font-semibold text-slate-400 mb-1">Secret Ingest URL (Recommended)</div>
                         <div class="flex items-center justify-between gap-2">
-                            <code class="text-indigo-300 truncate">{{ base_url }}/wh/{{ ep.secret_token }}</code>
-                            <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="text-slate-400 hover:text-white shrink-0 font-medium">Copy</button>
+                            <code id="secret-url-{{ ep.id }}"
+                                  data-masked="{{ base_url }}/wh/••••••••{{ ep.secret_token[-4:] if ep.secret_token else '' }}"
+                                  data-full="{{ base_url }}/wh/{{ ep.secret_token }}"
+                                  data-revealed="false"
+                                  class="text-indigo-300 truncate">{{ base_url }}/wh/••••••••{{ ep.secret_token[-4:] if ep.secret_token else '' }}</code>
+                            <div class="flex items-center gap-2.5 shrink-0">
+                                <button type="button" onclick="toggleSecretUrl('{{ ep.id }}', this)" class="text-slate-400 hover:text-white font-medium">Reveal</button>
+                                <button type="button" onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="text-slate-400 hover:text-white font-medium">Copy</button>
+                            </div>
                         </div>
                     </div>
 
@@ -261,14 +322,28 @@
                 </div>
 
                 <!-- Local Developer CLI Tunnel Box -->
-                <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                    <div class="flex items-center gap-2 overflow-hidden">
-                        <span class="text-indigo-400 font-semibold shrink-0">💻 Local CLI:</span>
-                        <code class="text-slate-300 font-mono truncate">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook</code>
+                <div class="bg-slate-950 p-3 rounded-lg border border-slate-800/80 space-y-2 text-xs">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 overflow-hidden">
+                            <span class="text-indigo-400 font-semibold shrink-0">💻 Local CLI:</span>
+                            <code id="cli-cmd-{{ ep.id }}" class="text-slate-300 font-mono truncate">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook -s {{ base_url }} -k &lt;YOUR_API_KEY&gt;</code>
+                        </div>
+                        <button type="button" onclick="copyToClipboard(document.getElementById('cli-cmd-{{ ep.id }}').textContent)" class="text-slate-400 hover:text-white shrink-0 font-medium self-end sm:self-center">
+                            Copy Command
+                        </button>
                     </div>
-                    <button onclick="copyToClipboard('deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook')" class="text-slate-400 hover:text-white shrink-0 font-medium self-end sm:self-center">
-                        Copy Command
-                    </button>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-900 text-slate-400">
+                        <div class="flex items-center gap-2">
+                            <label for="cli-target-{{ ep.id }}" class="text-xs text-slate-400">Local target:</label>
+                            <input id="cli-target-{{ ep.id }}" type="url" value="http://localhost:3000/webhook"
+                                data-ep-id="{{ ep.id }}"
+                                data-ep-slug="{{ ep.slug }}"
+                                data-base-url="{{ base_url }}"
+                                oninput="updateCliCommand(this.dataset.epId, this.dataset.epSlug, this.dataset.baseUrl, this.value)"
+                                class="bg-slate-900 border border-slate-700 rounded px-2 py-0.5 font-mono text-xs text-slate-200 w-56 focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <a href="#api-keys" class="text-indigo-400 hover:text-indigo-300 underline">Need an API key? Generate one below ↓</a>
+                    </div>
                 </div>
             </div>
             {% else %}
@@ -280,11 +355,11 @@
     </div>
 
     <!-- Developer API Keys Section -->
-    <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
+    <div id="api-keys" class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
         <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
             <div>
                 <h2 class="text-base font-semibold text-slate-200">Developer API Keys</h2>
-                <p class="text-xs text-slate-400 mt-0.5">Use API keys to authenticate programmatic requests to the DeadHook REST API.</p>
+                <p class="text-xs text-slate-400 mt-0.5">Use API keys to authenticate programmatic requests to the DeadHook REST API and CLI tunnel.</p>
             </div>
             <button onclick="openCreateKeyModal()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                 + Generate API Key
@@ -299,12 +374,14 @@
     </div>
 </div>
 
-<!-- Modal for Creating API Key -->
-<div id="key-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+<!-- Dialog for Creating API Key -->
+<dialog id="key-modal" aria-labelledby="key-modal-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-0 text-slate-100 shadow-2xl">
+    <div class="p-6 space-y-4">
         <div class="flex items-center justify-between">
-            <h3 class="text-lg font-bold text-white">Generate New API Key</h3>
-            <button onclick="closeCreateKeyModal()" class="text-slate-400 hover:text-white">&times;</button>
+            <h3 id="key-modal-title" class="text-lg font-bold text-white">Generate New API Key</h3>
+            <button type="button" onclick="closeCreateKeyModal()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
+                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
         </div>
 
         <div id="key-create-form-view">
@@ -312,11 +389,11 @@
             <div class="space-y-3">
                 <div>
                     <label for="new-key-name" class="block text-xs font-medium text-slate-300 mb-1">Key Name</label>
-                    <input type="text" id="new-key-name" placeholder="e.g. Production Pipeline" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <input type="text" id="new-key-name" placeholder="e.g. Production Pipeline" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
-                    <button onclick="closeCreateKeyModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
-                    <button onclick="submitCreateKey()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Generate Key</button>
+                    <button type="button" onclick="closeCreateKeyModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
+                    <button type="button" onclick="submitCreateKey()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Generate Key</button>
                 </div>
             </div>
         </div>
@@ -327,20 +404,115 @@
                 ⚠️ Make sure to copy your API key now. You will not be able to see it again!
             </div>
             <div>
-                <label class="block text-xs uppercase font-semibold text-slate-400 mb-1">Secret API Key</label>
+                <label for="revealed-secret-key" class="block text-xs uppercase font-semibold text-slate-400 mb-1">Secret API Key</label>
                 <div class="flex items-center gap-2">
                     <input type="text" id="revealed-secret-key" readonly class="w-full bg-slate-950 border border-indigo-700/60 rounded-lg px-3 py-2 font-mono text-xs text-indigo-300 select-all">
-                    <button onclick="copyToClipboard(document.getElementById('revealed-secret-key').value)" class="px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Copy</button>
+                    <button type="button" onclick="copyToClipboard(document.getElementById('revealed-secret-key').value)" class="px-3 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg">Copy</button>
                 </div>
             </div>
             <div class="flex justify-end pt-2">
-                <button onclick="finishKeyCreation()" class="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg">Done</button>
+                <button type="button" onclick="finishKeyCreation()" class="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg">Done</button>
             </div>
         </div>
     </div>
-</div>
+</dialog>
+
+<!-- Dialog for Safe Endpoint Deletion -->
+<dialog id="delete-ep-modal" aria-labelledby="delete-ep-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-0 text-slate-100 shadow-2xl">
+    <div class="p-6 space-y-4">
+        <div class="flex items-center justify-between">
+            <h3 id="delete-ep-title" class="text-lg font-bold text-white">Delete Endpoint</h3>
+            <button type="button" onclick="closeDeleteEndpointModal()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
+                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+        </div>
+        <div class="p-3 bg-rose-950/60 border border-rose-800/60 rounded-lg text-rose-200 text-xs space-y-1">
+            <p class="font-semibold">Permanent destructive action</p>
+            <p>Deleting <span id="delete-ep-name" class="font-bold text-white"></span> (<code id="delete-ep-slug-code" class="font-mono text-rose-300"></code>) will permanently delete <strong id="delete-ep-count" class="tabular-nums text-white">0</strong> buffered webhook events and all delivery attempt logs.</p>
+        </div>
+        <div>
+            <label for="delete-ep-confirm-input" class="block text-xs font-medium text-slate-300 mb-1">
+                Type <code id="delete-ep-slug-prompt" class="font-mono text-rose-300"></code> to confirm
+            </label>
+            <input type="text" id="delete-ep-confirm-input" autocomplete="off" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 font-mono focus:outline-none focus:border-rose-500">
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="closeDeleteEndpointModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
+            <button id="delete-ep-confirm-btn" type="button" disabled onclick="confirmDeleteEndpoint()" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 disabled:opacity-40 text-white rounded-lg transition">
+                Delete Endpoint
+            </button>
+        </div>
+    </div>
+</dialog>
 
 <script>
+    function openDialogEl(dlg) {
+        if (!dlg) return;
+        if (typeof dlg.showModal === 'function') {
+            if (!dlg.open) dlg.showModal();
+        } else {
+            dlg.setAttribute('open', '');
+        }
+    }
+
+    function closeDialogEl(dlg) {
+        if (!dlg) return;
+        if (typeof dlg.close === 'function' && dlg.open) {
+            dlg.close();
+        } else {
+            dlg.removeAttribute('open');
+        }
+    }
+
+    // Auto-slugify Endpoint Name into Slug until Slug is edited manually
+    document.addEventListener('DOMContentLoaded', () => {
+        const nameInput = document.getElementById('ep-name');
+        const slugInput = document.getElementById('ep-slug');
+        let slugManuallyEdited = false;
+
+        if (slugInput) {
+            slugInput.addEventListener('input', () => {
+                slugManuallyEdited = slugInput.value.trim().length > 0;
+            });
+        }
+        if (nameInput && slugInput) {
+            nameInput.addEventListener('input', () => {
+                if (slugManuallyEdited) return;
+                const generated = nameInput.value
+                    .toLowerCase()
+                    .replace(/[^a-z0-9_-]+/g, '-')
+                    .replace(/^-+|-+$/g, '')
+                    .slice(0, 48);
+                slugInput.value = generated;
+            });
+        }
+
+        // Attach backdrop click-to-close to all native dialogs
+        ['key-modal', 'delete-ep-modal', 'dest-modal', 'transform-modal'].forEach((id) => {
+            const dlg = document.getElementById(id);
+            if (dlg) {
+                dlg.addEventListener('click', (e) => {
+                    if (e.target === dlg) closeDialogEl(dlg);
+                });
+            }
+        });
+
+        const delInput = document.getElementById('delete-ep-confirm-input');
+        const delBtn = document.getElementById('delete-ep-confirm-btn');
+        if (delInput && delBtn) {
+            delInput.addEventListener('input', () => {
+                delBtn.disabled = delInput.value.trim() !== pendingDeleteEndpoint.slug;
+            });
+        }
+    });
+
+    function updateCliCommand(epId, slug, baseUrl, targetUrl) {
+        const codeEl = document.getElementById(`cli-cmd-${epId}`);
+        if (!codeEl) return;
+        const cleanTarget = (targetUrl || '').trim() || 'http://localhost:3000/webhook';
+        codeEl.textContent = `deadhook listen -e ${slug} -f ${cleanTarget} -s ${baseUrl} -k <YOUR_API_KEY>`;
+    }
+
     async function loadApiKeys() {
         const container = document.getElementById('api-keys-container');
         try {
@@ -386,11 +558,11 @@
         document.getElementById('new-key-name').value = '';
         document.getElementById('key-create-form-view').classList.remove('hidden');
         document.getElementById('key-revealed-view').classList.add('hidden');
-        document.getElementById('key-modal').classList.remove('hidden');
+        openDialogEl(document.getElementById('key-modal'));
     }
 
     function closeCreateKeyModal() {
-        document.getElementById('key-modal').classList.add('hidden');
+        closeDialogEl(document.getElementById('key-modal'));
     }
 
     async function submitCreateKey() {
@@ -445,8 +617,40 @@
     // Initialize keys on load
     document.addEventListener('DOMContentLoaded', loadApiKeys);
 
+    function showFieldError(fieldId, message) {
+        const field = document.getElementById(fieldId);
+        const errEl = document.getElementById(`${fieldId}-err`);
+        const detailsEl = field ? field.closest('details') : null;
+        if (detailsEl) detailsEl.open = true;
+        if (field) {
+            field.setAttribute('aria-invalid', 'true');
+            field.classList.add('border-rose-500');
+            field.focus();
+        }
+        if (errEl) {
+            errEl.textContent = message;
+            errEl.classList.remove('hidden');
+        }
+    }
+
+    function clearFieldError(fieldId) {
+        const field = document.getElementById(fieldId);
+        const errEl = document.getElementById(`${fieldId}-err`);
+        if (field) {
+            field.removeAttribute('aria-invalid');
+            field.classList.remove('border-rose-500');
+        }
+        if (errEl) {
+            errEl.textContent = '';
+            errEl.classList.add('hidden');
+        }
+    }
+
     async function handleCreateEndpoint(e) {
         e.preventDefault();
+        clearFieldError('ep-custom-headers');
+        clearFieldError('ep-transform-rules');
+
         const payload = {
             name: document.getElementById('ep-name').value,
             slug: document.getElementById('ep-slug').value,
@@ -466,9 +670,14 @@
         const customHeadersRaw = document.getElementById('ep-custom-headers').value.trim();
         if (customHeadersRaw) {
             try {
-                payload.custom_headers = JSON.parse(customHeadersRaw);
+                const parsedHeaders = JSON.parse(customHeadersRaw);
+                if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
+                    showFieldError('ep-custom-headers', 'Custom headers must be a JSON object of key-value pairs.');
+                    return;
+                }
+                payload.custom_headers = parsedHeaders;
             } catch (err) {
-                showToast("Custom headers must be a valid JSON object", "error");
+                showFieldError('ep-custom-headers', `Invalid JSON in Custom Headers: ${err.message}`);
                 return;
             }
         }
@@ -478,12 +687,12 @@
             try {
                 const parsedRules = JSON.parse(transformRulesRaw);
                 if (!Array.isArray(parsedRules)) {
-                    showToast("Transformation rules must be a JSON array of rule objects", "error");
+                    showFieldError('ep-transform-rules', 'Transformation rules must be a JSON array of rule objects.');
                     return;
                 }
                 payload.transformation_rules = parsedRules;
             } catch (err) {
-                showToast("Transformation rules must be valid JSON", "error");
+                showFieldError('ep-transform-rules', `Invalid JSON in Transformation Rules: ${err.message}`);
                 return;
             }
         }
@@ -495,8 +704,7 @@
                 body: JSON.stringify(payload)
             });
             if (res.ok) {
-                showToast("Endpoint created successfully!");
-                setTimeout(() => window.location.reload(), 600);
+                reloadWithToast("Endpoint created successfully!");
             } else {
                 const err = await res.json();
                 showToast(err.detail || "Error creating endpoint", "error");
@@ -506,19 +714,43 @@
         }
     }
 
-    async function deleteEndpoint(epId) {
-        if (!confirm("Are you sure you want to delete this endpoint and all its buffered logs?")) return;
+    let pendingDeleteEndpoint = { id: null, slug: '' };
+
+    function openDeleteEndpointModal(epId, epName, epSlug, eventCount) {
+        pendingDeleteEndpoint = { id: epId, slug: epSlug };
+        document.getElementById('delete-ep-name').textContent = epName;
+        document.getElementById('delete-ep-slug-code').textContent = `/wh/${epSlug}`;
+        document.getElementById('delete-ep-slug-prompt').textContent = epSlug;
+        document.getElementById('delete-ep-count').textContent = String(eventCount || 0);
+        const input = document.getElementById('delete-ep-confirm-input');
+        const btn = document.getElementById('delete-ep-confirm-btn');
+        if (input) input.value = '';
+        if (btn) btn.disabled = true;
+        openDialogEl(document.getElementById('delete-ep-modal'));
+    }
+
+    function closeDeleteEndpointModal() {
+        closeDialogEl(document.getElementById('delete-ep-modal'));
+    }
+
+    async function confirmDeleteEndpoint() {
+        if (!pendingDeleteEndpoint.id) return;
+        const epId = pendingDeleteEndpoint.id;
+        closeDeleteEndpointModal();
         try {
             const res = await fetch(`/api/endpoints/${epId}`, { method: 'DELETE' });
             if (res.ok) {
-                showToast("Endpoint deleted");
-                setTimeout(() => window.location.reload(), 600);
+                reloadWithToast("Endpoint deleted");
             } else {
                 showToast("Failed to delete endpoint", "error");
             }
         } catch (err) {
             showToast("Network error deleting endpoint", "error");
         }
+    }
+
+    async function deleteEndpoint(epId) {
+        openDeleteEndpointModal(epId, epId, epId, 0);
     }
 
     async function triggerRetentionSweep(epId) {
@@ -528,8 +760,7 @@
             const res = await fetch(url, { method: 'POST' });
             if (res.ok) {
                 const data = await res.json();
-                showToast(data.message);
-                setTimeout(() => window.location.reload(), 1200);
+                reloadWithToast(data.message);
             } else {
                 const err = await res.json();
                 showToast(err.detail || "Sweep failed", "error");
@@ -538,16 +769,17 @@
             showToast("Network error running retention sweep", "error");
         }
     }
+
     function openAddDestinationModal(epId, epName) {
         document.getElementById('dest-ep-id').value = epId;
         document.getElementById('dest-ep-name-display').innerText = epName;
         document.getElementById('dest-name').value = '';
         document.getElementById('dest-target-url').value = '';
-        document.getElementById('dest-modal').classList.remove('hidden');
+        openDialogEl(document.getElementById('dest-modal'));
     }
 
     function closeAddDestinationModal() {
-        document.getElementById('dest-modal').classList.add('hidden');
+        closeDialogEl(document.getElementById('dest-modal'));
     }
 
     async function submitAddDestination(e) {
@@ -565,15 +797,98 @@
                 body: JSON.stringify({ name: name, target_url: targetUrl })
             });
             if (res.ok) {
-                showToast("Fan-out target added successfully!");
                 closeAddDestinationModal();
-                setTimeout(() => window.location.reload(), 600);
+                reloadWithToast("Fan-out target added successfully!");
             } else {
                 const err = await res.json();
                 showToast(err.detail || "Error adding target", "error");
             }
         } catch (err) {
             showToast("Network error adding target", "error");
+        }
+    }
+
+    function toggleSecretUrl(epId, btnEl) {
+        const codeEl = document.getElementById(`secret-url-${epId}`);
+        if (!codeEl) return;
+        const isRevealed = codeEl.dataset.revealed === 'true';
+        codeEl.textContent = isRevealed ? codeEl.dataset.masked : codeEl.dataset.full;
+        codeEl.dataset.revealed = String(!isRevealed);
+        if (btnEl) btnEl.textContent = isRevealed ? 'Reveal' : 'Hide';
+    }
+
+    async function toggleDestination(epId, destId, newActiveState) {
+        try {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}/destinations/${encodeURIComponent(destId)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_active: Boolean(newActiveState) })
+            });
+            if (res.ok) {
+                reloadWithToast(newActiveState ? "Fan-out destination resumed" : "Fan-out destination paused");
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Failed to update destination", "error");
+            }
+        } catch (err) {
+            showToast("Network error updating destination", "error");
+        }
+    }
+
+    async function deleteDestination(epId, destId, destName) {
+        if (!confirm(`Remove fan-out destination "${destName || destId}"?`)) return;
+        try {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}/destinations/${encodeURIComponent(destId)}`, {
+                method: 'DELETE'
+            });
+            if (res.ok) {
+                reloadWithToast("Fan-out destination removed");
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Failed to remove destination", "error");
+            }
+        } catch (err) {
+            showToast("Network error removing destination", "error");
+        }
+    }
+
+    async function loadLatestEventSample() {
+        const statusEl = document.getElementById('transform-test-status');
+        const sampleEl = document.getElementById('transform-sample-input');
+        if (!currentTransformTarget.id || !sampleEl) return;
+        if (statusEl) {
+            statusEl.innerText = "Loading latest ingested webhook for this endpoint...";
+            statusEl.className = "text-xs text-slate-400 font-mono";
+        }
+        try {
+            const listRes = await fetch(`/api/events?endpoint_id=${encodeURIComponent(currentTransformTarget.id)}&limit=1`);
+            if (!listRes.ok) throw new Error("Failed to query endpoint events");
+            const list = await listRes.json();
+            if (!Array.isArray(list) || list.length === 0) {
+                if (statusEl) {
+                    statusEl.innerText = "No events found for this endpoint yet. Using default sample.";
+                    statusEl.className = "text-xs text-amber-400 font-mono";
+                }
+                return;
+            }
+            const detailRes = await fetch(`/api/events/${encodeURIComponent(list[0].id)}`);
+            if (!detailRes.ok) throw new Error("Failed to load event payload");
+            const detail = await detailRes.json();
+            const rawText = detail.payload_text || "{}";
+            try {
+                sampleEl.value = JSON.stringify(JSON.parse(rawText), null, 2);
+            } catch (e) {
+                sampleEl.value = rawText;
+            }
+            if (statusEl) {
+                statusEl.innerText = `Loaded payload from ${list[0].id}`;
+                statusEl.className = "text-xs text-emerald-400 font-mono";
+            }
+        } catch (err) {
+            if (statusEl) {
+                statusEl.innerText = `Error loading latest event: ${err.message}`;
+                statusEl.className = "text-xs text-rose-400 font-mono";
+            }
         }
     }
 
@@ -609,11 +924,11 @@
         }, null, 2);
         document.getElementById('transform-test-output').value = '';
         document.getElementById('transform-test-status').innerText = 'Ready to test.';
-        document.getElementById('transform-modal').classList.remove('hidden');
+        openDialogEl(document.getElementById('transform-modal'));
     }
 
     function closeTransformModal() {
-        document.getElementById('transform-modal').classList.add('hidden');
+        closeDialogEl(document.getElementById('transform-modal'));
     }
 
     async function testTransformRules() {
@@ -685,9 +1000,8 @@
                 body: JSON.stringify({ transformation_rules: rules })
             });
             if (res.ok) {
-                showToast("Transformation rules saved successfully!");
                 closeTransformModal();
-                setTimeout(() => window.location.reload(), 600);
+                reloadWithToast("Transformation rules saved successfully!");
             } else {
                 const err = await res.json();
                 showToast(err.detail || "Error saving rules", "error");
@@ -698,14 +1012,16 @@
     }
 </script>
 
-<!-- Modal for Adding Fan-Out Destination -->
-<div id="dest-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+<!-- Dialog for Adding Fan-Out Destination -->
+<dialog id="dest-modal" aria-labelledby="dest-modal-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-0 text-slate-100 shadow-2xl">
+    <div class="p-6 space-y-4">
         <div class="flex items-center justify-between">
-            <h3 class="text-base font-bold text-white flex items-center gap-2">
+            <h3 id="dest-modal-title" class="text-base font-bold text-white flex items-center gap-2">
                 <span>🔀 Add Fan-Out Target</span>
             </h3>
-            <button onclick="closeAddDestinationModal()" class="text-slate-400 hover:text-white">&times;</button>
+            <button type="button" onclick="closeAddDestinationModal()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
+                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
         </div>
         <p class="text-xs text-slate-400">
             Route incoming webhooks for <span id="dest-ep-name-display" class="text-white font-semibold"></span> concurrently to an additional downstream server.
@@ -713,29 +1029,31 @@
         <form onsubmit="submitAddDestination(event)" class="space-y-3">
             <input type="hidden" id="dest-ep-id">
             <div>
-                <label class="block text-xs font-medium text-slate-300 mb-1">Target Name</label>
-                <input type="text" id="dest-name" required placeholder="e.g. Analytics Pipeline, Staging Environment" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
+                <label for="dest-name" class="block text-xs font-medium text-slate-300 mb-1">Target Name</label>
+                <input type="text" id="dest-name" required placeholder="e.g. Analytics Pipeline, Staging Environment" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
             </div>
             <div>
-                <label class="block text-xs font-medium text-slate-300 mb-1">Target URL</label>
-                <input type="url" id="dest-target-url" required placeholder="https://analytics.example.com/webhooks" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
+                <label for="dest-target-url" class="block text-xs font-medium text-slate-300 mb-1">Target URL</label>
+                <input type="url" id="dest-target-url" required placeholder="https://analytics.example.com/webhooks" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
             </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeAddDestinationModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
-                <button type="submit" class="px-4 py-2 text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg">Add Fan-Out Target</button>
+                <button type="submit" class="px-4 py-2 text-xs font-semibold bg-cyan-700 hover:bg-cyan-600 text-white rounded-lg">Add Fan-Out Target</button>
             </div>
         </form>
     </div>
-</div>
+</dialog>
 
-<!-- Modal for Payload Transformations -->
-<div id="transform-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+<!-- Dialog for Payload Transformations -->
+<dialog id="transform-modal" aria-labelledby="transform-modal-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-0 text-slate-100 shadow-2xl">
+    <div class="p-6 space-y-4 max-h-[85vh] overflow-y-auto">
         <div class="flex items-center justify-between">
             <h3 id="transform-modal-title" class="text-base font-bold text-white flex items-center gap-2">
                 <span>🔄 Payload Transformations</span>
             </h3>
-            <button onclick="closeTransformModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+            <button type="button" onclick="closeTransformModal()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
+                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
         </div>
         <p class="text-xs text-slate-400">
             Configure declarative mutation rules applied to outbound deliveries. Raw incoming payload bytes remain untouched in durable storage.
@@ -744,10 +1062,10 @@
         <div class="space-y-4">
             <div>
                 <div class="flex items-center justify-between mb-1">
-                    <label class="block text-xs font-semibold text-slate-300">Transformation Rules (JSON Array)</label>
-                    <span class="text-[11px] text-slate-500">Actions: <code>rename</code>, <code>remove</code>, <code>set</code>, <code>mask</code>, <code>extract_root</code></span>
+                    <label for="transform-rules-input" class="block text-xs font-semibold text-slate-300">Transformation Rules (JSON Array)</label>
+                    <span class="text-xs text-slate-400">Actions: <code>rename</code>, <code>remove</code>, <code>set</code>, <code>mask</code>, <code>extract_root</code></span>
                 </div>
-                <textarea id="transform-rules-input" rows="6" class="w-full font-mono bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 focus:outline-none focus:border-sky-500"></textarea>
+                <textarea id="transform-rules-input" rows="6" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg p-3 text-xs text-slate-200 focus:outline-none focus:border-sky-500"></textarea>
             </div>
 
             <!-- Interactive Tester -->
@@ -756,19 +1074,24 @@
                     <span class="text-xs font-semibold text-sky-400 uppercase tracking-wider flex items-center gap-1.5">
                         <span>🧪 Live Rule Tester</span>
                     </span>
-                    <button type="button" onclick="testTransformRules()" class="px-3 py-1 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition shadow-sm">
+                    <button type="button" onclick="testTransformRules()" class="px-3 py-1 text-xs font-semibold bg-sky-700 hover:bg-sky-600 text-white rounded-lg transition shadow-sm">
                         ▶ Test Transformation
                     </button>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
-                        <label class="block text-[11px] font-medium text-slate-400 mb-1">Sample Inbound JSON</label>
-                        <textarea id="transform-sample-input" rows="6" class="w-full font-mono bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-300 focus:outline-none focus:border-slate-600"></textarea>
+                        <div class="flex items-center justify-between mb-1">
+                            <label for="transform-sample-input" class="block text-xs font-medium text-slate-400">Sample Inbound JSON</label>
+                            <button type="button" onclick="loadLatestEventSample()" class="text-xs text-sky-400 hover:text-sky-300 underline font-medium">
+                                Load latest event
+                            </button>
+                        </div>
+                        <textarea id="transform-sample-input" rows="6" class="w-full font-mono bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-xs text-slate-300 focus:outline-none focus:border-sky-500"></textarea>
                     </div>
                     <div>
-                        <label class="block text-[11px] font-medium text-slate-400 mb-1">Transformed Output</label>
-                        <textarea id="transform-test-output" rows="6" readonly placeholder="Output will appear here..." class="w-full font-mono bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-sky-300 focus:outline-none"></textarea>
+                        <label for="transform-test-output" class="block text-xs font-medium text-slate-400 mb-1">Transformed Output</label>
+                        <textarea id="transform-test-output" rows="6" readonly placeholder="Output will appear here..." class="w-full font-mono bg-slate-900 border border-slate-600 rounded-lg p-2.5 text-xs text-sky-300 focus:outline-none"></textarea>
                     </div>
                 </div>
 
@@ -777,9 +1100,9 @@
 
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeTransformModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
-                <button type="button" onclick="saveTransformRules()" class="px-4 py-2 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition shadow-lg shadow-sky-600/30">Save Transformation Rules</button>
+                <button type="button" onclick="saveTransformRules()" class="px-4 py-2 text-xs font-semibold bg-sky-700 hover:bg-sky-600 text-white rounded-lg transition shadow-lg shadow-sky-600/30">Save Transformation Rules</button>
             </div>
         </div>
     </div>
-</div>
+</dialog>
 {% endblock %}

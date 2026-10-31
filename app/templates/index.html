@@ -6,17 +6,15 @@
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
             <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Activity & DLQ</h1>
-            <p class="text-slate-400 text-sm mt-1 flex items-center gap-2"><span id="live-dot" class="dh-live-dot" aria-hidden="true"></span><span id="live-status-text">Connecting to live stream...</span> · <span id="live-age">just now</span></p>
+            <p class="text-slate-400 text-sm mt-1 flex items-center gap-2"><span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span><span id="live-status-text">Connecting to live stream...</span> · <span id="live-age">just now</span></p>
         </div>
         <div class="flex items-center gap-3">
             <button onclick="window.location.reload()" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
                 Refresh now
             </button>
-            {% if stats.dead_letter > 0 %}
-            <button onclick="batchReplayDLQ()" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-lg shadow-lg shadow-rose-900/30 transition flex items-center gap-1.5">
-                Replay all dead letters ({{ stats.dead_letter }})
+            <button id="batch-replay-btn" onclick="batchReplayDLQ()" {% if stats.dead_letter == 0 %}hidden{% endif %} class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-lg shadow-rose-900/30 transition flex items-center gap-1.5">
+                Replay all dead letters (<span id="batch-dlq-count" class="tabular-nums">{{ stats.dead_letter }}</span>)
             </button>
-            {% endif %}
             <a href="/endpoints-ui" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                 + New endpoint
             </a>
@@ -26,27 +24,27 @@
     <!-- KPI Metric Cards -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <!-- Total Ingested -->
-        <div class="dh-card dh-kpi p-4 sm:p-5">
+        <button type="button" data-kpi-filter="" class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Total Ingested</span>
                 <span class="text-slate-400" aria-hidden="true">📥</span>
             </div>
-            <div id="kpi-total" class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.total }}</div>
+            <div id="kpi-total" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.total }}</div>
             <div class="mt-2 text-xs text-slate-400">Buffered safely in DeadHook</div>
-        </div>
+        </button>
 
         <!-- Delivered -->
-        <div class="dh-card dh-kpi dh-kpi-ok p-4 sm:p-5">
+        <button type="button" data-kpi-filter="delivered" class="dh-card dh-kpi dh-kpi-ok p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-emerald-400 uppercase tracking-wider">Delivered</span>
                 <span class="text-emerald-500" aria-hidden="true">✅</span>
             </div>
-            <div id="kpi-delivered" class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.delivered }}</div>
-            <div id="kpi-success-rate" class="mt-2 text-xs text-emerald-400/90 font-medium">{{ stats.success_rate }}% delivery success rate</div>
-        </div>
+            <div id="kpi-delivered" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.delivered }}</div>
+            <div id="kpi-success-rate" class="mt-2 text-xs text-emerald-400/90 font-medium tabular-nums">{{ stats.success_rate }}% delivery success rate</div>
+        </button>
 
         <!-- In-Flight / Retrying -->
-        <div class="dh-card dh-kpi dh-kpi-warn p-4 sm:p-5">
+        <button type="button" data-kpi-filter="retrying" class="dh-card dh-kpi dh-kpi-warn p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-amber-400 uppercase tracking-wider">Retrying</span>
                 <span class="relative flex h-3 w-3">
@@ -56,81 +54,144 @@
                     <span class="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
                 </span>
             </div>
-            <div id="kpi-retrying" class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.retrying }}</div>
+            <div id="kpi-retrying" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.retrying }}</div>
             <div class="mt-2 text-xs text-amber-400/90 font-medium">Automatic backoff in progress</div>
-        </div>
+        </button>
 
         <!-- Dead Letter Queue (DLQ) -->
-        <div class="dh-card dh-kpi dh-kpi-bad p-4 sm:p-5">
+        <button type="button" data-kpi-filter="dead_letter" class="dh-card dh-kpi dh-kpi-bad p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-rose-400 uppercase tracking-wider">Dead Letters</span>
                 <span class="text-rose-500" aria-hidden="true">🚨</span>
             </div>
-            <div id="kpi-dead-letter" class="mt-3 text-3xl font-bold text-white tracking-tight">{{ stats.dead_letter }}</div>
+            <div id="kpi-dead-letter" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.dead_letter }}</div>
             <div class="mt-2 text-xs text-rose-400/90 font-medium">Exhausted retries / actionable</div>
-        </div>
+        </button>
     </div>
 
-    <!-- Active Endpoints Banner -->
-    <div class="dh-card p-5">
-        <h2 class="text-sm font-semibold text-slate-200 mb-3">Your Ingress Endpoints</h2>
-        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {% for ep in endpoints %}
-            <div class="bg-slate-950 border border-slate-800/80 rounded-lg p-3 text-xs flex flex-col justify-between">
-                <div>
-                    <div class="flex items-center justify-between">
-                        <div class="flex items-center gap-1.5 truncate">
-                            <span class="font-semibold text-slate-200 truncate">{{ ep.name }}</span>
-                            {% if ep.provider == 'stripe' %}
-                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">Stripe</span>
-                            {% elif ep.provider == 'shopify' %}
-                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Shopify</span>
-                            {% elif ep.provider == 'github' %}
-                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">GitHub</span>
-                            {% elif ep.provider == 'twilio' %}
-                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">Twilio</span>
+    <!-- Active Endpoints Banner (Collapsible) -->
+    <details id="endpoints-strip" class="dh-card dh-card-static group" {% if endpoints|length <= 3 %}open{% endif %}>
+        <summary class="p-5 cursor-pointer flex items-center justify-between gap-3 select-none">
+            <div class="flex items-center gap-2.5">
+                <h2 class="text-sm font-semibold text-slate-200">Your Ingress Endpoints</h2>
+                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-900 border border-slate-700 text-slate-300 tabular-nums">
+                    {{ endpoints|selectattr('is_active')|list|length }}/{{ endpoints|length }} active
+                </span>
+            </div>
+            <span class="text-xs text-slate-400 flex items-center gap-1.5">
+                <span class="hidden sm:inline group-open:hidden">Expand</span>
+                <span class="hidden sm:group-open:inline">Collapse</span>
+                <span class="group-open:rotate-180 transition-transform">▾</span>
+            </span>
+        </summary>
+        <div class="px-5 pb-5 pt-1 border-t border-slate-800/60">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
+                {% for ep in endpoints %}
+                <div class="bg-slate-950 border border-slate-800/80 rounded-lg p-3 text-xs flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center gap-1.5 truncate">
+                                <span class="font-semibold text-slate-200 truncate">{{ ep.name }}</span>
+                                {% if ep.provider == 'stripe' %}
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">Stripe</span>
+                                {% elif ep.provider == 'shopify' %}
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Shopify</span>
+                                {% elif ep.provider == 'github' %}
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">GitHub</span>
+                                {% elif ep.provider == 'twilio' %}
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">Twilio</span>
+                                {% endif %}
+                            </div>
+                            <span class="px-2 py-0.5 rounded text-xs shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
+                                {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
+                            </span>
+                        </div>
+                        <div class="text-slate-400 mt-1 truncate" title="{{ ep.target_url }}">→ {{ ep.target_url }}</div>
+                        {% if ep.filter_events_include or ep.filter_events_exclude %}
+                        <div class="flex items-center gap-1.5 mt-1 text-xs truncate">
+                            {% if ep.filter_events_include %}
+                            <span class="text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-900/50 truncate">Allow: {{ ep.filter_events_include }}</span>
+                            {% endif %}
+                            {% if ep.filter_events_exclude %}
+                            <span class="text-rose-400 bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-900/50 truncate">Drop: {{ ep.filter_events_exclude }}</span>
                             {% endif %}
                         </div>
-                        <span class="px-2 py-0.5 rounded text-xs shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
-                            {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
-                        </span>
-                    </div>
-                    <div class="text-slate-400 mt-1 truncate" title="{{ ep.target_url }}">→ {{ ep.target_url }}</div>
-                    {% if ep.filter_events_include or ep.filter_events_exclude %}
-                    <div class="flex items-center gap-1.5 mt-1 text-[11px] truncate">
-                        {% if ep.filter_events_include %}
-                        <span class="text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-900/50 truncate">Allow: {{ ep.filter_events_include }}</span>
-                        {% endif %}
-                        {% if ep.filter_events_exclude %}
-                        <span class="text-rose-400 bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-900/50 truncate">Drop: {{ ep.filter_events_exclude }}</span>
                         {% endif %}
                     </div>
-                    {% endif %}
+                    <div class="mt-3 pt-2 border-t border-slate-800/60 flex items-center justify-between text-slate-400">
+                        <span class="font-mono text-xs truncate text-indigo-300">/wh/{{ ep.slug }}</span>
+                        <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="hover:text-white text-indigo-400 font-medium">
+                            Copy Ingest URL
+                        </button>
+                    </div>
                 </div>
-                <div class="mt-3 pt-2 border-t border-slate-800/60 flex items-center justify-between text-slate-400">
-                    <span class="font-mono text-xs truncate text-indigo-300">/wh/{{ ep.slug }}</span>
-                    <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="hover:text-white text-indigo-400 font-medium">
-                        Copy Ingest URL
-                    </button>
+                {% else %}
+                <div class="col-span-full py-6 text-center text-slate-400 text-xs">
+                    No endpoints configured yet. <a href="/endpoints-ui" class="text-indigo-400 underline">Create your first endpoint</a> to start receiving webhooks.
                 </div>
+                {% endfor %}
             </div>
-            {% else %}
-            <div class="col-span-full py-6 text-center text-slate-400 text-xs">
-                No endpoints configured yet. <a href="/endpoints-ui" class="text-indigo-400 underline">Create your first endpoint</a> to start receiving webhooks.
-            </div>
-            {% endfor %}
         </div>
-    </div>
+    </details>
 
     <!-- Webhook Stream Table -->
-    <div class="dh-card overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-            <h2 class="text-base font-semibold text-slate-200">Recent Webhooks</h2>
-            <span id="events-count-label" class="text-xs text-slate-400">Showing last {{ events|length }} events</span>
+    <div id="events-table-card" class="dh-card dh-card-static overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+                <h2 class="text-base font-semibold text-slate-200">Recent Webhooks</h2>
+                <button id="new-events-pill" type="button" hidden class="dh-touch px-3 py-1 text-xs font-semibold rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition">
+                    <span id="new-events-count" class="tabular-nums">0</span> new events · Show
+                </button>
+            </div>
+            <div class="flex items-center gap-3">
+                <button id="stream-toggle" type="button" aria-pressed="false" class="dh-touch px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
+                    Pause stream
+                </button>
+                <span id="events-count-label" class="text-xs text-slate-400 tabular-nums">Showing last {{ events|length }} events</span>
+            </div>
         </div>
+
+        <!-- Stream Filter & Search Toolbar -->
+        <div class="px-6 py-3 border-b border-slate-800/80 bg-slate-950/40 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter events by status">
+                {% set active_st = filter_status or '' %}
+                <button type="button" data-status-chip="" aria-pressed="{{ 'true' if active_st == '' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == '' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
+                    All
+                </button>
+                <button type="button" data-status-chip="delivered" aria-pressed="{{ 'true' if active_st == 'delivered' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'delivered' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
+                    Delivered
+                </button>
+                <button type="button" data-status-chip="retrying" aria-pressed="{{ 'true' if active_st == 'retrying' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'retrying' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
+                    Retrying
+                </button>
+                <button type="button" data-status-chip="dead_letter" aria-pressed="{{ 'true' if active_st == 'dead_letter' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'dead_letter' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
+                    Dead Letter
+                </button>
+                <button type="button" data-status-chip="pending" aria-pressed="{{ 'true' if active_st == 'pending' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'pending' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
+                    Pending
+                </button>
+                <button type="button" data-status-chip="filtered" aria-pressed="{{ 'true' if active_st == 'filtered' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'filtered' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
+                    Filtered
+                </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <label for="filter-endpoint" class="sr-only">Filter by endpoint</label>
+                <select id="filter-endpoint" class="bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                    <option value="">All endpoints</option>
+                    {% for ep in endpoints %}
+                    <option value="{{ ep.id }}" {% if filter_endpoint_id == ep.id %}selected{% endif %}>{{ ep.name }}</option>
+                    {% endfor %}
+                </select>
+                <label for="filter-search" class="sr-only">Search events by ID or type</label>
+                <input id="filter-search" type="search" value="{{ filter_q or '' }}" placeholder="Search event ID or type..." class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 w-48 sm:w-56 focus:outline-none focus:border-indigo-500">
+            </div>
+        </div>
+
+        <div id="sr-stream-summary" class="sr-only" aria-live="polite" aria-atomic="true"></div>
 
         <div class="overflow-x-auto">
             <table class="dh-table w-full text-left text-xs">
+                <caption class="sr-only">Recent webhook events stream</caption>
                 <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
                     <tr>
                         <th class="py-3 px-6">Status</th>
@@ -144,7 +205,11 @@
                 </thead>
                 <tbody id="events-tbody" class="divide-y divide-slate-800/60">
                     {% for evt in events %}
-                    <tr id="event-row-{{ evt.id }}" class="hover:bg-slate-800/30 transition">
+                    <tr id="event-row-{{ evt.id }}"
+                        data-status="{{ evt.status.value }}"
+                        data-endpoint-id="{{ evt.endpoint_id }}"
+                        data-search="{{ (evt.id ~ ' ' ~ (evt.event_type or '') ~ ' ' ~ (evt.endpoint.name if evt.endpoint else '') ~ ' ' ~ (evt.destination_name or '')) | lower }}"
+                        class="hover:bg-slate-800/30 transition">
                         <!-- Status Pill -->
                         <td data-label="Status" id="status-cell-{{ evt.id }}" class="py-4 px-6 whitespace-nowrap">
                             {% if evt.status.value == 'delivered' %}
@@ -155,6 +220,10 @@
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
                                     <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Retrying
                                 </span>
+                            {% elif evt.status.value == 'pending' %}
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-950/80 text-sky-300 border border-sky-800/50">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"></span> Pending
+                                </span>
                             {% elif evt.status.value == 'dead_letter' %}
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
                                     <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
@@ -162,6 +231,10 @@
                             {% elif evt.status.value == 'filtered' %}
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
                                     <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Filtered
+                                </span>
+                            {% elif evt.status.value == 'manually_resolved' %}
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span> Resolved
                                 </span>
                             {% else %}
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">
@@ -182,9 +255,12 @@
                             <div class="font-medium text-slate-200 flex items-center gap-1.5 flex-wrap">
                                 <span>{{ evt.endpoint.name if evt.endpoint else evt.endpoint_id }}</span>
                                 {% if evt.destination_name %}
-                                <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/60">
+                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/60">
                                     🎯 {{ evt.destination_name }}
                                 </span>
+                                {% endif %}
+                                {% if evt.parent_event_id %}
+                                <a href="/events/{{ evt.parent_event_id }}" class="text-xs text-slate-400 hover:text-indigo-300 underline">↳ parent</a>
                                 {% endif %}
                             </div>
                             <div class="flex items-center gap-1.5 mt-1">
@@ -206,7 +282,7 @@
                         </td>
 
                         <!-- Attempts -->
-                        <td data-label="Attempts" id="attempts-cell-{{ evt.id }}" class="py-4 px-4 text-slate-300">
+                        <td data-label="Attempts" id="attempts-cell-{{ evt.id }}" class="py-4 px-4 text-slate-300 tabular-nums">
                             <span class="font-semibold">{{ evt.attempts_count }}</span>
                             <span class="text-slate-400">/{{ evt.endpoint.max_retries if evt.endpoint else 5 }}</span>
                             {% if evt.manual_replay_count > 0 %}
@@ -219,24 +295,32 @@
                             {% if evt.last_status_code %}
                                 {% if evt.last_status_code >= 200 and evt.last_status_code < 300 %}
                                     <span class="font-mono text-emerald-400">{{ evt.last_status_code }} OK</span>
+                                {% elif evt.last_status_code == 429 or evt.last_status_code >= 500 %}
+                                    <span class="font-mono text-amber-400" title="Transient failure — scheduled for retry">{{ evt.last_status_code }} Retryable</span>
                                 {% else %}
-                                    <span class="font-mono text-rose-400">{{ evt.last_status_code }}</span>
+                                    <span class="font-mono text-rose-400" title="Permanent rejection — routed to Dead-Letter Queue">{{ evt.last_status_code }} Rejected</span>
                                 {% endif %}
-                            {% else %}
-                                <span class="text-slate-400">
-                                    {{ evt.last_error if evt.last_error else "Pending" }}
+                            {% elif evt.last_error %}
+                                <span class="text-slate-400 max-w-[220px] truncate inline-block align-bottom" title="{{ evt.last_error }}">
+                                    {{ evt.last_error }}
                                 </span>
+                            {% else %}
+                                <span class="text-slate-400">Pending</span>
                             {% endif %}
                         </td>
 
                         <!-- Timestamp -->
-                        <td data-label="Received" class="py-4 px-4 text-slate-400">
-                            {{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') if evt.created_at else '' }}
+                        <td data-label="Received" class="py-4 px-4 text-slate-400 tabular-nums">
+                            {% if evt.created_at %}
+                            <time data-relative datetime="{{ evt.created_at.isoformat() }}" title="{{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}">
+                                {{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
+                            </time>
+                            {% endif %}
                         </td>
 
                         <!-- Actions -->
                         <td data-label="Actions" class="py-4 px-6 text-right whitespace-nowrap space-x-2">
-                            <button onclick="replayEvent('{{ evt.id }}', {{ 'true' if evt.status.value == 'delivered' else 'false' }})" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
+                            <button type="button" data-replay="{{ evt.id }}" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
                                 ↺ Replay
                             </button>
                             <a href="/events/{{ evt.id }}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
@@ -246,8 +330,29 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="py-12 text-center text-slate-400">
-                            No webhooks received yet. Send a test webhook to any endpoint above!
+                        <td colspan="7" class="py-12 px-6 text-center text-slate-300">
+                            <div class="max-w-lg mx-auto space-y-3">
+                                <p class="font-semibold text-white">No webhooks received yet.</p>
+                                {% if endpoints|length == 0 %}
+                                <p class="text-xs text-slate-400">Create your first ingress endpoint to start buffering and forwarding webhooks.</p>
+                                <div>
+                                    <a href="/endpoints-ui" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
+                                        + Register Your First Endpoint
+                                    </a>
+                                </div>
+                                {% else %}
+                                <p class="text-xs text-slate-400">Send a test webhook to <span class="text-indigo-300 font-semibold">{{ endpoints[0].name }}</span> to watch live ingestion and delivery:</p>
+                                <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-left font-mono text-xs text-slate-300 flex items-center justify-between gap-2">
+                                    <code id="empty-curl-snippet" class="truncate">curl -X POST {{ base_url }}/wh/{{ endpoints[0].secret_token }} -H "Content-Type: application/json" -d '{"type":"order.created","order_id":"ord_demo_101"}'</code>
+                                    <button type="button" onclick="copyToClipboard(document.getElementById('empty-curl-snippet').textContent)" class="text-indigo-400 hover:text-white shrink-0 font-sans font-medium">Copy</button>
+                                </div>
+                                <div>
+                                    <button type="button" onclick="sendTestWebhook('{{ endpoints[0].secret_token }}')" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
+                                        ⚡ Send Test Webhook
+                                    </button>
+                                </div>
+                                {% endif %}
+                            </div>
                         </td>
                     </tr>
                     {% endfor %}
@@ -256,8 +361,40 @@
         </div>
     </div>
 </div>
+
+<!-- Scoped Batch DLQ Release Dialog -->
+<dialog id="dlq-dialog" aria-labelledby="dlq-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-xl p-0 max-w-md w-full text-slate-100 shadow-2xl">
+    <div class="p-6">
+        <div class="flex items-center justify-between gap-3">
+            <h2 id="dlq-title" class="text-lg font-bold text-white">Release Dead-Letter Queue</h2>
+            <button type="button" onclick="document.getElementById('dlq-dialog').close()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
+                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+        </div>
+        <p class="mt-2 text-xs text-slate-300 leading-relaxed">
+            Every dead-letter event in the selected scope will be reset to <code class="text-amber-300">retrying</code> and dispatched immediately.
+        </p>
+        <div class="mt-4">
+            <label for="dlq-scope" class="block text-xs font-semibold text-slate-300">Endpoint Scope</label>
+            <select id="dlq-scope" class="mt-1.5 w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-white focus:border-indigo-500">
+                <option value="">All endpoints</option>
+                {% for ep in endpoints %}
+                <option value="{{ ep.id }}">{{ ep.name }} (/wh/{{ ep.slug }})</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="mt-6 flex items-center justify-end gap-3">
+            <button type="button" onclick="document.getElementById('dlq-dialog').close()" class="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition">
+                Cancel
+            </button>
+            <button id="dlq-confirm-btn" type="button" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg shadow-lg shadow-rose-900/30 transition">
+                Release <span id="dlq-count-btn" class="tabular-nums">{{ stats.dead_letter }}</span> events
+            </button>
+        </div>
+    </div>
+</dialog>
 <script>
-    // Real-Time Dashboard Live Stream Engine with Polling Fallback
+    // Real-Time Dashboard Live Stream Engine with Hover Lock & Polling Fallback
     (function () {
         let ws = null;
         let isWsConnected = false;
@@ -265,6 +402,12 @@
         let lastOk = Date.now();
         const FALLBACK_POLL_MS = 10000;
         let pollingInterval = null;
+        let statsDebounceTimer = null;
+
+        // Buffered stream state to prevent rows shifting under the user's cursor
+        const streamBuffer = [];
+        let isStreamPaused = false;
+        let flushScheduled = false;
 
         const liveDot = document.getElementById('live-dot');
         const liveStatusText = document.getElementById('live-status-text');
@@ -274,28 +417,102 @@
         const kpiSuccessRate = document.getElementById('kpi-success-rate');
         const kpiRetrying = document.getElementById('kpi-retrying');
         const kpiDeadLetter = document.getElementById('kpi-dead-letter');
+        const batchReplayBtn = document.getElementById('batch-replay-btn');
+        const batchDlqCount = document.getElementById('batch-dlq-count');
         const eventsTbody = document.getElementById('events-tbody');
+        const tableCard = document.getElementById('events-table-card');
         const countLabel = document.getElementById('events-count-label');
+        const streamToggleBtn = document.getElementById('stream-toggle');
+        const newEventsPill = document.getElementById('new-events-pill');
+        const newEventsCount = document.getElementById('new-events-count');
 
         function setStatus(active, message) {
             isWsConnected = active;
             if (liveStatusText) liveStatusText.textContent = message;
             if (liveDot) {
-                if (active) {
-                    liveDot.className = "dh-live-dot bg-emerald-400 shadow-sm shadow-emerald-400 animate-pulse";
-                } else {
-                    liveDot.className = "dh-live-dot bg-amber-400";
-                }
+                liveDot.dataset.state = active ? 'live' : 'degraded';
             }
         }
 
-        function updateSuccessRate() {
-            if (!kpiDelivered || !kpiDeadLetter || !kpiSuccessRate) return;
-            const del = parseInt(kpiDelivered.textContent.trim(), 10) || 0;
-            const dlq = parseInt(kpiDeadLetter.textContent.trim(), 10) || 0;
-            const total = del + dlq;
-            const rate = total > 0 ? (del / total * 100.0).toFixed(1) : "100.0";
-            kpiSuccessRate.textContent = `${rate}% delivery success rate`;
+        function isStreamHeld() {
+            if (isStreamPaused) return true;
+            if (!eventsTbody) return false;
+            if (eventsTbody.matches(':hover')) return true;
+            if (eventsTbody.contains(document.activeElement)) return true;
+            if (tableCard && tableCard.getBoundingClientRect().top < -40) return true;
+            return false;
+        }
+
+        function updateNewEventsPill() {
+            if (!newEventsPill || !newEventsCount) return;
+            if (streamBuffer.length > 0) {
+                newEventsCount.textContent = String(streamBuffer.length);
+                newEventsPill.hidden = false;
+            } else {
+                newEventsPill.hidden = true;
+            }
+        }
+
+        function renderStatusBadgeHtml(statusVal) {
+            if (statusVal === 'delivered') {
+                return `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
+                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Delivered
+                    </span>
+                `;
+            } else if (statusVal === 'retrying') {
+                return `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
+                        <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Retrying
+                    </span>
+                `;
+            } else if (statusVal === 'pending') {
+                return `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-950/80 text-sky-300 border border-sky-800/50">
+                        <span class="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"></span> Pending
+                    </span>
+                `;
+            } else if (statusVal === 'dead_letter') {
+                return `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
+                        <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
+                    </span>
+                `;
+            } else if (statusVal === 'filtered') {
+                return `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                        <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Filtered
+                    </span>
+                `;
+            } else if (statusVal === 'manually_resolved') {
+                return `
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">
+                        <span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span> Resolved
+                    </span>
+                `;
+            }
+            return `
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-950/80 text-sky-300 border border-sky-800/50">
+                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"></span> Pending
+                </span>
+            `;
+        }
+
+        function renderLastStatusHtml(statusCode, lastError, statusVal) {
+            if (statusCode) {
+                if (statusCode >= 200 && statusCode < 300) {
+                    return `<span class="font-mono text-emerald-400">${statusCode} OK</span>`;
+                }
+                if (statusCode === 429 || statusCode >= 500) {
+                    return `<span class="font-mono text-amber-400" title="Transient failure — scheduled for retry">${statusCode} Retryable</span>`;
+                }
+                return `<span class="font-mono text-rose-400" title="Permanent rejection — routed to Dead-Letter Queue">${statusCode} Rejected</span>`;
+            }
+            if (lastError) {
+                const safeErr = escapeHtml(lastError);
+                return `<span class="text-slate-400 max-w-[220px] truncate inline-block align-bottom" title="${safeErr}">${safeErr}</span>`;
+            }
+            return `<span class="text-slate-400">${statusVal === 'delivered' ? 'OK' : 'Pending'}</span>`;
         }
 
         function createProviderBadge(provider) {
@@ -311,30 +528,30 @@
             return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>';
         }
 
-        function handleEventIngested(evt) {
-            lastOk = Date.now();
-            if (kpiTotal) {
-                const current = parseInt(kpiTotal.textContent.trim(), 10) || 0;
-                kpiTotal.textContent = (current + 1).toString();
-            }
-
-            if (!eventsTbody) return;
-
-            // Remove placeholder row if present
-            const emptyRow = eventsTbody.querySelector('td[colspan="7"]');
-            if (emptyRow && emptyRow.parentElement) {
-                emptyRow.parentElement.remove();
-            }
-
+        function buildEventRow(evt) {
             const tr = document.createElement('tr');
+            const statusVal = evt.status || 'pending';
             tr.id = `event-row-${evt.id}`;
+            tr.dataset.status = statusVal;
+            tr.dataset.endpointId = evt.endpoint_id || '';
+            tr.dataset.search = `${evt.id || ''} ${evt.event_type || ''} ${evt.endpoint_name || ''} ${evt.destination_name || ''}`.toLowerCase();
             tr.className = 'hover:bg-slate-800/30 transition bg-indigo-950/40';
+
+            const destHtml = evt.destination_name
+                ? `<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/60">🎯 ${escapeHtml(evt.destination_name)}</span>`
+                : '';
+            const parentHtml = evt.parent_event_id
+                ? `<a href="/events/${encodeURIComponent(evt.parent_event_id)}" class="text-xs text-slate-400 hover:text-indigo-300 underline">↳ parent</a>`
+                : '';
+            const eventTypeHtml = evt.event_type
+                ? `<span class="font-mono text-xs text-slate-400 bg-slate-950 px-1 py-0.5 rounded border border-slate-800">${escapeHtml(evt.event_type)}</span>`
+                : '';
+            const isoTime = evt.created_at_iso || new Date().toISOString();
+            const fullUtcLabel = escapeHtml(evt.created_at || isoTime);
 
             tr.innerHTML = `
                 <td data-label="Status" id="status-cell-${evt.id}" class="py-4 px-6 whitespace-nowrap">
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
-                        <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Pending
-                    </span>
+                    ${renderStatusBadgeHtml(statusVal)}
                 </td>
                 <td data-label="Event ID" class="py-4 px-4 font-mono text-slate-300">
                     <a href="/events/${encodeURIComponent(evt.id)}" class="hover:text-indigo-400 underline decoration-slate-600 underline-offset-2">
@@ -342,23 +559,28 @@
                     </a>
                 </td>
                 <td data-label="Endpoint" class="py-4 px-4 text-slate-300">
-                    <div class="font-medium text-slate-200">${escapeHtml(evt.endpoint_name || evt.endpoint_id)}</div>
+                    <div class="font-medium text-slate-200 flex items-center gap-1.5 flex-wrap">
+                        <span>${escapeHtml(evt.endpoint_name || evt.endpoint_id)}</span>
+                        ${destHtml}
+                        ${parentHtml}
+                    </div>
                     <div class="flex items-center gap-1.5 mt-1">
                         ${createProviderBadge(evt.provider)}
+                        ${eventTypeHtml}
                     </div>
                 </td>
-                <td data-label="Attempts" id="attempts-cell-${evt.id}" class="py-4 px-4 text-slate-300">
-                    <span class="font-semibold">0</span>
+                <td data-label="Attempts" id="attempts-cell-${evt.id}" class="py-4 px-4 text-slate-300 tabular-nums">
+                    <span class="font-semibold">${evt.attempts_count || 0}</span>
                     <span class="text-slate-400">/${evt.max_retries || 5}</span>
                 </td>
                 <td data-label="Last status" id="last-status-cell-${evt.id}" class="py-4 px-4">
-                    <span class="text-slate-400">Pending</span>
+                    ${renderLastStatusHtml(evt.last_status_code, evt.last_error, statusVal)}
                 </td>
-                <td data-label="Received" class="py-4 px-4 text-slate-400">
-                    ${evt.created_at || 'just now'}
+                <td data-label="Received" class="py-4 px-4 text-slate-400 tabular-nums">
+                    <time data-relative datetime="${escapeHtml(isoTime)}" title="${fullUtcLabel}">just now</time>
                 </td>
                 <td data-label="Actions" class="py-4 px-6 text-right whitespace-nowrap space-x-2">
-                    <button onclick="replayEvent('${encodeURIComponent(evt.id)}', false)" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
+                    <button type="button" data-replay="${escapeHtml(evt.id)}" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
                         ↺ Replay
                     </button>
                     <a href="/events/${encodeURIComponent(evt.id)}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
@@ -367,55 +589,242 @@
                 </td>
             `;
 
-            eventsTbody.insertBefore(tr, eventsTbody.firstChild);
-
-            // Cap visible table rows to 50
-            if (eventsTbody.children.length > 50) {
-                eventsTbody.lastElementChild.remove();
-            }
-
-            if (countLabel) {
-                countLabel.textContent = `Showing last ${eventsTbody.children.length} events`;
-            }
-
-            // Remove highlight after 2.5s
             setTimeout(() => {
                 tr.classList.remove('bg-indigo-950/40');
             }, 2500);
+
+            return tr;
+        }
+
+        // Stream Filter State & Toolbar Sync
+        let activeStatusFilter = {{ (filter_status or '') | tojson }};
+        const filterEndpointEl = document.getElementById('filter-endpoint');
+        const filterSearchEl = document.getElementById('filter-search');
+        const statusChips = document.querySelectorAll('[data-status-chip]');
+        const kpiCards = document.querySelectorAll('[data-kpi-filter]');
+
+        function updateFilterChipsUi() {
+            statusChips.forEach((chip) => {
+                const isSelected = (chip.dataset.statusChip || '') === activeStatusFilter;
+                chip.setAttribute('aria-pressed', String(isSelected));
+                chip.className = isSelected
+                    ? 'px-2.5 py-1 rounded-lg text-xs font-semibold border transition bg-indigo-600 text-white border-indigo-500'
+                    : 'px-2.5 py-1 rounded-lg text-xs font-semibold border transition bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800';
+            });
+            kpiCards.forEach((card) => {
+                const kpiSt = card.dataset.kpiFilter || '';
+                const isSelected = kpiSt !== '' && kpiSt === activeStatusFilter;
+                card.classList.toggle('ring-2', isSelected);
+                card.classList.toggle('ring-indigo-500', isSelected);
+            });
+        }
+
+        function applyStreamFilters() {
+            if (!eventsTbody) return;
+            const epFilter = filterEndpointEl ? filterEndpointEl.value : '';
+            const qFilter = filterSearchEl ? filterSearchEl.value.trim().toLowerCase() : '';
+            const rows = eventsTbody.querySelectorAll('tr[id^="event-row-"]');
+            let visibleCount = 0;
+
+            rows.forEach((row) => {
+                const stMatch = !activeStatusFilter || row.dataset.status === activeStatusFilter;
+                const epMatch = !epFilter || row.dataset.endpointId === epFilter;
+                const qMatch = !qFilter || (row.dataset.search || '').includes(qFilter);
+                const show = stMatch && epMatch && qMatch;
+                row.hidden = !show;
+                if (show) visibleCount++;
+            });
+
+            if (countLabel) {
+                if (activeStatusFilter || epFilter || qFilter) {
+                    countLabel.textContent = `Showing ${visibleCount} of ${rows.length} events`;
+                } else {
+                    countLabel.textContent = `Showing last ${rows.length} events`;
+                }
+            }
+
+            try {
+                const params = new URLSearchParams(window.location.search);
+                if (activeStatusFilter) params.set('status', activeStatusFilter); else params.delete('status');
+                if (epFilter) params.set('endpoint_id', epFilter); else params.delete('endpoint_id');
+                if (qFilter) params.set('q', qFilter); else params.delete('q');
+                const qs = params.toString();
+                window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
+            } catch (e) { /* Ignore history errors */ }
+        }
+
+        statusChips.forEach((chip) => {
+            chip.addEventListener('click', () => {
+                activeStatusFilter = chip.dataset.statusChip || '';
+                updateFilterChipsUi();
+                applyStreamFilters();
+            });
+        });
+
+        kpiCards.forEach((card) => {
+            card.addEventListener('click', () => {
+                const target = card.dataset.kpiFilter || '';
+                activeStatusFilter = (target && activeStatusFilter === target) ? '' : target;
+                updateFilterChipsUi();
+                applyStreamFilters();
+            });
+        });
+
+        if (filterEndpointEl) filterEndpointEl.addEventListener('change', applyStreamFilters);
+        if (filterSearchEl) filterSearchEl.addEventListener('input', applyStreamFilters);
+
+        // Persist collapsible endpoints strip state in localStorage
+        const epStrip = document.getElementById('endpoints-strip');
+        if (epStrip) {
+            try {
+                const saved = localStorage.getItem('dh_ep_strip_open');
+                if (saved === 'true') epStrip.open = true;
+                else if (saved === 'false') epStrip.open = false;
+                epStrip.addEventListener('toggle', () => {
+                    try { localStorage.setItem('dh_ep_strip_open', String(epStrip.open)); } catch (e) {}
+                });
+            } catch (e) { /* Ignore storage errors */ }
+        }
+
+        // Throttled screen-reader summary for incoming stream events
+        const srSummary = document.getElementById('sr-stream-summary');
+        let srPendingCount = 0;
+        let srTimer = null;
+        function announceNewEventSr() {
+            srPendingCount++;
+            if (srTimer) return;
+            srTimer = setTimeout(() => {
+                if (srSummary && srPendingCount > 0) {
+                    srSummary.textContent = `${srPendingCount} new webhook event${srPendingCount > 1 ? 's' : ''} received.`;
+                }
+                srPendingCount = 0;
+                srTimer = null;
+            }, 5000);
+        }
+
+        window.sendTestWebhook = async function (secretToken) {
+            if (!secretToken) return;
+            try {
+                const res = await fetch(`/wh/${encodeURIComponent(secretToken)}`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        type: 'order.created',
+                        order_id: `ord_demo_${Math.floor(1000 + Math.random() * 9000)}`,
+                        timestamp: new Date().toISOString()
+                    })
+                });
+                if (res.ok) {
+                    showToast('Test webhook ingested!');
+                } else {
+                    const err = await res.json();
+                    showToast(err.detail || 'Test webhook rejected', 'error');
+                }
+            } catch (e) {
+                showToast('Network error sending test webhook', 'error');
+            }
+        };
+
+        function flushStreamBuffer() {
+            flushScheduled = false;
+            if (!eventsTbody || streamBuffer.length === 0) return;
+
+            const emptyRow = eventsTbody.querySelector('td[colspan="7"]');
+            if (emptyRow && emptyRow.parentElement) {
+                emptyRow.parentElement.remove();
+            }
+
+            const batch = streamBuffer.splice(0, streamBuffer.length);
+            const frag = document.createDocumentFragment();
+            for (let i = batch.length - 1; i >= 0; i--) {
+                const evt = batch[i];
+                const existing = document.getElementById(`event-row-${evt.id}`);
+                if (existing) existing.remove();
+                frag.prepend(buildEventRow(evt));
+            }
+            eventsTbody.insertBefore(frag, eventsTbody.firstChild);
+
+            while (eventsTbody.children.length > 50) {
+                eventsTbody.lastElementChild.remove();
+            }
+
+            applyStreamFilters();
+            if (typeof window.refreshRelativeTimes === 'function') {
+                window.refreshRelativeTimes();
+            }
+            updateNewEventsPill();
+        }
+
+        function scheduleFlush() {
+            if (flushScheduled) return;
+            flushScheduled = true;
+            requestAnimationFrame(flushStreamBuffer);
+        }
+
+        async function fetchStatsNow() {
+            try {
+                const res = await fetch('/api/stats');
+                if (!res.ok) return;
+                const s = await res.json();
+                if (kpiTotal) kpiTotal.textContent = String(s.total_events);
+                if (kpiDelivered) kpiDelivered.textContent = String(s.delivered_events);
+                if (kpiRetrying) kpiRetrying.textContent = String(s.retrying_events);
+                if (kpiDeadLetter) kpiDeadLetter.textContent = String(s.dead_letter_events);
+                if (kpiSuccessRate) {
+                    kpiSuccessRate.textContent = `${s.success_rate_percent.toFixed(1)}% delivery success rate`;
+                }
+                if (batchDlqCount) {
+                    batchDlqCount.textContent = String(s.dead_letter_events);
+                }
+                if (batchReplayBtn) {
+                    batchReplayBtn.hidden = s.dead_letter_events === 0;
+                }
+            } catch (e) { /* Ignore transient network errors */ }
+        }
+
+        function scheduleStatsRefresh() {
+            if (statsDebounceTimer) clearTimeout(statsDebounceTimer);
+            statsDebounceTimer = setTimeout(fetchStatsNow, 600);
+        }
+        window.refreshDashboardStats = scheduleStatsRefresh;
+
+        function handleEventIngested(evt) {
+            lastOk = Date.now();
+            streamBuffer.push(evt);
+            announceNewEventSr();
+            if (isStreamHeld()) {
+                updateNewEventsPill();
+            } else {
+                scheduleFlush();
+            }
+            scheduleStatsRefresh();
         }
 
         function handleEventUpdated(data) {
             lastOk = Date.now();
+
+            // Check if the event is still waiting in streamBuffer (not yet mounted in DOM)
+            for (let i = 0; i < streamBuffer.length; i++) {
+                if (streamBuffer[i].id === data.event_id) {
+                    streamBuffer[i].status = data.status;
+                    streamBuffer[i].attempts_count = data.attempts_count;
+                    if (data.max_retries) streamBuffer[i].max_retries = data.max_retries;
+                    streamBuffer[i].last_status_code = data.last_status_code;
+                    streamBuffer[i].last_error = data.last_error;
+                }
+            }
+
+            const row = document.getElementById(`event-row-${data.event_id}`);
+            if (row && data.status) {
+                row.dataset.status = data.status;
+            }
+
             const statusCell = document.getElementById(`status-cell-${data.event_id}`);
             const attemptsCell = document.getElementById(`attempts-cell-${data.event_id}`);
             const lastStatusCell = document.getElementById(`last-status-cell-${data.event_id}`);
 
-            if (statusCell) {
-                if (data.status === 'delivered') {
-                    statusCell.innerHTML = `
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
-                            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Delivered
-                        </span>
-                    `;
-                } else if (data.status === 'retrying') {
-                    statusCell.innerHTML = `
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
-                            <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Retrying
-                        </span>
-                    `;
-                } else if (data.status === 'dead_letter') {
-                    statusCell.innerHTML = `
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
-                            <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
-                        </span>
-                    `;
-                } else if (data.status === 'filtered') {
-                    statusCell.innerHTML = `
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                            <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Filtered
-                        </span>
-                    `;
-                }
+            if (statusCell && data.status) {
+                statusCell.innerHTML = renderStatusBadgeHtml(data.status);
             }
 
             if (attemptsCell) {
@@ -426,42 +835,143 @@
             }
 
             if (lastStatusCell) {
-                if (data.last_status_code) {
-                    if (data.last_status_code >= 200 && data.last_status_code < 300) {
-                        lastStatusCell.innerHTML = `<span class="font-mono text-emerald-400">${data.last_status_code} OK</span>`;
-                    } else {
-                        lastStatusCell.innerHTML = `<span class="font-mono text-rose-400">${data.last_status_code}</span>`;
-                    }
-                } else {
-                    lastStatusCell.innerHTML = `<span class="text-slate-400">${escapeHtml(data.last_error || 'Error')}</span>`;
-                }
+                lastStatusCell.innerHTML = renderLastStatusHtml(data.last_status_code, data.last_error, data.status);
             }
 
-            // Update KPI cards
-            if (data.status === 'delivered' && kpiDelivered) {
-                const cur = parseInt(kpiDelivered.textContent.trim(), 10) || 0;
-                kpiDelivered.textContent = (cur + 1).toString();
-                updateSuccessRate();
-            } else if (data.status === 'retrying' && kpiRetrying) {
-                const cur = parseInt(kpiRetrying.textContent.trim(), 10) || 0;
-                kpiRetrying.textContent = (cur + 1).toString();
-            } else if (data.status === 'dead_letter' && kpiDeadLetter) {
-                const cur = parseInt(kpiDeadLetter.textContent.trim(), 10) || 0;
-                kpiDeadLetter.textContent = (cur + 1).toString();
-                updateSuccessRate();
+            if (row && activeStatusFilter) {
+                applyStreamFilters();
             }
+
+            scheduleStatsRefresh();
         }
 
         async function pollFallback() {
             if (document.hidden || isWsConnected) return;
             try {
-                const res = await fetch('/dashboard', { credentials: 'same-origin' });
+                await fetchStatsNow();
+                const res = await fetch('/api/events?limit=30');
                 if (!res.ok) return;
-                const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
-                const fresh = doc.getElementById('live-region');
-                const current = document.getElementById('live-region');
-                if (fresh && current) { current.replaceWith(fresh); lastOk = Date.now(); }
+                const events = await res.json();
+                lastOk = Date.now();
+                if (!Array.isArray(events)) return;
+                for (const ev of events) {
+                    handleEventUpdated({
+                        event_id: ev.id,
+                        status: ev.status,
+                        attempts_count: ev.attempts_count,
+                        max_retries: 5,
+                        last_status_code: ev.last_status_code,
+                        last_error: ev.last_error
+                    });
+                }
             } catch (err) { /* Fallback request failed; retry on next interval */ }
+        }
+
+        // Event delegation for Replay buttons: reads current row status at click time
+        if (eventsTbody) {
+            eventsTbody.addEventListener('click', (e) => {
+                const btn = e.target.closest('[data-replay]');
+                if (!btn) return;
+                const row = btn.closest('tr');
+                const isDelivered = row ? row.dataset.status === 'delivered' : false;
+                replayEvent(btn.dataset.replay, isDelivered);
+            });
+
+            eventsTbody.addEventListener('mouseleave', () => {
+                if (streamBuffer.length > 0 && !isStreamHeld()) {
+                    scheduleFlush();
+                }
+            });
+
+            eventsTbody.addEventListener('focusout', (e) => {
+                if (!eventsTbody.contains(e.relatedTarget) && streamBuffer.length > 0 && !isStreamHeld()) {
+                    scheduleFlush();
+                }
+            });
+        }
+
+        if (streamToggleBtn) {
+            streamToggleBtn.addEventListener('click', () => {
+                isStreamPaused = !isStreamPaused;
+                streamToggleBtn.setAttribute('aria-pressed', String(isStreamPaused));
+                streamToggleBtn.textContent = isStreamPaused ? 'Resume stream' : 'Pause stream';
+                if (!isStreamPaused && streamBuffer.length > 0) {
+                    scheduleFlush();
+                }
+            });
+        }
+
+        if (newEventsPill) {
+            newEventsPill.addEventListener('click', () => {
+                scheduleFlush();
+            });
+        }
+
+        // Scoped Dead-Letter Queue release dialog
+        const dlqDialog = document.getElementById('dlq-dialog');
+        const dlqScopeSelect = document.getElementById('dlq-scope');
+        const dlqCountBtn = document.getElementById('dlq-count-btn');
+        const dlqConfirmBtn = document.getElementById('dlq-confirm-btn');
+
+        async function updateDlqScopeCount() {
+            if (!dlqScopeSelect || !dlqCountBtn || !dlqConfirmBtn) return;
+            const epId = dlqScopeSelect.value;
+            const url = epId ? `/api/stats?endpoint_id=${encodeURIComponent(epId)}` : '/api/stats';
+            try {
+                const res = await fetch(url);
+                if (!res.ok) return;
+                const s = await res.json();
+                const count = Number(s.dead_letter_events || 0);
+                dlqCountBtn.textContent = String(count);
+                dlqConfirmBtn.disabled = count === 0;
+            } catch (e) { /* Ignore transient error */ }
+        }
+
+        window.openDlqDialog = function () {
+            if (!dlqDialog) return;
+            if (typeof dlqDialog.showModal === 'function') {
+                dlqDialog.showModal();
+            } else {
+                dlqDialog.setAttribute('open', '');
+            }
+            updateDlqScopeCount();
+        };
+
+        if (dlqDialog) {
+            dlqDialog.addEventListener('click', (e) => {
+                if (e.target === dlqDialog) dlqDialog.close();
+            });
+        }
+        if (dlqScopeSelect) {
+            dlqScopeSelect.addEventListener('change', updateDlqScopeCount);
+        }
+        if (dlqConfirmBtn) {
+            dlqConfirmBtn.addEventListener('click', async () => {
+                const epId = dlqScopeSelect ? dlqScopeSelect.value : '';
+                dlqConfirmBtn.disabled = true;
+                try {
+                    const res = await fetch('/api/events/batch-replay', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            status: 'dead_letter',
+                            endpoint_id: epId || null
+                        })
+                    });
+                    const data = await res.json();
+                    if (dlqDialog) dlqDialog.close();
+                    if (res.ok) {
+                        reloadWithToast(data.message);
+                    } else {
+                        showToast(data.detail || "Batch replay failed", "error");
+                    }
+                } catch (err) {
+                    if (dlqDialog) dlqDialog.close();
+                    showToast("Error executing batch replay", "error");
+                } finally {
+                    dlqConfirmBtn.disabled = false;
+                }
+            });
         }
 
         function connectWebSocket() {
