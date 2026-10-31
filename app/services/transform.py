@@ -12,6 +12,10 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 logger = logging.getLogger(__name__)
 
+# Maximum depth and list index bounds to prevent memory exhaustion (OOM)
+MAX_PATH_DEPTH = 32
+MAX_PATH_INDEX = 10_000
+
 
 def parse_path(path_str: str) -> List[Union[str, int]]:
     """Parses a dot-notation or array-bracket path string into token components.
@@ -32,9 +36,16 @@ def parse_path(path_str: str) -> List[Union[str, int]]:
         if not token:
             continue
         if token.isdigit():
-            parts.append(int(token))
+            if len(token) > 7:
+                raise ValueError(f"Path index '{token}' exceeds maximum of {MAX_PATH_INDEX}")
+            idx = int(token)
+            if idx > MAX_PATH_INDEX:
+                raise ValueError(f"Path index {idx} exceeds maximum of {MAX_PATH_INDEX}")
+            parts.append(idx)
         else:
             parts.append(token)
+        if len(parts) > MAX_PATH_DEPTH:
+            raise ValueError(f"Path exceeds maximum depth of {MAX_PATH_DEPTH}")
     return parts
 
 
@@ -68,6 +79,8 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
     """
     if not path_tokens:
         return value
+    if len(path_tokens) > MAX_PATH_DEPTH:
+        raise ValueError(f"Path exceeds maximum depth of {MAX_PATH_DEPTH}")
 
     if not isinstance(data, (dict, list)):
         data = {}
@@ -80,6 +93,8 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
                 curr[token] = [] if isinstance(next_token, int) else {}
             curr = curr[token]
         elif isinstance(token, int):
+            if token < 0 or token > MAX_PATH_INDEX:
+                raise ValueError(f"Path index {token} exceeds maximum of {MAX_PATH_INDEX}")
             # Extend list if index is beyond current bounds
             while len(curr) <= token:
                 curr.append({} if isinstance(next_token, str) else [])
@@ -89,6 +104,8 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
     if isinstance(last_token, str) and isinstance(curr, dict):
         curr[last_token] = value
     elif isinstance(last_token, int) and isinstance(curr, list):
+        if last_token < 0 or last_token > MAX_PATH_INDEX:
+            raise ValueError(f"Path index {last_token} exceeds maximum of {MAX_PATH_INDEX}")
         while len(curr) <= last_token:
             curr.append(None)
         curr[last_token] = value

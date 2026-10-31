@@ -42,6 +42,7 @@ class User(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("usr"))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     full_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -53,6 +54,8 @@ class User(Base):
     is_totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     totp_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     backup_codes_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    totp_secret_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    backup_codes_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -115,6 +118,49 @@ class User(Base):
         import json
         payload_bytes = json.dumps(codes).encode("utf-8")
         self.backup_codes_encrypted = encrypt_payload(payload_bytes)
+
+    @property
+    def totp_secret_pending(self) -> Optional[str]:
+        """Decrypts and returns the pending TOTP secret generated during setup."""
+        if not self.totp_secret_pending_encrypted:
+            return None
+        from app.services.crypto import decrypt_payload
+        try:
+            return decrypt_payload(self.totp_secret_pending_encrypted).decode("utf-8")
+        except Exception:
+            return None
+
+    @totp_secret_pending.setter
+    def totp_secret_pending(self, val: Optional[str]) -> None:
+        """Encrypts and stores the pending TOTP secret."""
+        if not val:
+            self.totp_secret_pending_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        self.totp_secret_pending_encrypted = encrypt_payload(val.strip().encode("utf-8"))
+
+    @property
+    def pending_backup_codes(self) -> List[str]:
+        """Decrypts and returns the pending hashed backup codes generated during setup."""
+        if not self.backup_codes_pending_encrypted:
+            return []
+        from app.services.crypto import decrypt_payload
+        import json
+        try:
+            decrypted = decrypt_payload(self.backup_codes_pending_encrypted)
+            return json.loads(decrypted.decode("utf-8"))
+        except Exception:
+            return []
+
+    def set_pending_backup_codes(self, codes: Optional[List[str]]) -> None:
+        """Encrypts and stores the pending hashed backup codes."""
+        if not codes:
+            self.backup_codes_pending_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        import json
+        payload_bytes = json.dumps(codes).encode("utf-8")
+        self.backup_codes_pending_encrypted = encrypt_payload(payload_bytes)
 
 
 class ApiKey(Base):

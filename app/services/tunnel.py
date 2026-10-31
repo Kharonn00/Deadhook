@@ -159,9 +159,17 @@ class TunnelManager:
         if msg_type == "delivery_result":
             delivery_id = data.get("delivery_id")
             if delivery_id and delivery_id in self._pending_deliveries:
-                fut = self._pending_deliveries[delivery_id]
-                if not fut.done():
-                    fut.set_result(data)
+                # L-05: Ensure the client reporting result is the forwarder assigned to this delivery
+                assigned_client_id = self._delivery_clients.get(delivery_id)
+                if assigned_client_id == client_id:
+                    fut = self._pending_deliveries[delivery_id]
+                    if not fut.done():
+                        fut.set_result(data)
+                else:
+                    logger.warning(
+                        f"Tunnel client {client_id} attempted to report delivery {delivery_id} "
+                        f"assigned to {assigned_client_id}"
+                    )
 
         elif msg_type == "ping":
             clients = self._clients.get(endpoint_id, {})

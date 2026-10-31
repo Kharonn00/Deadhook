@@ -10,6 +10,7 @@ from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
 from app.services.dispatcher import dispatch_event
@@ -220,7 +221,9 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         if token_or_slug == endpoint.secret_token:
             provided_token = token_or_slug
         else:
-            provided_token = request.headers.get("x-deadhook-secret") or request.query_params.get("token")
+            provided_token = request.headers.get("x-deadhook-secret")
+            if not provided_token and (settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS):
+                provided_token = request.query_params.get("token")
 
         if not provided_token or not secrets.compare_digest(provided_token, endpoint.secret_token):
             record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)
@@ -261,6 +264,25 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 detail=f"Cryptographic signature verification failed for provider '{endpoint.provider}'",
             )
 
+    # Redact sensitive bearer secrets before persisting headers and query parameters
+    sensitive_ingest_headers = {
+        "authorization",
+        "cookie",
+        "set-cookie",
+        "proxy-authorization",
+        "x-deadhook-secret",
+        "x-amz-security-token",
+        "x-api-key",
+    }
+    stored_headers = {
+        k: ("[redacted]" if k.lower() in sensitive_ingest_headers else v)
+        for k, v in headers_dict.items()
+    }
+    stored_query_params = {
+        k: ("[redacted]" if k.lower() in ("token", "api_key") else v)
+        for k, v in query_params_dict.items()
+    }
+
     event_id = generate_id("evt")
     endpoint_slug = endpoint.slug
     encrypted_payload = encrypt_payload(raw_payload)
@@ -273,19 +295,19 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         destination_name=None,
         parent_event_id=None,
         http_method=request.method,
-        headers=headers_dict,
+        headers=stored_headers,
         raw_payload=encrypted_payload,
         content_type=content_type,
-        query_params=query_params_dict,
+        query_params=stored_query_params,
         source_ip=source_ip,
         status=EventStatus.PENDING,
     )
     db.add(event)
 
-    # Multi-destination fan-out: create atomic child events for all active secondary destinations
+    # Multi-destination fan-out: create atomic child events for all active secondary destinations (capped at 10)
     child_ids: list[str] = []
     child_events: list[WebhookEvent] = []
-    for dest in endpoint.destinations:
+    for dest in endpoint.destinations[:10]:
         cid = generate_id("evt")
         child_ids.append(cid)
         child_evt = WebhookEvent(
@@ -295,10 +317,10 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             destination_name=dest.name,
             parent_event_id=event_id,
             http_method=request.method,
-            headers=headers_dict,
+            headers=stored_headers,
             raw_payload=encrypted_payload,
             content_type=content_type,
-            query_params=query_params_dict,
+            query_params=stored_query_params,
             source_ip=source_ip,
             status=EventStatus.PENDING,
         )

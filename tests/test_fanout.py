@@ -121,8 +121,14 @@ async def test_destination_tenant_isolation(auth_client, client):
 
 
 @pytest.mark.asyncio
-async def test_fanout_ingest_atomic_child_events(auth_client, client):
+async def test_fanout_ingest_atomic_child_events(auth_client, client, auth_user):
     """Test that ingesting to an endpoint with multiple destinations creates atomic child events."""
+    # Set user plan to Pro to allow multiple active fan-out destinations (M-06)
+    async with TestSessionLocal() as session:
+        u = await session.get(User, auth_user.id)
+        u.plan = "pro"
+        await session.commit()
+
     # Create endpoint
     ep_res = await auth_client.post(
         "/api/endpoints",

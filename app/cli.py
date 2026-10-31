@@ -133,7 +133,7 @@ async def run_tunnel(
     parsed = urlparse(server_url)
     ws_scheme = "wss" if parsed.scheme == "https" else "ws"
     ws_netloc = parsed.netloc or parsed.path
-    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{endpoint}?mode={mode}&api_key={api_key}"
+    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{endpoint}?mode={mode}"
 
     print_banner(server_url, endpoint, forward_to, mode)
     print(f"Connecting to DeadHook tunnel stream...")
@@ -146,6 +146,7 @@ async def run_tunnel(
             try:
                 async with websockets.connect(
                     ws_url,
+                    additional_headers={"X-API-Key": api_key},
                     ping_interval=20,
                     ping_timeout=20,
                     open_timeout=10,

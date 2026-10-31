@@ -3,7 +3,7 @@ import logging
 import time
 from datetime import timedelta
 from typing import Optional
-from sqlalchemy import select, update
+from sqlalchemy import select, update, or_, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -57,6 +57,36 @@ class RetryWorker:
 
             await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
+    async def _claim_lease(self, event_id: str, allow_missing: bool = False) -> bool:
+        """Atomically claims a delivery lease on the event to prevent duplicate dispatch."""
+        async with AsyncSessionLocal() as lease_session:
+            lease_now = utcnow()
+            lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 150.0)
+            lease_expiry = lease_now + timedelta(seconds=lease_duration)
+            claim_stmt = (
+                update(WebhookEvent)
+                .where(
+                    WebhookEvent.id == event_id,
+                    WebhookEvent.status.in_([EventStatus.RETRYING, EventStatus.PENDING]),
+                    or_(
+                        WebhookEvent.next_retry_at.is_(None),
+                        WebhookEvent.next_retry_at <= lease_now,
+                    ),
+                )
+                .values(next_retry_at=lease_expiry)
+            )
+            claim_res = await lease_session.execute(claim_stmt)
+            await lease_session.commit()
+            if claim_res.rowcount > 0:
+                return True
+            if allow_missing:
+                exists = await lease_session.scalar(
+                    select(WebhookEvent.id).where(WebhookEvent.id == event_id)
+                )
+                if exists is None:
+                    return True
+            return False
+
     async def _run_queue_consumer_loop(self):
         """Dedicated consumer task pulling events from Redis dispatch queue."""
         broker = get_queue_broker()
@@ -71,6 +101,8 @@ class RetryWorker:
                     for event_id in event_ids:
                         if not self.is_running:
                             break
+                        if not await self._claim_lease(event_id, allow_missing=True):
+                            continue
                         try:
                             async with AsyncSessionLocal() as session:
                                 await dispatch_event(session, event_id, is_manual_replay=False)
@@ -91,13 +123,27 @@ class RetryWorker:
         start_time = time.perf_counter()
         claimed_count = 0
         now = utcnow()
+        lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 150.0)
+        stale_cutoff = now - timedelta(seconds=lease_duration)
         async with AsyncSessionLocal() as session:
-            # Fetch events that are in RETRYING state and due for execution
+            # Fetch due RETRYING events and stale orphaned PENDING events
             stmt = (
                 select(WebhookEvent.id)
                 .where(
-                    WebhookEvent.status == EventStatus.RETRYING,
-                    WebhookEvent.next_retry_at <= now,
+                    or_(
+                        and_(
+                            WebhookEvent.status == EventStatus.RETRYING,
+                            WebhookEvent.next_retry_at <= now,
+                        ),
+                        and_(
+                            WebhookEvent.status == EventStatus.PENDING,
+                            WebhookEvent.created_at <= stale_cutoff,
+                            or_(
+                                WebhookEvent.next_retry_at.is_(None),
+                                WebhookEvent.next_retry_at <= now,
+                            ),
+                        ),
+                    )
                 )
                 .order_by(WebhookEvent.next_retry_at.asc())
                 .limit(settings.WORKER_BATCH_SIZE)
@@ -116,27 +162,7 @@ class RetryWorker:
             if not self.is_running:
                 break
 
-            claimed = False
-            async with AsyncSessionLocal() as lease_session:
-                lease_now = utcnow()
-                # Ensure lease covers slowest possible dispatch timeout (120s max + 30s buffer)
-                lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 150.0)
-                lease_expiry = lease_now + timedelta(seconds=lease_duration)
-                claim_stmt = (
-                    update(WebhookEvent)
-                    .where(
-                        WebhookEvent.id == event_id,
-                        WebhookEvent.status == EventStatus.RETRYING,
-                        WebhookEvent.next_retry_at <= lease_now,
-                    )
-                    .values(next_retry_at=lease_expiry)
-                )
-                claim_res = await lease_session.execute(claim_stmt)
-                await lease_session.commit()
-                if claim_res.rowcount > 0:
-                    claimed = True
-
-            if not claimed:
+            if not await self._claim_lease(event_id, allow_missing=False):
                 # Another worker process or node already claimed this lease
                 continue
 

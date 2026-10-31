@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import random
 import time
@@ -47,6 +48,12 @@ DISALLOWED_FORWARD_HEADERS = {
     "x-forwarded-host",
     "x-forwarded-proto",
     "x-real-ip",
+    "forwarded",
+    "cf-connecting-ip",
+    "true-client-ip",
+    "x-client-ip",
+    "via",
+    "x-deadhook-secret",
 }
 
 
@@ -262,7 +269,10 @@ async def dispatch_event(
     was_transformed = False
     if active_rules:
         from app.services.transform import apply_transformations
-        dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
+        try:
+            dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
+        except Exception as exc:
+            dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
         if transform_err:
             logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
 

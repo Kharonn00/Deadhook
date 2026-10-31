@@ -27,7 +27,7 @@ async def create_checkout(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Create a Stripe Checkout Session to upgrade to the $19/mo Pro plan."""
-    base = str(request.base_url).rstrip("/")
+    base = settings.BASE_URL.rstrip("/")
     success_url = f"{base}/dashboard?billing=success"
     cancel_url = f"{base}/dashboard?billing=cancel"
 
@@ -52,7 +52,7 @@ async def create_portal(
     user: User = Depends(get_current_user),
 ) -> dict:
     """Create a Stripe Customer Portal link to manage subscription and payment methods."""
-    base = str(request.base_url).rstrip("/")
+    base = settings.BASE_URL.rstrip("/")
     return_url = f"{base}/dashboard"
 
     try:
@@ -154,5 +154,5 @@ async def stripe_billing_webhook(
         logger.error(f"Error handling billing webhook: {exc}")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Webhook processing error: {exc}",
+            detail="Webhook processing error.",
         )

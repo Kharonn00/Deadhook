@@ -47,6 +47,19 @@ def _get_cipher() -> AESGCM:
     return _cached_cipher
 
 
+def _is_authentic_envelope(blob: bytes) -> bool:
+    """Return True only when the blob is an authentic DHG1 envelope under the active key."""
+    min_len = len(MAGIC_PREFIX) + NONCE_LENGTH + TAG_LENGTH
+    if not blob or not blob.startswith(MAGIC_PREFIX) or len(blob) < min_len:
+        return False
+    try:
+        nonce = blob[len(MAGIC_PREFIX):len(MAGIC_PREFIX) + NONCE_LENGTH]
+        _get_cipher().decrypt(nonce, blob[len(MAGIC_PREFIX) + NONCE_LENGTH:], None)
+        return True
+    except Exception:
+        return False
+
+
 def encrypt_payload(payload: bytes) -> bytes:
     """
     Encrypts raw bytes using AES-256-GCM authenticated encryption.
@@ -58,8 +71,8 @@ def encrypt_payload(payload: bytes) -> bytes:
     if not payload:
         return payload
 
-    # Avoid double encryption
-    if payload.startswith(MAGIC_PREFIX) and len(payload) >= (len(MAGIC_PREFIX) + NONCE_LENGTH + TAG_LENGTH):
+    # Avoid double encryption only when the blob authenticates under the active key
+    if _is_authentic_envelope(payload):
         return payload
 
     try:

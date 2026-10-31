@@ -25,12 +25,28 @@ def is_oauth_configured(provider: str) -> bool:
     return False
 
 
-def create_oauth_state(provider: str, redirect_to: str = "/dashboard") -> str:
+def sanitize_redirect_path(target: Optional[str]) -> str:
+    """Allow only same-origin relative paths starting with a single slash."""
+    if not target or not isinstance(target, str):
+        return "/dashboard"
+    cleaned = target.strip()
+    if not cleaned.startswith("/") or cleaned.startswith("//"):
+        return "/dashboard"
+    if "\\" in cleaned or ":" in cleaned.split("/", 2)[1]:
+        return "/dashboard"
+    return cleaned
+
+
+def create_oauth_state(
+    provider: str,
+    redirect_to: str = "/dashboard",
+    nonce: Optional[str] = None,
+) -> str:
     """Create a signed HMAC state parameter to protect against CSRF attacks."""
     payload = {
         "provider": provider.lower().strip(),
-        "redirect": redirect_to,
-        "nonce": secrets.token_hex(16),
+        "redirect": sanitize_redirect_path(redirect_to),
+        "nonce": nonce or secrets.token_hex(16),
         "exp": int(time.time()) + 600,  # 10 minute expiration
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")

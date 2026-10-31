@@ -2,9 +2,9 @@ import asyncio
 import logging
 from datetime import timedelta
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, desc, update
+from sqlalchemy import select, func, or_, and_, desc, update
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db, AsyncSessionLocal
@@ -274,6 +274,8 @@ async def list_endpoints(
 @router.get("/endpoints/{id_or_slug}", response_model=EndpointResponse)
 async def get_endpoint(
     id_or_slug: str,
+    reveal: bool = Query(False, description="Reveal secret token and provider secret"),
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -291,7 +293,10 @@ async def get_endpoint(
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
-    return _format_endpoint(endpoint, mask_secret=False)
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+
+    return _format_endpoint(endpoint, mask_secret=not reveal)
 
 
 @router.put("/endpoints/{id_or_slug}", response_model=EndpointResponse)
@@ -439,6 +444,28 @@ async def create_destination(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
 
+    # Plan limit enforcement on active fan-out destinations (M-06)
+    if payload.is_active:
+        is_free = getattr(user, "plan", "free") == "free"
+        max_destinations = 1 if is_free else 10
+        dest_count_stmt = select(func.count(EndpointDestination.id)).where(
+            EndpointDestination.endpoint_id == endpoint.id,
+            EndpointDestination.is_active.is_(True),
+        )
+        dest_count_res = await db.execute(dest_count_stmt)
+        current_dest_count = dest_count_res.scalar() or 0
+        if current_dest_count >= max_destinations:
+            if is_free:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Free plan is limited to 1 active fan-out destination per endpoint. Upgrade to Pro for up to 10 destinations.",
+                )
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Maximum of 10 active fan-out destinations reached for this endpoint.",
+                )
+
     dest = EndpointDestination(
         endpoint_id=endpoint.id,
         name=payload.name,
@@ -504,6 +531,26 @@ async def update_destination(
     if payload.name is not None:
         dest.name = payload.name
     if payload.is_active is not None:
+        if payload.is_active is True and not dest.is_active:
+            is_free = getattr(user, "plan", "free") == "free"
+            max_destinations = 1 if is_free else 10
+            dest_count_stmt = select(func.count(EndpointDestination.id)).where(
+                EndpointDestination.endpoint_id == dest.endpoint_id,
+                EndpointDestination.is_active.is_(True),
+            )
+            dest_count_res = await db.execute(dest_count_stmt)
+            current_dest_count = dest_count_res.scalar() or 0
+            if current_dest_count >= max_destinations:
+                if is_free:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Free plan is limited to 1 active fan-out destination per endpoint. Upgrade to Pro for up to 10 destinations.",
+                    )
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail="Maximum of 10 active fan-out destinations reached for this endpoint.",
+                    )
         dest.is_active = payload.is_active
     if payload.custom_headers is not None:
         dest.set_custom_headers(payload.custom_headers)
@@ -669,15 +716,30 @@ async def replay_single_event(
     claim_now = utcnow()
     lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
 
+    claimable_states = [
+        EventStatus.DEAD_LETTER,
+        EventStatus.MANUALLY_RESOLVED,
+        EventStatus.FILTERED,
+    ]
+    if force:
+        claimable_states.append(EventStatus.DELIVERED)
+
     # Atomic claim: prevent duplicate delivery from rapid concurrent clicks
+    # Claim sets status=PENDING and next_retry_at=lease_expiry (> claim_now),
+    # so any concurrent replay click or active worker lease is rejected.
     claim_stmt = (
         update(WebhookEvent)
         .where(
             WebhookEvent.id == event_id,
             or_(
-                WebhookEvent.status != EventStatus.RETRYING,
-                WebhookEvent.next_retry_at <= claim_now,
-                WebhookEvent.next_retry_at.is_(None),
+                WebhookEvent.status.in_(claimable_states),
+                and_(
+                    WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
+                    or_(
+                        WebhookEvent.next_retry_at.is_(None),
+                        WebhookEvent.next_retry_at <= claim_now,
+                    ),
+                ),
             ),
         )
         .values(
@@ -685,6 +747,7 @@ async def replay_single_event(
             next_retry_at=lease_expiry,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
         )
+        .execution_options(synchronize_session=False)
     )
     claim_res = await db.execute(claim_stmt)
     await db.commit()
@@ -744,23 +807,28 @@ async def batch_replay_events(
     lease_expiry = utcnow() + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
     claim_stmt = (
         update(WebhookEvent)
-        .where(WebhookEvent.id.in_(event_ids))
+        .where(
+            WebhookEvent.id.in_(event_ids),
+            WebhookEvent.status == EventStatus.DEAD_LETTER,
+        )
         .values(
             status=EventStatus.PENDING,
             next_retry_at=lease_expiry,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
         )
+        .returning(WebhookEvent.id)
     )
-    await db.execute(claim_stmt)
+    claim_res = await db.execute(claim_stmt)
+    claimed_ids = list(claim_res.scalars().all())
     await db.commit()
 
-    # Trigger async replay for each event
-    for eid in event_ids:
+    # Trigger async replay only for events actually claimed by this update
+    for eid in claimed_ids:
         asyncio.create_task(_run_replay_async(eid))
 
     return BatchReplayResponse(
-        replayed_count=len(event_ids),
-        message=f"Queued {len(event_ids)} events with status '{target_status.value}' for immediate replay",
+        replayed_count=len(claimed_ids),
+        message=f"Queued {len(claimed_ids)} events with status '{target_status.value}' for immediate replay",
     )
 
 

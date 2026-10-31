@@ -1,4 +1,6 @@
 import hashlib
+import logging
+import secrets
 from typing import List, Optional
 from urllib.parse import quote
 
@@ -26,6 +28,7 @@ from app.schemas import (
     OtpVerifyRequest,
 )
 from app.services.auth import (
+    _peppered_hash,
     create_session_token,
     create_2fa_pending_token,
     verify_2fa_pending_token,
@@ -46,6 +49,7 @@ from app.services.oauth import (
     is_oauth_configured,
     create_oauth_state,
     verify_oauth_state,
+    sanitize_redirect_path,
     get_oauth_authorization_url,
     exchange_github_code,
     exchange_google_code,
@@ -53,6 +57,7 @@ from app.services.oauth import (
 from app.services.limiter import TokenBucketLimiter
 
 router = APIRouter(tags=["Authentication & API Keys"])
+logger = logging.getLogger(__name__)
 
 # In-memory limiter for brute-force and credential-stuffing defense
 auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
@@ -202,6 +207,17 @@ async def verify_2fa_challenge(
             detail="Two-factor authentication challenge has expired. Please log in again.",
         )
 
+    client_ip = request.client.host if request.client else "unknown"
+    for limiter_key in (f"2fa_chal:{user_id}", f"2fa_ip:{client_ip}"):
+        allowed, retry_after = await auth_limiter.acquire(limiter_key, rate_per_minute=10, burst=5)
+        if not allowed:
+            wait_sec = int(retry_after) + 1
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many two-factor verification attempts. Please try again later.",
+                headers={"Retry-After": str(wait_sec)},
+            )
+
     user = await db.get(User, user_id)
     if not user or not user.is_active:
         raise HTTPException(
@@ -221,6 +237,13 @@ async def verify_2fa_challenge(
             await db.commit()
 
     if not is_valid:
+        failures_ok, _ = await auth_limiter.acquire(f"2fa_fail:{user_id}", rate_per_minute=1, burst=5)
+        if not failures_ok:
+            response.delete_cookie(key="deadhook_2fa_pending")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Two-factor challenge locked due to repeated failures. Please sign in again.",
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid authentication code or recovery PIN.",
@@ -246,11 +269,17 @@ async def verify_2fa_challenge(
 @router.post("/api/auth/2fa/setup", response_model=TwoFactorSetupResponse)
 async def setup_two_factor(
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> TwoFactorSetupResponse:
-    """Generate a new TOTP secret and recovery codes for 2FA setup."""
+    """Generate and persist a pending TOTP secret and recovery codes for 2FA setup."""
     secret = generate_totp_secret()
     uri = get_totp_uri(secret, user.email)
-    plaintext_codes, _ = generate_backup_codes(8)
+    plaintext_codes, hashed_codes = generate_backup_codes(8)
+
+    user.totp_secret_pending = secret
+    user.set_pending_backup_codes(hashed_codes)
+    await db.commit()
+
     return TwoFactorSetupResponse(
         secret=secret,
         otpauth_uri=uri,
@@ -264,22 +293,39 @@ async def enable_two_factor(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Verify code and activate 2FA on the user account."""
-    if not verify_totp_code(payload.secret, payload.code):
+    """Verify code against the server-stored pending secret and activate 2FA on the user account."""
+    if user.hashed_password:
+        if not payload.password or not verify_password(payload.password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Password confirmation is required to enable two-factor authentication.",
+            )
+
+    pending_secret = user.totp_secret_pending
+    if not pending_secret:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No pending two-factor setup found. Call /api/auth/2fa/setup first.",
+        )
+
+    if payload.secret and not secrets.compare_digest(payload.secret.strip(), pending_secret):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provided secret does not match the pending server-issued setup secret.",
+        )
+
+    if not verify_totp_code(pending_secret, payload.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification code does not match the secret key. Please try again.",
         )
 
-    # Hash backup codes for secure at-rest storage
-    hashed_codes = [
-        hashlib.sha256(c.replace("-", "").strip().lower().encode("utf-8")).hexdigest()
-        for c in payload.backup_codes
-    ]
-
-    user.totp_secret = payload.secret
-    user.set_backup_codes(hashed_codes)
+    user.totp_secret = pending_secret
+    user.set_backup_codes(user.pending_backup_codes)
+    user.totp_secret_pending = None
+    user.set_pending_backup_codes(None)
     user.is_totp_enabled = True
+    user.session_version = (user.session_version or 1) + 1
     await db.commit()
 
     return {"message": "Two-factor authentication enabled successfully."}
@@ -288,10 +334,22 @@ async def enable_two_factor(
 @router.post("/api/auth/2fa/disable")
 async def disable_two_factor(
     payload: TwoFactorDisableRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Disable 2FA after verifying the account password and 2FA code."""
+    client_ip = request.client.host if request.client else "unknown"
+    for limiter_key in (f"2fa_dis:{user.id}", f"2fa_ip:{client_ip}"):
+        allowed, retry_after = await auth_limiter.acquire(limiter_key, rate_per_minute=10, burst=5)
+        if not allowed:
+            wait_sec = int(retry_after) + 1
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many verification attempts. Please try again later.",
+                headers={"Retry-After": str(wait_sec)},
+            )
+
     if not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -313,6 +371,9 @@ async def disable_two_factor(
     user.is_totp_enabled = False
     user.totp_secret = None
     user.set_backup_codes(None)
+    user.totp_secret_pending = None
+    user.set_pending_backup_codes(None)
+    user.session_version = (user.session_version or 1) + 1
     await db.commit()
 
     return {"message": "Two-factor authentication disabled successfully."}
@@ -506,10 +567,21 @@ async def oauth_redirect(
             status_code=status.HTTP_302_FOUND,
         )
 
-    state = create_oauth_state(p, redirect_to=redirect or "/dashboard")
+    nonce = secrets.token_hex(16)
+    safe_redirect = sanitize_redirect_path(redirect)
+    state = create_oauth_state(p, redirect_to=safe_redirect, nonce=nonce)
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
     auth_url = get_oauth_authorization_url(p, state, redirect_uri)
-    return RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+    res = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+    res.set_cookie(
+        key="deadhook_oauth_nonce",
+        value=nonce,
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+    )
+    return res
 
 
 @router.get("/auth/oauth/{provider}/callback")
@@ -533,12 +605,20 @@ async def oauth_callback(
     if not code or not state:
         return RedirectResponse(url="/login?error=Missing+authorization+code+or+state", status_code=status.HTTP_302_FOUND)
 
-    # 1. Verify CSRF state parameter
+    # 1. Verify CSRF state parameter and browser-bound nonce cookie
     state_data = verify_oauth_state(state, p)
     if not state_data:
         return RedirectResponse(url="/login?error=Invalid+or+expired+OAuth+session.+Please+try+again.", status_code=status.HTTP_302_FOUND)
 
-    redirect_target = state_data.get("redirect") or "/dashboard"
+    cookie_nonce = request.cookies.get("deadhook_oauth_nonce")
+    expected_nonce = str(state_data.get("nonce") or "")
+    if not cookie_nonce or not expected_nonce or not secrets.compare_digest(cookie_nonce, expected_nonce):
+        return RedirectResponse(
+            url="/login?error=OAuth+session+does+not+match+this+browser.+Please+try+again.",
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    redirect_target = sanitize_redirect_path(state_data.get("redirect"))
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
 
     # 2. Exchange authorization code for user profile
@@ -574,11 +654,20 @@ async def oauth_callback(
         existing_user = u_res.scalar_one_or_none()
 
         if existing_user:
+            # Prevent account pre-hijacking: never auto-link an OAuth provider to a
+            # password-registered account that has not proven ownership of the email address.
+            if existing_user.hashed_password and not existing_user.email_verified:
+                return RedirectResponse(
+                    url="/login?error=An+account+with+this+email+already+exists.+Sign+in+with+your+password+to+link+this+provider.",
+                    status_code=status.HTTP_302_FOUND,
+                )
+            existing_user.email_verified = True
             user = existing_user
         else:
-            # Create a new user without password
+            # Create a new user without password (provider asserted verified email)
             user = User(
                 email=email,
+                email_verified=True,
                 hashed_password=None,
                 full_name=full_name,
                 plan="free",
@@ -605,6 +694,7 @@ async def oauth_callback(
     if user.is_totp_enabled:
         pending_token = create_2fa_pending_token(user.id)
         redir_res = RedirectResponse(url="/auth/2fa", status_code=status.HTTP_302_FOUND)
+        redir_res.delete_cookie(key="deadhook_oauth_nonce")
         redir_res.set_cookie(
             key="deadhook_2fa_pending",
             value=pending_token,
@@ -618,6 +708,7 @@ async def oauth_callback(
     # 5. Issue authenticated session cookie and redirect
     token = create_session_token(user.id, session_version=user.session_version)
     redir_res = RedirectResponse(url=redirect_target, status_code=status.HTTP_302_FOUND)
+    redir_res.delete_cookie(key="deadhook_oauth_nonce")
     redir_res.set_cookie(
         key=settings.SESSION_COOKIE_NAME,
         value=token,

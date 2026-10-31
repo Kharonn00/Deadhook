@@ -162,9 +162,7 @@ async def get_optional_user(
                     x_requested_with = request.headers.get("x-requested-with", "").lower()
                     origin = request.headers.get("origin")
                     is_valid_csrf = False
-                    if x_requested_with == "xmlhttprequest":
-                        is_valid_csrf = True
-                    elif origin:
+                    if origin:
                         origin_clean = origin.rstrip("/").lower()
                         base_clean = settings.BASE_URL.rstrip("/").lower()
                         if origin_clean == base_clean:
@@ -174,6 +172,8 @@ async def get_optional_user(
                             parsed = urlparse(origin_clean)
                             if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
                                 is_valid_csrf = True
+                    elif x_requested_with == "xmlhttprequest":
+                        is_valid_csrf = True
 
                     if not is_valid_csrf:
                         raise HTTPException(
@@ -315,27 +315,40 @@ def verify_totp_code(secret: str, code: str, drift: int = 1) -> bool:
     return False
 
 
+def _peppered_hash(secret_value: str) -> str:
+    """Compute keyed HMAC-SHA256 using SECRET_KEY so database dumps cannot be brute-forced offline."""
+    return hmac.new(
+        settings.SECRET_KEY.encode("utf-8"),
+        secret_value.strip().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
-    """Generate plaintext recovery codes and their SHA-256 hashes."""
+    """Generate plaintext recovery codes (40-bit entropy) and their keyed HMAC-SHA256 hashes."""
     plaintext_codes = []
     hashed_codes = []
     for _ in range(count):
-        raw = secrets.token_hex(4)
-        formatted = f"{raw[:4]}-{raw[4:]}"
+        raw = secrets.token_hex(5)
+        formatted = f"{raw[:5]}-{raw[5:]}"
         plaintext_codes.append(formatted)
-        h = hashlib.sha256(raw.lower().encode("utf-8")).hexdigest()
+        h = _peppered_hash(raw.lower())
         hashed_codes.append(h)
     return plaintext_codes, hashed_codes
 
 
 def verify_and_consume_backup_code(user: User, code: str) -> bool:
-    """Verify an emergency backup code and consume it if valid."""
+    """Verify an emergency backup code in constant time and consume it if valid."""
     cleaned = code.replace("-", "").strip().lower()
-    code_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+    code_hash = _peppered_hash(cleaned)
 
     existing_hashes = list(user.backup_codes)
-    if code_hash in existing_hashes:
-        existing_hashes.remove(code_hash)
+    matched_idx: Optional[int] = None
+    for idx, stored_hash in enumerate(existing_hashes):
+        if secrets.compare_digest(stored_hash, code_hash):
+            matched_idx = idx
+    if matched_idx is not None:
+        existing_hashes.pop(matched_idx)
         user.set_backup_codes(existing_hashes)
         return True
     return False
@@ -349,8 +362,8 @@ def generate_email_otp() -> str:
 
 
 def hash_otp_code(code: str) -> str:
-    """Compute SHA-256 hash of a numeric PIN."""
-    return hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+    """Compute keyed HMAC-SHA256 hash of a numeric PIN."""
+    return _peppered_hash(code)
 
 
 async def create_email_otp(
@@ -389,7 +402,12 @@ async def create_email_otp(
     session.add(otp_record)
     await session.commit()
 
-    logger.info(f"[EMAIL OTP] Generated code for {email} ({purpose}): {code} (expires in {ttl_minutes}m)")
+    # Never log the plaintext OTP code; log only correlation metadata and a redacted address
+    masked_email = (email[:2] + "***@" + email.split("@", 1)[-1]) if "@" in email else "***"
+    logger.info(
+        f"[EMAIL OTP] Issued otp_id={otp_record.id} for {masked_email} "
+        f"(purpose={purpose}, ttl={ttl_minutes}m)"
+    )
     return code
 
 
@@ -399,7 +417,10 @@ async def verify_email_otp(
     code: str,
     purpose: str = "login",
 ) -> Tuple[bool, Optional[User], str]:
-    """Verify an Email OTP against lockout limit and expiration."""
+    """Verify an Email OTP against lockout limit and expiration without leaking account existence."""
+    uniform_error = "Invalid or expired verification code."
+    input_hash = hash_otp_code(code)
+
     query = (
         select(EmailOtp)
         .where(
@@ -413,10 +434,11 @@ async def verify_email_otp(
     otp_record = res.scalars().first()
 
     if not otp_record:
-        return False, None, "No active verification code found."
+        secrets.compare_digest(input_hash, _peppered_hash("000000"))
+        return False, None, uniform_error
 
     if otp_record.attempts_count >= otp_record.max_attempts:
-        return False, None, "Too many failed attempts. This code is locked."
+        return False, None, uniform_error
 
     expires_at = otp_record.expires_at
     if expires_at.tzinfo is None:
@@ -425,10 +447,9 @@ async def verify_email_otp(
     if utcnow() > expires_at:
         otp_record.is_used = True
         await session.commit()
-        return False, None, "Verification code has expired."
+        return False, None, uniform_error
 
     otp_record.attempts_count += 1
-    input_hash = hash_otp_code(code)
 
     if secrets.compare_digest(otp_record.code_hash, input_hash):
         otp_record.is_used = True
@@ -440,11 +461,13 @@ async def verify_email_otp(
             u_res = await session.execute(u_query)
             user = u_res.scalar_one_or_none()
 
+        if user and not user.email_verified:
+            user.email_verified = True
+
         await session.commit()
         return True, user, "Success"
     else:
-        rem = otp_record.max_attempts - otp_record.attempts_count
+        if otp_record.attempts_count >= otp_record.max_attempts:
+            otp_record.is_used = True
         await session.commit()
-        if rem <= 0:
-            return False, None, "Invalid verification code. Code is now locked."
-        return False, None, f"Invalid verification code. {rem} attempts remaining."
+        return False, None, uniform_error

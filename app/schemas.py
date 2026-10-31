@@ -1,7 +1,49 @@
-from pydantic import BaseModel, Field, ConfigDict, field_validator
-from typing import Dict, Any, List, Optional
+import re
+from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_validator
+from typing import Annotated, Dict, Any, List, Optional
 from datetime import datetime
 from app.models import EventStatus
+from app.services.transform import parse_path
+
+_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _validate_email(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 254 or not _EMAIL_REGEX.match(cleaned):
+        raise ValueError("Invalid email address format")
+    return cleaned
+
+
+EmailStr = Annotated[str, AfterValidator(_validate_email)]
+
+
+def _validate_transformation_rules(v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    if not v:
+        return v
+    valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
+    for rule in v:
+        if not isinstance(rule, dict):
+            raise ValueError("Each transformation rule must be an object")
+        action = str(rule.get("action", "")).lower().strip()
+        if action not in valid_actions:
+            raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
+        if action == "extract_root" and not rule.get("path"):
+            raise ValueError("Action 'extract_root' requires 'path'")
+        elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
+            raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
+        elif action in ("remove", "delete") and not rule.get("path"):
+            raise ValueError("Action 'remove' requires 'path'")
+        elif action in ("set", "insert") and not rule.get("path"):
+            raise ValueError("Action 'set' requires 'path'")
+        elif action == "mask" and not rule.get("path"):
+            raise ValueError("Action 'mask' requires 'path'")
+
+        # Validate path depth and list index bounds at write time
+        for key in ("path", "from_path", "to_path"):
+            if rule.get(key):
+                parse_path(str(rule[key]))
+    return v
 
 
 # --- Endpoint Schemas ---
@@ -49,26 +91,7 @@ class EndpointBase(BaseModel):
     @field_validator("transformation_rules")
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
-        if not v:
-            return v
-        valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
-        for rule in v:
-            if not isinstance(rule, dict):
-                raise ValueError("Each transformation rule must be an object")
-            action = str(rule.get("action", "")).lower().strip()
-            if action not in valid_actions:
-                raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
-            if action == "extract_root" and not rule.get("path"):
-                raise ValueError("Action 'extract_root' requires 'path'")
-            elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
-                raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
-            elif action in ("remove", "delete") and not rule.get("path"):
-                raise ValueError("Action 'remove' requires 'path'")
-            elif action in ("set", "insert") and not rule.get("path"):
-                raise ValueError("Action 'set' requires 'path'")
-            elif action == "mask" and not rule.get("path"):
-                raise ValueError("Action 'mask' requires 'path'")
-        return v
+        return _validate_transformation_rules(v)
 
 
 class EndpointCreate(EndpointBase):
@@ -111,26 +134,7 @@ class EndpointUpdate(BaseModel):
     @field_validator("transformation_rules")
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
-        if not v:
-            return v
-        valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
-        for rule in v:
-            if not isinstance(rule, dict):
-                raise ValueError("Each transformation rule must be an object")
-            action = str(rule.get("action", "")).lower().strip()
-            if action not in valid_actions:
-                raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
-            if action == "extract_root" and not rule.get("path"):
-                raise ValueError("Action 'extract_root' requires 'path'")
-            elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
-                raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
-            elif action in ("remove", "delete") and not rule.get("path"):
-                raise ValueError("Action 'remove' requires 'path'")
-            elif action in ("set", "insert") and not rule.get("path"):
-                raise ValueError("Action 'set' requires 'path'")
-            elif action == "mask" and not rule.get("path"):
-                raise ValueError("Action 'mask' requires 'path'")
-        return v
+        return _validate_transformation_rules(v)
 
 
 class EndpointResponse(EndpointBase):
@@ -178,26 +182,7 @@ class DestinationBase(BaseModel):
     @field_validator("transformation_rules")
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
-        if not v:
-            return v
-        valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
-        for rule in v:
-            if not isinstance(rule, dict):
-                raise ValueError("Each transformation rule must be an object")
-            action = str(rule.get("action", "")).lower().strip()
-            if action not in valid_actions:
-                raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
-            if action == "extract_root" and not rule.get("path"):
-                raise ValueError("Action 'extract_root' requires 'path'")
-            elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
-                raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
-            elif action in ("remove", "delete") and not rule.get("path"):
-                raise ValueError("Action 'remove' requires 'path'")
-            elif action in ("set", "insert") and not rule.get("path"):
-                raise ValueError("Action 'set' requires 'path'")
-            elif action == "mask" and not rule.get("path"):
-                raise ValueError("Action 'mask' requires 'path'")
-        return v
+        return _validate_transformation_rules(v)
 
 
 class DestinationCreate(DestinationBase):
@@ -228,26 +213,7 @@ class DestinationUpdate(BaseModel):
     @field_validator("transformation_rules")
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
-        if not v:
-            return v
-        valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
-        for rule in v:
-            if not isinstance(rule, dict):
-                raise ValueError("Each transformation rule must be an object")
-            action = str(rule.get("action", "")).lower().strip()
-            if action not in valid_actions:
-                raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
-            if action == "extract_root" and not rule.get("path"):
-                raise ValueError("Action 'extract_root' requires 'path'")
-            elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
-                raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
-            elif action in ("remove", "delete") and not rule.get("path"):
-                raise ValueError("Action 'remove' requires 'path'")
-            elif action in ("set", "insert") and not rule.get("path"):
-                raise ValueError("Action 'set' requires 'path'")
-            elif action == "mask" and not rule.get("path"):
-                raise ValueError("Action 'mask' requires 'path'")
-        return v
+        return _validate_transformation_rules(v)
 
 
 class DestinationResponse(DestinationBase):
@@ -353,7 +319,7 @@ class SystemStatsResponse(BaseModel):
 # --- User & Auth Schemas ---
 
 class UserRegister(BaseModel):
-    email: str = Field(..., max_length=255)
+    email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
     full_name: Optional[str] = Field(None, max_length=100)
 
@@ -418,24 +384,7 @@ class TransformTestRequest(BaseModel):
     @field_validator("rules")
     @classmethod
     def validate_rules(cls, v: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
-        for rule in v:
-            if not isinstance(rule, dict):
-                raise ValueError("Each transformation rule must be an object")
-            action = str(rule.get("action", "")).lower().strip()
-            if action not in valid_actions:
-                raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
-            if action == "extract_root" and not rule.get("path"):
-                raise ValueError("Action 'extract_root' requires 'path'")
-            elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
-                raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
-            elif action in ("remove", "delete") and not rule.get("path"):
-                raise ValueError("Action 'remove' requires 'path'")
-            elif action in ("set", "insert") and not rule.get("path"):
-                raise ValueError("Action 'set' requires 'path'")
-            elif action == "mask" and not rule.get("path"):
-                raise ValueError("Action 'mask' requires 'path'")
-        return v
+        return _validate_transformation_rules(v) or []
 
 
 class TransformTestResponse(BaseModel):
@@ -455,8 +404,9 @@ class TwoFactorSetupResponse(BaseModel):
 
 
 class TwoFactorEnableRequest(BaseModel):
-    secret: str = Field(..., min_length=16, max_length=64)
+    secret: Optional[str] = Field(None, min_length=16, max_length=64)
     code: str = Field(..., min_length=6, max_length=6)
+    password: Optional[str] = None
     backup_codes: List[str] = Field(default_factory=list)
 
 

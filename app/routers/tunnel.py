@@ -42,16 +42,16 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
 
 
 async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Optional[User]:
-    """Authenticate a WebSocket connection using API key, auth header, or session cookie."""
-    secret_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
-
-    if not secret_key:
-        api_key_header = websocket.headers.get("x-api-key")
-        auth_header = websocket.headers.get("authorization")
-        if api_key_header:
-            secret_key = api_key_header
-        elif auth_header and auth_header.lower().startswith("bearer "):
-            secret_key = auth_header[7:].strip()
+    """Authenticate a WebSocket connection using API key header, auth header, or session cookie."""
+    secret_key: Optional[str] = None
+    api_key_header = websocket.headers.get("x-api-key")
+    auth_header = websocket.headers.get("authorization")
+    if api_key_header:
+        secret_key = api_key_header
+    elif auth_header and auth_header.lower().startswith("bearer "):
+        secret_key = auth_header[7:].strip()
+    elif settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
+        secret_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
 
     if not secret_key:
         session_cookie = websocket.cookies.get(settings.SESSION_COOKIE_NAME)
