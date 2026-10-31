@@ -162,18 +162,24 @@ async def get_optional_user(
                     x_requested_with = request.headers.get("x-requested-with", "").lower()
                     origin = request.headers.get("origin")
                     is_valid_csrf = False
-                    if origin:
+                    if x_requested_with == "xmlhttprequest":
+                        is_valid_csrf = True
+                    elif origin:
                         origin_clean = origin.rstrip("/").lower()
                         base_clean = settings.BASE_URL.rstrip("/").lower()
                         if origin_clean == base_clean:
                             is_valid_csrf = True
-                        elif settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
+                        else:
                             from urllib.parse import urlparse
                             parsed = urlparse(origin_clean)
-                            if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
-                                is_valid_csrf = True
-                    elif x_requested_with == "xmlhttprequest":
-                        is_valid_csrf = True
+                            host_header = request.headers.get("x-forwarded-host") or request.headers.get("host")
+                            if host_header:
+                                req_host = host_header.split(":")[0].lower()
+                                if parsed.hostname and parsed.hostname.lower() == req_host:
+                                    is_valid_csrf = True
+                            if not is_valid_csrf and (settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS):
+                                if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
+                                    is_valid_csrf = True
 
                     if not is_valid_csrf:
                         raise HTTPException(

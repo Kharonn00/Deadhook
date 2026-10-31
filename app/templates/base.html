@@ -230,11 +230,13 @@
 
         async function handleLogout() {
             try {
-                await fetch('/auth/logout', { method: 'POST' });
-                window.location.href = '/';
-            } catch (err) {
-                window.location.href = '/';
-            }
+                const res = await fetch('/auth/logout', { method: 'POST' });
+                if (res.ok) {
+                    window.location.href = '/';
+                    return;
+                }
+            } catch (err) { /* Fallback to direct GET navigation */ }
+            window.location.href = '/auth/logout';
         }
 
         async function startCheckout() {

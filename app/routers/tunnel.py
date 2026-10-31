@@ -32,9 +32,15 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
     if origin_clean == base_clean:
         return True
 
+    from urllib.parse import urlparse
+    parsed = urlparse(origin_clean)
+    host_header = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host")
+    if host_header:
+        req_host = host_header.split(":")[0].lower()
+        if parsed.hostname and parsed.hostname.lower() == req_host:
+            return True
+
     if settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
-        from urllib.parse import urlparse
-        parsed = urlparse(origin_clean)
         if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
             return True
 

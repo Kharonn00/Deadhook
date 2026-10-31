@@ -451,18 +451,36 @@ async def verify_email_otp_login(
     return user
 
 
-@router.post("/auth/logout")
+@router.api_route("/auth/logout", methods=["GET", "POST"])
 async def logout(
+    request: Request,
     response: Response,
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
-) -> dict:
+):
     """Clear the session cookie and revoke the server-side session."""
     if user:
         user.session_version = (user.session_version or 1) + 1
         await db.commit()
 
-    response.delete_cookie(key=settings.SESSION_COOKIE_NAME)
+    if request.method == "GET":
+        redir = RedirectResponse(url="/", status_code=status.HTTP_302_FOUND)
+        redir.delete_cookie(
+            key=settings.SESSION_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=not settings.DEBUG,
+        )
+        return redir
+
+    response.delete_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+    )
     return {"message": "Logged out successfully."}
 
 
