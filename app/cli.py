@@ -1,0 +1,299 @@
+import argparse
+import asyncio
+import base64
+import json
+import logging
+import os
+import signal
+import sys
+import time
+from typing import Optional
+from urllib.parse import urlparse
+
+import httpx
+import websockets
+
+from app import __version__
+
+# ANSI terminal formatting
+CLR_RESET = "\033[0m"
+CLR_BOLD = "\033[1m"
+CLR_GREEN = "\033[32m"
+CLR_YELLOW = "\033[33m"
+CLR_RED = "\033[31m"
+CLR_CYAN = "\033[36m"
+CLR_GRAY = "\033[90m"
+
+
+def print_banner(server_url: str, endpoint: str, forward_to: Optional[str], mode: str):
+    """Print developer CLI startup banner."""
+    print(f"\n{CLR_BOLD}{CLR_CYAN}================================================================={CLR_RESET}")
+    print(f"{CLR_BOLD}🪝 DeadHook Developer Tunnel CLI v1.0{CLR_RESET}")
+    print(f"{CLR_CYAN}================================================================={CLR_RESET}")
+    print(f"  {CLR_BOLD}Target Endpoint :{CLR_RESET} {endpoint}")
+    print(f"  {CLR_BOLD}Tunnel Server   :{CLR_RESET} {server_url}")
+    if forward_to:
+        print(f"  {CLR_BOLD}Forwarding To   :{CLR_RESET} {CLR_GREEN}{forward_to}{CLR_RESET}")
+    print(f"  {CLR_BOLD}Operating Mode  :{CLR_RESET} {mode.upper()}")
+    print(f"{CLR_CYAN}================================================================={CLR_RESET}\n")
+
+
+def format_status(code: Optional[int]) -> str:
+    """Format HTTP status code with ANSI colors."""
+    if code is None:
+        return f"{CLR_RED}ERR{CLR_RESET}"
+    if 200 <= code < 300:
+        return f"{CLR_GREEN}HTTP {code}{CLR_RESET}"
+    if 400 <= code < 500:
+        return f"{CLR_YELLOW}HTTP {code}{CLR_RESET}"
+    return f"{CLR_RED}HTTP {code}{CLR_RESET}"
+
+
+async def forward_webhook(
+    client: httpx.AsyncClient,
+    forward_to: str,
+    frame: dict,
+    timeout_sec: float = 10.0,
+) -> dict:
+    """Forward a received webhook payload to the local developer server."""
+    delivery_id = frame.get("delivery_id")
+    event_id = frame.get("event_id")
+    http_method = frame.get("http_method", "POST")
+    headers = dict(frame.get("headers", {}))
+    query_params = dict(frame.get("query_params", {}))
+    raw_b64 = frame.get("payload_base64", "")
+    raw_payload = base64.b64decode(raw_b64) if raw_b64 else b""
+
+    # Strip host-specific headers that might confuse local servers
+    headers.pop("host", None)
+    headers.pop("content-length", None)
+
+    ts = time.strftime("%H:%M:%S")
+    size_bytes = len(raw_payload)
+    print(
+        f"[{CLR_GRAY}{ts}{CLR_RESET}] {CLR_BOLD}Incoming:{CLR_RESET} "
+        f"{CLR_CYAN}{event_id}{CLR_RESET} ({http_method}, {size_bytes} bytes)"
+    )
+
+    start_perf = time.perf_counter()
+    status_code: Optional[int] = None
+    resp_body: Optional[str] = None
+    error_msg: Optional[str] = None
+
+    try:
+        response = await client.request(
+            method=http_method,
+            url=forward_to,
+            headers=headers,
+            params=query_params,
+            content=raw_payload,
+            timeout=timeout_sec,
+        )
+        elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
+        status_code = response.status_code
+        resp_body = response.text[:4096] if response.text else None
+        print(
+            f"           {CLR_BOLD}-> Local Target:{CLR_RESET} "
+            f"{format_status(status_code)} in {elapsed_ms:.1f}ms"
+        )
+    except httpx.TimeoutException:
+        elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
+        error_msg = f"Local forward target timed out after {timeout_sec}s"
+        print(f"           {CLR_BOLD}-> Local Target:{CLR_RESET} {CLR_RED}TIMED OUT ({elapsed_ms:.1f}ms){CLR_RESET}")
+    except httpx.ConnectError as exc:
+        elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
+        error_msg = f"Connection refused by {forward_to}: {exc}"
+        print(f"           {CLR_BOLD}-> Local Target:{CLR_RESET} {CLR_RED}CONN REFUSED ({elapsed_ms:.1f}ms){CLR_RESET}")
+    except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
+        error_msg = f"Forwarding error: {str(exc)}"
+        print(f"           {CLR_BOLD}-> Local Target:{CLR_RESET} {CLR_RED}ERROR: {str(exc)}{CLR_RESET}")
+
+    return {
+        "type": "delivery_result",
+        "delivery_id": delivery_id,
+        "status_code": status_code,
+        "response_body": resp_body,
+        "error": error_msg,
+        "latency_ms": elapsed_ms,
+    }
+
+
+async def run_tunnel(
+    server_url: str,
+    endpoint: str,
+    api_key: str,
+    forward_to: Optional[str] = None,
+    mode: str = "forward",
+    timeout_sec: float = 10.0,
+):
+    """Establish and maintain the developer tunnel connection."""
+    # Convert HTTP(S) URL to WS(S) URL
+    parsed = urlparse(server_url)
+    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_netloc = parsed.netloc or parsed.path
+    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{endpoint}?mode={mode}&api_key={api_key}"
+
+    print_banner(server_url, endpoint, forward_to, mode)
+    print(f"Connecting to DeadHook tunnel stream...")
+
+    reconnect_delay = 1.0
+    max_reconnect_delay = 15.0
+
+    async with httpx.AsyncClient(verify=False) as http_client:
+        while True:
+            try:
+                async with websockets.connect(
+                    ws_url,
+                    ping_interval=20,
+                    ping_timeout=20,
+                    open_timeout=10,
+                ) as ws:
+                    reconnect_delay = 1.0  # Reset on successful connection
+                    print(f"{CLR_GREEN}✓ Connected successfully!{CLR_RESET} Waiting for webhooks... (Press Ctrl+C to quit)\n")
+
+                    async for message in ws:
+                        try:
+                            frame = json.loads(message)
+                        except Exception:
+                            continue
+
+                        msg_type = frame.get("type")
+
+                        if msg_type == "connected":
+                            # Server handshake confirmed
+                            pass
+
+                        elif msg_type == "webhook_event":
+                            if forward_to and mode == "forward":
+                                result_frame = await forward_webhook(
+                                    http_client, forward_to, frame, timeout_sec=timeout_sec
+                                )
+                                await ws.send(json.dumps(result_frame))
+
+                        elif msg_type == "event_monitored":
+                            ts = time.strftime("%H:%M:%S")
+                            data = frame.get("data", {})
+                            evt_id = data.get("event_id")
+                            status = data.get("status")
+                            code = data.get("status_code")
+                            lat = data.get("latency_ms", 0)
+                            print(
+                                f"[{CLR_GRAY}{ts}{CLR_RESET}] {CLR_CYAN}[MONITOR]{CLR_RESET} "
+                                f"Event {evt_id}: {status} ({format_status(code)}, {lat:.1f}ms)"
+                            )
+
+            except websockets.exceptions.InvalidStatusCode as err:
+                if err.status_code == 4003 or err.status_code == 4004:
+                    print(f"\n{CLR_RED}Authentication or Permission Error (HTTP {err.status_code}){CLR_RESET}")
+                    print("Check your DeadHook API key and endpoint slug.")
+                    return
+                print(f"{CLR_YELLOW}Connection rejected (HTTP {err.status_code}). Retrying in {reconnect_delay:.1f}s...{CLR_RESET}")
+            except (websockets.exceptions.ConnectionClosedError, ConnectionResetError) as err:
+                print(f"{CLR_YELLOW}Tunnel connection lost. Reconnecting in {reconnect_delay:.1f}s...{CLR_RESET}")
+            except Exception as exc:
+                print(f"{CLR_YELLOW}Tunnel disconnected ({exc}). Reconnecting in {reconnect_delay:.1f}s...{CLR_RESET}")
+
+            await asyncio.sleep(reconnect_delay)
+            reconnect_delay = min(reconnect_delay * 1.5, max_reconnect_delay)
+
+
+async def ping_server(server_url: str) -> bool:
+    """Check connectivity and latency to DeadHook server."""
+    url = f"{server_url.rstrip('/')}/metrics"
+    print(f"Pinging DeadHook server at {CLR_CYAN}{url}{CLR_RESET}...")
+    start = time.perf_counter()
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(url)
+            latency_ms = (time.perf_counter() - start) * 1000
+            if resp.status_code in (200, 401, 403):
+                print(f"{CLR_GREEN}DeadHook server online{CLR_RESET} (HTTP {resp.status_code}, {latency_ms:.1f}ms)")
+                return True
+            print(f"{CLR_YELLOW}DeadHook server returned HTTP {resp.status_code}{CLR_RESET} ({latency_ms:.1f}ms)")
+            return False
+    except Exception as exc:
+        print(f"{CLR_RED}DeadHook server unreachable: {exc}{CLR_RESET}")
+        return False
+
+
+def main(args: Optional[list[str]] = None):
+    """Main CLI entrypoint."""
+    parser = argparse.ArgumentParser(
+        prog="deadhook",
+        description="DeadHook Developer CLI: Tunnel live webhooks to localhost.",
+    )
+    parser.add_argument(
+        "-v", "--version",
+        action="version",
+        version=f"deadhook {__version__}",
+        help="Show DeadHook version and exit.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # Subcommand: listen
+    listen_p = subparsers.add_parser("listen", help="Forward live webhooks to a local URL.")
+    listen_p.add_argument("-e", "--endpoint", required=True, help="Endpoint slug or ID.")
+    listen_p.add_argument("-f", "--forward-to", required=True, help="Local URL (e.g. http://localhost:3000/webhook).")
+    listen_p.add_argument("-k", "--key", default=os.getenv("DEADHOOK_API_KEY"), help="API Key (or env DEADHOOK_API_KEY).")
+    listen_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
+    listen_p.add_argument("-t", "--timeout", type=float, default=10.0, help="Local request timeout in seconds.")
+
+    # Subcommand: tail
+    tail_p = subparsers.add_parser("tail", help="Monitor live webhooks without forwarding.")
+    tail_p.add_argument("-e", "--endpoint", required=True, help="Endpoint slug or ID.")
+    tail_p.add_argument("-k", "--key", default=os.getenv("DEADHOOK_API_KEY"), help="API Key (or env DEADHOOK_API_KEY).")
+    tail_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
+
+    # Subcommand: server
+    server_p = subparsers.add_parser("server", help="Start the DeadHook API and web console server.")
+    server_p.add_argument("-H", "--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0).")
+    server_p.add_argument("-p", "--port", type=int, default=8000, help="Port to bind (default: 8000).")
+    server_p.add_argument("-r", "--reload", action="store_true", help="Enable automatic file reload.")
+
+    # Subcommand: ping
+    ping_p = subparsers.add_parser("ping", help="Check connectivity to a DeadHook server.")
+    ping_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
+
+    parsed_args = parser.parse_args(args)
+
+    if parsed_args.command == "server":
+        import uvicorn
+        print(f"\n{CLR_BOLD}{CLR_CYAN}Starting DeadHook server on http://{parsed_args.host}:{parsed_args.port}...{CLR_RESET}\n")
+        uvicorn.run("app.main:app", host=parsed_args.host, port=parsed_args.port, reload=parsed_args.reload)
+        return
+
+    if parsed_args.command == "ping":
+        success = asyncio.run(ping_server(parsed_args.server))
+        if not success:
+            sys.exit(1)
+        return
+
+    api_key = parsed_args.key
+    if not api_key:
+        print(f"{CLR_RED}Error: API key is required.{CLR_RESET}")
+        print("Provide --key <dh_live_...> or set DEADHOOK_API_KEY environment variable.")
+        sys.exit(1)
+
+    mode = "forward" if parsed_args.command == "listen" else "monitor"
+    forward_to = getattr(parsed_args, "forward_to", None)
+    timeout_sec = getattr(parsed_args, "timeout", 10.0)
+
+    try:
+        asyncio.run(
+            run_tunnel(
+                server_url=parsed_args.server,
+                endpoint=parsed_args.endpoint,
+                api_key=api_key,
+                forward_to=forward_to,
+                mode=mode,
+                timeout_sec=timeout_sec,
+            )
+        )
+    except KeyboardInterrupt:
+        print(f"\n{CLR_BOLD}DeadHook tunnel closed. Goodbye!{CLR_RESET}")
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

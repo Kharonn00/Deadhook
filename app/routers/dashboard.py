@@ -10,6 +10,7 @@ from pathlib import Path
 from app.database import get_db
 from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User
 from app.services.auth import get_optional_user
+from app.services.tunnel import tunnel_manager
 from app.config import settings
 
 router = APIRouter(include_in_schema=False)
@@ -160,12 +161,35 @@ async def event_detail_page(
     stmt = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
-        .options(selectinload(WebhookEvent.endpoint), selectinload(WebhookEvent.attempts))
+        .options(
+            selectinload(WebhookEvent.endpoint),
+            selectinload(WebhookEvent.attempts),
+            selectinload(WebhookEvent.destination),
+            selectinload(WebhookEvent.child_events),
+        )
     )
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
+
+    transformed_payload_text = None
+    active_rules = None
+    if event.destination and event.destination.parsed_transformation_rules:
+        active_rules = event.destination.parsed_transformation_rules
+    elif event.endpoint and event.endpoint.parsed_transformation_rules:
+        active_rules = event.endpoint.parsed_transformation_rules
+
+    if active_rules:
+        from app.services.transform import apply_transformations
+        from app.services.crypto import decrypt_payload
+        try:
+            raw_bytes = decrypt_payload(event.raw_payload)
+            mod_bytes, was_mod, _ = apply_transformations(raw_bytes, active_rules)
+            if was_mod:
+                transformed_payload_text = mod_bytes.decode("utf-8")
+        except Exception:
+            pass
 
     return templates.TemplateResponse(
         request=request,
@@ -174,6 +198,7 @@ async def event_detail_page(
             "app_name": settings.APP_NAME,
             "user": user,
             "event": event,
+            "transformed_payload_text": transformed_payload_text,
         },
     )
 
@@ -190,6 +215,7 @@ async def endpoints_page(
     endpoints_stmt = (
         select(Endpoint)
         .where(Endpoint.user_id == user.id)
+        .options(selectinload(Endpoint.destinations))
         .order_by(desc(Endpoint.created_at))
     )
     ep_res = await db.execute(endpoints_stmt)
@@ -203,5 +229,6 @@ async def endpoints_page(
             "base_url": settings.BASE_URL,
             "user": user,
             "endpoints": endpoints,
+            "tunnel_manager": tunnel_manager,
         },
     )

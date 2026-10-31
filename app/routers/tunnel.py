@@ -1,0 +1,193 @@
+import json
+import logging
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+import app.database as db_module
+from app.models import ApiKey, Endpoint, User
+from app.services.auth import hash_api_key, verify_session_token
+from app.services.tunnel import tunnel_manager
+from app.services.broadcaster import broadcaster
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["Tunnel"])
+
+
+async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Optional[User]:
+    """Authenticate a WebSocket connection using API key, auth header, or session cookie."""
+    secret_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
+
+    if not secret_key:
+        api_key_header = websocket.headers.get("x-api-key")
+        auth_header = websocket.headers.get("authorization")
+        if api_key_header:
+            secret_key = api_key_header
+        elif auth_header and auth_header.lower().startswith("bearer "):
+            secret_key = auth_header[7:].strip()
+
+    if not secret_key:
+        session_cookie = websocket.cookies.get(settings.SESSION_COOKIE_NAME)
+        if session_cookie:
+            user_id = verify_session_token(session_cookie)
+            if user_id:
+                result = await db.execute(
+                    select(User).where(User.id == user_id, User.is_active.is_(True))
+                )
+                return result.scalar_one_or_none()
+
+    if secret_key:
+        key_hash = hash_api_key(secret_key)
+        result = await db.execute(
+            select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True))
+        )
+        api_key = result.scalar_one_or_none()
+        if api_key:
+            api_key.last_used_at = datetime.now(timezone.utc)
+            await db.commit()
+            user_res = await db.execute(
+                select(User).where(User.id == api_key.user_id, User.is_active.is_(True))
+            )
+            return user_res.scalar_one_or_none()
+
+    return None
+
+
+@router.websocket("/api/ws/tunnel/{endpoint_identifier}")
+async def websocket_tunnel_endpoint(
+    websocket: WebSocket,
+    endpoint_identifier: str,
+):
+    """Developer WebSocket tunnel gateway.
+    
+    Accepts live connections from the DeadHook CLI to route incoming webhooks
+    directly to local development targets.
+    """
+    await websocket.accept()
+
+    mode = websocket.query_params.get("mode", "forward").lower()
+    if mode not in ("forward", "monitor"):
+        mode = "forward"
+
+    # Authenticate and resolve endpoint with scoped DB session
+    endpoint_id: Optional[str] = None
+    endpoint_slug: Optional[str] = None
+
+    async with db_module.AsyncSessionLocal() as db:
+        user = await _authenticate_websocket(websocket, db)
+        if not user:
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Authentication required. Provide a valid API key or session cookie.",
+            )
+            return
+
+        result = await db.execute(
+            select(Endpoint).where(
+                (Endpoint.id == endpoint_identifier) | (Endpoint.slug == endpoint_identifier),
+                Endpoint.is_active.is_(True),
+            )
+        )
+        endpoint = result.scalar_one_or_none()
+
+        if not endpoint or endpoint.user_id != user.id:
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Endpoint not found or permission denied.",
+            )
+            return
+
+        endpoint_id = endpoint.id
+        endpoint_slug = endpoint.slug
+
+    # Register client with in-memory tunnel manager
+    client_id = await tunnel_manager.register_client(
+        endpoint_id=endpoint_id,
+        websocket=websocket,
+        mode=mode,
+    )
+
+    # Send confirmation frame
+    connected_frame = {
+        "type": "connected",
+        "client_id": client_id,
+        "endpoint_id": endpoint_id,
+        "endpoint_slug": endpoint_slug,
+        "mode": mode,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    await websocket.send_text(json.dumps(connected_frame))
+
+    # Process incoming frames until disconnect
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
+            try:
+                data = json.loads(raw_text)
+            except Exception:
+                continue
+
+            await tunnel_manager.handle_client_message(endpoint_id, client_id, data)
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.warning(f"Tunnel client {client_id} encountered exception: {exc}")
+    finally:
+        await tunnel_manager.unregister_client(endpoint_id, client_id)
+
+
+@router.websocket("/api/ws/events")
+async def websocket_dashboard_events(websocket: WebSocket):
+    """Real-time event stream for web dashboard users.
+    
+    Streams live incoming events, delivery attempt updates, and status changes
+    to the active dashboard console without requiring browser polling.
+    """
+    await websocket.accept()
+
+    user_id: Optional[str] = None
+    async with db_module.AsyncSessionLocal() as db:
+        user = await _authenticate_websocket(websocket, db)
+        if not user:
+            await websocket.close(
+                code=status.WS_1008_POLICY_VIOLATION,
+                reason="Authentication required. Provide a valid session cookie or API key.",
+            )
+            return
+        user_id = user.id
+
+    client_id = await broadcaster.register(user_id, websocket)
+
+    # Send handshake confirmation frame
+    connected_frame = {
+        "type": "stream_connected",
+        "client_id": client_id,
+        "user_id": user_id,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    await websocket.send_text(json.dumps(connected_frame))
+
+    try:
+        while True:
+            raw_text = await websocket.receive_text()
+            try:
+                data = json.loads(raw_text)
+                if data.get("type") == "ping":
+                    pong = {
+                        "type": "pong",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                    }
+                    await websocket.send_text(json.dumps(pong))
+            except Exception:
+                continue
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.debug(f"Dashboard stream client {client_id} disconnected: {exc}")
+    finally:
+        await broadcaster.unregister(user_id, client_id)

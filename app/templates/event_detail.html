@@ -41,7 +41,13 @@
                 </div>
                 <p class="text-xs text-slate-400">
                     Endpoint: <span class="font-medium text-slate-300">{{ event.endpoint.name if event.endpoint else event.endpoint_id }}</span>
-                    &nbsp;•&nbsp; Forwarding to: <span class="font-mono text-indigo-400">{{ event.endpoint.target_url if event.endpoint else 'N/A' }}</span>
+                    {% if event.destination_name %}
+                    &nbsp;•&nbsp; Destination: <span class="text-cyan-400 font-semibold">🎯 {{ event.destination_name }}</span>
+                    {% endif %}
+                    &nbsp;•&nbsp; Forwarding to: <span class="font-mono text-indigo-400">{{ event.destination.target_url if event.destination else (event.endpoint.target_url if event.endpoint else 'N/A') }}</span>
+                    {% if event.parent_event_id %}
+                    &nbsp;•&nbsp; Parent Webhook: <a href="/events/{{ event.parent_event_id }}" class="text-indigo-400 hover:underline font-mono">{{ event.parent_event_id }}</a>
+                    {% endif %}
                 </p>
                 <div class="flex items-center gap-2 pt-1">
                     {% if event.provider == 'stripe' %}
@@ -68,6 +74,48 @@
             </div>
         </div>
     </div>
+
+    {% if event.child_events %}
+    <!-- Fan-Out Deliveries Card -->
+    <div class="dh-card p-5">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
+            <span>🔀 Multi-Destination Deliveries</span>
+            <span class="text-slate-500 font-normal">({{ event.child_events | length }} Targets)</span>
+        </h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            {% for child in event.child_events %}
+            <a href="/events/{{ child.id }}" class="p-3 rounded-lg bg-slate-950 border border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60 transition block space-y-1">
+                <div class="flex items-center justify-between">
+                    <span class="font-mono text-xs text-indigo-300">{{ child.id }}</span>
+                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold {% if child.status.value == 'delivered' %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% elif child.status.value == 'retrying' %}bg-amber-950 text-amber-400 border border-amber-800/50{% elif child.status.value == 'dead_letter' %}bg-rose-950 text-rose-400 border border-rose-800/50{% else %}bg-slate-800 text-slate-300{% endif %}">
+                        {{ child.status.value }}
+                    </span>
+                </div>
+                <div class="text-xs text-cyan-400 font-semibold truncate">🎯 {{ child.destination_name or 'Destination' }}</div>
+                <div class="text-[11px] text-slate-500 font-mono truncate">{{ child.destination.target_url if child.destination else 'Custom Target' }}</div>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
+    {% if transformed_payload_text %}
+    <!-- Transformed Outbound Payload Card -->
+    <div class="dh-card overflow-hidden flex flex-col border-sky-800/60 bg-sky-950/20">
+        <div class="px-5 py-3 border-b border-sky-800/60 bg-sky-950/40 flex items-center justify-between">
+            <div class="flex items-center gap-2">
+                <span class="text-xs font-semibold text-sky-300">🔄 Transformed Outbound Payload</span>
+                <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-900/60 text-sky-200 border border-sky-700/50">Dispatched Downstream</span>
+            </div>
+            <button onclick="copyToClipboard(document.getElementById('transformed-payload-content').innerText)" class="text-xs text-sky-400 hover:text-sky-300 font-medium">
+                Copy
+            </button>
+        </div>
+        <div tabindex="0" role="region" aria-label="Transformed payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
+            <pre id="transformed-payload-content" class="text-xs text-sky-200 font-mono whitespace-pre-wrap">{{ transformed_payload_text }}</pre>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Payload & Headers Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">

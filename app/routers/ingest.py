@@ -1,18 +1,22 @@
 import asyncio
+from dataclasses import dataclass
 import logging
 import time
+from typing import Optional
 from fastapi import APIRouter, Request, HTTPException, Depends, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, or_
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db, AsyncSessionLocal
-from app.models import Endpoint, WebhookEvent, EventStatus
+from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.provider import verify_provider_signature
 from app.services.metrics import record_ingest
 from app.services.queue import get_queue_broker
+from app.services.broadcaster import broadcaster
 import app.database as db_module
 
 logger = logging.getLogger(__name__)
@@ -21,6 +25,94 @@ router = APIRouter(tags=["Ingest Gateway"])
 
 
 MAX_BODY_BYTES = 1048576  # 1 MB maximum ingestion payload
+
+
+@dataclass(slots=True, frozen=True)
+class CachedDestination:
+    """Immutable cached destination attributes for multi-destination fan-out."""
+    id: str
+    name: str
+    target_url: str
+    is_active: bool
+
+
+@dataclass(slots=True, frozen=True)
+class CachedEndpoint:
+    """Immutable cached endpoint attributes required for ingest verification."""
+    id: str
+    slug: str
+    secret_token: str
+    provider: Optional[str]
+    provider_secret: Optional[str]
+    is_active: bool
+    user_id: Optional[str] = None
+    name: str = ""
+    max_retries: int = 5
+    destinations: tuple[CachedDestination, ...] = ()
+
+
+# In-memory TTL cache for active endpoints: {token_or_slug: (CachedEndpoint, expiry_monotonic)}
+_ENDPOINT_CACHE: dict[str, tuple[CachedEndpoint, float]] = {}
+CACHE_TTL_SEC: float = 30.0
+
+
+def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
+    """Retrieves cached endpoint if present and not expired."""
+    now = time.monotonic()
+    entry = _ENDPOINT_CACHE.get(token_or_slug)
+    if entry:
+        cached_ep, expiry = entry
+        if now < expiry:
+            return cached_ep
+        _ENDPOINT_CACHE.pop(token_or_slug, None)
+    return None
+
+
+def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
+    """Caches endpoint attributes and active destinations under both slug and secret token."""
+    from sqlalchemy.orm import attributes
+    dests_raw = []
+    if "destinations" in attributes.instance_state(endpoint).dict:
+        dests_raw = endpoint.destinations or []
+
+    active_dests = tuple(
+        CachedDestination(
+            id=d.id,
+            name=d.name,
+            target_url=d.target_url,
+            is_active=d.is_active,
+        )
+        for d in dests_raw
+        if getattr(d, "is_active", True)
+    )
+    cached_ep = CachedEndpoint(
+        id=endpoint.id,
+        slug=endpoint.slug,
+        secret_token=endpoint.secret_token,
+        provider=endpoint.provider,
+        provider_secret=endpoint.provider_secret,
+        is_active=endpoint.is_active,
+        user_id=endpoint.user_id,
+        name=endpoint.name or "",
+        max_retries=getattr(endpoint, "max_retries", 5) or 5,
+        destinations=active_dests,
+    )
+    expiry = time.monotonic() + CACHE_TTL_SEC
+    if endpoint.slug:
+        _ENDPOINT_CACHE[endpoint.slug] = (cached_ep, expiry)
+    if endpoint.secret_token:
+        _ENDPOINT_CACHE[endpoint.secret_token] = (cached_ep, expiry)
+    return cached_ep
+
+
+def invalidate_endpoint_cache(slug: Optional[str] = None, secret_token: Optional[str] = None) -> None:
+    """Invalidates cache entries for an endpoint by slug and/or secret token."""
+    if slug:
+        _ENDPOINT_CACHE.pop(slug, None)
+    if secret_token:
+        _ENDPOINT_CACHE.pop(secret_token, None)
+    if not slug and not secret_token:
+        _ENDPOINT_CACHE.clear()
 
 
 @router.api_route("/wh/{token_or_slug}", methods=["POST", "PUT", "PATCH", "DELETE"])
@@ -68,25 +160,29 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     source_ip = request.client.host if request.client else None
     content_type = request.headers.get("content-type")
 
-    # Find endpoint by secret_token or slug
-    stmt = (
-        select(Endpoint)
-        .where(
-            or_(
-                Endpoint.secret_token == token_or_slug,
-                Endpoint.slug == token_or_slug,
-            )
-        )
-    )
-    res = await db.execute(stmt)
-    endpoint = res.scalar_one_or_none()
-
+    # Find endpoint via in-memory TTL cache, falling back to database query
+    endpoint = get_cached_endpoint(token_or_slug)
     if not endpoint:
-        record_ingest(provider_name, status.HTTP_404_NOT_FOUND, time.perf_counter() - start_time, payload_size)
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Webhook endpoint '{token_or_slug}' not found",
+        stmt = (
+            select(Endpoint)
+            .where(
+                or_(
+                    Endpoint.secret_token == token_or_slug,
+                    Endpoint.slug == token_or_slug,
+                )
+            )
+            .options(selectinload(Endpoint.destinations))
         )
+        res = await db.execute(stmt)
+        db_endpoint = res.scalar_one_or_none()
+
+        if not db_endpoint:
+            record_ingest(provider_name, status.HTTP_404_NOT_FOUND, time.perf_counter() - start_time, payload_size)
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Webhook endpoint '{token_or_slug}' not found",
+            )
+        endpoint = set_cached_endpoint(db_endpoint)
 
     provider_name = endpoint.provider or "generic"
 
@@ -115,35 +211,116 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 detail=f"Cryptographic signature verification failed for provider '{endpoint.provider}'",
             )
 
+    event_id = generate_id("evt")
+    endpoint_slug = endpoint.slug
+    encrypted_payload = encrypt_payload(raw_payload)
+
+    # Primary target webhook event
     event = WebhookEvent(
+        id=event_id,
         endpoint_id=endpoint.id,
+        destination_id=None,
+        destination_name=None,
+        parent_event_id=None,
         http_method=request.method,
         headers=headers_dict,
-        raw_payload=encrypt_payload(raw_payload),
+        raw_payload=encrypted_payload,
         content_type=content_type,
         query_params=query_params_dict,
         source_ip=source_ip,
         status=EventStatus.PENDING,
     )
     db.add(event)
+
+    # Multi-destination fan-out: create atomic child events for all active secondary destinations
+    child_ids: list[str] = []
+    child_events: list[WebhookEvent] = []
+    for dest in endpoint.destinations:
+        cid = generate_id("evt")
+        child_ids.append(cid)
+        child_evt = WebhookEvent(
+            id=cid,
+            endpoint_id=endpoint.id,
+            destination_id=dest.id,
+            destination_name=dest.name,
+            parent_event_id=event_id,
+            http_method=request.method,
+            headers=headers_dict,
+            raw_payload=encrypted_payload,
+            content_type=content_type,
+            query_params=query_params_dict,
+            source_ip=source_ip,
+            status=EventStatus.PENDING,
+        )
+        child_events.append(child_evt)
+        db.add(child_evt)
+
     await db.commit()
-    await db.refresh(event)
+    # Note: Event IDs are pre-generated, eliminating redundant db.refresh SELECT round-trips.
 
-    event_id = event.id
-    endpoint_slug = endpoint.slug
-
-    # Enqueue event for delivery via the configured queue broker (builtin or Redis)
+    # Enqueue root and all fan-out child events for delivery via the configured queue broker
     broker = get_queue_broker()
-    await broker.enqueue_dispatch(event_id)
+    all_dispatch_ids = [event_id] + child_ids
+    for eid in all_dispatch_ids:
+        await broker.enqueue_dispatch(eid)
+
+    # Broadcast real-time ingestion update to web dashboard for root event
+    await broadcaster.broadcast_event(
+        user_id=endpoint.user_id,
+        event_data={
+            "type": "event_ingested",
+            "event": {
+                "id": event_id,
+                "endpoint_id": endpoint.id,
+                "endpoint_name": endpoint.name or endpoint.slug,
+                "endpoint_slug": endpoint_slug,
+                "destination_name": None,
+                "provider": provider_name,
+                "status": "pending",
+                "http_method": request.method,
+                "attempts_count": 0,
+                "max_retries": getattr(endpoint, "max_retries", 5) or 5,
+                "created_at": event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if event.created_at else None,
+            },
+        },
+    )
+
+    # Broadcast updates for each fan-out destination event
+    for dest, cid in zip(endpoint.destinations, child_ids):
+        await broadcaster.broadcast_event(
+            user_id=endpoint.user_id,
+            event_data={
+                "type": "event_ingested",
+                "event": {
+                    "id": cid,
+                    "endpoint_id": endpoint.id,
+                    "endpoint_name": endpoint.name or endpoint.slug,
+                    "endpoint_slug": endpoint_slug,
+                    "destination_name": dest.name,
+                    "parent_event_id": event_id,
+                    "provider": provider_name,
+                    "status": "pending",
+                    "http_method": request.method,
+                    "attempts_count": 0,
+                    "max_retries": getattr(endpoint, "max_retries", 5) or 5,
+                    "created_at": event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if event.created_at else None,
+                },
+            },
+        )
 
     record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
 
+    resp_content: dict[str, Any] = {
+        "status": "accepted",
+        "event_id": event_id,
+        "endpoint": endpoint_slug,
+        "message": "Webhook received, buffered, and queued for delivery",
+    }
+    if child_ids:
+        resp_content["fanout_count"] = len(child_ids) + 1
+        resp_content["child_event_ids"] = child_ids
+
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
-        content={
-            "status": "accepted",
-            "event_id": event_id,
-            "endpoint": endpoint_slug,
-            "message": "Webhook received, buffered, and queued for delivery",
-        },
+        content=resp_content,
     )

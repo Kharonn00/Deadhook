@@ -1,0 +1,277 @@
+import asyncio
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+import json
+import logging
+from pathlib import Path
+import time
+from typing import List, Optional, Dict, Any
+
+from sqlalchemy import select, delete, or_, and_, text
+from sqlalchemy.orm import selectinload
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+import app.database as db_module
+from app.models import Endpoint, WebhookEvent, EventStatus, utcnow
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class SweepSummary:
+    """Summary of data retention sweep execution."""
+    total_scanned: int = 0
+    total_deleted: int = 0
+    total_archived: int = 0
+    archive_files: List[str] = field(default_factory=list)
+    elapsed_ms: float = 0.0
+    dry_run: bool = False
+    details: Dict[str, Any] = field(default_factory=dict)
+
+
+def _append_jsonl_records_sync(file_path: Path, lines: List[str]) -> None:
+    """Synchronous file write executed in a threadpool."""
+    file_path.parent.mkdir(parents=True, exist_ok=True)
+    with file_path.open("a", encoding="utf-8") as f:
+        for line in lines:
+            f.write(line + "\n")
+
+
+async def export_events_to_jsonl(
+    events: List[WebhookEvent],
+    endpoint_slug: str,
+    archive_dir_path: str,
+) -> Path:
+    """Writes event records and delivery attempts to daily JSONL files.
+
+    Raises an exception if the file write fails.
+    """
+    date_str = utcnow().strftime("%Y-%m-%d")
+    clean_slug = endpoint_slug or "unknown"
+    file_name = f"archive_{clean_slug}_{date_str}.jsonl"
+    target_path = Path(archive_dir_path) / file_name
+
+    lines = []
+    for event in events:
+        record = {
+            "event_id": event.id,
+            "endpoint_id": event.endpoint_id,
+            "endpoint_slug": clean_slug,
+            "http_method": event.http_method,
+            "headers": event.headers,
+            "query_params": event.query_params,
+            "source_ip": event.source_ip,
+            "status": event.status.value if hasattr(event.status, "value") else str(event.status),
+            "attempts_count": event.attempts_count,
+            "last_error": event.last_error,
+            "last_status_code": event.last_status_code,
+            "manual_replay_count": event.manual_replay_count,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+            "updated_at": event.updated_at.isoformat() if event.updated_at else None,
+            "payload": event.payload_text,
+            "attempts": [
+                {
+                    "attempt_id": att.id,
+                    "attempt_number": att.attempt_number,
+                    "target_url": att.target_url,
+                    "started_at": att.started_at.isoformat() if att.started_at else None,
+                    "finished_at": att.finished_at.isoformat() if att.finished_at else None,
+                    "latency_ms": att.latency_ms,
+                    "response_status_code": att.response_status_code,
+                    "response_body": att.response_body,
+                    "error_message": att.error_message,
+                    "is_success": att.is_success,
+                    "is_manual_replay": att.is_manual_replay,
+                }
+                for att in event.attempts
+            ],
+        }
+        lines.append(json.dumps(record, ensure_ascii=False))
+
+    await asyncio.to_thread(_append_jsonl_records_sync, target_path, lines)
+    return target_path
+
+
+async def execute_retention_sweep(
+    session: AsyncSession,
+    dry_run: bool = False,
+    endpoint_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    batch_size: Optional[int] = None,
+) -> SweepSummary:
+    """Executes a retention sweep across endpoints in bounded batches.
+
+    Safety rules:
+    - Never deletes in-flight events (pending or retrying).
+    - If cold-storage write fails, stops deletion to prevent data loss.
+    - Yields write lock between batches to avoid SQLite lock starvation.
+    """
+    start_time = time.perf_counter()
+    summary = SweepSummary(dry_run=dry_run)
+    actual_batch_size = batch_size or settings.RETENTION_SWEEPER_BATCH_SIZE
+    now = utcnow()
+
+    # 1. Fetch relevant endpoints
+    query = select(Endpoint)
+    if endpoint_id:
+        query = query.where(Endpoint.id == endpoint_id)
+    if user_id:
+        query = query.where(Endpoint.user_id == user_id)
+    endpoint_result = await session.execute(query)
+    endpoints = endpoint_result.scalars().all()
+
+    for ep in endpoints:
+        delivered_days = (
+            ep.retention_days_delivered
+            if ep.retention_days_delivered is not None
+            else settings.RETENTION_DEFAULT_DELIVERED_DAYS
+        )
+        dead_letter_days = (
+            ep.retention_days_dead_letter
+            if ep.retention_days_dead_letter is not None
+            else settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS
+        )
+        should_archive = (
+            ep.archive_cold_storage
+            if ep.archive_cold_storage is not None
+            else settings.RETENTION_ARCHIVE_COLD_STORAGE
+        )
+
+        conditions = []
+        if delivered_days and delivered_days > 0:
+            delivered_cutoff = now - timedelta(days=delivered_days)
+            conditions.append(
+                and_(
+                    WebhookEvent.endpoint_id == ep.id,
+                    WebhookEvent.status.in_([EventStatus.DELIVERED, EventStatus.FILTERED]),
+                    WebhookEvent.created_at < delivered_cutoff,
+                )
+            )
+
+        if dead_letter_days and dead_letter_days > 0:
+            dead_letter_cutoff = now - timedelta(days=dead_letter_days)
+            conditions.append(
+                and_(
+                    WebhookEvent.endpoint_id == ep.id,
+                    WebhookEvent.status.in_([EventStatus.DEAD_LETTER, EventStatus.MANUALLY_RESOLVED]),
+                    WebhookEvent.created_at < dead_letter_cutoff,
+                )
+            )
+
+        if not conditions:
+            continue
+
+        endpoint_filter = or_(*conditions)
+
+        # Process in batches
+        while True:
+            stmt = (
+                select(WebhookEvent)
+                .options(selectinload(WebhookEvent.attempts))
+                .where(endpoint_filter)
+                .order_by(WebhookEvent.created_at.asc())
+                .limit(actual_batch_size)
+            )
+            batch_result = await session.execute(stmt)
+            events_batch = batch_result.scalars().all()
+
+            if not events_batch:
+                break
+
+            summary.total_scanned += len(events_batch)
+
+            if dry_run:
+                # In dry-run mode, count matching records without writing or deleting
+                summary.total_deleted += len(events_batch)
+                break
+
+            # 2. Archive to JSONL prior to deletion
+            if should_archive:
+                archive_path = await export_events_to_jsonl(
+                    events=events_batch,
+                    endpoint_slug=ep.slug,
+                    archive_dir_path=settings.RETENTION_ARCHIVE_DIR,
+                )
+                summary.total_archived += len(events_batch)
+                path_str = str(archive_path)
+                if path_str not in summary.archive_files:
+                    summary.archive_files.append(path_str)
+
+            # 3. Delete the processed batch
+            target_ids = [evt.id for evt in events_batch]
+            delete_stmt = delete(WebhookEvent).where(WebhookEvent.id.in_(target_ids))
+            del_result = await session.execute(delete_stmt)
+            await session.commit()
+
+            deleted_count = del_result.rowcount
+            summary.total_deleted += deleted_count
+
+            # Yield SQLite lock to prevent starving concurrent webhook ingestion
+            await asyncio.sleep(0.05)
+
+    # 4. Run passive checkpoint on SQLite to safely return pages
+    if not dry_run and "sqlite" in settings.DATABASE_URL:
+        try:
+            await session.execute(text("PRAGMA wal_checkpoint(PASSIVE);"))
+        except Exception as exc:
+            logger.warning(f"Passive WAL checkpoint completed with warning: {exc}")
+
+    summary.elapsed_ms = round((time.perf_counter() - start_time) * 1000.0, 2)
+    return summary
+
+
+class ArchivalSweeper:
+    """Background service running periodic data retention and cleanup sweeps."""
+
+    def __init__(self):
+        self.is_running = False
+        self._task: Optional[asyncio.Task] = None
+
+    async def start(self) -> None:
+        """Starts the archival sweeper background task."""
+        if not settings.RETENTION_SWEEPER_ENABLED:
+            logger.info("ArchivalSweeper is disabled via settings.")
+            return
+
+        self.is_running = True
+        self._task = asyncio.create_task(self._run_loop())
+        logger.info(
+            f"ArchivalSweeper started (interval: {settings.RETENTION_SWEEPER_INTERVAL_SEC}s, "
+            f"batch: {settings.RETENTION_SWEEPER_BATCH_SIZE})."
+        )
+
+    async def stop(self) -> None:
+        """Stops the archival sweeper background task cleanly."""
+        self.is_running = False
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                await self._task
+            except asyncio.CancelledError:
+                pass
+            self._task = None
+        logger.info("ArchivalSweeper stopped.")
+
+    async def _run_loop(self) -> None:
+        """Continuous execution loop with error recovery."""
+        while self.is_running:
+            try:
+                await asyncio.sleep(settings.RETENTION_SWEEPER_INTERVAL_SEC)
+                if not self.is_running:
+                    break
+
+                async with db_module.AsyncSessionLocal() as session:
+                    summary = await execute_retention_sweep(session=session, dry_run=False)
+                    if summary.total_deleted > 0:
+                        logger.info(
+                            f"ArchivalSweeper finished: purged {summary.total_deleted} events, "
+                            f"archived {summary.total_archived} in {summary.elapsed_ms}ms."
+                        )
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.error(f"Error during ArchivalSweeper execution: {exc}", exc_info=True)
+
+
+archival_sweeper = ArchivalSweeper()

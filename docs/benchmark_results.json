@@ -1,0 +1,28 @@
+{
+  "target_url": "http://localhost:8000/wh/stripe-hoodie",
+  "provider": "stripe",
+  "total_requests": 500,
+  "concurrency": 25,
+  "target_rate_rps": null,
+  "elapsed_seconds": 25.34903809999969,
+  "achieved_rps": 19.724614323728762,
+  "status_counts": {
+    "202": 497,
+    "500": 3
+  },
+  "error_counts": {},
+  "latency_min_ms": 72.81620000003386,
+  "latency_mean_ms": 1161.9232311999913,
+  "latency_median_ms": 682.6684500001647,
+  "latency_p75_ms": 1066.1455000000615,
+  "latency_p90_ms": 2880.5550500000672,
+  "latency_p95_ms": 4080.236404999838,
+  "latency_p99_ms": 6214.179407999706,
+  "latency_p999_ms": 7381.676846900126,
+  "latency_max_ms": 7706.324700000096,
+  "latency_stddev_ms": 1261.5489604774664,
+  "slo_threshold_ms": 15.0,
+  "slo_compliant_count": 0,
+  "slo_compliance_rate_pct": 0.0,
+  "slo_passed": false
+}

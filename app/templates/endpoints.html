@@ -74,6 +74,41 @@
                 </div>
             </div>
 
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-1">
+                <div>
+                    <label for="ep-retention-delivered" class="block text-xs font-medium text-slate-300 mb-1">
+                        Delivered Retention (days) <span class="text-slate-500 font-normal">(default: 7)</span>
+                    </label>
+                    <input type="number" id="ep-retention-delivered" value="7" min="1" max="3650" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label for="ep-retention-dead-letter" class="block text-xs font-medium text-slate-300 mb-1">
+                        Dead-Letter Retention (days) <span class="text-slate-500 font-normal">(default: 30)</span>
+                    </label>
+                    <input type="number" id="ep-retention-dead-letter" value="30" min="1" max="3650" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div class="flex items-center pt-6">
+                    <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
+                        <input type="checkbox" id="ep-archive-storage" checked class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                        <span>Export to JSONL prior to deletion</span>
+                    </label>
+                </div>
+            </div>
+
+            <div>
+                <label for="ep-custom-headers" class="block text-xs font-medium text-slate-300 mb-1">
+                    Outbound Authentication & Custom Headers <span class="text-slate-500 font-normal">(optional JSON, e.g. <code>{"Authorization": "Bearer token123", "X-Api-Key": "secret"}</code>)</span>
+                </label>
+                <textarea id="ep-custom-headers" rows="2" placeholder='{"Authorization": "Bearer your_secret_token"}' class="w-full font-mono bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+            </div>
+
+            <div>
+                <label for="ep-transform-rules" class="block text-xs font-medium text-slate-300 mb-1">
+                    Payload Transformation Rules <span class="text-slate-500 font-normal">(optional JSON array, e.g. <code>[{"action": "rename", "from_path": "id", "to_path": "order_id"}]</code>)</span>
+                </label>
+                <textarea id="ep-transform-rules" rows="2" placeholder='[{"action": "mask", "path": "card.number"}]' class="w-full font-mono bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+            </div>
+
             <div class="pt-2 flex justify-end">
                 <button type="submit" class="px-5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                     Create Endpoint
@@ -84,8 +119,11 @@
 
     <!-- Existing Endpoints List -->
     <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
-        <div class="px-6 py-4 border-b border-slate-800">
+        <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
             <h2 class="text-base font-semibold text-slate-200">Configured Endpoints</h2>
+            <button onclick="triggerRetentionSweep()" class="px-3 py-1.5 text-xs text-indigo-300 hover:text-white bg-indigo-950/60 hover:bg-indigo-900/60 border border-indigo-800/60 rounded-lg transition flex items-center gap-1.5">
+                <span>🧹 Run Retention Sweep</span>
+            </button>
         </div>
 
         <div class="divide-y divide-slate-800/80">
@@ -107,6 +145,12 @@
                             <span class="px-2 py-0.5 rounded text-xs font-semibold {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
                                 {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
                             </span>
+                            {% if tunnel_manager and tunnel_manager.has_active_forwarder(ep.id) %}
+                            <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-500/60 animate-pulse flex items-center gap-1">
+                                <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
+                                TUNNEL ACTIVE
+                            </span>
+                            {% endif %}
                         </div>
                         <div class="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-3">
                             <span>Destination: <span class="font-mono text-indigo-400">{{ ep.target_url }}</span></span>
@@ -114,6 +158,12 @@
                             <span>Limit: <span class="text-slate-300 font-mono">{{ ep.rate_limit_per_minute }}/min</span></span>
                             <span class="text-slate-600">•</span>
                             <span>Burst: <span class="text-slate-300 font-mono">{{ ep.rate_limit_burst }}</span></span>
+                            <span class="text-slate-600">•</span>
+                            <span>Retention: <span class="text-slate-300 font-mono">{{ ep.retention_days_delivered or 7 }}d delivered / {{ ep.retention_days_dead_letter or 30 }}d DLQ</span></span>
+                            {% if ep.archive_cold_storage != False %}
+                            <span class="text-slate-600">•</span>
+                            <span class="text-indigo-400 font-mono">📦 JSONL Archive</span>
+                            {% endif %}
                         </div>
                         {% if ep.filter_events_include or ep.filter_events_exclude %}
                         <div class="flex flex-wrap items-center gap-2 text-xs mt-2">
@@ -125,9 +175,50 @@
                             {% endif %}
                         </div>
                         {% endif %}
+                        {% if ep.custom_headers %}
+                        <div class="flex flex-wrap items-center gap-1.5 text-xs mt-2">
+                            <span class="text-amber-400 bg-amber-950/60 px-2 py-0.5 rounded border border-amber-900/50">
+                                🔑 Auth Headers: {{ ep.custom_headers.keys() | join(', ') }}
+                            </span>
+                        </div>
+                        {% endif %}
+                        {% if ep.parsed_transformation_rules %}
+                        <div class="flex flex-wrap items-center gap-1.5 text-xs mt-2">
+                            <span class="text-sky-400 bg-sky-950/60 px-2 py-0.5 rounded border border-sky-900/50 flex items-center gap-1">
+                                <span>🔄</span> Transforms Active ({{ ep.parsed_transformation_rules | length }} rule{% if ep.parsed_transformation_rules | length > 1 %}s{% endif %})
+                            </span>
+                        </div>
+                        {% endif %}
+
+                        <!-- Secondary Fan-Out Destinations -->
+                        {% if ep.destinations %}
+                        <div class="mt-2.5 space-y-1.5">
+                            <div class="text-[11px] font-semibold uppercase text-slate-400 flex items-center gap-1.5">
+                                <span>🔀 Multi-Destination Fan-Out</span>
+                                <span class="text-slate-500 font-normal">({{ ep.destinations | length }} Secondary Target{% if ep.destinations | length > 1 %}s{% endif %}):</span>
+                            </div>
+                            <div class="flex flex-wrap gap-2">
+                                {% for d in ep.destinations %}
+                                <div class="px-2.5 py-1 rounded bg-slate-950 border border-slate-800 text-xs flex items-center gap-2">
+                                    <span class="text-cyan-400 font-medium">🎯 {{ d.name }}</span>
+                                    <span class="font-mono text-slate-400 truncate max-w-[220px]">{{ d.target_url }}</span>
+                                    <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold {% if d.is_active %}text-emerald-400 bg-emerald-950/60{% else %}text-slate-500 bg-slate-900{% endif %}">
+                                        {{ "ACTIVE" if d.is_active else "PAUSED" }}
+                                    </span>
+                                </div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
                     </div>
 
                     <div class="flex items-center gap-2">
+                        <button onclick="openTransformModal('{{ ep.id }}', '{{ ep.name }}', '{{ ep.slug }}', {{ ep.transformation_rules | tojson if ep.transformation_rules else 'null' }})" class="px-3 py-1.5 text-xs text-sky-300 hover:bg-sky-950/40 border border-sky-800/50 rounded-lg transition flex items-center gap-1">
+                            <span>🔄</span> Transform
+                        </button>
+                        <button onclick="openAddDestinationModal('{{ ep.id }}', '{{ ep.name }}')" class="px-3 py-1.5 text-xs text-cyan-300 hover:bg-cyan-950/40 border border-cyan-800/50 rounded-lg transition flex items-center gap-1">
+                            <span>+</span> Target
+                        </button>
                         <button onclick="deleteEndpoint('{{ ep.id }}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
                             Delete
                         </button>
@@ -151,6 +242,17 @@
                             <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.slug }}')" class="text-slate-400 hover:text-white shrink-0 font-medium">Copy</button>
                         </div>
                     </div>
+                </div>
+
+                <!-- Local Developer CLI Tunnel Box -->
+                <div class="bg-slate-950 p-2.5 rounded-lg border border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div class="flex items-center gap-2 overflow-hidden">
+                        <span class="text-indigo-400 font-semibold shrink-0">💻 Local CLI:</span>
+                        <code class="text-slate-300 font-mono truncate">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook</code>
+                    </div>
+                    <button onclick="copyToClipboard('deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook')" class="text-slate-400 hover:text-white shrink-0 font-medium self-end sm:self-center">
+                        Copy Command
+                    </button>
                 </div>
             </div>
             {% else %}
@@ -340,7 +442,35 @@
             rate_limit_burst: parseInt(document.getElementById('ep-burst').value) || 10,
             filter_events_include: document.getElementById('ep-filter-include').value.trim() || null,
             filter_events_exclude: document.getElementById('ep-filter-exclude').value.trim() || null,
+            retention_days_delivered: parseInt(document.getElementById('ep-retention-delivered').value) || null,
+            retention_days_dead_letter: parseInt(document.getElementById('ep-retention-dead-letter').value) || null,
+            archive_cold_storage: document.getElementById('ep-archive-storage').checked,
         };
+
+        const customHeadersRaw = document.getElementById('ep-custom-headers').value.trim();
+        if (customHeadersRaw) {
+            try {
+                payload.custom_headers = JSON.parse(customHeadersRaw);
+            } catch (err) {
+                showToast("Custom headers must be a valid JSON object", "error");
+                return;
+            }
+        }
+
+        const transformRulesRaw = document.getElementById('ep-transform-rules').value.trim();
+        if (transformRulesRaw) {
+            try {
+                const parsedRules = JSON.parse(transformRulesRaw);
+                if (!Array.isArray(parsedRules)) {
+                    showToast("Transformation rules must be a JSON array of rule objects", "error");
+                    return;
+                }
+                payload.transformation_rules = parsedRules;
+            } catch (err) {
+                showToast("Transformation rules must be valid JSON", "error");
+                return;
+            }
+        }
 
         try {
             const res = await fetch('/api/endpoints', {
@@ -374,5 +504,266 @@
             showToast("Network error deleting endpoint", "error");
         }
     }
+
+    async function triggerRetentionSweep(epId) {
+        const url = epId ? `/api/retention/sweep?endpoint_id=${epId}` : '/api/retention/sweep';
+        try {
+            showToast("Starting retention sweep...");
+            const res = await fetch(url, { method: 'POST' });
+            if (res.ok) {
+                const data = await res.json();
+                showToast(data.message);
+                setTimeout(() => window.location.reload(), 1200);
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Sweep failed", "error");
+            }
+        } catch (err) {
+            showToast("Network error running retention sweep", "error");
+        }
+    }
+    function openAddDestinationModal(epId, epName) {
+        document.getElementById('dest-ep-id').value = epId;
+        document.getElementById('dest-ep-name-display').innerText = epName;
+        document.getElementById('dest-name').value = '';
+        document.getElementById('dest-target-url').value = '';
+        document.getElementById('dest-modal').classList.remove('hidden');
+    }
+
+    function closeAddDestinationModal() {
+        document.getElementById('dest-modal').classList.add('hidden');
+    }
+
+    async function submitAddDestination(e) {
+        e.preventDefault();
+        const epId = document.getElementById('dest-ep-id').value;
+        const name = document.getElementById('dest-name').value.trim();
+        const targetUrl = document.getElementById('dest-target-url').value.trim();
+
+        if (!name || !targetUrl) return;
+
+        try {
+            const res = await fetch(`/api/endpoints/${epId}/destinations`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ name: name, target_url: targetUrl })
+            });
+            if (res.ok) {
+                showToast("Fan-out target added successfully!");
+                closeAddDestinationModal();
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Error adding target", "error");
+            }
+        } catch (err) {
+            showToast("Network error adding target", "error");
+        }
+    }
+
+    let currentTransformTarget = { id: null, type: 'endpoint' };
+
+    function openTransformModal(id, name, slug, existingRules) {
+        currentTransformTarget = { id: id, type: 'endpoint', slug: slug };
+        document.getElementById('transform-modal-title').innerText = `Transform Rules: ${name}`;
+        
+        let formattedRules = '';
+        if (existingRules) {
+            try {
+                const parsed = (typeof existingRules === 'string') ? JSON.parse(existingRules) : existingRules;
+                formattedRules = JSON.stringify(parsed, null, 2);
+            } catch (e) {
+                formattedRules = String(existingRules);
+            }
+        } else {
+            formattedRules = JSON.stringify([
+                { "action": "rename", "from_path": "order_id", "to_path": "orderId" },
+                { "action": "mask", "path": "customer.email", "keep_last": 4 }
+            ], null, 2);
+        }
+
+        document.getElementById('transform-rules-input').value = formattedRules;
+        document.getElementById('transform-sample-input').value = JSON.stringify({
+            "order_id": "ord_9981",
+            "customer": {
+                "name": "Jane Doe",
+                "email": "jane@example.com"
+            },
+            "status": "paid"
+        }, null, 2);
+        document.getElementById('transform-test-output').value = '';
+        document.getElementById('transform-test-status').innerText = 'Ready to test.';
+        document.getElementById('transform-modal').classList.remove('hidden');
+    }
+
+    function closeTransformModal() {
+        document.getElementById('transform-modal').classList.add('hidden');
+    }
+
+    async function testTransformRules() {
+        const rulesRaw = document.getElementById('transform-rules-input').value.trim();
+        const sampleRaw = document.getElementById('transform-sample-input').value.trim();
+        const statusEl = document.getElementById('transform-test-status');
+        const outputEl = document.getElementById('transform-test-output');
+
+        let rules, sample;
+        try {
+            rules = JSON.parse(rulesRaw);
+            if (!Array.isArray(rules)) throw new Error("Rules must be an array");
+        } catch (err) {
+            statusEl.innerText = "❌ Rules JSON is invalid: " + err.message;
+            statusEl.className = "text-xs text-rose-400 font-medium";
+            return;
+        }
+
+        try {
+            sample = JSON.parse(sampleRaw);
+        } catch (err) {
+            statusEl.innerText = "❌ Sample Payload JSON is invalid: " + err.message;
+            statusEl.className = "text-xs text-rose-400 font-medium";
+            return;
+        }
+
+        statusEl.innerText = "Running transformation test...";
+        statusEl.className = "text-xs text-slate-400";
+
+        try {
+            const res = await fetch('/api/transform/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ payload: sample, rules: rules })
+            });
+            const data = await res.json();
+            if (data.success) {
+                outputEl.value = JSON.stringify(data.transformed_payload, null, 2);
+                statusEl.innerText = `✅ Executed in ${data.latency_ms}ms (Modified: ${data.was_modified ? "YES" : "NO"})`;
+                statusEl.className = "text-xs text-emerald-400 font-medium";
+            } else {
+                statusEl.innerText = `❌ Error: ${data.error || "Unknown error"}`;
+                statusEl.className = "text-xs text-rose-400 font-medium";
+            }
+        } catch (err) {
+            statusEl.innerText = "❌ Network error running test";
+            statusEl.className = "text-xs text-rose-400 font-medium";
+        }
+    }
+
+    async function saveTransformRules() {
+        const rulesRaw = document.getElementById('transform-rules-input').value.trim();
+        let rules = null;
+        if (rulesRaw) {
+            try {
+                rules = JSON.parse(rulesRaw);
+                if (!Array.isArray(rules)) throw new Error("Rules must be an array");
+            } catch (err) {
+                showToast("Rules must be a valid JSON array", "error");
+                return;
+            }
+        }
+
+        try {
+            const endpointUrl = `/api/endpoints/${currentTransformTarget.id}`;
+            const res = await fetch(endpointUrl, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ transformation_rules: rules })
+            });
+            if (res.ok) {
+                showToast("Transformation rules saved successfully!");
+                closeTransformModal();
+                setTimeout(() => window.location.reload(), 600);
+            } else {
+                const err = await res.json();
+                showToast(err.detail || "Error saving rules", "error");
+            }
+        } catch (err) {
+            showToast("Network error saving rules", "error");
+        }
+    }
 </script>
+
+<!-- Modal for Adding Fan-Out Destination -->
+<div id="dest-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-white flex items-center gap-2">
+                <span>🔀 Add Fan-Out Target</span>
+            </h3>
+            <button onclick="closeAddDestinationModal()" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <p class="text-xs text-slate-400">
+            Route incoming webhooks for <span id="dest-ep-name-display" class="text-white font-semibold"></span> concurrently to an additional downstream server.
+        </p>
+        <form onsubmit="submitAddDestination(event)" class="space-y-3">
+            <input type="hidden" id="dest-ep-id">
+            <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Target Name</label>
+                <input type="text" id="dest-name" required placeholder="e.g. Analytics Pipeline, Staging Environment" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-slate-300 mb-1">Target URL</label>
+                <input type="url" id="dest-target-url" required placeholder="https://analytics.example.com/webhooks" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeAddDestinationModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
+                <button type="submit" class="px-4 py-2 text-xs font-semibold bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg">Add Fan-Out Target</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Modal for Payload Transformations -->
+<div id="transform-modal" class="hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between">
+            <h3 id="transform-modal-title" class="text-base font-bold text-white flex items-center gap-2">
+                <span>🔄 Payload Transformations</span>
+            </h3>
+            <button onclick="closeTransformModal()" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <p class="text-xs text-slate-400">
+            Configure declarative mutation rules applied to outbound deliveries. Raw incoming payload bytes remain untouched in durable storage.
+        </p>
+
+        <div class="space-y-4">
+            <div>
+                <div class="flex items-center justify-between mb-1">
+                    <label class="block text-xs font-semibold text-slate-300">Transformation Rules (JSON Array)</label>
+                    <span class="text-[11px] text-slate-500">Actions: <code>rename</code>, <code>remove</code>, <code>set</code>, <code>mask</code>, <code>extract_root</code></span>
+                </div>
+                <textarea id="transform-rules-input" rows="6" class="w-full font-mono bg-slate-950 border border-slate-800 rounded-lg p-3 text-xs text-slate-200 focus:outline-none focus:border-sky-500"></textarea>
+            </div>
+
+            <!-- Interactive Tester -->
+            <div class="bg-slate-950 p-4 rounded-xl border border-slate-800/80 space-y-3">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-semibold text-sky-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <span>🧪 Live Rule Tester</span>
+                    </span>
+                    <button type="button" onclick="testTransformRules()" class="px-3 py-1 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition shadow-sm">
+                        ▶ Test Transformation
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-[11px] font-medium text-slate-400 mb-1">Sample Inbound JSON</label>
+                        <textarea id="transform-sample-input" rows="6" class="w-full font-mono bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-slate-300 focus:outline-none focus:border-slate-600"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-medium text-slate-400 mb-1">Transformed Output</label>
+                        <textarea id="transform-test-output" rows="6" readonly placeholder="Output will appear here..." class="w-full font-mono bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-sky-300 focus:outline-none"></textarea>
+                    </div>
+                </div>
+
+                <div id="transform-test-status" class="text-xs text-slate-400 font-mono">Ready to test.</div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeTransformModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
+                <button type="button" onclick="saveTransformRules()" class="px-4 py-2 text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition shadow-lg shadow-sky-600/30">Save Transformation Rules</button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}

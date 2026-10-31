@@ -110,17 +110,141 @@ class Endpoint(Base):
     provider_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     filter_events_include: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     filter_events_exclude: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retention_days_delivered: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    retention_days_dead_letter: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    archive_cold_storage: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    transformation_rules: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     # Relationships
     user: Mapped[Optional["User"]] = relationship("User", back_populates="endpoints")
+    destinations: Mapped[List["EndpointDestination"]] = relationship(
+        "EndpointDestination",
+        back_populates="endpoint",
+        cascade="all, delete-orphan",
+        order_by="EndpointDestination.created_at",
+        lazy="selectin",
+    )
     events: Mapped[List["WebhookEvent"]] = relationship(
         "WebhookEvent",
         back_populates="endpoint",
         cascade="all, delete-orphan",
         order_by="desc(WebhookEvent.created_at)",
     )
+
+    @property
+    def custom_headers(self) -> Dict[str, str]:
+        """Returns the decrypted custom outbound headers dictionary."""
+        if not self.custom_headers_encrypted:
+            return {}
+        from app.services.crypto import decrypt_payload
+        import json
+        try:
+            decrypted = decrypt_payload(self.custom_headers_encrypted)
+            return json.loads(decrypted.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
+        """Encrypts and stores custom headers dictionary."""
+        if not headers:
+            self.custom_headers_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        import json
+        payload_bytes = json.dumps(headers).encode("utf-8")
+        self.custom_headers_encrypted = encrypt_payload(payload_bytes)
+
+    @property
+    def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
+        """Returns the parsed transformation rules list."""
+        if not self.transformation_rules:
+            return None
+        import json
+        try:
+            val = json.loads(self.transformation_rules)
+            return val if isinstance(val, list) else None
+        except Exception:
+            return None
+
+    def set_transformation_rules(self, rules: Optional[List[Dict[str, Any]]]) -> None:
+        """Serializes and sets transformation rules."""
+        if not rules:
+            self.transformation_rules = None
+            return
+        import json
+        self.transformation_rules = json.dumps(rules)
+
+
+class EndpointDestination(Base):
+    __tablename__ = "endpoint_destinations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("dst"))
+    endpoint_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("endpoints.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    target_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    transformation_rules: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    # Relationships
+    endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="destinations")
+    events: Mapped[List["WebhookEvent"]] = relationship(
+        "WebhookEvent",
+        back_populates="destination",
+    )
+
+    @property
+    def custom_headers(self) -> Dict[str, str]:
+        """Returns the decrypted custom outbound headers dictionary."""
+        if not self.custom_headers_encrypted:
+            return {}
+        from app.services.crypto import decrypt_payload
+        import json
+        try:
+            decrypted = decrypt_payload(self.custom_headers_encrypted)
+            return json.loads(decrypted.decode("utf-8"))
+        except Exception:
+            return {}
+
+    def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
+        """Encrypts and stores custom headers dictionary."""
+        if not headers:
+            self.custom_headers_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        import json
+        payload_bytes = json.dumps(headers).encode("utf-8")
+        self.custom_headers_encrypted = encrypt_payload(payload_bytes)
+
+    @property
+    def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
+        """Returns the parsed transformation rules list."""
+        if not self.transformation_rules:
+            return None
+        import json
+        try:
+            val = json.loads(self.transformation_rules)
+            return val if isinstance(val, list) else None
+        except Exception:
+            return None
+
+    def set_transformation_rules(self, rules: Optional[List[Dict[str, Any]]]) -> None:
+        """Serializes and sets transformation rules."""
+        if not rules:
+            self.transformation_rules = None
+            return
+        import json
+        self.transformation_rules = json.dumps(rules)
 
 
 class WebhookEvent(Base):
@@ -132,6 +256,19 @@ class WebhookEvent(Base):
         ForeignKey("endpoints.id", ondelete="CASCADE"),
         index=True,
         nullable=False,
+    )
+    destination_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("endpoint_destinations.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    destination_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    parent_event_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("webhook_events.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     http_method: Mapped[str] = mapped_column(String(10), default="POST")
     headers: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
@@ -157,6 +294,22 @@ class WebhookEvent(Base):
 
     # Relationships
     endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="events")
+    destination: Mapped[Optional["EndpointDestination"]] = relationship(
+        "EndpointDestination",
+        back_populates="events",
+        lazy="selectin",
+    )
+    parent_event: Mapped[Optional["WebhookEvent"]] = relationship(
+        "WebhookEvent",
+        remote_side="WebhookEvent.id",
+        back_populates="child_events",
+    )
+    child_events: Mapped[List["WebhookEvent"]] = relationship(
+        "WebhookEvent",
+        back_populates="parent_event",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
     attempts: Mapped[List["DeliveryAttempt"]] = relationship(
         "DeliveryAttempt",
         back_populates="event",
@@ -198,6 +351,7 @@ class WebhookEvent(Base):
 
     __table_args__ = (
         Index("idx_worker_poll", "status", "next_retry_at"),
+        Index("idx_retention_sweep", "status", "created_at"),
     )
 
 

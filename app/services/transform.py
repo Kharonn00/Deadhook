@@ -1,0 +1,232 @@
+"""Webhook payload transformation and field mapping service.
+
+Provides a declarative mutation engine for outbound webhook payloads.
+Preserves raw payload bytes in storage while modifying downstream dispatches.
+"""
+
+import copy
+import json
+import logging
+import re
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+logger = logging.getLogger(__name__)
+
+
+def parse_path(path_str: str) -> List[Union[str, int]]:
+    """Parses a dot-notation or array-bracket path string into token components.
+    
+    Examples:
+        'user.profile.email' -> ['user', 'profile', 'email']
+        'items[0].sku' -> ['items', 0, 'sku']
+        'items.0.sku' -> ['items', 0, 'sku']
+    """
+    if not path_str or not isinstance(path_str, str):
+        return []
+    
+    # Normalize array brackets 'items[0]' to 'items.0'
+    normalized = re.sub(r"\[(\d+)\]", r".\1", path_str.strip())
+    parts: List[Union[str, int]] = []
+    for token in normalized.split("."):
+        token = token.strip()
+        if not token:
+            continue
+        if token.isdigit():
+            parts.append(int(token))
+        else:
+            parts.append(token)
+    return parts
+
+
+def get_path(data: Any, path_tokens: List[Union[str, int]]) -> Tuple[bool, Any]:
+    """Retrieves a value at the specified path tokens.
+    
+    Returns:
+        (found: bool, value: Any)
+    """
+    curr = data
+    for token in path_tokens:
+        if isinstance(token, str):
+            if isinstance(curr, dict) and token in curr:
+                curr = curr[token]
+            else:
+                return False, None
+        elif isinstance(token, int):
+            if isinstance(curr, list) and 0 <= token < len(curr):
+                curr = curr[token]
+            else:
+                return False, None
+        else:
+            return False, None
+    return True, curr
+
+
+def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
+    """Sets a value at the specified path tokens, creating intermediate dicts as needed.
+    
+    Returns the root data object (which may be newly created if data was empty).
+    """
+    if not path_tokens:
+        return value
+
+    if not isinstance(data, (dict, list)):
+        data = {}
+
+    curr = data
+    for i, token in enumerate(path_tokens[:-1]):
+        next_token = path_tokens[i + 1]
+        if isinstance(token, str):
+            if token not in curr or not isinstance(curr[token], (dict, list)):
+                curr[token] = [] if isinstance(next_token, int) else {}
+            curr = curr[token]
+        elif isinstance(token, int):
+            # Extend list if index is beyond current bounds
+            while len(curr) <= token:
+                curr.append({} if isinstance(next_token, str) else [])
+            curr = curr[token]
+
+    last_token = path_tokens[-1]
+    if isinstance(last_token, str) and isinstance(curr, dict):
+        curr[last_token] = value
+    elif isinstance(last_token, int) and isinstance(curr, list):
+        while len(curr) <= last_token:
+            curr.append(None)
+        curr[last_token] = value
+
+    return data
+
+
+def delete_path(data: Any, path_tokens: List[Union[str, int]]) -> bool:
+    """Deletes a key or list element at the specified path tokens.
+    
+    Returns True if an element was found and deleted, False otherwise.
+    """
+    if not path_tokens or not isinstance(data, (dict, list)):
+        return False
+
+    curr = data
+    for token in path_tokens[:-1]:
+        if isinstance(token, str):
+            if isinstance(curr, dict) and token in curr:
+                curr = curr[token]
+            else:
+                return False
+        elif isinstance(token, int):
+            if isinstance(curr, list) and 0 <= token < len(curr):
+                curr = curr[token]
+            else:
+                return False
+        else:
+            return False
+
+    last_token = path_tokens[-1]
+    if isinstance(last_token, str) and isinstance(curr, dict) and last_token in curr:
+        del curr[last_token]
+        return True
+    elif isinstance(last_token, int) and isinstance(curr, list) and 0 <= last_token < len(curr):
+        curr.pop(last_token)
+        return True
+
+    return False
+
+
+def apply_transformations(
+    payload: Union[bytes, str, dict, list],
+    rules: Optional[List[Dict[str, Any]]],
+) -> Tuple[bytes, bool, Optional[str]]:
+    """Executes a sequence of declarative transformation rules on a JSON payload.
+    
+    Supported Actions:
+      - 'extract_root': Unwraps the sub-object at 'path' as the top-level payload.
+      - 'rename': Moves value from 'from_path' to 'to_path'.
+      - 'remove': Deletes the field at 'path'.
+      - 'set': Inserts constant 'value' at 'path'.
+      - 'mask': Obfuscates string/number at 'path' (supports optional 'keep_last').
+
+    Returns:
+        (transformed_bytes, was_modified, error_or_summary)
+    """
+    if not rules:
+        if isinstance(payload, bytes):
+            return payload, False, None
+        if isinstance(payload, str):
+            return payload.encode("utf-8"), False, None
+        return json.dumps(payload, indent=2).encode("utf-8"), False, None
+
+    # Parse payload if bytes or str
+    if isinstance(payload, (bytes, str)):
+        raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
+        try:
+            data = json.loads(raw_text)
+        except Exception:
+            # Non-JSON payloads cannot be safely mutated; return raw bytes
+            raw_bytes = payload if isinstance(payload, bytes) else payload.encode("utf-8")
+            return raw_bytes, False, "Payload is not valid JSON; skipped transformations"
+    else:
+        data = copy.deepcopy(payload)
+
+    was_modified = False
+
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        action = str(rule.get("action", "")).lower().strip()
+
+        if action == "extract_root":
+            path_str = rule.get("path")
+            if path_str:
+                tokens = parse_path(path_str)
+                found, extracted = get_path(data, tokens)
+                if found and extracted is not None:
+                    data = copy.deepcopy(extracted)
+                    was_modified = True
+
+        elif action == "rename":
+            from_path = rule.get("from_path")
+            to_path = rule.get("to_path")
+            if from_path and to_path and from_path != to_path:
+                from_tokens = parse_path(from_path)
+                to_tokens = parse_path(to_path)
+                found, val = get_path(data, from_tokens)
+                if found:
+                    delete_path(data, from_tokens)
+                    data = set_path(data, to_tokens, val)
+                    was_modified = True
+
+        elif action in ("remove", "delete"):
+            path_str = rule.get("path")
+            if path_str:
+                tokens = parse_path(path_str)
+                if delete_path(data, tokens):
+                    was_modified = True
+
+        elif action in ("set", "insert"):
+            path_str = rule.get("path")
+            if path_str:
+                tokens = parse_path(path_str)
+                val = rule.get("value")
+                data = set_path(data, tokens, val)
+                was_modified = True
+
+        elif action == "mask":
+            path_str = rule.get("path")
+            if path_str:
+                tokens = parse_path(path_str)
+                found, val = get_path(data, tokens)
+                if found and val is not None:
+                    val_str = str(val)
+                    keep_last = int(rule.get("keep_last", 0) or 0)
+                    mask_char = str(rule.get("mask_char", "*") or "*")[0]
+                    if keep_last > 0 and len(val_str) > keep_last:
+                        masked = (mask_char * (len(val_str) - keep_last)) + val_str[-keep_last:]
+                    else:
+                        masked = mask_char * len(val_str) if len(val_str) > 0 else "***"
+                    data = set_path(data, tokens, masked)
+                    was_modified = True
+
+    try:
+        transformed_bytes = json.dumps(data, indent=2).encode("utf-8")
+        return transformed_bytes, was_modified, None
+    except Exception as exc:
+        raw_bytes = payload if isinstance(payload, bytes) else str(payload).encode("utf-8")
+        return raw_bytes, False, f"Serialization error: {str(exc)}"

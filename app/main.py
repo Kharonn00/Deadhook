@@ -9,8 +9,9 @@ from pathlib import Path
 from app.config import settings
 from app.database import init_db
 from app.services.worker import retry_worker
+from app.services.archival import archival_sweeper
 from app.services.queue import get_queue_broker
-from app.routers import ingest, api, dashboard, auth, billing, metrics
+from app.routers import ingest, api, dashboard, auth, billing, metrics, tunnel
 
 # Configure logging
 logging.basicConfig(
@@ -31,7 +32,13 @@ async def lifespan(app: FastAPI):
     logger.info("Starting DeadHook background retry worker...")
     await retry_worker.start()
 
+    logger.info("Starting DeadHook archival sweeper...")
+    await archival_sweeper.start()
+
     yield
+
+    logger.info("Shutting down DeadHook archival sweeper...")
+    await archival_sweeper.stop()
 
     logger.info("Shutting down DeadHook background retry worker...")
     await retry_worker.stop()
@@ -79,6 +86,7 @@ app.include_router(ingest.router)
 app.include_router(api.router)
 app.include_router(dashboard.router)
 app.include_router(metrics.router)
+app.include_router(tunnel.router)
 
 
 @app.get("/healthz", tags=["System"])

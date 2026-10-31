@@ -11,5 +11,7 @@ python-multipart>=0.0.12
 cryptography>=43.0.0
 prometheus-client>=0.21.0
 redis>=5.0.0
+websockets>=13.0.0
+setuptools>=61.0.0
 pytest>=8.3.0
 pytest-asyncio>=0.24.0

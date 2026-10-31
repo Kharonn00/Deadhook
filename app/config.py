@@ -31,6 +31,7 @@ class Settings(BaseSettings):
 
     # Pluggable Queue Broker Configuration
     QUEUE_BACKEND: str = "builtin"  # "builtin" or "redis"
+    BUILTIN_MAX_DISPATCH_CONCURRENCY: int = 10
     REDIS_URL: Optional[str] = None  # e.g., "redis://localhost:6379/0"
     REDIS_DISPATCH_QUEUE: str = "deadhook:queue:dispatch"
     REDIS_RETRY_ZSET: str = "deadhook:queue:retries"
@@ -54,6 +55,15 @@ class Settings(BaseSettings):
     # Observability & Prometheus Metrics
     METRICS_ENABLED: bool = True
     METRICS_SECRET_TOKEN: Optional[str] = None
+
+    # Data Retention & Automated Archival Sweeper (Track 8)
+    RETENTION_SWEEPER_ENABLED: bool = True
+    RETENTION_SWEEPER_INTERVAL_SEC: float = 3600.0
+    RETENTION_SWEEPER_BATCH_SIZE: int = 500
+    RETENTION_DEFAULT_DELIVERED_DAYS: int = 7
+    RETENTION_DEFAULT_DEAD_LETTER_DAYS: int = 30
+    RETENTION_ARCHIVE_COLD_STORAGE: bool = True
+    RETENTION_ARCHIVE_DIR: str = "./archives"
 
     # Stripe Billing Configuration ($19/mo SaaS Pro Plan)
     STRIPE_SECRET_KEY: str = ""

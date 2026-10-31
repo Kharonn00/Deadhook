@@ -45,6 +45,9 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     if not url:
         raise ValueError("Target URL cannot be empty.")
 
+    if url == "tunnel" or url.startswith("tunnel://"):
+        return url
+
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https"):
         raise ValueError(f"Disallowed URL scheme: '{parsed.scheme}'. Only HTTP and HTTPS are permitted.")

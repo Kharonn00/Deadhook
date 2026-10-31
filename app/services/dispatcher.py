@@ -3,7 +3,7 @@ import random
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -17,6 +17,8 @@ from app.services.crypto import decrypt_payload, PayloadIntegrityError
 from app.services.ssrf import validate_target_url
 from app.services.filter import evaluate_event_filter
 from app.services.queue import get_queue_broker
+from app.services.tunnel import tunnel_manager
+from app.services.broadcaster import broadcaster
 from app.services.metrics import (
     record_delivery_attempt,
     record_dead_letter,
@@ -71,8 +73,10 @@ def prepare_forward_headers(
     event_id: str,
     attempt_number: int,
     is_manual_replay: bool,
+    custom_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, str]:
-    """Prepares sanitized headers for forwarding, preserving provider webhook signatures."""
+    """Prepares sanitized headers for forwarding, preserving provider webhook signatures
+    and injecting configured outbound custom authentication headers."""
     clean_headers = {}
     for key, value in original_headers.items():
         k_lower = key.lower()
@@ -83,6 +87,23 @@ def prepare_forward_headers(
     clean_headers["X-DeadHook-Event-ID"] = event_id
     clean_headers["X-DeadHook-Attempt"] = str(attempt_number)
     clean_headers["X-DeadHook-Delivery"] = "manual_replay" if is_manual_replay else "live"
+
+    # Inject configured outbound custom headers (tokens, api keys, environment tags)
+    if custom_headers:
+        disallowed_custom = {
+            "host",
+            "content-length",
+            "connection",
+            "keep-alive",
+            "transfer-encoding",
+            "upgrade",
+            "te",
+            "trailers",
+        }
+        for k, v in custom_headers.items():
+            if k.lower() not in disallowed_custom and not k.lower().startswith("x-deadhook-"):
+                clean_headers[k] = str(v)
+
     return clean_headers
 
 
@@ -96,11 +117,14 @@ async def dispatch_event(
     Returns:
         (is_success: bool, error_message: Optional[str])
     """
-    # Query event and related endpoint
+    # Query event and related endpoint and destination
     query = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
-        .options(selectinload(WebhookEvent.endpoint))
+        .options(
+            selectinload(WebhookEvent.endpoint),
+            selectinload(WebhookEvent.destination),
+        )
     )
     res = await session.execute(query)
     event = res.scalar_one_or_none()
@@ -117,6 +141,10 @@ async def dispatch_event(
     if not endpoint.is_active:
         logger.warning(f"Endpoint {endpoint.slug} is inactive. Skipping dispatch for {event_id}")
         return False, "Endpoint inactive"
+
+    if event.destination and not event.destination.is_active:
+        logger.warning(f"Destination {event.destination.name} is inactive. Skipping dispatch for {event_id}")
+        return False, "Destination inactive"
 
     if not is_manual_replay and event.status in (
         EventStatus.DELIVERED,
@@ -187,10 +215,11 @@ async def dispatch_event(
             )
             return True, filter_reason
 
-    # Token Bucket Rate Limiting per Endpoint
+    # Token Bucket Rate Limiting (per destination if fan-out child, otherwise per endpoint)
     rpm = getattr(endpoint, "rate_limit_per_minute", 60) or 60
     burst = getattr(endpoint, "rate_limit_burst", 10) or 10
-    allowed, retry_after = await limiter.acquire(endpoint.id, rpm, burst)
+    rate_limit_key = f"dst_{event.destination_id}" if event.destination_id else f"ep_{endpoint.id}"
+    allowed, retry_after = await limiter.acquire(rate_limit_key, rpm, burst)
     if not allowed:
         record_rate_limit_exceeded()
         event.status = EventStatus.RETRYING
@@ -198,21 +227,49 @@ async def dispatch_event(
         event.last_error = f"Rate limited ({rpm} req/min). Rescheduled in {retry_after:.1f}s"
         await session.commit()
         logger.info(
-            f"Endpoint {endpoint.slug} rate limited. Rescheduled event {event_id} in {retry_after:.1f}s"
+            f"Endpoint {endpoint.slug} (key {rate_limit_key}) rate limited. Rescheduled event {event_id} in {retry_after:.1f}s"
         )
         return False, f"Rate limited: retry in {retry_after:.1f}s"
 
     event.attempts_count += 1
     attempt_num = event.attempts_count
 
-    target_url = endpoint.target_url
+    # Resolve target URL and custom headers (destination overrides endpoint defaults if fan-out event)
+    if event.destination:
+        target_url = event.destination.target_url
+        dest_custom_headers = event.destination.custom_headers
+        merged_custom_headers = {**endpoint.custom_headers, **dest_custom_headers} if dest_custom_headers else endpoint.custom_headers
+    else:
+        target_url = endpoint.target_url
+        merged_custom_headers = endpoint.custom_headers
+
+    # Resolve payload transformation rules (destination rules take priority if present)
+    active_rules = None
+    if event.destination and event.destination.parsed_transformation_rules:
+        active_rules = event.destination.parsed_transformation_rules
+    elif endpoint.parsed_transformation_rules:
+        active_rules = endpoint.parsed_transformation_rules
+
+    # Apply transformations if configured without altering raw payload stored in DB
+    dispatch_payload = decrypted_content
+    was_transformed = False
+    if active_rules:
+        from app.services.transform import apply_transformations
+        dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
+        if transform_err:
+            logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
+
     timeout = endpoint.timeout_sec or settings.DEFAULT_TIMEOUT_SEC
     forward_headers = prepare_forward_headers(
         event.headers or {},
         event.id,
         attempt_num,
         is_manual_replay,
+        custom_headers=merged_custom_headers,
     )
+    if was_transformed:
+        forward_headers["X-DeadHook-Transformed"] = "true"
+        forward_headers["Content-Type"] = "application/json"
 
     status_code: Optional[int] = None
     resp_headers: Optional[Dict[str, Any]] = None
@@ -220,71 +277,128 @@ async def dispatch_event(
     error_msg: Optional[str] = None
     is_success = False
 
-    try:
-        current_target = target_url
-        max_hops = 3
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-            for hop in range(max_hops + 1):
-                validate_target_url(current_target)
+    is_tunnel_target = (target_url == "tunnel" or target_url.startswith("tunnel://"))
+    has_forwarder = tunnel_manager.has_active_forwarder(endpoint.id)
+    attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
 
-                response = await client.request(
-                    method=event.http_method,
-                    url=current_target,
-                    headers=forward_headers,
-                    params=event.query_params or {} if hop == 0 else {},
-                    content=decrypted_content,
-                )
-                status_code = response.status_code
-                resp_headers = dict(response.headers)
-
-                # Validate redirects explicitly with per-hop SSRF check
-                if 300 <= status_code < 400 and "location" in response.headers:
-                    if hop >= max_hops:
-                        error_msg = f"Exceeded maximum redirect limit ({max_hops} hops)"
-                        break
-                    location = response.headers["location"]
-                    current_target = urljoin(current_target, location)
-                    continue
-
-                resp_body_snippet = response.text[:4096] if response.text else None
-
-                if 200 <= status_code < 300:
-                    is_success = True
-                else:
-                    error_msg = f"HTTP {status_code}: {response.reason_phrase}"
-                break
-
+    if has_forwarder or is_tunnel_target:
+        if not has_forwarder:
             perf_end = time.perf_counter()
             finished_at = utcnow()
             latency_ms = round((perf_end - perf_start) * 1000, 2)
+            status_code = 503
+            error_msg = "No active developer tunnel connected for endpoint"
+        else:
+            try:
+                status_code, resp_body_snippet, error_msg, latency_ms = await tunnel_manager.dispatch_to_tunnel(
+                    endpoint_id=endpoint.id,
+                    event_id=event.id,
+                    http_method=event.http_method,
+                    headers=forward_headers,
+                    query_params=event.query_params or {},
+                    raw_payload=dispatch_payload,
+                    timeout_sec=timeout,
+                )
+                perf_end = time.perf_counter()
+                finished_at = utcnow()
+                if latency_ms <= 0:
+                    latency_ms = round((perf_end - perf_start) * 1000, 2)
+                if status_code and 200 <= status_code < 300:
+                    is_success = True
+                elif not error_msg and status_code:
+                    error_msg = f"HTTP {status_code} from local tunnel target"
+            except asyncio.TimeoutError:
+                perf_end = time.perf_counter()
+                finished_at = utcnow()
+                latency_ms = round((perf_end - perf_start) * 1000, 2)
+                status_code = None
+                error_msg = f"Tunnel delivery timed out after {timeout}s"
+            except Exception as exc:
+                perf_end = time.perf_counter()
+                finished_at = utcnow()
+                latency_ms = round((perf_end - perf_start) * 1000, 2)
+                status_code = None
+                error_msg = f"Tunnel delivery failed: {str(exc)}"
+    else:
+        try:
+            current_target = target_url
+            max_hops = 3
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+                for hop in range(max_hops + 1):
+                    validate_target_url(current_target)
 
-    except ValueError as val_err:
-        perf_end = time.perf_counter()
-        finished_at = utcnow()
-        latency_ms = round((perf_end - perf_start) * 1000, 2)
-        error_msg = f"Target security validation error: {str(val_err)}"
-        logger.warning(f"SSRF guard blocked delivery for event {event_id}: {val_err}")
-    except httpx.TimeoutException:
-        perf_end = time.perf_counter()
-        finished_at = utcnow()
-        latency_ms = round((perf_end - perf_start) * 1000, 2)
-        error_msg = f"Delivery timed out after {timeout}s"
-    except httpx.RequestError as exc:
-        perf_end = time.perf_counter()
-        finished_at = utcnow()
-        latency_ms = round((perf_end - perf_start) * 1000, 2)
-        error_msg = f"Network connection error: {str(exc)}"
-    except Exception as exc:
-        perf_end = time.perf_counter()
-        finished_at = utcnow()
-        latency_ms = round((perf_end - perf_start) * 1000, 2)
-        error_msg = f"Unexpected dispatcher error: {str(exc)}"
+                    response = await client.request(
+                        method=event.http_method,
+                        url=current_target,
+                        headers=forward_headers,
+                        params=event.query_params or {} if hop == 0 else {},
+                        content=dispatch_payload,
+                    )
+                    status_code = response.status_code
+                    resp_headers = dict(response.headers)
+
+                    # Validate redirects explicitly with per-hop SSRF check
+                    if 300 <= status_code < 400 and "location" in response.headers:
+                        if hop >= max_hops:
+                            error_msg = f"Exceeded maximum redirect limit ({max_hops} hops)"
+                            break
+                        location = response.headers["location"]
+                        next_target = urljoin(current_target, location)
+
+                        # Credential Leakage Guardrail: Strip auth credentials on cross-origin redirects
+                        orig_host = urlsplit(current_target).netloc.lower()
+                        next_host = urlsplit(next_target).netloc.lower()
+                        if orig_host != next_host:
+                            sensitive_keys = {"authorization"}
+                            if endpoint_custom_headers:
+                                sensitive_keys.update(k.lower() for k in endpoint_custom_headers.keys())
+                            forward_headers = {
+                                k: v for k, v in forward_headers.items()
+                                if k.lower() not in sensitive_keys
+                            }
+
+                        current_target = next_target
+                        continue
+
+                    resp_body_snippet = response.text[:4096] if response.text else None
+
+                    if 200 <= status_code < 300:
+                        is_success = True
+                    else:
+                        error_msg = f"HTTP {status_code}: {response.reason_phrase}"
+                    break
+
+                perf_end = time.perf_counter()
+                finished_at = utcnow()
+                latency_ms = round((perf_end - perf_start) * 1000, 2)
+
+        except ValueError as val_err:
+            perf_end = time.perf_counter()
+            finished_at = utcnow()
+            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            error_msg = f"Target security validation error: {str(val_err)}"
+            logger.warning(f"SSRF guard blocked delivery for event {event_id}: {val_err}")
+        except httpx.TimeoutException:
+            perf_end = time.perf_counter()
+            finished_at = utcnow()
+            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            error_msg = f"Delivery timed out after {timeout}s"
+        except httpx.RequestError as exc:
+            perf_end = time.perf_counter()
+            finished_at = utcnow()
+            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            error_msg = f"Network connection error: {str(exc)}"
+        except Exception as exc:
+            perf_end = time.perf_counter()
+            finished_at = utcnow()
+            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            error_msg = f"Unexpected dispatcher error: {str(exc)}"
 
     # Record delivery attempt
     attempt = DeliveryAttempt(
         event_id=event.id,
         attempt_number=attempt_num,
-        target_url=target_url,
+        target_url=attempt_target_url,
         started_at=started_at,
         finished_at=finished_at,
         latency_ms=latency_ms,
@@ -336,13 +450,15 @@ async def dispatch_event(
         # 4xx client errors (except 429 Too Many Requests) are permanent rejections by downstream
         is_permanent_4xx = (status_code is not None) and (400 <= status_code < 500) and (status_code != 429)
 
+        alert_name = f"{endpoint.name} [{event.destination_name}]" if event.destination_name else endpoint.name
+
         if is_permanent_4xx:
             event.status = EventStatus.DEAD_LETTER
             event.next_retry_at = None
             record_dead_letter(reason="permanent_4xx")
             logger.warning(f"Event {event.id} moved to DEAD_LETTER (non-retryable HTTP {status_code})")
             await send_dead_letter_alert(
-                event.id, endpoint.name, target_url, attempt_num, status_code, error_msg
+                event.id, alert_name, target_url, attempt_num, status_code, error_msg
             )
         elif event.attempts_count >= endpoint.max_retries:
             # Retries exhausted
@@ -351,7 +467,7 @@ async def dispatch_event(
             record_dead_letter(reason="exhausted_retries")
             logger.warning(f"Event {event.id} moved to DEAD_LETTER (exhausted {endpoint.max_retries} retries)")
             await send_dead_letter_alert(
-                event.id, endpoint.name, target_url, attempt_num, status_code, error_msg
+                event.id, alert_name, target_url, attempt_num, status_code, error_msg
             )
         else:
             # Schedule next retry with exponential backoff & jitter
@@ -368,4 +484,36 @@ async def dispatch_event(
             await broker.enqueue_retry(event.id, target_retry_at.timestamp())
 
     await session.commit()
+
+    # Broadcast real-time delivery attempt update to web dashboard
+    await broadcaster.broadcast_event(
+        user_id=endpoint.user_id,
+        event_data={
+            "type": "event_updated",
+            "event_id": event.id,
+            "destination_name": event.destination_name,
+            "status": event.status.value,
+            "attempts_count": attempt_num,
+            "max_retries": endpoint.max_retries,
+            "last_status_code": status_code,
+            "last_error": error_msg,
+            "latency_ms": latency_ms,
+            "is_success": is_success,
+        },
+    )
+
+    if tunnel_manager.has_active_monitors(endpoint.id):
+        await tunnel_manager.broadcast_monitor_event(
+            endpoint.id,
+            {
+                "event_id": event.id,
+                "attempt_number": attempt_num,
+                "status": event.status.value,
+                "status_code": status_code,
+                "latency_ms": latency_ms,
+                "is_success": is_success,
+                "error": error_msg,
+            },
+        )
+
     return is_success, error_msg

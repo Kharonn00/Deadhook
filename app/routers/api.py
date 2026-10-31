@@ -8,11 +8,14 @@ from sqlalchemy import select, func, or_, desc, update
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db, AsyncSessionLocal
-from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, utcnow
+from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, EndpointDestination, utcnow
 from app.schemas import (
     EndpointCreate,
     EndpointUpdate,
     EndpointResponse,
+    DestinationCreate,
+    DestinationUpdate,
+    DestinationResponse,
     EventResponse,
     EventDetailResponse,
     DeliveryAttemptResponse,
@@ -20,9 +23,16 @@ from app.schemas import (
     BatchReplayRequest,
     BatchReplayResponse,
     SystemStatsResponse,
+    RetentionSweepResponse,
+    TransformTestRequest,
+    TransformTestResponse,
 )
 from app.services.dispatcher import dispatch_event
 from app.services.auth import get_current_user
+from app.services.archival import execute_retention_sweep
+from app.services.tunnel import tunnel_manager
+from app.services.ssrf import validate_target_url
+from app.routers.ingest import invalidate_endpoint_cache
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -38,6 +48,46 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
     else:
         secret_display = endpoint.secret_token
         ingest_url = f"{settings.BASE_URL}/wh/{endpoint.secret_token}"
+
+    headers = endpoint.custom_headers
+    if mask_secret and headers:
+        display_headers = {}
+        for k, v in headers.items():
+            if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
+                display_headers[k] = f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+            else:
+                display_headers[k] = v
+    else:
+        display_headers = headers if headers else None
+
+    dests = []
+    from sqlalchemy.orm import attributes
+    if "destinations" in attributes.instance_state(endpoint).dict:
+        for d in (endpoint.destinations or []):
+            d_headers = d.custom_headers
+            if mask_secret and d_headers:
+                display_d_headers = {}
+                for k, v in d_headers.items():
+                    if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
+                        display_d_headers[k] = f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+                    else:
+                        display_d_headers[k] = v
+            else:
+                display_d_headers = d_headers if d_headers else None
+
+            dests.append(
+                DestinationResponse(
+                    id=d.id,
+                    endpoint_id=d.endpoint_id,
+                    name=d.name,
+                    target_url=d.target_url,
+                    is_active=d.is_active,
+                    custom_headers=display_d_headers,
+                    transformation_rules=d.parsed_transformation_rules,
+                    created_at=d.created_at,
+                    updated_at=d.updated_at,
+                )
+            )
 
     return EndpointResponse(
         id=endpoint.id,
@@ -57,6 +107,13 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         provider_secret=("********" if endpoint.provider_secret else None) if mask_secret else endpoint.provider_secret,
         filter_events_include=endpoint.filter_events_include,
         filter_events_exclude=endpoint.filter_events_exclude,
+        retention_days_delivered=endpoint.retention_days_delivered,
+        retention_days_dead_letter=endpoint.retention_days_dead_letter,
+        archive_cold_storage=endpoint.archive_cold_storage,
+        custom_headers=display_headers,
+        transformation_rules=endpoint.parsed_transformation_rules,
+        has_active_tunnel=tunnel_manager.has_active_forwarder(endpoint.id),
+        destinations=dests,
         created_at=endpoint.created_at,
         updated_at=endpoint.updated_at,
     )
@@ -151,10 +208,17 @@ async def create_endpoint(
         provider_secret=payload.provider_secret,
         filter_events_include=payload.filter_events_include,
         filter_events_exclude=payload.filter_events_exclude,
+        retention_days_delivered=payload.retention_days_delivered,
+        retention_days_dead_letter=payload.retention_days_dead_letter,
+        archive_cold_storage=payload.archive_cold_storage,
     )
+    if payload.custom_headers:
+        endpoint.set_custom_headers(payload.custom_headers)
+    if payload.transformation_rules:
+        endpoint.set_transformation_rules(payload.transformation_rules)
     db.add(endpoint)
     await db.commit()
-    await db.refresh(endpoint)
+    await db.refresh(endpoint, ["destinations"])
     return _format_endpoint(endpoint, mask_secret=False)
 
 
@@ -164,7 +228,12 @@ async def list_endpoints(
     db: AsyncSession = Depends(get_db),
 ):
     """Lists registered endpoints scoped strictly to the requesting user."""
-    stmt = select(Endpoint).where(Endpoint.user_id == user.id).order_by(Endpoint.created_at.desc())
+    stmt = (
+        select(Endpoint)
+        .where(Endpoint.user_id == user.id)
+        .options(selectinload(Endpoint.destinations))
+        .order_by(Endpoint.created_at.desc())
+    )
     res = await db.execute(stmt)
     endpoints = res.scalars().all()
     return [_format_endpoint(ep, mask_secret=True) for ep in endpoints]
@@ -177,9 +246,13 @@ async def get_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Gets endpoint by ID or slug with user authorization check."""
-    stmt = select(Endpoint).where(
-        or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
-        Endpoint.user_id == user.id,
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
     )
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
@@ -197,21 +270,39 @@ async def update_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Updates configuration for an existing endpoint with authorization check."""
-    stmt = select(Endpoint).where(
-        or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
-        Endpoint.user_id == user.id,
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
     )
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
+    old_slug = endpoint.slug
+    old_secret = endpoint.secret_token
+
     update_data = payload.model_dump(exclude_unset=True)
+    if "custom_headers" in update_data:
+        custom_hdrs = update_data.pop("custom_headers")
+        endpoint.set_custom_headers(custom_hdrs)
+    if "transformation_rules" in update_data:
+        rules = update_data.pop("transformation_rules")
+        endpoint.set_transformation_rules(rules)
+
     for field, value in update_data.items():
         setattr(endpoint, field, value)
 
     await db.commit()
-    await db.refresh(endpoint)
+    await db.refresh(endpoint, ["destinations"])
+
+    invalidate_endpoint_cache(slug=old_slug, secret_token=old_secret)
+    invalidate_endpoint_cache(slug=endpoint.slug, secret_token=endpoint.secret_token)
+
     return _format_endpoint(endpoint, mask_secret=False)
 
 
@@ -231,8 +322,202 @@ async def delete_endpoint(
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
+    slug = endpoint.slug
+    secret = endpoint.secret_token
+
     await db.delete(endpoint)
     await db.commit()
+
+    invalidate_endpoint_cache(slug=slug, secret_token=secret)
+
+    return None
+
+
+# --- Endpoint Destinations (Multi-Destination Fan-Out) ---
+
+@router.get("/endpoints/{endpoint_id}/destinations", response_model=List[DestinationResponse])
+async def list_destinations(
+    endpoint_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lists all secondary fan-out destinations for an endpoint."""
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
+    )
+    res = await db.execute(stmt)
+    endpoint = res.scalar_one_or_none()
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    return [
+        DestinationResponse(
+            id=d.id,
+            endpoint_id=d.endpoint_id,
+            name=d.name,
+            target_url=d.target_url,
+            is_active=d.is_active,
+            custom_headers=d.custom_headers,
+            transformation_rules=d.parsed_transformation_rules,
+            created_at=d.created_at,
+            updated_at=d.updated_at,
+        )
+        for d in endpoint.destinations
+    ]
+
+
+@router.post(
+    "/endpoints/{endpoint_id}/destinations",
+    response_model=DestinationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_destination(
+    endpoint_id: str,
+    payload: DestinationCreate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Creates a secondary fan-out destination for an endpoint."""
+    stmt = select(Endpoint).where(
+        or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
+        Endpoint.user_id == user.id,
+    )
+    res = await db.execute(stmt)
+    endpoint = res.scalar_one_or_none()
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    # SSRF protection
+    try:
+        validate_target_url(payload.target_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
+
+    dest = EndpointDestination(
+        endpoint_id=endpoint.id,
+        name=payload.name,
+        target_url=payload.target_url,
+        is_active=payload.is_active,
+    )
+    if payload.custom_headers:
+        dest.set_custom_headers(payload.custom_headers)
+    if payload.transformation_rules:
+        dest.set_transformation_rules(payload.transformation_rules)
+
+    db.add(dest)
+    await db.commit()
+    await db.refresh(dest)
+
+    # Invalidate cached endpoint in memory so ingress picks up new destinations
+    invalidate_endpoint_cache(endpoint.slug, endpoint.secret_token)
+
+    return DestinationResponse(
+        id=dest.id,
+        endpoint_id=dest.endpoint_id,
+        name=dest.name,
+        target_url=dest.target_url,
+        is_active=dest.is_active,
+        custom_headers=dest.custom_headers,
+        transformation_rules=dest.parsed_transformation_rules,
+        created_at=dest.created_at,
+        updated_at=dest.updated_at,
+    )
+
+
+@router.put("/endpoints/{endpoint_id}/destinations/{destination_id}", response_model=DestinationResponse)
+async def update_destination(
+    endpoint_id: str,
+    destination_id: str,
+    payload: DestinationUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Updates a secondary fan-out destination."""
+    stmt = (
+        select(EndpointDestination)
+        .join(Endpoint, EndpointDestination.endpoint_id == Endpoint.id)
+        .where(
+            EndpointDestination.id == destination_id,
+            or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(EndpointDestination.endpoint))
+    )
+    res = await db.execute(stmt)
+    dest = res.scalar_one_or_none()
+    if not dest:
+        raise HTTPException(status_code=404, detail="Destination not found")
+
+    if payload.target_url is not None:
+        try:
+            validate_target_url(payload.target_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
+        dest.target_url = payload.target_url
+
+    if payload.name is not None:
+        dest.name = payload.name
+    if payload.is_active is not None:
+        dest.is_active = payload.is_active
+    if payload.custom_headers is not None:
+        dest.set_custom_headers(payload.custom_headers)
+    if payload.transformation_rules is not None:
+        dest.set_transformation_rules(payload.transformation_rules)
+
+    dest.updated_at = utcnow()
+    await db.commit()
+    await db.refresh(dest)
+
+    invalidate_endpoint_cache(dest.endpoint.slug, dest.endpoint.secret_token)
+
+    return DestinationResponse(
+        id=dest.id,
+        endpoint_id=dest.endpoint_id,
+        name=dest.name,
+        target_url=dest.target_url,
+        is_active=dest.is_active,
+        custom_headers=dest.custom_headers,
+        transformation_rules=dest.parsed_transformation_rules,
+        created_at=dest.created_at,
+        updated_at=dest.updated_at,
+    )
+
+
+@router.delete("/endpoints/{endpoint_id}/destinations/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_destination(
+    endpoint_id: str,
+    destination_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deletes a secondary fan-out destination."""
+    stmt = (
+        select(EndpointDestination)
+        .join(Endpoint, EndpointDestination.endpoint_id == Endpoint.id)
+        .where(
+            EndpointDestination.id == destination_id,
+            or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(EndpointDestination.endpoint))
+    )
+    res = await db.execute(stmt)
+    dest = res.scalar_one_or_none()
+    if not dest:
+        raise HTTPException(status_code=404, detail="Destination not found")
+
+    slug = dest.endpoint.slug
+    token = dest.endpoint.secret_token
+
+    await db.delete(dest)
+    await db.commit()
+
+    invalidate_endpoint_cache(slug, token)
     return None
 
 
@@ -424,3 +709,93 @@ async def batch_replay_events(
         replayed_count=len(event_ids),
         message=f"Queued {len(event_ids)} events with status '{target_status.value}' for immediate replay",
     )
+
+
+# --- Data Retention & Archival Sweeper ---
+
+@router.post("/retention/sweep", response_model=RetentionSweepResponse)
+async def trigger_retention_sweep(
+    dry_run: bool = False,
+    endpoint_id: Optional[str] = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Executes a data retention sweep for the authenticated user's endpoints."""
+    if endpoint_id:
+        ep = await db.scalar(
+            select(Endpoint).where(Endpoint.id == endpoint_id, Endpoint.user_id == user.id)
+        )
+        if not ep:
+            raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    summary = await execute_retention_sweep(
+        session=db,
+        dry_run=dry_run,
+        endpoint_id=endpoint_id,
+        user_id=user.id,
+    )
+
+    action_text = "Simulated" if dry_run else "Executed"
+    message = (
+        f"{action_text} retention sweep: scanned {summary.total_scanned} events, "
+        f"deleted {summary.total_deleted}, archived {summary.total_archived}."
+    )
+
+    return RetentionSweepResponse(
+        total_scanned=summary.total_scanned,
+        total_deleted=summary.total_deleted,
+        total_archived=summary.total_archived,
+        archive_files=summary.archive_files,
+        elapsed_ms=summary.elapsed_ms,
+        dry_run=summary.dry_run,
+        message=message,
+    )
+
+
+# --- Payload Transformation Test Runner ---
+
+@router.post("/transform/test", response_model=TransformTestResponse)
+async def test_transformations(
+    payload: TransformTestRequest,
+    user: User = Depends(get_current_user),
+):
+    """Tests declarative transformation rules on a sample JSON payload without persistence."""
+    import json
+    import time
+    from app.services.transform import apply_transformations
+
+    start_time = time.perf_counter()
+    try:
+        raw_input = payload.payload
+        if isinstance(raw_input, (dict, list)):
+            input_bytes = json.dumps(raw_input).encode("utf-8")
+        elif isinstance(raw_input, str):
+            input_bytes = raw_input.encode("utf-8")
+        else:
+            input_bytes = str(raw_input).encode("utf-8")
+
+        transformed_bytes, was_mod, err = apply_transformations(input_bytes, payload.rules)
+        latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+
+        try:
+            result_payload = json.loads(transformed_bytes.decode("utf-8"))
+        except Exception:
+            result_payload = transformed_bytes.decode("utf-8", errors="replace")
+
+        return TransformTestResponse(
+            success=True,
+            transformed_payload=result_payload,
+            was_modified=was_mod,
+            error=err,
+            latency_ms=latency_ms,
+        )
+    except Exception as exc:
+        latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
+        return TransformTestResponse(
+            success=False,
+            transformed_payload=payload.payload,
+            was_modified=False,
+            error=str(exc),
+            latency_ms=latency_ms,
+        )
+

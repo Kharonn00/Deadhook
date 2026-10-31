@@ -88,21 +88,39 @@ class BuiltinQueueBroker(BaseQueueBroker):
     """Default broker using in-process tasks and SQL database retry sweeps.
 
     Maintains zero external dependencies for local and single-instance deployments.
+    Uses a bounded concurrency semaphore to prevent database lock stampedes during bursts.
     """
+
+    def __init__(self, max_concurrency: Optional[int] = None):
+        self.max_concurrency = max_concurrency or settings.BUILTIN_MAX_DISPATCH_CONCURRENCY
+        self._semaphore: Optional[asyncio.Semaphore] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _get_semaphore(self) -> asyncio.Semaphore:
+        current_loop = asyncio.get_running_loop()
+        if self._semaphore is None or self._loop != current_loop:
+            self._semaphore = asyncio.Semaphore(self.max_concurrency)
+            self._loop = current_loop
+        return self._semaphore
 
     @property
     def backend_name(self) -> str:
         return "builtin"
 
     async def start(self) -> None:
-        logger.info("Using BuiltinQueueBroker (in-process tasks + DB retry sweeps).")
+        logger.info(f"Using BuiltinQueueBroker (max_concurrency={self.max_concurrency}).")
 
     async def stop(self) -> None:
         pass
 
+    async def _guarded_dispatch(self, event_id: str) -> None:
+        sem = self._get_semaphore()
+        async with sem:
+            await _dispatch_in_background(event_id)
+
     async def enqueue_dispatch(self, event_id: str) -> bool:
-        """Spawns an async in-process task for immediate delivery."""
-        asyncio.create_task(_dispatch_in_background(event_id))
+        """Spawns an async in-process task with bounded concurrency for delivery."""
+        asyncio.create_task(self._guarded_dispatch(event_id))
         record_queue_enqueue("builtin", True)
         return True
 
@@ -159,6 +177,20 @@ class RedisQueueBroker(BaseQueueBroker):
         self.max_connections = max_connections or settings.REDIS_MAX_CONNECTIONS
         self._client: Optional[aioredis.Redis] = None
         self._promote_script: Optional[Any] = None
+        self._fallback_sem: Optional[asyncio.Semaphore] = None
+        self._fallback_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _get_fallback_semaphore(self) -> asyncio.Semaphore:
+        current_loop = asyncio.get_running_loop()
+        if self._fallback_sem is None or self._fallback_loop != current_loop:
+            self._fallback_sem = asyncio.Semaphore(settings.BUILTIN_MAX_DISPATCH_CONCURRENCY)
+            self._fallback_loop = current_loop
+        return self._fallback_sem
+
+    async def _guarded_fallback_dispatch(self, event_id: str) -> None:
+        sem = self._get_fallback_semaphore()
+        async with sem:
+            await _dispatch_in_background(event_id)
 
     @property
     def backend_name(self) -> str:
@@ -207,8 +239,8 @@ class RedisQueueBroker(BaseQueueBroker):
                 record_queue_fallback("redis_dispatch_failed")
                 record_queue_enqueue("redis", False)
 
-        # Fallback to in-memory execution
-        asyncio.create_task(_dispatch_in_background(event_id))
+        # Fallback to in-memory execution with bounded concurrency
+        asyncio.create_task(self._guarded_fallback_dispatch(event_id))
         return True
 
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:

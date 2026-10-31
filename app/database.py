@@ -72,12 +72,26 @@ def _migrate_sqlite_schema(sync_conn) -> None:
             "provider_secret": "VARCHAR(255)",
             "filter_events_include": "TEXT",
             "filter_events_exclude": "TEXT",
+            "retention_days_delivered": "INTEGER",
+            "retention_days_dead_letter": "INTEGER",
+            "archive_cold_storage": "BOOLEAN",
+            "custom_headers_encrypted": "BLOB",
+            "transformation_rules": "TEXT",
         }
 
         for col, definition in col_defs.items():
             if col not in existing_cols:
                 logger.info(f"Adding missing column '{col}' to 'endpoints' table...")
                 cursor.execute(f"ALTER TABLE endpoints ADD COLUMN {col} {definition};")
+
+        # Check endpoint_destinations table
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='endpoint_destinations';")
+        if cursor.fetchone():
+            cursor.execute("PRAGMA table_info(endpoint_destinations);")
+            dest_existing_cols = {row[1] for row in cursor.fetchall()}
+            if "transformation_rules" not in dest_existing_cols:
+                logger.info("Adding missing column 'transformation_rules' to 'endpoint_destinations' table...")
+                cursor.execute("ALTER TABLE endpoint_destinations ADD COLUMN transformation_rules TEXT;")
     finally:
         cursor.close()
 
