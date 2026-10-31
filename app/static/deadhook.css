@@ -17,6 +17,10 @@
 html { scroll-behavior: smooth; }
 body { background: var(--dh-bg); }
 
+/* Ensure the native HTML hidden attribute always hides elements,
+   even when utility classes like .flex or .grid are applied. */
+[hidden] { display: none !important; }
+
 /* Background: soft color glows and a faint grid.
    The layer is fixed and does not take clicks. */
 body::before {
