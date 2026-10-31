@@ -366,12 +366,14 @@ class UserLogin(BaseModel):
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: str
-    email: str
-    full_name: Optional[str]
-    plan: str
-    subscription_status: str
-    created_at: datetime
+    id: Optional[str] = None
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+    plan: Optional[str] = None
+    subscription_status: Optional[str] = None
+    is_totp_enabled: bool = False
+    requires_2fa: bool = False
+    created_at: Optional[datetime] = None
 
 
 class ApiKeyCreate(BaseModel):
@@ -442,4 +444,36 @@ class TransformTestResponse(BaseModel):
     was_modified: bool
     error: Optional[str] = None
     latency_ms: float
+
+
+# --- Two-Factor & OTP Authentication Schemas ---
+
+class TwoFactorSetupResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+    backup_codes: List[str]
+
+
+class TwoFactorEnableRequest(BaseModel):
+    secret: str = Field(..., min_length=16, max_length=64)
+    code: str = Field(..., min_length=6, max_length=6)
+    backup_codes: List[str] = Field(default_factory=list)
+
+
+class TwoFactorVerifyRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=16)
+
+
+class TwoFactorDisableRequest(BaseModel):
+    password: str = Field(..., min_length=1)
+    code: str = Field(..., min_length=6, max_length=16)
+
+
+class OtpRequest(BaseModel):
+    email: EmailStr
+
+
+class OtpVerifyRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6)
 

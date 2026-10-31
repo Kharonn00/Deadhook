@@ -1,12 +1,16 @@
+import hashlib
 from typing import List, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.database import get_db
-from app.models import ApiKey, User
+from app.models import ApiKey, User, OAuthAccount
 from app.schemas import (
     ApiKeyCreate,
     ApiKeyCreatedResponse,
@@ -14,14 +18,37 @@ from app.schemas import (
     UserLogin,
     UserRegister,
     UserResponse,
+    TwoFactorSetupResponse,
+    TwoFactorEnableRequest,
+    TwoFactorVerifyRequest,
+    TwoFactorDisableRequest,
+    OtpRequest,
+    OtpVerifyRequest,
 )
 from app.services.auth import (
     create_session_token,
+    create_2fa_pending_token,
+    verify_2fa_pending_token,
+    generate_totp_secret,
+    get_totp_uri,
+    verify_totp_code,
+    generate_backup_codes,
+    verify_and_consume_backup_code,
+    create_email_otp,
+    verify_email_otp,
     generate_api_key,
     get_current_user,
     get_optional_user,
     hash_password,
     verify_password,
+)
+from app.services.oauth import (
+    is_oauth_configured,
+    create_oauth_state,
+    verify_oauth_state,
+    get_oauth_authorization_url,
+    exchange_github_code,
+    exchange_google_code,
 )
 from app.services.limiter import TokenBucketLimiter
 
@@ -119,6 +146,234 @@ async def login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
+        )
+
+    # Check if Two-Factor Authentication is enabled
+    if user.is_totp_enabled:
+        pending_token = create_2fa_pending_token(user.id)
+        response.set_cookie(
+            key="deadhook_2fa_pending",
+            value=pending_token,
+            max_age=300,
+            httponly=True,
+            samesite="lax",
+            secure=not settings.DEBUG,
+        )
+        return UserResponse(
+            id=user.id,
+            email=user.email,
+            is_totp_enabled=True,
+            requires_2fa=True,
+        )
+
+    # Issue session cookie with embedded session version
+    token = create_session_token(user.id, session_version=user.session_version)
+    response.set_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        value=token,
+        max_age=settings.SESSION_EXPIRY_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+    )
+
+    return user
+
+
+@router.post("/auth/2fa", response_model=UserResponse)
+async def verify_2fa_challenge(
+    payload: TwoFactorVerifyRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Verify a 2FA TOTP code or backup code during login."""
+    pending_token = request.cookies.get("deadhook_2fa_pending")
+    if not pending_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="No pending two-factor authentication challenge found. Please log in again.",
+        )
+
+    user_id = verify_2fa_pending_token(pending_token)
+    if not user_id:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Two-factor authentication challenge has expired. Please log in again.",
+        )
+
+    user = await db.get(User, user_id)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="User account is inactive or not found.",
+        )
+
+    # 1. Try TOTP code verification
+    is_valid = False
+    if user.totp_secret:
+        is_valid = verify_totp_code(user.totp_secret, payload.code)
+
+    # 2. Try backup recovery code if TOTP failed
+    if not is_valid:
+        is_valid = verify_and_consume_backup_code(user, payload.code)
+        if is_valid:
+            await db.commit()
+
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication code or recovery PIN.",
+        )
+
+    # Clear intermediate challenge cookie
+    response.delete_cookie(key="deadhook_2fa_pending")
+
+    # Issue authenticated session cookie
+    token = create_session_token(user.id, session_version=user.session_version)
+    response.set_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        value=token,
+        max_age=settings.SESSION_EXPIRY_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+    )
+
+    return user
+
+
+@router.post("/api/auth/2fa/setup", response_model=TwoFactorSetupResponse)
+async def setup_two_factor(
+    user: User = Depends(get_current_user),
+) -> TwoFactorSetupResponse:
+    """Generate a new TOTP secret and recovery codes for 2FA setup."""
+    secret = generate_totp_secret()
+    uri = get_totp_uri(secret, user.email)
+    plaintext_codes, _ = generate_backup_codes(8)
+    return TwoFactorSetupResponse(
+        secret=secret,
+        otpauth_uri=uri,
+        backup_codes=plaintext_codes,
+    )
+
+
+@router.post("/api/auth/2fa/enable")
+async def enable_two_factor(
+    payload: TwoFactorEnableRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Verify code and activate 2FA on the user account."""
+    if not verify_totp_code(payload.secret, payload.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Verification code does not match the secret key. Please try again.",
+        )
+
+    # Hash backup codes for secure at-rest storage
+    hashed_codes = [
+        hashlib.sha256(c.replace("-", "").strip().lower().encode("utf-8")).hexdigest()
+        for c in payload.backup_codes
+    ]
+
+    user.totp_secret = payload.secret
+    user.set_backup_codes(hashed_codes)
+    user.is_totp_enabled = True
+    await db.commit()
+
+    return {"message": "Two-factor authentication enabled successfully."}
+
+
+@router.post("/api/auth/2fa/disable")
+async def disable_two_factor(
+    payload: TwoFactorDisableRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Disable 2FA after verifying the account password and 2FA code."""
+    if not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect password.",
+        )
+
+    is_valid = False
+    if user.totp_secret:
+        is_valid = verify_totp_code(user.totp_secret, payload.code)
+    if not is_valid:
+        is_valid = verify_and_consume_backup_code(user, payload.code)
+
+    if not is_valid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication code or recovery PIN.",
+        )
+
+    user.is_totp_enabled = False
+    user.totp_secret = None
+    user.set_backup_codes(None)
+    await db.commit()
+
+    return {"message": "Two-factor authentication disabled successfully."}
+
+
+# --- Passwordless Email One-Time PIN (OTP) ---
+
+@router.post("/auth/otp/request")
+async def request_email_otp(
+    payload: OtpRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Generate and dispatch a 6-digit login PIN to the specified email."""
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = await auth_limiter.acquire(f"otp_req:{client_ip}", rate_per_minute=5, burst=3)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many OTP requests. Please try again in {wait_sec} seconds.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
+    clean_email = payload.email.lower().strip()
+    u_query = select(User).where(User.email == clean_email, User.is_active.is_(True))
+    u_res = await db.execute(u_query)
+    user = u_res.scalar_one_or_none()
+
+    if user:
+        await create_email_otp(db, email=clean_email, user_id=user.id, purpose="login")
+
+    # Generic response to prevent user account enumeration
+    return {"message": "A 6-digit verification code has been dispatched to your email address."}
+
+
+@router.post("/auth/otp/verify", response_model=UserResponse)
+async def verify_email_otp_login(
+    payload: OtpVerifyRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """Verify a 6-digit login PIN and issue an authenticated session cookie."""
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = await auth_limiter.acquire(f"otp_ver:{client_ip}", rate_per_minute=10, burst=5)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many verification attempts. Please wait {wait_sec} seconds.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
+    clean_email = payload.email.lower().strip()
+    success, user, msg = await verify_email_otp(db, email=clean_email, code=payload.code, purpose="login")
+
+    if not success or not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=msg,
         )
 
     # Issue session cookie with embedded session version
@@ -227,3 +482,148 @@ async def revoke_api_key(
     api_key.is_active = False
     await db.commit()
     return {"message": "API key revoked successfully."}
+
+
+# --- OAuth 2.0 Social Login (GitHub & Google) ---
+
+@router.get("/auth/oauth/{provider}")
+async def oauth_redirect(
+    provider: str,
+    request: Request,
+    redirect: Optional[str] = "/dashboard",
+) -> RedirectResponse:
+    """Redirect user to the selected OAuth provider consent page."""
+    p = provider.lower().strip()
+    if p not in ("github", "google"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported OAuth provider: {provider}",
+        )
+
+    if not is_oauth_configured(p):
+        return RedirectResponse(
+            url=f"/login?error={quote(f'{p.capitalize()} OAuth is not configured on this server.')}",
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    state = create_oauth_state(p, redirect_to=redirect or "/dashboard")
+    redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
+    auth_url = get_oauth_authorization_url(p, state, redirect_uri)
+    return RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+
+
+@router.get("/auth/oauth/{provider}/callback")
+async def oauth_callback(
+    provider: str,
+    request: Request,
+    response: Response,
+    code: Optional[str] = Query(None),
+    state: Optional[str] = Query(None),
+    error: Optional[str] = Query(None),
+    db: AsyncSession = Depends(get_db),
+) -> RedirectResponse:
+    """Handle callback from the OAuth identity provider."""
+    p = provider.lower().strip()
+    if p not in ("github", "google"):
+        return RedirectResponse(url="/login?error=Unsupported+provider", status_code=status.HTTP_302_FOUND)
+
+    if error:
+        return RedirectResponse(url=f"/login?error={quote(error)}", status_code=status.HTTP_302_FOUND)
+
+    if not code or not state:
+        return RedirectResponse(url="/login?error=Missing+authorization+code+or+state", status_code=status.HTTP_302_FOUND)
+
+    # 1. Verify CSRF state parameter
+    state_data = verify_oauth_state(state, p)
+    if not state_data:
+        return RedirectResponse(url="/login?error=Invalid+or+expired+OAuth+session.+Please+try+again.", status_code=status.HTTP_302_FOUND)
+
+    redirect_target = state_data.get("redirect") or "/dashboard"
+    redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
+
+    # 2. Exchange authorization code for user profile
+    try:
+        if p == "github":
+            profile = await exchange_github_code(code, redirect_uri)
+        else:
+            profile = await exchange_google_code(code, redirect_uri)
+    except Exception as exc:
+        logger.warning(f"OAuth exchange failed for {p}: {exc}")
+        return RedirectResponse(url=f"/login?error={quote(str(exc))}", status_code=status.HTTP_302_FOUND)
+
+    provider_user_id = profile["provider_user_id"]
+    email = profile["email"].lower().strip()
+    full_name = profile.get("name")
+
+    # 3. Locate existing OAuth link
+    oa_stmt = (
+        select(OAuthAccount)
+        .where(OAuthAccount.provider == p, OAuthAccount.provider_user_id == provider_user_id)
+        .options(selectinload(OAuthAccount.user))
+    )
+    oa_res = await db.execute(oa_stmt)
+    oa = oa_res.scalar_one_or_none()
+
+    user = None
+    if oa:
+        user = oa.user
+    else:
+        # Check if a user with this verified email already exists
+        u_stmt = select(User).where(User.email == email)
+        u_res = await db.execute(u_stmt)
+        existing_user = u_res.scalar_one_or_none()
+
+        if existing_user:
+            user = existing_user
+        else:
+            # Create a new user without password
+            user = User(
+                email=email,
+                hashed_password=None,
+                full_name=full_name,
+                plan="free",
+                subscription_status="active",
+                session_version=1,
+            )
+            db.add(user)
+            await db.flush()
+
+        # Link the OAuth account
+        new_oa = OAuthAccount(
+            user_id=user.id,
+            provider=p,
+            provider_user_id=provider_user_id,
+            provider_email=email,
+        )
+        db.add(new_oa)
+        await db.commit()
+
+    if not user or not user.is_active:
+        return RedirectResponse(url="/login?error=Account+is+inactive", status_code=status.HTTP_302_FOUND)
+
+    # 4. Enforce 2FA if active on the account
+    if user.is_totp_enabled:
+        pending_token = create_2fa_pending_token(user.id)
+        redir_res = RedirectResponse(url="/auth/2fa", status_code=status.HTTP_302_FOUND)
+        redir_res.set_cookie(
+            key="deadhook_2fa_pending",
+            value=pending_token,
+            max_age=300,
+            httponly=True,
+            samesite="lax",
+            secure=not settings.DEBUG,
+        )
+        return redir_res
+
+    # 5. Issue authenticated session cookie and redirect
+    token = create_session_token(user.id, session_version=user.session_version)
+    redir_res = RedirectResponse(url=redirect_target, status_code=status.HTTP_302_FOUND)
+    redir_res.set_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        value=token,
+        max_age=settings.SESSION_EXPIRY_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=not settings.DEBUG,
+    )
+    return redir_res

@@ -42,7 +42,7 @@ class User(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("usr"))
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     full_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     plan: Mapped[str] = mapped_column(String(32), default="free")
@@ -50,6 +50,9 @@ class User(Base):
     stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     subscription_status: Mapped[str] = mapped_column(String(50), default="active")
     session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
+    is_totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    totp_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    backup_codes_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -64,6 +67,54 @@ class User(Base):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    oauth_accounts: Mapped[List["OAuthAccount"]] = relationship(
+        "OAuthAccount",
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+    @property
+    def totp_secret(self) -> Optional[str]:
+        """Decrypts and returns the TOTP base32 secret."""
+        if not self.totp_secret_encrypted:
+            return None
+        from app.services.crypto import decrypt_payload
+        try:
+            return decrypt_payload(self.totp_secret_encrypted).decode("utf-8")
+        except Exception:
+            return None
+
+    @totp_secret.setter
+    def totp_secret(self, val: Optional[str]) -> None:
+        """Encrypts and stores the TOTP secret."""
+        if not val:
+            self.totp_secret_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        self.totp_secret_encrypted = encrypt_payload(val.strip().encode("utf-8"))
+
+    @property
+    def backup_codes(self) -> List[str]:
+        """Decrypts and returns the list of hashed backup codes."""
+        if not self.backup_codes_encrypted:
+            return []
+        from app.services.crypto import decrypt_payload
+        import json
+        try:
+            decrypted = decrypt_payload(self.backup_codes_encrypted)
+            return json.loads(decrypted.decode("utf-8"))
+        except Exception:
+            return []
+
+    def set_backup_codes(self, codes: Optional[List[str]]) -> None:
+        """Encrypts and stores the list of hashed backup codes."""
+        if not codes:
+            self.backup_codes_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        import json
+        payload_bytes = json.dumps(codes).encode("utf-8")
+        self.backup_codes_encrypted = encrypt_payload(payload_bytes)
 
 
 class ApiKey(Base):
@@ -404,3 +455,49 @@ class DeliveryAttempt(Base):
 
     # Relationships
     event: Mapped["WebhookEvent"] = relationship("WebhookEvent", back_populates="attempts")
+
+
+class EmailOtp(Base):
+    __tablename__ = "email_otps"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("otp"))
+    user_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
+    purpose: Mapped[str] = mapped_column(String(32), default="login", server_default="login")
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
+    is_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # Relationships
+    user: Mapped[Optional["User"]] = relationship("User")
+
+
+class OAuthAccount(Base):
+    __tablename__ = "oauth_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("oa"))
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # Relationships
+    user: Mapped["User"] = relationship("User", back_populates="oauth_accounts")
+
+    __table_args__ = (
+        Index("idx_provider_user_id", "provider", "provider_user_id", unique=True),
+    )

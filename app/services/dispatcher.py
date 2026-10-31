@@ -278,6 +278,15 @@ async def dispatch_event(
         forward_headers["X-DeadHook-Transformed"] = "true"
         forward_headers["Content-Type"] = "application/json"
 
+    # Cryptographic Outbound Signing: DeadHook signs the final dispatch payload
+    signing_secret = endpoint.secret_token
+    if signing_secret:
+        from app.services.signature import generate_deadhook_signature
+        forward_headers["X-DeadHook-Signature"] = generate_deadhook_signature(
+            dispatch_payload,
+            signing_secret,
+        )
+
     status_code: Optional[int] = None
     resp_headers: Optional[Dict[str, Any]] = None
     resp_body_snippet: Optional[str] = None

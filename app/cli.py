@@ -258,6 +258,12 @@ def main(args: Optional[list[str]] = None):
     ping_p = subparsers.add_parser("ping", help="Check connectivity to a DeadHook server.")
     ping_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
 
+    # Subcommand: db
+    db_p = subparsers.add_parser("db", help="Manage database schema migrations.")
+    db_sub = db_p.add_subparsers(dest="db_action", required=True)
+    db_sub.add_parser("upgrade", help="Run pending database migrations to head.")
+    db_sub.add_parser("current", help="Display the current database migration revision.")
+
     parsed_args = parser.parse_args(args)
 
     if parsed_args.command == "server":
@@ -277,6 +283,20 @@ def main(args: Optional[list[str]] = None):
         success = asyncio.run(ping_server(parsed_args.server))
         if not success:
             sys.exit(1)
+        return
+
+    if parsed_args.command == "db":
+        from alembic.config import Config
+        from alembic import command
+        from pathlib import Path
+        ini_path = Path(__file__).resolve().parent.parent / "alembic.ini"
+        cfg = Config(str(ini_path))
+        if parsed_args.db_action == "upgrade":
+            print(f"\n{CLR_BOLD}{CLR_CYAN}Running database migrations...{CLR_RESET}")
+            command.upgrade(cfg, "head")
+            print(f"{CLR_BOLD}{CLR_GREEN}Database schema is up to date.{CLR_RESET}\n")
+        elif parsed_args.db_action == "current":
+            command.current(cfg)
         return
 
     api_key = parsed_args.key

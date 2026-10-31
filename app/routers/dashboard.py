@@ -129,7 +129,13 @@ async def login_page(
     return templates.TemplateResponse(
         request=request,
         name="login.html",
-        context={"app_name": settings.APP_NAME, "user": None},
+        context={
+            "app_name": settings.APP_NAME,
+            "user": None,
+            "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
+            "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
+            "error_msg": request.query_params.get("error"),
+        },
     )
 
 
@@ -144,6 +150,42 @@ async def register_page(
     return templates.TemplateResponse(
         request=request,
         name="register.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "user": None,
+            "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
+            "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
+            "error_msg": request.query_params.get("error"),
+        },
+    )
+
+
+@router.get("/auth/2fa", response_class=HTMLResponse)
+async def two_factor_challenge_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the 2FA challenge screen."""
+    if user:
+        return RedirectResponse(url="/dashboard")
+    return templates.TemplateResponse(
+        request=request,
+        name="two_factor.html",
+        context={"app_name": settings.APP_NAME, "user": None},
+    )
+
+
+@router.get("/auth/otp", response_class=HTMLResponse)
+async def otp_login_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the passwordless email OTP login screen."""
+    if user:
+        return RedirectResponse(url="/dashboard")
+    return templates.TemplateResponse(
+        request=request,
+        name="otp_login.html",
         context={"app_name": settings.APP_NAME, "user": None},
     )
 

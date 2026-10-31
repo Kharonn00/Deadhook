@@ -2,18 +2,23 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import secrets
+import struct
 import time
-from datetime import datetime, timezone
-from typing import Optional, Tuple
+from datetime import datetime, timezone, timedelta
+from typing import Optional, Tuple, List, Dict, Any
+from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.models import ApiKey, User
+from app.models import ApiKey, User, EmailOtp, utcnow
+
+logger = logging.getLogger(__name__)
 
 
 def hash_password(password: str) -> str:
@@ -217,3 +222,229 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user
+
+
+# --- Two-Factor Authentication (RFC 6238 TOTP) & Recovery Codes ---
+
+def create_2fa_pending_token(user_id: str, expiry_seconds: int = 300) -> str:
+    """Create a short-lived HMAC token for the intermediate 2FA challenge state."""
+    payload = {
+        "sub": user_id,
+        "type": "2fa_pending",
+        "exp": int(time.time()) + expiry_seconds,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+    sig = hmac.new(
+        key=settings.SECRET_KEY.encode("utf-8"),
+        msg=b64.encode("utf-8"),
+        digestmod=hashlib.sha256,
+    ).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def verify_2fa_pending_token(token: str) -> Optional[str]:
+    """Verify an intermediate 2FA challenge token and return user_id if valid."""
+    try:
+        parts = token.split(".")
+        if len(parts) != 2:
+            return None
+        b64, sig = parts
+        expected_sig = hmac.new(
+            key=settings.SECRET_KEY.encode("utf-8"),
+            msg=b64.encode("utf-8"),
+            digestmod=hashlib.sha256,
+        ).hexdigest()
+        if not secrets.compare_digest(sig, expected_sig):
+            return None
+        padding = "=" * (-len(b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
+        if data.get("type") != "2fa_pending":
+            return None
+        if data.get("exp", 0) < int(time.time()):
+            return None
+        return data.get("sub")
+    except Exception:
+        return None
+
+
+def generate_totp_secret() -> str:
+    """Generate a random 160-bit (20-byte) base32-encoded TOTP secret."""
+    raw_bytes = secrets.token_bytes(20)
+    return base64.b32encode(raw_bytes).decode("utf-8").rstrip("=")
+
+
+def get_totp_uri(secret: str, email: str, issuer: str = "DeadHook") -> str:
+    """Construct an otpauth:// URI for authenticator applications."""
+    encoded_issuer = quote(issuer)
+    encoded_email = quote(email)
+    return f"otpauth://totp/{encoded_issuer}:{encoded_email}?secret={secret}&issuer={encoded_issuer}&algorithm=SHA1&digits=6&period=30"
+
+
+def generate_totp_code(secret: str, time_step: Optional[int] = None) -> str:
+    """Compute standard RFC 6238 6-digit TOTP code for a time step."""
+    if time_step is None:
+        time_step = int(time.time() // 30)
+
+    # Pad secret if padding is missing
+    padded_secret = secret.upper()
+    padding_needed = (-len(padded_secret)) % 8
+    if padding_needed:
+        padded_secret += "=" * padding_needed
+
+    key = base64.b32decode(padded_secret, casefold=True)
+    counter_bytes = struct.pack(">Q", time_step)
+    mac = hmac.new(key, counter_bytes, hashlib.sha1).digest()
+    offset = mac[-1] & 0x0F
+    truncated = struct.unpack(">I", mac[offset : offset + 4])[0] & 0x7FFFFFFF
+    code = truncated % 1_000_000
+    return f"{code:06d}"
+
+
+def verify_totp_code(secret: str, code: str, drift: int = 1) -> bool:
+    """Verify a 6-digit code against a TOTP secret with drift tolerance."""
+    code_clean = code.strip()
+    if len(code_clean) != 6 or not code_clean.isdigit():
+        return False
+
+    current_step = int(time.time() // 30)
+    for offset in range(-drift, drift + 1):
+        expected = generate_totp_code(secret, current_step + offset)
+        if secrets.compare_digest(expected, code_clean):
+            return True
+    return False
+
+
+def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
+    """Generate plaintext recovery codes and their SHA-256 hashes."""
+    plaintext_codes = []
+    hashed_codes = []
+    for _ in range(count):
+        raw = secrets.token_hex(4)
+        formatted = f"{raw[:4]}-{raw[4:]}"
+        plaintext_codes.append(formatted)
+        h = hashlib.sha256(raw.lower().encode("utf-8")).hexdigest()
+        hashed_codes.append(h)
+    return plaintext_codes, hashed_codes
+
+
+def verify_and_consume_backup_code(user: User, code: str) -> bool:
+    """Verify an emergency backup code and consume it if valid."""
+    cleaned = code.replace("-", "").strip().lower()
+    code_hash = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()
+
+    existing_hashes = list(user.backup_codes)
+    if code_hash in existing_hashes:
+        existing_hashes.remove(code_hash)
+        user.set_backup_codes(existing_hashes)
+        return True
+    return False
+
+
+# --- Passwordless Email One-Time PIN (OTP) ---
+
+def generate_email_otp() -> str:
+    """Generate a random 6-digit numeric PIN."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp_code(code: str) -> str:
+    """Compute SHA-256 hash of a numeric PIN."""
+    return hashlib.sha256(code.strip().encode("utf-8")).hexdigest()
+
+
+async def create_email_otp(
+    session: AsyncSession,
+    email: str,
+    user_id: Optional[str] = None,
+    purpose: str = "login",
+    ttl_minutes: int = 5,
+) -> str:
+    """Generate and persist a 6-digit Email OTP with a 5-minute TTL."""
+    # Invalidate existing unused codes for this email and purpose
+    await session.execute(
+        update(EmailOtp)
+        .where(
+            EmailOtp.email == email,
+            EmailOtp.purpose == purpose,
+            EmailOtp.is_used.is_(False),
+        )
+        .values(is_used=True)
+    )
+
+    code = generate_email_otp()
+    code_hash = hash_otp_code(code)
+    expires_at = utcnow() + timedelta(minutes=ttl_minutes)
+
+    otp_record = EmailOtp(
+        user_id=user_id,
+        email=email,
+        code_hash=code_hash,
+        attempts_count=0,
+        max_attempts=3,
+        purpose=purpose,
+        expires_at=expires_at,
+        is_used=False,
+    )
+    session.add(otp_record)
+    await session.commit()
+
+    logger.info(f"[EMAIL OTP] Generated code for {email} ({purpose}): {code} (expires in {ttl_minutes}m)")
+    return code
+
+
+async def verify_email_otp(
+    session: AsyncSession,
+    email: str,
+    code: str,
+    purpose: str = "login",
+) -> Tuple[bool, Optional[User], str]:
+    """Verify an Email OTP against lockout limit and expiration."""
+    query = (
+        select(EmailOtp)
+        .where(
+            EmailOtp.email == email,
+            EmailOtp.purpose == purpose,
+            EmailOtp.is_used.is_(False),
+        )
+        .order_by(EmailOtp.created_at.desc())
+    )
+    res = await session.execute(query)
+    otp_record = res.scalars().first()
+
+    if not otp_record:
+        return False, None, "No active verification code found."
+
+    if otp_record.attempts_count >= otp_record.max_attempts:
+        return False, None, "Too many failed attempts. This code is locked."
+
+    expires_at = otp_record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if utcnow() > expires_at:
+        otp_record.is_used = True
+        await session.commit()
+        return False, None, "Verification code has expired."
+
+    otp_record.attempts_count += 1
+    input_hash = hash_otp_code(code)
+
+    if secrets.compare_digest(otp_record.code_hash, input_hash):
+        otp_record.is_used = True
+        user = None
+        if otp_record.user_id:
+            user = await session.get(User, otp_record.user_id)
+        else:
+            u_query = select(User).where(User.email == email)
+            u_res = await session.execute(u_query)
+            user = u_res.scalar_one_or_none()
+
+        await session.commit()
+        return True, user, "Success"
+    else:
+        rem = otp_record.max_attempts - otp_record.attempts_count
+        await session.commit()
+        if rem <= 0:
+            return False, None, "Invalid verification code. Code is now locked."
+        return False, None, f"Invalid verification code. {rem} attempts remaining."

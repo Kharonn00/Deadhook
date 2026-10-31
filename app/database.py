@@ -10,14 +10,21 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 # Engine configuration
-connect_args = {}
+engine_kwargs = {
+    "echo": settings.DEBUG,
+}
+
 if "sqlite" in settings.DATABASE_URL:
-    connect_args["check_same_thread"] = False
+    engine_kwargs["connect_args"] = {"check_same_thread": False}
+elif "postgresql" in settings.DATABASE_URL:
+    engine_kwargs["pool_size"] = 20
+    engine_kwargs["max_overflow"] = 40
+    engine_kwargs["pool_pre_ping"] = True
+    engine_kwargs["pool_recycle"] = 300
 
 engine = create_async_engine(
     settings.DATABASE_URL,
-    echo=settings.DEBUG,
-    connect_args=connect_args,
+    **engine_kwargs,
 )
 
 # If SQLite, set WAL mode and busy timeout for safe concurrent operations
@@ -97,9 +104,21 @@ def _migrate_sqlite_schema(sync_conn) -> None:
         cursor.close()
 
 
+def _run_alembic_upgrade(sync_conn) -> None:
+    """Runs Alembic migrations programmatically on the active connection."""
+    from alembic.config import Config
+    from alembic import command
+    from pathlib import Path
+
+    ini_path = Path(__file__).resolve().parent.parent / "alembic.ini"
+    alembic_cfg = Config(str(ini_path))
+    alembic_cfg.attributes["connection"] = sync_conn
+    command.upgrade(alembic_cfg, "head")
+
+
 async def init_db() -> None:
     async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
         if "sqlite" in settings.DATABASE_URL:
             await conn.run_sync(_migrate_sqlite_schema)
-    logger.info("Database tables initialized successfully.")
+        await conn.run_sync(_run_alembic_upgrade)
+    logger.info("Database tables and Alembic migrations initialized successfully.")
