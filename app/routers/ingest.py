@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import dataclass
 import logging
+import secrets
 import time
 from typing import Optional
 from fastapi import APIRouter, Request, HTTPException, Depends, status
@@ -13,6 +14,7 @@ from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
+from app.services.limiter import limiter
 from app.services.provider import verify_provider_signature
 from app.services.metrics import record_ingest
 from app.services.queue import get_queue_broker
@@ -48,6 +50,8 @@ class CachedEndpoint:
     user_id: Optional[str] = None
     name: str = ""
     max_retries: int = 5
+    rate_limit_per_minute: int = 60
+    rate_limit_burst: int = 10
     destinations: tuple[CachedDestination, ...] = ()
 
 
@@ -95,6 +99,8 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         user_id=endpoint.user_id,
         name=endpoint.name or "",
         max_retries=getattr(endpoint, "max_retries", 5) or 5,
+        rate_limit_per_minute=getattr(endpoint, "rate_limit_per_minute", 60) or 60,
+        rate_limit_burst=getattr(endpoint, "rate_limit_burst", 10) or 10,
         destinations=active_dests,
     )
     expiry = time.monotonic() + CACHE_TTL_SEC
@@ -193,13 +199,57 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             detail=f"Webhook endpoint '{token_or_slug}' is inactive",
         )
 
+    # Ingress rate limit check per endpoint before persisting to DB
+    allowed, retry_after = await limiter.acquire(
+        endpoint.id,
+        rate_per_minute=endpoint.rate_limit_per_minute,
+        burst=endpoint.rate_limit_burst,
+    )
+    if not allowed:
+        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded for endpoint '{token_or_slug}'. Retry after {wait_sec}s",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
+    # Address verification: generic endpoints without provider_secret require secret_token
+    if not endpoint.provider_secret:
+        provided_token = None
+        if token_or_slug == endpoint.secret_token:
+            provided_token = token_or_slug
+        else:
+            provided_token = request.headers.get("x-deadhook-secret") or request.query_params.get("token")
+
+        if not provided_token or not secrets.compare_digest(provided_token, endpoint.secret_token):
+            record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)
+            logger.warning(
+                f"Rejected unauthenticated ingest for generic endpoint '{endpoint.slug}' without matching secret token"
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Webhook endpoint '{token_or_slug}' requires secret token for ingestion",
+            )
+
     # Cryptographic signature gate: verify provider HMAC if provider_secret is configured
     if endpoint.provider_secret:
+        effective_url = str(request.url)
+        fwd_proto = request.headers.get("x-forwarded-proto")
+        fwd_host = request.headers.get("x-forwarded-host")
+        if fwd_proto or fwd_host:
+            scheme = fwd_proto or request.url.scheme
+            host = fwd_host or request.url.netloc
+            effective_url = f"{scheme}://{host}{request.url.path}"
+            if request.url.query:
+                effective_url = f"{effective_url}?{request.url.query}"
+
         is_valid = verify_provider_signature(
             provider=endpoint.provider,
             payload=raw_payload,
             headers=headers_dict,
             secret=endpoint.provider_secret,
+            url=effective_url,
         )
         if not is_valid:
             record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)

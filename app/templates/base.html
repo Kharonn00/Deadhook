@@ -74,13 +74,38 @@
 
     <!-- Footer -->
     <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-400">
-        DeadHook Webhook Proxy & DLQ • The Tireless Webhook Doorman
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
+            <span>DeadHook Webhook Proxy &amp; DLQ • The Tireless Webhook Doorman</span>
+            <div class="flex items-center gap-4 text-slate-400">
+                <a href="/privacy" class="hover:text-slate-200 transition">Privacy Policy</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hover:text-slate-200 transition">API Docs</a>
+            </div>
+        </div>
     </footer>
 
     <!-- Global Toast & Scripts -->
     <div id="toast" role="status" aria-live="polite" class="fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-20 opacity-0 pointer-events-none px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2"></div>
 
     <script>
+        // Ensure all AJAX fetch requests carry X-Requested-With for CSRF protection
+        (function() {
+            const originalFetch = window.fetch;
+            window.fetch = function(url, options = {}) {
+                options = options || {};
+                options.headers = options.headers || {};
+                if (options.headers instanceof Headers) {
+                    if (!options.headers.has('X-Requested-With')) {
+                        options.headers.set('X-Requested-With', 'XMLHttpRequest');
+                    }
+                } else if (Array.isArray(options.headers)) {
+                    options.headers.push(['X-Requested-With', 'XMLHttpRequest']);
+                } else {
+                    options.headers['X-Requested-With'] = 'XMLHttpRequest';
+                }
+                return originalFetch(url, options);
+            };
+        })();
+
         // Menu button for small screens.
         (function () {
             const btn = document.getElementById('nav-toggle');
@@ -121,7 +146,8 @@
             // A delivered event can create a duplicate order. Ask first.
             if (alreadyDelivered && !confirm("This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?")) return;
             try {
-                const res = await fetch(`/api/events/${eventId}/replay`, { method: 'POST' });
+                const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
+                const res = await fetch(url, { method: 'POST' });
                 if (res.ok) {
                     showToast(`Replay queued for ${eventId}`);
                     setTimeout(() => window.location.reload(), 800);
@@ -197,6 +223,16 @@
             } catch (err) {
                 showToast("Network error opening billing portal", "error");
             }
+        }
+
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
         async function simulatePlanToggle() {

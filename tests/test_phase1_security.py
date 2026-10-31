@@ -1,0 +1,242 @@
+import pytest
+import pytest_asyncio
+import httpx
+from unittest.mock import patch, AsyncMock
+from pydantic import ValidationError
+
+from app.config import Settings, INSECURE_DEFAULT_SECRET_KEY, settings
+from app.services.ssrf import is_private_ip, validate_target_url
+from app.models import Endpoint, WebhookEvent, EventStatus
+from app.services.dispatcher import dispatch_event
+import app.database as db_module
+
+
+def test_production_secrets_validation():
+    """F-01: Settings should refuse to start with DEBUG=False if SECRET_KEY is insecure or PAYLOAD_ENCRYPTION_KEY is unset."""
+    # 1. Insecure default secret key
+    with pytest.raises(ValidationError) as exc1:
+        Settings(
+            DEBUG=False,
+            SECRET_KEY=INSECURE_DEFAULT_SECRET_KEY,
+            PAYLOAD_ENCRYPTION_KEY="valid_32_byte_key_1234567890123",
+        )
+    assert "SECRET_KEY must be overridden" in str(exc1.value)
+
+    # 2. Too short secret key (<32 chars)
+    with pytest.raises(ValidationError) as exc2:
+        Settings(
+            DEBUG=False,
+            SECRET_KEY="short_key_123",
+            PAYLOAD_ENCRYPTION_KEY="valid_32_byte_key_1234567890123",
+        )
+    assert "SECRET_KEY must be overridden" in str(exc2.value)
+
+    # 3. Missing payload encryption key when ENCRYPT_PAYLOADS_AT_REST is True
+    with pytest.raises(ValidationError) as exc3:
+        Settings(
+            DEBUG=False,
+            SECRET_KEY="a" * 32,
+            ENCRYPT_PAYLOADS_AT_REST=True,
+            PAYLOAD_ENCRYPTION_KEY=None,
+        )
+    assert "PAYLOAD_ENCRYPTION_KEY must be explicitly set" in str(exc3.value)
+
+    # 4. Valid production settings succeed
+    valid_settings = Settings(
+        DEBUG=False,
+        SECRET_KEY="a" * 32,
+        ENCRYPT_PAYLOADS_AT_REST=True,
+        PAYLOAD_ENCRYPTION_KEY="b" * 32,
+    )
+    assert valid_settings.DEBUG is False
+    assert len(valid_settings.SECRET_KEY) == 32
+
+
+def test_ssrf_ipv6_and_unspecified_blocking():
+    """F-02: is_private_ip blocks IPv4-mapped IPv6 and unspecified IPv6 addresses."""
+    assert is_private_ip("::ffff:169.254.169.254") is True
+    assert is_private_ip("::ffff:127.0.0.1") is True
+    assert is_private_ip("::ffff:10.0.0.1") is True
+    assert is_private_ip("::") is True
+    assert is_private_ip("127.0.0.1") is True
+    assert is_private_ip("169.254.169.254") is True
+    assert is_private_ip("8.8.8.8") is False
+
+
+@pytest.mark.asyncio
+async def test_endpoint_ssrf_validation_on_create_and_update(auth_client):
+    """F-02: POST /api/endpoints and PUT /api/endpoints/{id} enforce SSRF checks."""
+    # When ALLOW_PRIVATE_TARGETS is False, loopback / private IPs are rejected
+    with patch("app.services.ssrf.settings.ALLOW_PRIVATE_TARGETS", False):
+        # 1. Reject loopback on creation
+        res = await auth_client.post(
+            "/api/endpoints",
+            json={
+                "name": "Internal Service",
+                "slug": "internal-svc",
+                "target_url": "http://127.0.0.1:8080/hook",
+            },
+        )
+        assert res.status_code == 400
+        assert "restricted private or cloud metadata IP address" in res.json()["detail"]
+
+        # 2. Reject cloud metadata address
+        res_meta = await auth_client.post(
+            "/api/endpoints",
+            json={
+                "name": "Metadata Service",
+                "slug": "meta-svc",
+                "target_url": "http://169.254.169.254/latest/meta-data/",
+            },
+        )
+        assert res_meta.status_code == 400
+        assert "restricted private or cloud metadata IP address" in res_meta.json()["detail"]
+
+    # 3. Valid public URL succeeds
+    res_ok = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Valid External Service",
+            "slug": "valid-ext-svc",
+            "target_url": "https://example.com/webhook",
+        },
+    )
+    assert res_ok.status_code == 201
+    ep_id = res_ok.json()["id"]
+
+    # 4. Reject update to loopback target
+    with patch("app.services.ssrf.settings.ALLOW_PRIVATE_TARGETS", False):
+        res_update = await auth_client.put(
+            f"/api/endpoints/{ep_id}",
+            json={"target_url": "http://192.168.1.1/admin"},
+        )
+        assert res_update.status_code == 400
+        assert "restricted private or cloud metadata IP address" in res_update.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_simulate_upgrade_disabled_in_production(auth_client):
+    """F-03: POST /api/billing/simulate-upgrade returns 403 Forbidden when DEBUG=False."""
+    with patch("app.routers.billing.settings.DEBUG", False):
+        res = await auth_client.post("/api/billing/simulate-upgrade")
+        assert res.status_code == 403
+        assert "Plan simulation is disabled in production" in res.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_cross_origin_redirect_strips_sensitive_headers():
+    """F-05: Dispatcher handles cross-origin redirects without NameError and strips sensitive headers."""
+    async with db_module.AsyncSessionLocal() as session:
+        ep = Endpoint(
+            user_id="usr_test123",
+            name="Redirect Test",
+            slug="redirect-test-ep",
+            target_url="https://primary.example.com/hook",
+            is_active=True,
+            max_retries=3,
+            timeout_sec=5.0,
+        )
+        ep.set_custom_headers({
+            "Authorization": "Bearer downstream_token",
+            "X-Api-Key": "secret_key_123",
+            "X-Custom-Trace": "trace_abc",
+        })
+        session.add(ep)
+        await session.commit()
+        await session.refresh(ep)
+
+        evt = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"Content-Type": "application/json"},
+            raw_payload=b'{"msg": "test"}',
+            status=EventStatus.PENDING,
+            attempts_count=0,
+        )
+        session.add(evt)
+        await session.commit()
+        await session.refresh(evt)
+
+        # Mock httpx client:
+        # Hop 1: https://primary.example.com/hook returns 302 Location: https://secondary.example.com/final
+        # Hop 2: https://secondary.example.com/final returns 200 OK
+        hop_requests = []
+
+        class MockResponse:
+            def __init__(self, status_code, headers=None, text="OK"):
+                self.status_code = status_code
+                self.headers = headers or {}
+                self.text = text
+
+        async def mock_request(method, url, headers=None, **kwargs):
+            hop_requests.append({"url": url, "headers": headers or {}})
+            if url == "https://primary.example.com/hook":
+                return MockResponse(
+                    status_code=302,
+                    headers={"location": "https://secondary.example.com/final"},
+                )
+            return MockResponse(status_code=200, text="Success")
+
+        with patch("httpx.AsyncClient.request", side_effect=mock_request):
+            success, err = await dispatch_event(session, evt.id)
+
+        assert success is True
+        assert len(hop_requests) == 2
+        
+        # Verify Hop 1 had authorization & custom headers
+        hop1_ci = {k.lower(): v for k, v in hop_requests[0]["headers"].items()}
+        assert hop1_ci.get("authorization") == "Bearer downstream_token"
+        assert hop1_ci.get("x-api-key") == "secret_key_123"
+        assert hop1_ci.get("x-custom-trace") == "trace_abc"
+
+        # Verify Hop 2 (cross-origin) had authorization and all custom headers stripped
+        hop2_ci = {k.lower(): v for k, v in hop_requests[1]["headers"].items()}
+        assert "authorization" not in hop2_ci
+        assert "x-api-key" not in hop2_ci
+        assert "x-custom-trace" not in hop2_ci
+        assert hop2_ci.get("content-type") == "application/json"
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_payload_integrity_alert():
+    """F-05: Dispatcher calls send_dead_letter_alert with 6 parameters on PayloadIntegrityError."""
+    async with db_module.AsyncSessionLocal() as session:
+        ep = Endpoint(
+            user_id="usr_test123",
+            name="Integrity Endpoint",
+            slug="integrity-ep",
+            target_url="https://example.com/webhook",
+            is_active=True,
+            max_retries=3,
+        )
+        session.add(ep)
+        await session.commit()
+        await session.refresh(ep)
+
+        evt = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"Content-Type": "application/json"},
+            status=EventStatus.PENDING,
+            attempts_count=0,
+            # Corrupted payload starting with DHG1 magic prefix
+            raw_payload=b"DHG1" + b"x" * 40,
+        )
+        session.add(evt)
+        await session.commit()
+        await session.refresh(evt)
+
+        with patch("app.services.dispatcher.send_dead_letter_alert", new_callable=AsyncMock) as mock_alert:
+            success, err = await dispatch_event(session, evt.id)
+
+        assert success is False
+        assert "Integrity check failed" in err
+        mock_alert.assert_called_once()
+        args, kwargs = mock_alert.call_args
+        # Should be called with (event_id, endpoint_name, target_url, attempts, status_code, error_message)
+        assert args[0] == evt.id
+        assert args[1] == ep.name
+        assert args[2] == ep.target_url
+        assert args[3] == 1  # First attempt
+        assert args[4] is None  # Status code None
+        assert "Payload integrity check failed" in args[5]

@@ -16,7 +16,7 @@ class EndpointBase(BaseModel):
     timeout_sec: float = Field(10.0, ge=1.0, le=120.0)
     rate_limit_per_minute: int = Field(60, ge=1, le=10000, description="Max delivery attempts per minute to target")
     rate_limit_burst: int = Field(10, ge=1, le=1000, description="Max burst allowance for simultaneous deliveries")
-    provider: str = Field("generic", description="Webhook provider preset (generic, stripe, shopify, github)")
+    provider: str = Field("generic", description="Webhook provider preset (generic, stripe, shopify, github, twilio)")
     provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
     filter_events_include: Optional[str] = Field(None, max_length=500, description="Comma-separated event patterns to forward (e.g. 'payment_intent.*, push')")
     filter_events_exclude: Optional[str] = Field(None, max_length=500, description="Comma-separated event patterns to drop (e.g. 'charge.updated, ping')")
@@ -84,7 +84,7 @@ class EndpointUpdate(BaseModel):
     timeout_sec: Optional[float] = Field(None, ge=1.0, le=120.0)
     rate_limit_per_minute: Optional[int] = Field(None, ge=1, le=10000)
     rate_limit_burst: Optional[int] = Field(None, ge=1, le=1000)
-    provider: Optional[str] = Field(None, description="Webhook provider preset (generic, stripe, shopify, github)")
+    provider: Optional[str] = Field(None, description="Webhook provider preset (generic, stripe, shopify, github, twilio)")
     provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
     filter_events_include: Optional[str] = Field(None, max_length=500)
     filter_events_exclude: Optional[str] = Field(None, max_length=500)
@@ -322,6 +322,13 @@ class ReplayResponse(BaseModel):
 class BatchReplayRequest(BaseModel):
     endpoint_id: Optional[str] = None
     status: Optional[EventStatus] = EventStatus.DEAD_LETTER
+
+    @field_validator("status")
+    @classmethod
+    def validate_dead_letter_only(cls, v: Optional[EventStatus]) -> EventStatus:
+        if v is not None and v != EventStatus.DEAD_LETTER:
+            raise ValueError("Batch replay is strictly restricted to dead_letter events")
+        return EventStatus.DEAD_LETTER
 
 
 class BatchReplayResponse(BaseModel):

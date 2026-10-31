@@ -1,3 +1,4 @@
+import asyncio
 import os
 import pytest
 import pytest_asyncio
@@ -33,11 +34,17 @@ async def setup_test_db():
     db_module.engine = test_engine
     settings.ALLOW_PRIVATE_TARGETS = True
 
+    from app.services.limiter import limiter
+    from app.routers.auth import auth_limiter
+    await limiter.clear()
+    await auth_limiter.clear()
+
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
     yield
 
+    await asyncio.sleep(0.05)
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
 
@@ -45,7 +52,11 @@ async def setup_test_db():
 @pytest_asyncio.fixture
 async def client():
     transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url="http://test",
+        headers={"X-Requested-With": "XMLHttpRequest"},
+    ) as c:
         yield c
 
 
@@ -58,6 +69,7 @@ async def auth_user(setup_test_db):
             hashed_password=hash_password("Password123!"),
             plan="free",
             is_active=True,
+            session_version=1,
         )
         session.add(user)
         await session.commit()
@@ -68,10 +80,11 @@ async def auth_user(setup_test_db):
 @pytest_asyncio.fixture
 async def auth_client(auth_user):
     transport = httpx.ASGITransport(app=app)
-    token = create_session_token(auth_user.id)
+    token = create_session_token(auth_user.id, session_version=auth_user.session_version)
     async with httpx.AsyncClient(
         transport=transport,
         base_url="http://test",
         cookies={settings.SESSION_COOKIE_NAME: token},
+        headers={"X-Requested-With": "XMLHttpRequest"},
     ) as c:
         yield c

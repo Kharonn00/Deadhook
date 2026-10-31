@@ -31,6 +31,17 @@ def is_private_ip(ip_str: str) -> bool:
     """Checks whether an IP address falls within private, link-local, or reserved ranges."""
     try:
         ip = ipaddress.ip_address(ip_str)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_multicast
+            or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return True
         return any(ip in net for net in BLOCKED_NETWORKS)
     except ValueError:
         return True
@@ -59,7 +70,7 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     if not hostname:
         raise ValueError("Target URL lacks a valid hostname.")
 
-    if allow_private or settings.ALLOW_PRIVATE_TARGETS or settings.DEBUG:
+    if allow_private or settings.ALLOW_PRIVATE_TARGETS:
         return url
 
     # Resolve hostname to verify destination IP addresses

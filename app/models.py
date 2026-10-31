@@ -49,6 +49,7 @@ class User(Base):
     stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     subscription_status: Mapped[str] = mapped_column(String(50), default="active")
+    session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -107,7 +108,7 @@ class Endpoint(Base):
     rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     rate_limit_burst: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
     provider: Mapped[str] = mapped_column(String(32), default="generic", server_default="generic")
-    provider_secret: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    provider_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     filter_events_include: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     filter_events_exclude: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     retention_days_delivered: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -133,6 +134,29 @@ class Endpoint(Base):
         cascade="all, delete-orphan",
         order_by="desc(WebhookEvent.created_at)",
     )
+
+    @property
+    def provider_secret(self) -> Optional[str]:
+        """Decrypts and returns the provider signing secret."""
+        if not self.provider_secret_encrypted:
+            return None
+        from app.services.crypto import decrypt_payload
+        try:
+            return decrypt_payload(self.provider_secret_encrypted).decode("utf-8")
+        except Exception:
+            try:
+                return self.provider_secret_encrypted.decode("utf-8")
+            except Exception:
+                return None
+
+    @provider_secret.setter
+    def provider_secret(self, val: Optional[str]) -> None:
+        """Encrypts and stores the provider signing secret."""
+        if not val:
+            self.provider_secret_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        self.provider_secret_encrypted = encrypt_payload(val.encode("utf-8"))
 
     @property
     def custom_headers(self) -> Dict[str, str]:

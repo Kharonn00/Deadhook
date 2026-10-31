@@ -40,6 +40,32 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Management API"])
 
 
+# Helper to format destination response with optional credential masking
+def _format_destination(d: EndpointDestination, mask_secret: bool = False) -> DestinationResponse:
+    d_headers = d.custom_headers
+    if mask_secret and d_headers:
+        display_d_headers = {}
+        for k, v in d_headers.items():
+            if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
+                display_d_headers[k] = f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+            else:
+                display_d_headers[k] = v
+    else:
+        display_d_headers = d_headers if d_headers else None
+
+    return DestinationResponse(
+        id=d.id,
+        endpoint_id=d.endpoint_id,
+        name=d.name,
+        target_url=d.target_url,
+        is_active=d.is_active,
+        custom_headers=display_d_headers,
+        transformation_rules=d.parsed_transformation_rules,
+        created_at=d.created_at,
+        updated_at=d.updated_at,
+    )
+
+
 # Helper to format endpoint response with full ingest URL
 def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointResponse:
     if mask_secret and endpoint.secret_token:
@@ -63,31 +89,13 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
     dests = []
     from sqlalchemy.orm import attributes
     if "destinations" in attributes.instance_state(endpoint).dict:
-        for d in (endpoint.destinations or []):
-            d_headers = d.custom_headers
-            if mask_secret and d_headers:
-                display_d_headers = {}
-                for k, v in d_headers.items():
-                    if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
-                        display_d_headers[k] = f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
-                    else:
-                        display_d_headers[k] = v
-            else:
-                display_d_headers = d_headers if d_headers else None
+        dests = [_format_destination(d, mask_secret=mask_secret) for d in (endpoint.destinations or [])]
 
-            dests.append(
-                DestinationResponse(
-                    id=d.id,
-                    endpoint_id=d.endpoint_id,
-                    name=d.name,
-                    target_url=d.target_url,
-                    is_active=d.is_active,
-                    custom_headers=display_d_headers,
-                    transformation_rules=d.parsed_transformation_rules,
-                    created_at=d.created_at,
-                    updated_at=d.updated_at,
-                )
-            )
+    if mask_secret and endpoint.provider_secret:
+        ps = endpoint.provider_secret
+        provider_secret_display = f"{ps[:4]}...{ps[-4:]}" if len(ps) > 10 else "********"
+    else:
+        provider_secret_display = endpoint.provider_secret
 
     return EndpointResponse(
         id=endpoint.id,
@@ -104,7 +112,7 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         rate_limit_per_minute=endpoint.rate_limit_per_minute,
         rate_limit_burst=endpoint.rate_limit_burst,
         provider=endpoint.provider,
-        provider_secret=("********" if endpoint.provider_secret else None) if mask_secret else endpoint.provider_secret,
+        provider_secret=provider_secret_display,
         filter_events_include=endpoint.filter_events_include,
         filter_events_exclude=endpoint.filter_events_exclude,
         retention_days_delivered=endpoint.retention_days_delivered,
@@ -187,11 +195,31 @@ async def create_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new destination endpoint and generates a unique webhook ingress URL."""
+    # SSRF protection
+    try:
+        validate_target_url(payload.target_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
+
     # Check slug uniqueness
     stmt = select(Endpoint).where(Endpoint.slug == payload.slug)
     res = await db.execute(stmt)
     if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail=f"Endpoint with slug '{payload.slug}' already exists")
+
+    # Free tier limit: max 3 active endpoints
+    if payload.is_active and getattr(user, "plan", "free") == "free":
+        ep_count_stmt = select(func.count(Endpoint.id)).where(
+            Endpoint.user_id == user.id,
+            Endpoint.is_active == True,
+        )
+        ep_count_res = await db.execute(ep_count_stmt)
+        active_count = ep_count_res.scalar() or 0
+        if active_count >= 3:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
+            )
 
     endpoint = Endpoint(
         user_id=user.id,
@@ -224,6 +252,8 @@ async def create_endpoint(
 
 @router.get("/endpoints", response_model=List[EndpointResponse])
 async def list_endpoints(
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -233,6 +263,8 @@ async def list_endpoints(
         .where(Endpoint.user_id == user.id)
         .options(selectinload(Endpoint.destinations))
         .order_by(Endpoint.created_at.desc())
+        .limit(limit)
+        .offset(offset)
     )
     res = await db.execute(stmt)
     endpoints = res.scalars().all()
@@ -287,6 +319,28 @@ async def update_endpoint(
     old_secret = endpoint.secret_token
 
     update_data = payload.model_dump(exclude_unset=True)
+
+    if "target_url" in update_data and update_data["target_url"]:
+        try:
+            validate_target_url(update_data["target_url"])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
+
+    # Free tier limit on reactivation: max 3 active endpoints
+    if update_data.get("is_active") is True and not endpoint.is_active:
+        if getattr(user, "plan", "free") == "free":
+            ep_count_stmt = select(func.count(Endpoint.id)).where(
+                Endpoint.user_id == user.id,
+                Endpoint.is_active == True,
+            )
+            ep_count_res = await db.execute(ep_count_stmt)
+            active_count = ep_count_res.scalar() or 0
+            if active_count >= 3:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
+                )
+
     if "custom_headers" in update_data:
         custom_hdrs = update_data.pop("custom_headers")
         endpoint.set_custom_headers(custom_hdrs)
@@ -355,20 +409,7 @@ async def list_destinations(
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
-    return [
-        DestinationResponse(
-            id=d.id,
-            endpoint_id=d.endpoint_id,
-            name=d.name,
-            target_url=d.target_url,
-            is_active=d.is_active,
-            custom_headers=d.custom_headers,
-            transformation_rules=d.parsed_transformation_rules,
-            created_at=d.created_at,
-            updated_at=d.updated_at,
-        )
-        for d in endpoint.destinations
-    ]
+    return [_format_destination(d, mask_secret=True) for d in endpoint.destinations]
 
 
 @router.post(
@@ -604,6 +645,7 @@ async def _run_replay_async(event_id: str):
 @router.post("/events/{event_id}/replay", response_model=ReplayResponse)
 async def replay_single_event(
     event_id: str,
+    force: bool = False,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -617,6 +659,12 @@ async def replay_single_event(
     event = res.scalar_one_or_none()
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
+
+    if event.status == EventStatus.DELIVERED and not force:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Event has already been delivered successfully. To re-dispatch, provide ?force=true.",
+        )
 
     claim_now = utcnow()
     lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
@@ -666,6 +714,11 @@ async def batch_replay_events(
 ):
     """Replays dead-lettered webhooks with tenant scoping and batch bounding."""
     target_status = payload.status or EventStatus.DEAD_LETTER
+    if target_status != EventStatus.DEAD_LETTER:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Batch replay is restricted strictly to events in 'dead_letter' status.",
+        )
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
     stmt = (
         select(WebhookEvent.id)

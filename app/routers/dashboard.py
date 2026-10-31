@@ -232,3 +232,20 @@ async def endpoints_page(
             "tunnel_manager": tunnel_manager,
         },
     )
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+async def privacy_policy(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Public privacy policy describing data buffering, processing, and retention."""
+    return templates.TemplateResponse(
+        request=request,
+        name="privacy.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "base_url": settings.BASE_URL,
+            "user": user,
+        },
+    )

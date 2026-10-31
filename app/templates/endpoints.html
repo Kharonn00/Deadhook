@@ -31,6 +31,7 @@
                         <option value="stripe">💳 Stripe</option>
                         <option value="shopify">🛍️ Shopify</option>
                         <option value="github">🐙 GitHub</option>
+                        <option value="twilio">📞 Twilio</option>
                     </select>
                 </div>
             </div>
@@ -139,6 +140,8 @@
                                 <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
                             {% elif ep.provider == 'github' %}
                                 <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                            {% elif ep.provider == 'twilio' %}
+                                <span class="px-2 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>
                             {% else %}
                                 <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-800">⚡ Generic</span>
                             {% endif %}
@@ -213,13 +216,26 @@
                     </div>
 
                     <div class="flex items-center gap-2">
-                        <button onclick="openTransformModal('{{ ep.id }}', '{{ ep.name }}', '{{ ep.slug }}', {{ ep.transformation_rules | tojson if ep.transformation_rules else 'null' }})" class="px-3 py-1.5 text-xs text-sky-300 hover:bg-sky-950/40 border border-sky-800/50 rounded-lg transition flex items-center gap-1">
+                        <button type="button"
+                            data-ep-id="{{ ep.id }}"
+                            data-ep-name="{{ ep.name }}"
+                            data-ep-slug="{{ ep.slug }}"
+                            data-ep-rules='{{ ep.transformation_rules | tojson if ep.transformation_rules else "null" }}'
+                            onclick="openTransformModal(this.dataset.epId, this.dataset.epName, this.dataset.epSlug, JSON.parse(this.dataset.epRules || 'null'))"
+                            class="px-3 py-1.5 text-xs text-sky-300 hover:bg-sky-950/40 border border-sky-800/50 rounded-lg transition flex items-center gap-1">
                             <span>🔄</span> Transform
                         </button>
-                        <button onclick="openAddDestinationModal('{{ ep.id }}', '{{ ep.name }}')" class="px-3 py-1.5 text-xs text-cyan-300 hover:bg-cyan-950/40 border border-cyan-800/50 rounded-lg transition flex items-center gap-1">
+                        <button type="button"
+                            data-ep-id="{{ ep.id }}"
+                            data-ep-name="{{ ep.name }}"
+                            onclick="openAddDestinationModal(this.dataset.epId, this.dataset.epName)"
+                            class="px-3 py-1.5 text-xs text-cyan-300 hover:bg-cyan-950/40 border border-cyan-800/50 rounded-lg transition flex items-center gap-1">
                             <span>+</span> Target
                         </button>
-                        <button onclick="deleteEndpoint('{{ ep.id }}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
+                        <button type="button"
+                            data-ep-id="{{ ep.id }}"
+                            onclick="deleteEndpoint(this.dataset.epId)"
+                            class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
                             Delete
                         </button>
                     </div>
@@ -343,8 +359,8 @@
                 <div class="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                         <div class="flex items-center gap-2">
-                            <span class="text-sm font-bold text-white">${k.name}</span>
-                            <span class="px-2 py-0.5 rounded text-xs font-mono bg-indigo-950 text-indigo-300 border border-indigo-800/60">${k.key_prefix}</span>
+                            <span class="text-sm font-bold text-white">${escapeHtml(k.name)}</span>
+                            <span class="px-2 py-0.5 rounded text-xs font-mono bg-indigo-950 text-indigo-300 border border-indigo-800/60">${escapeHtml(k.key_prefix)}</span>
                             <span class="px-2 py-0.5 rounded text-xs font-semibold ${k.is_active ? 'bg-emerald-950 text-emerald-400' : 'bg-rose-950 text-rose-400'}">
                                 ${k.is_active ? 'ACTIVE' : 'REVOKED'}
                             </span>
@@ -355,7 +371,7 @@
                         </div>
                     </div>
                     <div>
-                        <button onclick="revokeApiKey('${k.id}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
+                        <button onclick="revokeApiKey('${encodeURIComponent(k.id)}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
                             Revoke
                         </button>
                     </div>

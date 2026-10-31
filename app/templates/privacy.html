@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block title %}Privacy Policy · {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto py-8">
+    <div class="mb-8">
+        <h1 class="text-3xl font-extrabold text-white tracking-tight">Privacy Policy &amp; Data Handling</h1>
+        <p class="text-sm text-slate-400 mt-2">Effective Date: October 30, 2026 · Transparency &amp; Webhook Data Governance</p>
+    </div>
+
+    <div class="space-y-8 text-slate-300 text-sm leading-relaxed">
+        <section class="bg-slate-900/60 border border-slate-800 rounded-xl p-6">
+            <h2 class="text-lg font-bold text-white mb-3">1. Webhook Buffering &amp; Data Processor Role</h2>
+            <p>
+                DeadHook functions as an asynchronous, resilient webhook buffer, proxy, and dead-letter queue (DLQ).
+                In this architecture, DeadHook acts as a transient data processor between third-party webhook emitters
+                (such as Stripe, Shopify, GitHub, and Twilio) and downstream application servers configured by our users.
+            </p>
+            <p class="mt-3">
+                Webhook payloads received on ingestion endpoints may contain personal data, customer records, or financial transaction
+                identifiers emitted by upstream services. DeadHook does not sell, profile, or monetize webhook contents.
+            </p>
+        </section>
+
+        <section class="bg-slate-900/60 border border-slate-800 rounded-xl p-6">
+            <h2 class="text-lg font-bold text-white mb-3">2. Cryptographic Security &amp; Encryption at Rest</h2>
+            <p>
+                To safeguard sensitive payload contents and credentials:
+            </p>
+            <ul class="list-disc list-inside space-y-2 mt-3 text-slate-300">
+                <li><strong class="text-white">Payload Encryption at Rest:</strong> Webhook raw byte payloads are encrypted at rest using AES-256-GCM before database commit.</li>
+                <li><strong class="text-white">Credential Protection:</strong> Provider signing secrets and outbound custom authentication headers (Bearer tokens, API keys) are stored encrypted using AES-256-GCM.</li>
+                <li><strong class="text-white">Transport Layer Security (TLS):</strong> All inbound and outbound webhook transmissions require HTTPS with modern cipher suites.</li>
+                <li><strong class="text-white">SSRF Defense:</strong> Target URLs configured for delivery are strictly validated to block access to private, loopback, link-local, and cloud metadata IP ranges.</li>
+            </ul>
+        </section>
+
+        <section class="bg-slate-900/60 border border-slate-800 rounded-xl p-6">
+            <h2 class="text-lg font-bold text-white mb-3">3. Data Retention &amp; Automated Archival</h2>
+            <p>
+                Webhook data is retained only for the duration necessary to guarantee delivery reliability:
+            </p>
+            <ul class="list-disc list-inside space-y-2 mt-3 text-slate-300">
+                <li><strong class="text-white">Successfully Delivered Webhooks:</strong> Retained for 7 days by default (or 24 hours on the Free plan) before automated purge.</li>
+                <li><strong class="text-white">Dead-Letter Queue (DLQ):</strong> Permanently exhausted or rejected webhooks are retained for 30 days to facilitate operator inspection and replay.</li>
+                <li><strong class="text-white">In-Flight Safety:</strong> Webhooks currently pending or retrying are never deleted during retention sweeps.</li>
+                <li><strong class="text-white">Cold Storage Exports:</strong> If enabled, archived records are written to restricted files with owner-only filesystem permissions (0700/0600).</li>
+            </ul>
+        </section>
+
+        <section class="bg-slate-900/60 border border-slate-800 rounded-xl p-6">
+            <h2 class="text-lg font-bold text-white mb-3">4. Customer Rights &amp; Deletion Controls</h2>
+            <p>
+                Users have full control over their buffered data at all times:
+            </p>
+            <ul class="list-disc list-inside space-y-2 mt-3 text-slate-300">
+                <li><strong class="text-white">On-Demand Deletion:</strong> Deleting an endpoint permanently purges all associated webhook events, delivery attempts, and credentials from active databases.</li>
+                <li><strong class="text-white">Manual Retention Sweeps:</strong> Operators can trigger immediate retention sweeps via the REST API (<code class="text-indigo-400">POST /api/retention/sweep</code>) or web console.</li>
+                <li><strong class="text-white">Account Deletion:</strong> Closing an account terminates all active tunnels, deletes stored API keys, and drops all associated event records.</li>
+            </ul>
+        </section>
+
+        <section class="bg-slate-900/60 border border-slate-800 rounded-xl p-6">
+            <h2 class="text-lg font-bold text-white mb-3">5. Inquiries &amp; Security Contact</h2>
+            <p>
+                For questions regarding data processing, security controls, or GDPR/CCPA data subject requests,
+                contact our security team or review our API documentation.
+            </p>
+            <div class="mt-4">
+                <a href="/dashboard" class="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold text-xs transition">
+                    Return to Dashboard
+                </a>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

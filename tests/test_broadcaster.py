@@ -1,5 +1,6 @@
 import asyncio
 import json
+from unittest.mock import AsyncMock, patch
 import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -127,13 +128,16 @@ async def test_websocket_events_live_ingest_and_update_stream(auth_user):
         assert connected["type"] == "stream_connected"
 
         # Ingest a webhook to this endpoint
-        resp = client.post(
-            "/wh/stream-test-ep",
-            content=b'{"event": "payment_received"}',
-            headers={"Content-Type": "application/json"},
-        )
-        assert resp.status_code == 202
-        event_id = resp.json()["event_id"]
+        with patch("app.routers.ingest.get_queue_broker") as mock_broker_fn:
+            mock_broker = AsyncMock()
+            mock_broker_fn.return_value = mock_broker
+            resp = client.post(
+                "/wh/sec_stream_test",
+                content=b'{"event": "payment_received"}',
+                headers={"Content-Type": "application/json"},
+            )
+            assert resp.status_code == 202
+            event_id = resp.json()["event_id"]
 
         # Read live ingestion frame from WebSocket stream
         ingest_frame = json.loads(ws.receive_text())

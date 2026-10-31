@@ -53,14 +53,19 @@ def verify_password(password: str, hashed_value: str) -> bool:
         return False
 
 
-def create_session_token(user_id: str, expiry_seconds: Optional[int] = None) -> str:
-    """Create a signed HMAC-SHA256 session token."""
+def create_session_token(
+    user_id: str,
+    expiry_seconds: Optional[int] = None,
+    session_version: int = 1,
+) -> str:
+    """Create a signed HMAC-SHA256 session token with embedded session version."""
     if expiry_seconds is None:
         expiry_seconds = settings.SESSION_EXPIRY_SECONDS
 
     payload = {
         "sub": user_id,
         "exp": int(time.time()) + expiry_seconds,
+        "ver": session_version,
     }
     payload_raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     payload_b64 = base64.urlsafe_b64encode(payload_raw).decode("utf-8").rstrip("=")
@@ -74,8 +79,8 @@ def create_session_token(user_id: str, expiry_seconds: Optional[int] = None) -> 
     return f"{payload_b64}.{signature}"
 
 
-def verify_session_token(token: str) -> Optional[str]:
-    """Verify an HMAC session token and return the user ID."""
+def verify_session_token(token: str) -> Optional[dict]:
+    """Verify an HMAC session token and return the payload dictionary if valid."""
     try:
         parts = token.split(".")
         if len(parts) != 2:
@@ -99,7 +104,7 @@ def verify_session_token(token: str) -> Optional[str]:
         if payload.get("exp", 0) < int(time.time()):
             return None
 
-        return payload.get("sub")
+        return payload
     except Exception:
         return None
 
@@ -128,12 +133,48 @@ async def get_optional_user(
     """
     # 1. Check session cookie
     session_cookie = request.cookies.get(settings.SESSION_COOKIE_NAME)
-    if session_cookie:
-        user_id = verify_session_token(session_cookie)
-        if user_id:
-            result = await db.execute(select(User).where(User.id == user_id, User.is_active.is_(True)))
+    has_api_key = bool(
+        request.headers.get("x-api-key")
+        or (request.headers.get("authorization") or "").lower().startswith("bearer ")
+    )
+
+    if session_cookie and not has_api_key:
+        payload = verify_session_token(session_cookie)
+        if payload:
+            user_id = payload.get("sub")
+            token_ver = payload.get("ver", 1)
+            result = await db.execute(
+                select(User).where(
+                    User.id == user_id,
+                    User.is_active.is_(True),
+                    User.session_version == token_ver,
+                )
+            )
             user = result.scalar_one_or_none()
             if user:
+                # CSRF validation for state-changing requests authenticated via session cookie
+                if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                    x_requested_with = request.headers.get("x-requested-with", "").lower()
+                    origin = request.headers.get("origin")
+                    is_valid_csrf = False
+                    if x_requested_with == "xmlhttprequest":
+                        is_valid_csrf = True
+                    elif origin:
+                        origin_clean = origin.rstrip("/").lower()
+                        base_clean = settings.BASE_URL.rstrip("/").lower()
+                        if origin_clean == base_clean:
+                            is_valid_csrf = True
+                        elif settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
+                            from urllib.parse import urlparse
+                            parsed = urlparse(origin_clean)
+                            if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
+                                is_valid_csrf = True
+
+                    if not is_valid_csrf:
+                        raise HTTPException(
+                            status_code=status.HTTP_403_FORBIDDEN,
+                            detail="CSRF protection: X-Requested-With header required for state-changing cookie requests.",
+                        )
                 return user
 
     # 2. Check Authorization header or X-API-Key header

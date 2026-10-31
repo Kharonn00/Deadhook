@@ -87,6 +87,8 @@
                                 <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Shopify</span>
                             {% elif ep.provider == 'github' %}
                                 <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">GitHub</span>
+                            {% elif ep.provider == 'twilio' %}
+                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">Twilio</span>
                             {% endif %}
                         </div>
                         <span class="px-2 py-0.5 rounded text-xs shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
@@ -192,6 +194,8 @@
                                     <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/40">🛍️ Shopify</span>
                                 {% elif evt.provider == 'github' %}
                                     <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                                {% elif evt.provider == 'twilio' %}
+                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>
                                 {% else %}
                                     <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
                                 {% endif %}
@@ -301,6 +305,8 @@
                 return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/40">🛍️ Shopify</span>';
             } else if (provider === 'github') {
                 return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>';
+            } else if (provider === 'twilio') {
+                return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>';
             }
             return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>';
         }
@@ -331,12 +337,12 @@
                     </span>
                 </td>
                 <td data-label="Event ID" class="py-4 px-4 font-mono text-slate-300">
-                    <a href="/events/${evt.id}" class="hover:text-indigo-400 underline decoration-slate-600 underline-offset-2">
-                        ${evt.id}
+                    <a href="/events/${encodeURIComponent(evt.id)}" class="hover:text-indigo-400 underline decoration-slate-600 underline-offset-2">
+                        ${escapeHtml(evt.id)}
                     </a>
                 </td>
                 <td data-label="Endpoint" class="py-4 px-4 text-slate-300">
-                    <div class="font-medium text-slate-200">${evt.endpoint_name || evt.endpoint_id}</div>
+                    <div class="font-medium text-slate-200">${escapeHtml(evt.endpoint_name || evt.endpoint_id)}</div>
                     <div class="flex items-center gap-1.5 mt-1">
                         ${createProviderBadge(evt.provider)}
                     </div>
@@ -352,10 +358,10 @@
                     ${evt.created_at || 'just now'}
                 </td>
                 <td data-label="Actions" class="py-4 px-6 text-right whitespace-nowrap space-x-2">
-                    <button onclick="replayEvent('${evt.id}', false)" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
+                    <button onclick="replayEvent('${encodeURIComponent(evt.id)}', false)" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
                         ↺ Replay
                     </button>
-                    <a href="/events/${evt.id}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
+                    <a href="/events/${encodeURIComponent(evt.id)}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
                         Inspect
                     </a>
                 </td>
@@ -427,7 +433,7 @@
                         lastStatusCell.innerHTML = `<span class="font-mono text-rose-400">${data.last_status_code}</span>`;
                     }
                 } else {
-                    lastStatusCell.innerHTML = `<span class="text-slate-400">${data.last_error || 'Error'}</span>`;
+                    lastStatusCell.innerHTML = `<span class="text-slate-400">${escapeHtml(data.last_error || 'Error')}</span>`;
                 }
             }
 

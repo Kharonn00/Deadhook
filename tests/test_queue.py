@@ -146,7 +146,7 @@ async def test_ingest_gateway_enqueues_via_broker(client, setup_test_db):
     set_queue_broker(mock_broker)
     try:
         resp = await client.post(
-            "/wh/queue-ingest-store",
+            f"/wh/{ep.secret_token}",
             content=b'{"test": "queue_route"}',
             headers={"content-type": "application/json"},
         )

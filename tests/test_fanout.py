@@ -152,7 +152,7 @@ async def test_fanout_ingest_atomic_child_events(auth_client, client):
         mock_broker_fn.return_value = mock_broker
 
         ingest_res = await client.post(
-            "/wh/fanout-hub",
+            f"/wh/{ep_data['secret_token']}",
             content=payload,
             headers={"Content-Type": "application/json", "X-Custom-Emitter": "Vendor123"},
         )
@@ -337,7 +337,7 @@ async def test_single_destination_manual_replay(auth_client, client):
     with patch("app.routers.ingest.get_queue_broker") as mock_broker_fn:
         mock_broker = AsyncMock()
         mock_broker_fn.return_value = mock_broker
-        ingest_res = await client.post("/wh/replay-ep", content=b'{"action": "sync"}')
+        ingest_res = await client.post(f"/wh/{ep_res.json()['secret_token']}", content=b'{"action": "sync"}')
         data = ingest_res.json()
         child_id = data["child_event_ids"][0]
 
@@ -369,7 +369,7 @@ async def test_backward_compatibility_no_destinations(auth_client, client):
         mock_broker = AsyncMock()
         mock_broker_fn.return_value = mock_broker
 
-        ingest_res = await client.post("/wh/single-target-ep", content=b'{"single": true}')
+        ingest_res = await client.post(f"/wh/{ep_res.json()['secret_token']}", content=b'{"single": true}')
         assert ingest_res.status_code == 202
         res_data = ingest_res.json()
         assert res_data["status"] == "accepted"

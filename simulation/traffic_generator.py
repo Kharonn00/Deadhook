@@ -1,3 +1,4 @@
+from urllib.parse import urlencode
 import argparse
 import base64
 import hashlib
@@ -142,13 +143,47 @@ def compute_github_signature(payload_bytes: bytes, secret: str) -> str:
     return f"sha256={signature}"
 
 
+def generate_twilio_event(event_type: str = "completed") -> Dict[str, str]:
+    """Generate a realistic Twilio voice/sms webhook form dictionary."""
+    return {
+        "CallSid": f"CA{uuid.uuid4().hex[:32]}",
+        "AccountSid": f"AC{uuid.uuid4().hex[:32]}",
+        "From": "+15551234567",
+        "To": "+15557654321",
+        "CallStatus": event_type,
+        "Direction": "inbound",
+        "ApiVersion": "2010-04-01",
+    }
+
+
+def compute_twilio_signature(url: str, params: Dict[str, str], secret: str) -> str:
+    """Compute standard Twilio Base64 HMAC-SHA1 signature."""
+    sorted_params = sorted(params.items(), key=lambda kv: kv[0])
+    data_to_sign = url + "".join(k + v for k, v in sorted_params)
+    mac = hmac.new(secret.encode("utf-8"), data_to_sign.encode("utf-8"), hashlib.sha1).digest()
+    return base64.b64encode(mac).decode("utf-8")
+
+
 def build_webhook_request(
     provider: str,
     event_type: Optional[str],
     secret: str,
+    target_url: str = "http://localhost:8000/wh/endpoint",
 ) -> Tuple[bytes, Dict[str, str]]:
     """Builds provider-specific payload bytes and signature headers."""
-    if provider == "shopify":
+    if provider == "twilio":
+        status_val = event_type or "completed"
+        params = generate_twilio_event(event_type=status_val)
+        payload_bytes = urlencode(params).encode("utf-8")
+        signature = compute_twilio_signature(target_url, params, secret)
+        headers = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "X-Twilio-Signature": signature,
+            "User-Agent": "TwilioProxy/1.1",
+        }
+        return payload_bytes, headers
+
+    elif provider == "shopify":
         topic = event_type or "orders/create"
         event = generate_shopify_event(topic=topic)
         payload_bytes = json.dumps(event, separators=(",", ":")).encode("utf-8")
@@ -216,6 +251,7 @@ def run_generator(
                 provider=provider,
                 event_type=event_type,
                 secret=secret,
+                target_url=url,
             )
 
             try:
@@ -264,9 +300,9 @@ def main() -> None:
     parser.add_argument(
         "--provider",
         type=str,
-        choices=["stripe", "shopify", "github"],
+        choices=["stripe", "shopify", "github", "twilio"],
         default="stripe",
-        help="Webhook provider format (choices: stripe, shopify, github; default: stripe)",
+        help="Webhook provider format (choices: stripe, shopify, github, twilio; default: stripe)",
     )
     parser.add_argument(
         "--count",

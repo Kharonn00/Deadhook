@@ -1,5 +1,8 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import model_validator
 from typing import Optional
+
+INSECURE_DEFAULT_SECRET_KEY = "deadhook_insecure_default_secret_key_change_in_production"
 
 
 class Settings(BaseSettings):
@@ -38,7 +41,7 @@ class Settings(BaseSettings):
     REDIS_MAX_CONNECTIONS: int = 20
 
     # Authentication & Session Security
-    SECRET_KEY: str = "deadhook_insecure_default_secret_key_change_in_production"
+    SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
     SESSION_COOKIE_NAME: str = "deadhook_session"
     SESSION_EXPIRY_SECONDS: int = 86400 * 7  # 7 days
 
@@ -62,6 +65,8 @@ class Settings(BaseSettings):
     RETENTION_SWEEPER_BATCH_SIZE: int = 500
     RETENTION_DEFAULT_DELIVERED_DAYS: int = 7
     RETENTION_DEFAULT_DEAD_LETTER_DAYS: int = 30
+    RETENTION_FREE_DELIVERED_DAYS: int = 1
+    RETENTION_FREE_DEAD_LETTER_DAYS: int = 7
     RETENTION_ARCHIVE_COLD_STORAGE: bool = True
     RETENTION_ARCHIVE_DIR: str = "./archives"
 
@@ -69,6 +74,22 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
     STRIPE_PRO_PRICE_ID: str = ""
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        if not self.DEBUG:
+            if (
+                self.SECRET_KEY == INSECURE_DEFAULT_SECRET_KEY
+                or len(self.SECRET_KEY) < 32
+            ):
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: SECRET_KEY must be overridden with a random string of at least 32 characters."
+                )
+            if self.ENCRYPT_PAYLOADS_AT_REST and not self.PAYLOAD_ENCRYPTION_KEY:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: PAYLOAD_ENCRYPTION_KEY must be explicitly set when ENCRYPT_PAYLOADS_AT_REST=True."
+                )
+        return self
 
 
 settings = Settings()

@@ -56,6 +56,8 @@
                         <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
                     {% elif event.provider == 'github' %}
                         <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
+                    {% elif event.provider == 'twilio' %}
+                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>
                     {% else %}
                         <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
                     {% endif %}

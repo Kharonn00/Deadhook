@@ -19,6 +19,28 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["Tunnel"])
 
 
+def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
+    """Validates origin header against application BASE_URL to prevent CSWSH attacks."""
+    origin = websocket.headers.get("origin")
+    if not origin:
+        # Non-browser clients (CLI tools, tests) do not send Origin header
+        return True
+
+    origin_clean = origin.rstrip("/").lower()
+    base_clean = settings.BASE_URL.rstrip("/").lower()
+
+    if origin_clean == base_clean:
+        return True
+
+    if settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
+        from urllib.parse import urlparse
+        parsed = urlparse(origin_clean)
+        if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
+            return True
+
+    return False
+
+
 async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Optional[User]:
     """Authenticate a WebSocket connection using API key, auth header, or session cookie."""
     secret_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
@@ -34,10 +56,16 @@ async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Opt
     if not secret_key:
         session_cookie = websocket.cookies.get(settings.SESSION_COOKIE_NAME)
         if session_cookie:
-            user_id = verify_session_token(session_cookie)
-            if user_id:
+            payload = verify_session_token(session_cookie)
+            if payload:
+                user_id = payload.get("sub")
+                token_ver = payload.get("ver", 1)
                 result = await db.execute(
-                    select(User).where(User.id == user_id, User.is_active.is_(True))
+                    select(User).where(
+                        User.id == user_id,
+                        User.is_active.is_(True),
+                        User.session_version == token_ver,
+                    )
                 )
                 return result.scalar_one_or_none()
 
@@ -69,6 +97,13 @@ async def websocket_tunnel_endpoint(
     directly to local development targets.
     """
     await websocket.accept()
+
+    if not _is_valid_websocket_origin(websocket):
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION,
+            reason="Cross-origin WebSocket connections are rejected.",
+        )
+        return
 
     mode = websocket.query_params.get("mode", "forward").lower()
     if mode not in ("forward", "monitor"):
@@ -149,6 +184,13 @@ async def websocket_dashboard_events(websocket: WebSocket):
     to the active dashboard console without requiring browser polling.
     """
     await websocket.accept()
+
+    if not _is_valid_websocket_origin(websocket):
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION,
+            reason="Cross-origin WebSocket connections are rejected.",
+        )
+        return
 
     user_id: Optional[str] = None
     async with db_module.AsyncSessionLocal() as db:

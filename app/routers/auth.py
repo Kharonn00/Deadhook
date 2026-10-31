@@ -1,6 +1,6 @@
-from typing import List
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,20 +19,39 @@ from app.services.auth import (
     create_session_token,
     generate_api_key,
     get_current_user,
+    get_optional_user,
     hash_password,
     verify_password,
 )
+from app.services.limiter import TokenBucketLimiter
 
 router = APIRouter(tags=["Authentication & API Keys"])
+
+# In-memory limiter for brute-force and credential-stuffing defense
+auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+
+# Timing side-channel mitigation for account enumeration
+DUMMY_PASSWORD_HASH = hash_password("dummy_password_timing_mitigation_pad")
 
 
 @router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: UserRegister,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Register a new user account and set a session cookie."""
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = await auth_limiter.acquire(f"reg:{client_ip}", rate_per_minute=10, burst=5)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many registration attempts. Please try again in {wait_sec} seconds.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     # Check if email is already taken
     existing = await db.execute(select(User).where(User.email == payload.email.lower().strip()))
     if existing.scalar_one_or_none():
@@ -47,13 +66,14 @@ async def register(
         full_name=payload.full_name,
         plan="free",
         subscription_status="active",
+        session_version=1,
     )
     db.add(user)
     await db.commit()
     await db.refresh(user)
 
-    # Issue session cookie
-    token = create_session_token(user.id)
+    # Issue session cookie with embedded session version
+    token = create_session_token(user.id, session_version=user.session_version)
     response.set_cookie(
         key=settings.SESSION_COOKIE_NAME,
         value=token,
@@ -69,23 +89,40 @@ async def register(
 @router.post("/auth/login", response_model=UserResponse)
 async def login(
     payload: UserLogin,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Authenticate with email and password and set a session cookie."""
+    client_ip = request.client.host if request.client else "unknown"
+    allowed, retry_after = await auth_limiter.acquire(f"login:{client_ip}", rate_per_minute=15, burst=5)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many login attempts. Please try again in {wait_sec} seconds.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     result = await db.execute(
         select(User).where(User.email == payload.email.lower().strip(), User.is_active.is_(True))
     )
     user = result.scalar_one_or_none()
 
-    if not user or not verify_password(payload.password, user.hashed_password):
+    if user:
+        is_valid = verify_password(payload.password, user.hashed_password)
+    else:
+        verify_password(payload.password, DUMMY_PASSWORD_HASH)
+        is_valid = False
+
+    if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
         )
 
-    # Issue session cookie
-    token = create_session_token(user.id)
+    # Issue session cookie with embedded session version
+    token = create_session_token(user.id, session_version=user.session_version)
     response.set_cookie(
         key=settings.SESSION_COOKIE_NAME,
         value=token,
@@ -99,8 +136,16 @@ async def login(
 
 
 @router.post("/auth/logout")
-async def logout(response: Response) -> dict:
-    """Clear the session cookie to log out."""
+async def logout(
+    response: Response,
+    user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Clear the session cookie and revoke the server-side session."""
+    if user:
+        user.session_version = (user.session_version or 1) + 1
+        await db.commit()
+
     response.delete_cookie(key=settings.SESSION_COOKIE_NAME)
     return {"message": "Logged out successfully."}
 
@@ -115,6 +160,8 @@ async def get_me(user: User = Depends(get_current_user)) -> User:
 
 @router.get("/api/keys", response_model=List[ApiKeyResponse])
 async def list_api_keys(
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> List[ApiKey]:
@@ -123,6 +170,8 @@ async def list_api_keys(
         select(ApiKey)
         .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
         .order_by(ApiKey.created_at.desc())
+        .limit(limit)
+        .offset(offset)
     )
     return list(result.scalars().all())
 

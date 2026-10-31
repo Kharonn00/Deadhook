@@ -126,6 +126,7 @@ async def run_tunnel(
     forward_to: Optional[str] = None,
     mode: str = "forward",
     timeout_sec: float = 10.0,
+    verify_tls: bool = True,
 ):
     """Establish and maintain the developer tunnel connection."""
     # Convert HTTP(S) URL to WS(S) URL
@@ -140,7 +141,7 @@ async def run_tunnel(
     reconnect_delay = 1.0
     max_reconnect_delay = 15.0
 
-    async with httpx.AsyncClient(verify=False) as http_client:
+    async with httpx.AsyncClient(verify=verify_tls) as http_client:
         while True:
             try:
                 async with websockets.connect(
@@ -238,6 +239,7 @@ def main(args: Optional[list[str]] = None):
     listen_p.add_argument("-k", "--key", default=os.getenv("DEADHOOK_API_KEY"), help="API Key (or env DEADHOOK_API_KEY).")
     listen_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
     listen_p.add_argument("-t", "--timeout", type=float, default=10.0, help="Local request timeout in seconds.")
+    listen_p.add_argument("--insecure", action="store_true", help="Allow untrusted or self-signed TLS certificates.")
 
     # Subcommand: tail
     tail_p = subparsers.add_parser("tail", help="Monitor live webhooks without forwarding.")
@@ -250,6 +252,7 @@ def main(args: Optional[list[str]] = None):
     server_p.add_argument("-H", "--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0).")
     server_p.add_argument("-p", "--port", type=int, default=8000, help="Port to bind (default: 8000).")
     server_p.add_argument("-r", "--reload", action="store_true", help="Enable automatic file reload.")
+    server_p.add_argument("-w", "--workers", type=int, default=1, help="Number of worker processes (default: 1).")
 
     # Subcommand: ping
     ping_p = subparsers.add_parser("ping", help="Check connectivity to a DeadHook server.")
@@ -260,7 +263,14 @@ def main(args: Optional[list[str]] = None):
     if parsed_args.command == "server":
         import uvicorn
         print(f"\n{CLR_BOLD}{CLR_CYAN}Starting DeadHook server on http://{parsed_args.host}:{parsed_args.port}...{CLR_RESET}\n")
-        uvicorn.run("app.main:app", host=parsed_args.host, port=parsed_args.port, reload=parsed_args.reload)
+        uvicorn_kwargs = {
+            "host": parsed_args.host,
+            "port": parsed_args.port,
+            "reload": parsed_args.reload,
+        }
+        if parsed_args.workers and parsed_args.workers > 1 and not parsed_args.reload:
+            uvicorn_kwargs["workers"] = parsed_args.workers
+        uvicorn.run("app.main:app", **uvicorn_kwargs)
         return
 
     if parsed_args.command == "ping":
@@ -279,17 +289,19 @@ def main(args: Optional[list[str]] = None):
     forward_to = getattr(parsed_args, "forward_to", None)
     timeout_sec = getattr(parsed_args, "timeout", 10.0)
 
+    tunnel_kwargs = {
+        "server_url": parsed_args.server,
+        "endpoint": parsed_args.endpoint,
+        "api_key": api_key,
+        "forward_to": forward_to,
+        "mode": mode,
+        "timeout_sec": timeout_sec,
+    }
+    if getattr(parsed_args, "insecure", False):
+        tunnel_kwargs["verify_tls"] = False
+
     try:
-        asyncio.run(
-            run_tunnel(
-                server_url=parsed_args.server,
-                endpoint=parsed_args.endpoint,
-                api_key=api_key,
-                forward_to=forward_to,
-                mode=mode,
-                timeout_sec=timeout_sec,
-            )
-        )
+        asyncio.run(run_tunnel(**tunnel_kwargs))
     except KeyboardInterrupt:
         print(f"\n{CLR_BOLD}DeadHook tunnel closed. Goodbye!{CLR_RESET}")
         sys.exit(0)

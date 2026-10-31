@@ -84,6 +84,11 @@ class TokenBucketLimiter:
         async with self._lock:
             self._buckets.pop(endpoint_id, None)
 
+    async def clear(self) -> None:
+        """Clear all rate limiting buckets."""
+        async with self._lock:
+            self._buckets.clear()
+
 
 # Global singleton limiter
 limiter = TokenBucketLimiter()

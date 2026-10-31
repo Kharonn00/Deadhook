@@ -42,7 +42,7 @@ async def create_checkout(
         logger.error(f"Error creating checkout session: {exc}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
+            detail="Failed to initialize payment checkout session.",
         )
 
 
@@ -65,7 +65,7 @@ async def create_portal(
         logger.error(f"Error creating customer portal session: {exc}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=str(exc),
+            detail="Failed to generate customer billing portal session.",
         )
 
 
@@ -75,6 +75,12 @@ async def simulate_plan_toggle(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Toggle between Free and Pro plan for instant local development and testing."""
+    if not settings.DEBUG:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Plan simulation is disabled in production.",
+        )
+
     if user.plan == "pro":
         user.plan = "free"
         user.subscription_status = "canceled"
@@ -96,7 +102,28 @@ async def stripe_billing_webhook(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Receive and process Stripe billing webhooks."""
-    raw_payload = await request.body()
+    MAX_BILLING_PAYLOAD_BYTES = 65536  # 64 KB maximum billing webhook payload
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BILLING_PAYLOAD_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)",
+                )
+        except ValueError:
+            pass
+
+    body_buffer = bytearray()
+    async for chunk in request.stream():
+        body_buffer.extend(chunk)
+        if len(body_buffer) > MAX_BILLING_PAYLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)",
+            )
+    raw_payload = bytes(body_buffer)
 
     # Fail closed on missing or invalid signature
     if not settings.STRIPE_WEBHOOK_SECRET:

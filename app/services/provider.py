@@ -12,12 +12,14 @@ PROVIDER_GENERIC = "generic"
 PROVIDER_STRIPE = "stripe"
 PROVIDER_SHOPIFY = "shopify"
 PROVIDER_GITHUB = "github"
+PROVIDER_TWILIO = "twilio"
 
 SUPPORTED_PROVIDERS = {
     PROVIDER_GENERIC,
     PROVIDER_STRIPE,
     PROVIDER_SHOPIFY,
     PROVIDER_GITHUB,
+    PROVIDER_TWILIO,
 }
 
 
@@ -47,7 +49,63 @@ def detect_provider(headers: Dict[str, Any]) -> str:
     if _get_header(headers, "x-hub-signature-256") or _get_header(headers, "x-github-event"):
         return PROVIDER_GITHUB
 
+    # Twilio signature header
+    if _get_header(headers, "x-twilio-signature"):
+        return PROVIDER_TWILIO
+
     return PROVIDER_GENERIC
+
+
+def verify_twilio_signature(
+    secret: str,
+    url: str,
+    payload: bytes,
+    headers: Dict[str, Any],
+) -> bool:
+    """Verifies Twilio webhook signature using HMAC-SHA1.
+
+    Twilio signs the full destination URL concatenated with alphabetically sorted
+    POST parameters (key + value).
+    """
+    if not secret or not url:
+        return False
+
+    sig_header = _get_header(headers, "x-twilio-signature")
+    if not sig_header:
+        return False
+
+    content_type = (_get_header(headers, "content-type") or "").lower()
+    params = []
+
+    if payload:
+        is_form = "application/x-www-form-urlencoded" in content_type
+        if is_form or (not payload.strip().startswith((b"{", b"[")) and b"=" in payload):
+            try:
+                from urllib.parse import parse_qsl
+                params = parse_qsl(payload.decode("utf-8", errors="replace"), keep_blank_values=True)
+            except Exception:
+                params = []
+
+    # Sort parameters alphabetically by key name
+    sorted_params = sorted(params, key=lambda kv: kv[0])
+    param_string = "".join(k + v for k, v in sorted_params)
+
+    # Test candidate URLs (handles SSL termination proxies converting https -> http)
+    urls_to_test = [url]
+    if url.startswith("http://"):
+        urls_to_test.append(url.replace("http://", "https://", 1))
+    elif url.startswith("https://"):
+        urls_to_test.append(url.replace("https://", "http://", 1))
+
+    secret_bytes = secret.encode("utf-8")
+    for test_url in urls_to_test:
+        data_to_sign = (test_url + param_string).encode("utf-8")
+        expected_mac = hmac.new(secret_bytes, data_to_sign, hashlib.sha1).digest()
+        expected_sig = base64.b64encode(expected_mac).decode("utf-8")
+        if hmac.compare_digest(expected_sig, sig_header.strip()):
+            return True
+
+    return False
 
 
 def verify_provider_signature(
@@ -55,6 +113,7 @@ def verify_provider_signature(
     payload: bytes,
     headers: Dict[str, Any],
     secret: str,
+    url: Optional[str] = None,
 ) -> bool:
     """Verifies cryptographic signature for supported webhook providers.
 
@@ -116,6 +175,14 @@ def verify_provider_signature(
 
         return hmac.compare_digest(expected_sig, sig_header.strip())
 
+    elif provider == PROVIDER_TWILIO:
+        return verify_twilio_signature(
+            secret=secret,
+            url=url or "",
+            payload=payload,
+            headers=headers,
+        )
+
     # Fail closed for unsupported or generic provider when a secret was supplied
     return False
 
@@ -154,6 +221,18 @@ def extract_event_type(
                 pass
             return f"{event}.{action}" if action else event
         return "github.event"
+
+    elif provider == PROVIDER_TWILIO:
+        try:
+            if payload:
+                from urllib.parse import parse_qs
+                form_data = parse_qs(payload.decode("utf-8", errors="replace"))
+                for key in ["MessageStatus", "CallStatus", "SmsStatus", "EventType"]:
+                    if key in form_data and form_data[key]:
+                        return f"twilio.{key.lower()}.{form_data[key][0]}"
+        except Exception:
+            pass
+        return "twilio.webhook"
 
     # Generic fallback: inspect JSON payload
     try:

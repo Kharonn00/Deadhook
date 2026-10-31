@@ -31,11 +31,21 @@ class SweepSummary:
 
 
 def _append_jsonl_records_sync(file_path: Path, lines: List[str]) -> None:
-    """Synchronous file write executed in a threadpool."""
+    """Synchronous file write executed in a threadpool with restricted owner-only permissions."""
     file_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        file_path.parent.chmod(0o700)
+    except Exception:
+        pass
+
     with file_path.open("a", encoding="utf-8") as f:
         for line in lines:
             f.write(line + "\n")
+
+    try:
+        file_path.chmod(0o600)
+    except Exception:
+        pass
 
 
 async def export_events_to_jsonl(
@@ -113,7 +123,7 @@ async def execute_retention_sweep(
     now = utcnow()
 
     # 1. Fetch relevant endpoints
-    query = select(Endpoint)
+    query = select(Endpoint).options(selectinload(Endpoint.user))
     if endpoint_id:
         query = query.where(Endpoint.id == endpoint_id)
     if user_id:
@@ -122,16 +132,31 @@ async def execute_retention_sweep(
     endpoints = endpoint_result.scalars().all()
 
     for ep in endpoints:
-        delivered_days = (
-            ep.retention_days_delivered
-            if ep.retention_days_delivered is not None
-            else settings.RETENTION_DEFAULT_DELIVERED_DAYS
-        )
-        dead_letter_days = (
-            ep.retention_days_dead_letter
-            if ep.retention_days_dead_letter is not None
-            else settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS
-        )
+        user_plan = getattr(ep.user, "plan", None) if ep.user else None
+        if user_plan == "free":
+            # Free tier: strictly capped to 1 day delivered (24h), 7 days dead letter
+            delivered_days = (
+                min(ep.retention_days_delivered, settings.RETENTION_FREE_DELIVERED_DAYS)
+                if ep.retention_days_delivered is not None
+                else settings.RETENTION_FREE_DELIVERED_DAYS
+            )
+            dead_letter_days = (
+                min(ep.retention_days_dead_letter, settings.RETENTION_FREE_DEAD_LETTER_DAYS)
+                if ep.retention_days_dead_letter is not None
+                else settings.RETENTION_FREE_DEAD_LETTER_DAYS
+            )
+        else:
+            # Pro tier or unassociated: user-configured or defaults to 7 days delivered, 30 days dead letter
+            delivered_days = (
+                ep.retention_days_delivered
+                if ep.retention_days_delivered is not None
+                else settings.RETENTION_DEFAULT_DELIVERED_DAYS
+            )
+            dead_letter_days = (
+                ep.retention_days_dead_letter
+                if ep.retention_days_dead_letter is not None
+                else settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS
+            )
         should_archive = (
             ep.archive_cold_storage
             if ep.archive_cold_storage is not None
