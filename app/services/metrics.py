@@ -67,6 +67,19 @@ EVENTS_FILTERED_TOTAL = Counter(
     ["provider"],
 )
 
+# --- Circuit Breaker Metrics (Track 18) ---
+
+CIRCUIT_BREAKER_TRIPS_TOTAL = Counter(
+    "deadhook_circuit_breaker_trips_total",
+    "Total times downstream targets tripped circuit breaker to OPEN state.",
+)
+
+CIRCUIT_BREAKER_SHORT_CIRCUITS_TOTAL = Counter(
+    "deadhook_circuit_breaker_short_circuits_total",
+    "Total dispatches fast-rescheduled due to an OPEN circuit breaker.",
+)
+
+
 # --- Background Worker Metrics ---
 
 WORKER_SWEEPS_TOTAL = Counter(
@@ -177,6 +190,26 @@ def record_event_filtered(provider: Optional[str]) -> None:
         EVENTS_FILTERED_TOTAL.labels(provider=norm_provider).inc()
     except Exception as exc:
         logger.debug(f"Failed to record event filtered metric: {exc}")
+
+
+def record_circuit_breaker_trip() -> None:
+    """Record a circuit breaker transition to OPEN state."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        CIRCUIT_BREAKER_TRIPS_TOTAL.inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record circuit breaker trip metric: {exc}")
+
+
+def record_circuit_breaker_short_circuit() -> None:
+    """Record a dispatch fast-rescheduled due to an OPEN circuit breaker."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        CIRCUIT_BREAKER_SHORT_CIRCUITS_TOTAL.inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record circuit breaker short circuit metric: {exc}")
 
 
 def record_worker_sweep(duration_sec: float, claimed_count: int) -> None:

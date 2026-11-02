@@ -11,6 +11,7 @@ from app.database import get_db
 from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User
 from app.services.auth import get_optional_user
 from app.services.tunnel import tunnel_manager
+from app.services.circuit_breaker import circuit_breaker
 from app.config import settings
 
 router = APIRouter(include_in_schema=False)
@@ -109,6 +110,10 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     ep_res = await db.execute(endpoints_stmt)
     endpoints = ep_res.scalars().all()
 
+    endpoint_circuit_status: dict[str, dict] = {}
+    for ep in endpoints:
+        endpoint_circuit_status[ep.id] = await circuit_breaker.get_status(f"ep_{ep.id}")
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -127,6 +132,7 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
             },
             "events": events,
             "endpoints": endpoints,
+            "endpoint_circuit_status": endpoint_circuit_status,
             "filter_status": filter_status,
             "filter_endpoint_id": filter_endpoint_id,
             "filter_q": filter_q,
@@ -290,6 +296,10 @@ async def endpoints_page(
         counts_res = await db.execute(counts_stmt)
         endpoint_event_counts = dict(counts_res.all())
 
+    endpoint_circuit_status: dict[str, dict] = {}
+    for ep in endpoints:
+        endpoint_circuit_status[ep.id] = await circuit_breaker.get_status(f"ep_{ep.id}")
+
     return templates.TemplateResponse(
         request=request,
         name="endpoints.html",
@@ -299,6 +309,7 @@ async def endpoints_page(
             "user": user,
             "endpoints": endpoints,
             "endpoint_event_counts": endpoint_event_counts,
+            "endpoint_circuit_status": endpoint_circuit_status,
             "tunnel_manager": tunnel_manager,
             "nav_active": "endpoints",
         },

@@ -1,0 +1,260 @@
+import pytest
+import time
+from unittest.mock import patch, AsyncMock
+import httpx
+from sqlalchemy import select
+
+from app.models import Endpoint, WebhookEvent, EventStatus, EndpointDestination
+from app.services.circuit_breaker import circuit_breaker, CircuitState
+from app.services.dispatcher import dispatch_event
+from app.config import settings
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_state_transitions():
+    """Verify CLOSED -> OPEN -> HALF_OPEN -> CLOSED state machine transitions."""
+    key = "test_target_transitions"
+    await circuit_breaker.reset(key)
+
+    # 1. Initial state is CLOSED
+    allowed, cooldown, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert cooldown == 0.0
+    assert is_probe is False
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+
+    # 2. 4 failures do not trip circuit (threshold is 5)
+    for _ in range(4):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+    assert status["failure_count"] == 4
+
+    # 3. 5th failure trips circuit to OPEN
+    await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.OPEN.value
+    assert status["cooldown_remaining_sec"] > 0
+
+    # 4. Immediate dispatch attempt is rejected with remaining cooldown
+    allowed, cooldown, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is False
+    assert cooldown > 0
+    assert is_probe is False
+
+    # 5. Simulate cooldown expiration -> transitions to HALF_OPEN probe
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+
+    allowed, cooldown, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert is_probe is True
+
+    # 6. While probe is in flight, concurrent dispatches are deferred
+    allowed_concurrent, wait_sec, _ = await circuit_breaker.acquire_permit(key)
+    assert allowed_concurrent is False
+    assert wait_sec == 5.0
+
+    # 7. First successful probe increments probe success count
+    await circuit_breaker.record_result(key, is_success=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.HALF_OPEN.value
+    assert status["success_count"] == 1
+
+    # Second probe permit
+    allowed, _, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert is_probe is True
+
+    # 8. Second successful probe closes circuit (threshold is 2)
+    await circuit_breaker.record_result(key, is_success=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+    assert status["failure_count"] == 0
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_probe_failure_trips_to_open():
+    """Verify that a failed probe in HALF_OPEN immediately returns to OPEN state."""
+    key = "test_target_probe_fail"
+    await circuit_breaker.reset(key)
+
+    # Trip to OPEN
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    # Expire cooldown
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+
+    # Acquire trial probe
+    allowed, _, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert is_probe is True
+
+    # Probe fails with 500 / timeout
+    await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.OPEN.value
+    assert status["cooldown_remaining_sec"] > 0
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_non_circuit_errors_do_not_trip_breaker():
+    """Verify client errors (4xx) and successful deliveries do not increment circuit failures."""
+    key = "test_target_client_errors"
+    await circuit_breaker.reset(key)
+
+    # 10 client 400 errors (is_circuit_error=False)
+    for _ in range(10):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=False)
+
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+    assert status["failure_count"] == 0
+
+    # 5 successful 200 dispatches
+    for _ in range(5):
+        await circuit_breaker.record_result(key, is_success=True)
+
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+    assert status["failure_count"] == 0
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_fast_reschedule_without_burning_retries(client, setup_test_db):
+    """Verify dispatcher fast-reschedules events when circuit is OPEN without incrementing attempts."""
+    from app import database
+    from app.services.crypto import encrypt_payload
+
+    async with database.AsyncSessionLocal() as session:
+        ep = Endpoint(
+            name="Circuit Protected Target",
+            slug="circuit-target",
+            target_url="http://mock-failing-backend.local/webhook",
+            secret_token="sec_circuit_test",
+            max_retries=5,
+        )
+        session.add(ep)
+        await session.commit()
+        await session.refresh(ep)
+
+        event = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"Content-Type": "application/json"},
+            raw_payload=encrypt_payload(b'{"order_id": 123}'),
+            status=EventStatus.PENDING,
+            attempts_count=0,
+        )
+        session.add(event)
+        await session.commit()
+        await session.refresh(event)
+
+        ep_id = ep.id
+        event_id = event.id
+
+    circuit_key = f"ep_{ep_id}"
+
+    # Force circuit to OPEN
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(circuit_key, is_success=False, is_circuit_error=True)
+
+    # Dispatch event
+    async with database.AsyncSessionLocal() as session:
+        success, err = await dispatch_event(session, event_id)
+        assert success is False
+        assert "Circuit breaker OPEN" in err
+
+    # Verify event state in database: must be RETRYING, but attempts_count must remain 0!
+    async with database.AsyncSessionLocal() as session:
+        res = await session.execute(select(WebhookEvent).where(WebhookEvent.id == event_id))
+        updated_event = res.scalar_one()
+        assert updated_event.status == EventStatus.RETRYING
+        assert updated_event.attempts_count == 0  # Did not burn retry budget!
+        assert updated_event.next_retry_at is not None
+        assert "Circuit breaker OPEN" in updated_event.last_error
+
+    await circuit_breaker.reset(circuit_key)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_management_api(auth_client, setup_test_db):
+    """Verify GET and POST /api/endpoints/{id}/circuit endpoints."""
+    from app import database
+
+    # 1. Create endpoint
+    create_res = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "API Circuit Endpoint",
+            "slug": "api-circuit-endpoint",
+            "target_url": "https://api.example.com/webhooks",
+        },
+    )
+    assert create_res.status_code == 201
+    ep_data = create_res.json()
+    ep_id = ep_data["id"]
+
+    # 2. Query circuit status
+    circuit_res = await auth_client.get(f"/api/endpoints/{ep_id}/circuit")
+    assert circuit_res.status_code == 200
+    circuit_data = circuit_res.json()
+    assert circuit_data["endpoint_id"] == ep_id
+    assert circuit_data["primary_target"]["state"] == "closed"
+    assert circuit_data["primary_target"]["failure_count"] == 0
+
+    # 3. Trip circuit for this endpoint
+    ep_key = f"ep_{ep_id}"
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(ep_key, is_success=False, is_circuit_error=True)
+
+    # Re-query status
+    circuit_res2 = await auth_client.get(f"/api/endpoints/{ep_id}/circuit")
+    assert circuit_res2.status_code == 200
+    assert circuit_res2.json()["primary_target"]["state"] == "open"
+
+    # 4. Operator manual reset
+    reset_res = await auth_client.post(f"/api/endpoints/{ep_id}/circuit/reset")
+    assert reset_res.status_code == 200
+    assert reset_res.json()["state"] == "closed"
+
+    # Verify state is back to CLOSED
+    circuit_res3 = await auth_client.get(f"/api/endpoints/{ep_id}/circuit")
+    assert circuit_res3.json()["primary_target"]["state"] == "closed"
+    assert circuit_res3.json()["primary_target"]["failure_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_fanout_destination_circuit_isolation():
+    """Verify circuit state is isolated between primary endpoint and fan-out destinations."""
+    ep_key = "ep_test_isolation_parent"
+    dst1_key = "dst_test_isolation_search"
+    dst2_key = "dst_test_isolation_analytics"
+
+    await circuit_breaker.reset(ep_key)
+    await circuit_breaker.reset(dst1_key)
+    await circuit_breaker.reset(dst2_key)
+
+    # Trip only dst1
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(dst1_key, is_success=False, is_circuit_error=True)
+
+    dst1_status = await circuit_breaker.get_status(dst1_key)
+    assert dst1_status["state"] == CircuitState.OPEN.value
+
+    # ep and dst2 must remain CLOSED
+    ep_status = await circuit_breaker.get_status(ep_key)
+    dst2_status = await circuit_breaker.get_status(dst2_key)
+    assert ep_status["state"] == CircuitState.CLOSED.value
+    assert dst2_status["state"] == CircuitState.CLOSED.value
+
+    await circuit_breaker.reset(dst1_key)

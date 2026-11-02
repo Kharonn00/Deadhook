@@ -81,6 +81,12 @@ class Settings(BaseSettings):
     GOOGLE_CLIENT_ID: Optional[str] = None
     GOOGLE_CLIENT_SECRET: Optional[str] = None
 
+    # Downstream Circuit Breaker & Automatic Cooldown (Track 18)
+    CIRCUIT_BREAKER_ENABLED: bool = True
+    CIRCUIT_FAILURE_THRESHOLD: int = 5
+    CIRCUIT_RECOVERY_TIME_SEC: float = 30.0
+    CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD: int = 2
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if not self.DEBUG:

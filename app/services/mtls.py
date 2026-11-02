@@ -1,0 +1,158 @@
+import hashlib
+import logging
+import os
+import ssl
+import tempfile
+from typing import Dict, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+
+def validate_mtls_credentials(
+    cert_pem: str,
+    key_pem: str,
+    ca_pem: Optional[str] = None,
+) -> Tuple[bool, Optional[str]]:
+    """
+    Validate that an X.509 certificate and private key match and can form an SSLContext.
+
+    Returns:
+        Tuple[bool, Optional[str]]: (is_valid, error_message)
+    """
+    if not cert_pem or not cert_pem.strip():
+        return False, "Certificate PEM cannot be empty"
+    if not key_pem or not key_pem.strip():
+        return False, "Private key PEM cannot be empty"
+
+    if "-----BEGIN CERTIFICATE-----" not in cert_pem:
+        return False, "Certificate PEM must contain '-----BEGIN CERTIFICATE-----'"
+
+    has_valid_key_header = any(
+        h in key_pem
+        for h in [
+            "-----BEGIN RSA PRIVATE KEY-----",
+            "-----BEGIN PRIVATE KEY-----",
+            "-----BEGIN EC PRIVATE KEY-----",
+            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+        ]
+    )
+    if not has_valid_key_header:
+        return False, "Private key PEM must contain a recognized PEM header (e.g. '-----BEGIN PRIVATE KEY-----')"
+
+    try:
+        build_ssl_context(cert_pem=cert_pem, key_pem=key_pem, ca_pem=ca_pem)
+        return True, None
+    except ssl.SSLError as ssl_err:
+        return False, f"SSL/TLS validation failed: {ssl_err}"
+    except Exception as exc:
+        return False, f"Invalid mTLS credentials: {str(exc)}"
+
+
+def build_ssl_context(
+    cert_pem: str,
+    key_pem: str,
+    ca_pem: Optional[str] = None,
+) -> ssl.SSLContext:
+    """
+    Build and compile an in-memory ssl.SSLContext presenting client certificates.
+
+    Temporary files used for OpenSSL loading are immediately deleted.
+    """
+    ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+
+    # 1. Load custom CA bundle in memory if provided
+    if ca_pem and ca_pem.strip():
+        try:
+            ctx.load_verify_locations(cadata=ca_pem.strip())
+        except Exception as e:
+            raise ssl.SSLError(f"Failed to load custom CA certificate: {e}")
+
+    # 2. Safely stage certificate and private key to temporary files for OpenSSL loader
+    cert_path = None
+    key_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".pem", encoding="utf-8") as f_cert:
+            f_cert.write(cert_pem.strip())
+            cert_path = f_cert.name
+
+        with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".key", encoding="utf-8") as f_key:
+            f_key.write(key_pem.strip())
+            key_path = f_key.name
+
+        if os.name != "nt":
+            try:
+                os.chmod(cert_path, 0o600)
+                os.chmod(key_path, 0o600)
+            except OSError:
+                pass
+
+        ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    finally:
+        if cert_path and os.path.exists(cert_path):
+            try:
+                os.unlink(cert_path)
+            except OSError:
+                pass
+        if key_path and os.path.exists(key_path):
+            try:
+                os.unlink(key_path)
+            except OSError:
+                pass
+
+    return ctx
+
+
+class MTLSManager:
+    """
+    Manager for compiling and caching mTLS ssl.SSLContext instances.
+
+    Caches compiled contexts in memory to eliminate per-request SSLContext instantiation overhead.
+    """
+
+    def __init__(self):
+        self._cache: Dict[str, Tuple[str, ssl.SSLContext]] = {}
+
+    def get_ssl_context(
+        self,
+        target_key: str,
+        cert_pem: Optional[str],
+        key_pem: Optional[str],
+        ca_pem: Optional[str] = None,
+    ) -> Optional[ssl.SSLContext]:
+        """
+        Get or build a cached ssl.SSLContext for a target.
+        """
+        if not cert_pem or not key_pem:
+            return None
+
+        # Compute hash of credentials to detect changes
+        content = f"{cert_pem}:{key_pem}:{ca_pem or ''}"
+        creds_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+        cached = self._cache.get(target_key)
+        if cached:
+            cached_hash, cached_ctx = cached
+            if cached_hash == creds_hash:
+                return cached_ctx
+
+        # Compile new SSLContext and cache it
+        try:
+            ctx = build_ssl_context(cert_pem=cert_pem, key_pem=key_pem, ca_pem=ca_pem)
+            self._cache[target_key] = (creds_hash, ctx)
+            logger.info(f"Compiled and cached mTLS SSLContext for target {target_key}")
+            return ctx
+        except Exception as exc:
+            logger.error(f"Failed to build mTLS SSLContext for {target_key}: {exc}")
+            raise
+
+    def invalidate(self, target_key: str) -> None:
+        """Invalidate cached context when endpoint or destination credentials change."""
+        self._cache.pop(target_key, None)
+
+    def clear(self) -> None:
+        """Clear all cached SSLContext objects."""
+        self._cache.clear()
+
+
+# Global singleton instance
+mtls_manager = MTLSManager()

@@ -147,6 +147,42 @@
                 </div>
             </details>
 
+            <!-- Collapsible Section 4: Mutual TLS (mTLS) Client Certificate Authentication -->
+            <details class="group bg-slate-950/60 border border-slate-800 rounded-lg p-4">
+                <summary class="cursor-pointer text-xs font-semibold text-slate-300 flex items-center justify-between select-none">
+                    <span>🔒 Mutual TLS (mTLS) Authentication <span class="text-slate-400 font-normal ml-1">(Optional client X.509 certificate presentation)</span></span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                </summary>
+                <div class="space-y-4 mt-4">
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="ep-mtls-enabled" class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-indigo-500">
+                        <label for="ep-mtls-enabled" class="text-xs font-medium text-slate-300">Enable Mutual TLS (mTLS) client certificate presentation for this target</label>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="ep-mtls-cert" class="block text-xs font-medium text-slate-300 mb-1">
+                                Client Certificate (PEM format)
+                            </label>
+                            <textarea id="ep-mtls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+                        </div>
+                        <div>
+                            <label for="ep-mtls-key" class="block text-xs font-medium text-slate-300 mb-1">
+                                Client Private Key (PEM format, encrypted at rest)
+                            </label>
+                            <textarea id="ep-mtls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label for="ep-mtls-ca" class="block text-xs font-medium text-slate-300 mb-1">
+                            Custom CA Certificate Bundle (optional PEM, for private internal enterprise CAs)
+                        </label>
+                        <textarea id="ep-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----&#10;... (optional private CA bundle)&#10;-----END CERTIFICATE-----" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+                    </div>
+                </div>
+            </details>
+
             <div class="pt-2 flex justify-end">
                 <button type="submit" class="px-5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                     Create Endpoint
@@ -187,10 +223,36 @@
                             <span class="px-2 py-0.5 rounded text-xs font-semibold {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
                                 {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
                             </span>
+                            {% set cb = endpoint_circuit_status.get(ep.id) if endpoint_circuit_status else None %}
+                            {% if cb %}
+                                {% if cb.state == 'open' %}
+                                <span id="circuit-badge-{{ ep.id }}" class="px-2 py-0.5 rounded text-xs font-semibold bg-rose-950 text-rose-300 border border-rose-600/60 flex items-center gap-1.5" title="Circuit breaker OPEN due to repeated delivery failures">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
+                                    CIRCUIT: OPEN ({{ cb.cooldown_remaining_sec }}s)
+                                </span>
+                                <button type="button" onclick="resetCircuit('{{ ep.id }}')" class="px-2 py-0.5 rounded text-xs font-medium bg-rose-900/60 hover:bg-rose-800 text-rose-200 border border-rose-700 transition">
+                                    Reset Circuit
+                                </button>
+                                {% elif cb.state == 'half_open' %}
+                                <span id="circuit-badge-{{ ep.id }}" class="px-2 py-0.5 rounded text-xs font-semibold bg-amber-950 text-amber-300 border border-amber-600/60 flex items-center gap-1.5" title="Trial probe in flight">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span>
+                                    CIRCUIT: PROBING
+                                </span>
+                                {% else %}
+                                <span id="circuit-badge-{{ ep.id }}" class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-900 text-emerald-400 border border-slate-700/60" title="Circuit breaker normal">
+                                    CIRCUIT: CLOSED
+                                </span>
+                                {% endif %}
+                            {% endif %}
                             {% if tunnel_manager and tunnel_manager.has_active_forwarder(ep.id) %}
                             <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-500/60 flex items-center gap-1.5">
                                 <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                                 TUNNEL ACTIVE
+                            </span>
+                            {% endif %}
+                            {% if ep.mtls_enabled %}
+                            <span class="px-2 py-0.5 rounded text-xs font-semibold bg-indigo-950 text-indigo-300 border border-indigo-700/60 flex items-center gap-1" title="Mutual TLS Client Certificate Authentication Active">
+                                <span>🔒</span> mTLS ACTIVE
                             </span>
                             {% endif %}
                         </div>
@@ -697,6 +759,18 @@
             }
         }
 
+        const mtlsEnabled = document.getElementById('ep-mtls-enabled')?.checked || false;
+        const mtlsCert = document.getElementById('ep-mtls-cert')?.value.trim() || null;
+        const mtlsKey = document.getElementById('ep-mtls-key')?.value.trim() || null;
+        const mtlsCA = document.getElementById('ep-mtls-ca')?.value.trim() || null;
+
+        if (mtlsEnabled) {
+            payload.mtls_enabled = true;
+            payload.mtls_certificate_pem = mtlsCert;
+            payload.mtls_private_key = mtlsKey;
+            payload.mtls_ca_cert_pem = mtlsCA;
+        }
+
         try {
             const res = await fetch('/api/endpoints', {
                 method: 'POST',
@@ -849,6 +923,26 @@
             }
         } catch (err) {
             showToast("Network error removing destination", "error");
+        }
+    }
+
+    async function resetCircuit(epId, destId = null) {
+        let url = `/api/endpoints/${encodeURIComponent(epId)}/circuit/reset`;
+        if (destId) {
+            url += `?destination_id=${encodeURIComponent(destId)}`;
+        }
+        try {
+            showToast("Resetting circuit breaker...");
+            const res = await fetch(url, { method: 'POST' });
+            if (res.ok) {
+                const data = await res.json();
+                reloadWithToast(data.message || "Circuit breaker reset to CLOSED");
+            } else {
+                const err = await res.json().catch(() => ({}));
+                showToast(err.detail || "Failed to reset circuit breaker", "error");
+            }
+        } catch (err) {
+            showToast("Network error resetting circuit breaker", "error");
         }
     }
 

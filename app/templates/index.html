@@ -105,6 +105,13 @@
                             <span class="px-2 py-0.5 rounded text-xs shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
                                 {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
                             </span>
+                            {% set cb = endpoint_circuit_status.get(ep.id) if endpoint_circuit_status else None %}
+                            {% if cb and cb.state == 'open' %}
+                            <span class="px-2 py-0.5 rounded text-xs shrink-0 bg-rose-950 text-rose-300 border border-rose-600/60 flex items-center gap-1" title="Circuit Breaker OPEN">
+                                <span class="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
+                                CIRCUIT OPEN
+                            </span>
+                            {% endif %}
                         </div>
                         <div class="text-slate-400 mt-1 truncate" title="{{ ep.target_url }}">→ {{ ep.target_url }}</div>
                         {% if ep.filter_events_include or ep.filter_events_exclude %}

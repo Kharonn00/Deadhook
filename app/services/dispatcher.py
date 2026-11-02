@@ -6,6 +6,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple
 from urllib.parse import urljoin, urlsplit
 import httpx
+import ssl
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -20,11 +21,15 @@ from app.services.filter import evaluate_event_filter
 from app.services.queue import get_queue_broker
 from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
+from app.services.circuit_breaker import circuit_breaker, CircuitState
+from app.services.mtls import mtls_manager
 from app.services.metrics import (
     record_delivery_attempt,
     record_dead_letter,
     record_rate_limit_exceeded,
     record_event_filtered,
+    record_circuit_breaker_trip,
+    record_circuit_breaker_short_circuit,
 )
 
 logger = logging.getLogger(__name__)
@@ -245,9 +250,6 @@ async def dispatch_event(
         )
         return False, f"Rate limited: retry in {retry_after:.1f}s"
 
-    event.attempts_count += 1
-    attempt_num = event.attempts_count
-
     # Resolve target URL and custom headers (destination overrides endpoint defaults if fan-out event)
     if event.destination:
         target_url = event.destination.target_url
@@ -256,6 +258,44 @@ async def dispatch_event(
     else:
         target_url = endpoint.target_url
         merged_custom_headers = endpoint.custom_headers
+
+    is_tunnel_target = (target_url == "tunnel" or target_url.startswith("tunnel://"))
+    has_forwarder = tunnel_manager.has_active_forwarder(endpoint.id)
+
+    # Downstream Circuit Breaker Check (Track 18)
+    circuit_key = f"dst_{event.destination_id}" if event.destination_id else f"ep_{endpoint.id}"
+    is_probe = False
+    if not (has_forwarder or is_tunnel_target) and not is_manual_replay:
+        can_dispatch, cooldown_sec, is_probe = await circuit_breaker.acquire_permit(circuit_key)
+        if not can_dispatch:
+            record_circuit_breaker_short_circuit()
+            event.status = EventStatus.RETRYING
+            event.next_retry_at = utcnow() + timedelta(seconds=max(cooldown_sec, 1.0))
+            event.last_error = f"Circuit breaker OPEN for target (cooldown: {cooldown_sec:.1f}s). Delivery paused."
+            await session.commit()
+            logger.info(
+                f"Target {circuit_key} circuit breaker is OPEN. Fast-rescheduled event {event_id} in {cooldown_sec:.1f}s"
+            )
+            await broadcaster.broadcast_event(
+                user_id=endpoint.user_id,
+                event_data={
+                    "type": "event_updated",
+                    "event_id": event.id,
+                    "destination_name": event.destination_name,
+                    "status": event.status.value,
+                    "attempts_count": event.attempts_count,
+                    "max_retries": endpoint.max_retries,
+                    "last_status_code": None,
+                    "last_error": event.last_error,
+                    "latency_ms": 0,
+                    "is_success": False,
+                    "circuit_state": CircuitState.OPEN.value,
+                },
+            )
+            return False, f"Circuit breaker OPEN: retry in {cooldown_sec:.1f}s"
+
+    event.attempts_count += 1
+    attempt_num = event.attempts_count
 
     # Resolve payload transformation rules (destination rules take priority if present)
     active_rules = None
@@ -303,8 +343,6 @@ async def dispatch_event(
     error_msg: Optional[str] = None
     is_success = False
 
-    is_tunnel_target = (target_url == "tunnel" or target_url.startswith("tunnel://"))
-    has_forwarder = tunnel_manager.has_active_forwarder(endpoint.id)
     attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
 
     if has_forwarder or is_tunnel_target:
@@ -349,7 +387,26 @@ async def dispatch_event(
         try:
             current_target = target_url
             max_hops = 3
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+
+            # Mutual TLS (mTLS) Resolution (Track 19)
+            ssl_ctx = None
+            if event.destination and event.destination.mtls_enabled:
+                ssl_ctx = mtls_manager.get_ssl_context(
+                    target_key=f"dst_{event.destination.id}",
+                    cert_pem=event.destination.mtls_certificate_pem,
+                    key_pem=event.destination.mtls_private_key,
+                    ca_pem=event.destination.mtls_ca_cert_pem,
+                )
+            elif endpoint.mtls_enabled:
+                ssl_ctx = mtls_manager.get_ssl_context(
+                    target_key=f"ep_{endpoint.id}",
+                    cert_pem=endpoint.mtls_certificate_pem,
+                    key_pem=endpoint.mtls_private_key,
+                    ca_pem=endpoint.mtls_ca_cert_pem,
+                )
+
+            client_verify = ssl_ctx if ssl_ctx is not None else True
+            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, verify=client_verify) as client:
                 for hop in range(max_hops + 1):
                     validate_target_url(current_target)
 
@@ -432,6 +489,11 @@ async def dispatch_event(
             finished_at = utcnow()
             latency_ms = round((perf_end - perf_start) * 1000, 2)
             error_msg = f"Delivery timed out after {timeout}s"
+        except ssl.SSLError as ssl_err:
+            perf_end = time.perf_counter()
+            finished_at = utcnow()
+            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            error_msg = f"mTLS handshake error: {str(ssl_err)}"
         except httpx.RequestError as exc:
             perf_end = time.perf_counter()
             finished_at = utcnow()
@@ -472,6 +534,8 @@ async def dispatch_event(
             status_code_class = str(status_code)
     elif "Target security validation error" in (error_msg or ""):
         status_code_class = "security_error"
+    elif "mTLS handshake error" in (error_msg or ""):
+        status_code_class = "tls_error"
     elif "timed out" in (error_msg or ""):
         status_code_class = "timeout"
     elif "Network connection error" in (error_msg or ""):
@@ -489,6 +553,26 @@ async def dispatch_event(
     # State Transition Logic
     event.last_status_code = status_code
     event.last_error = error_msg
+
+    # Downstream Circuit Breaker Feedback (Track 18)
+    cb_state_val = None
+    if not (has_forwarder or is_tunnel_target):
+        if is_success:
+            await circuit_breaker.record_result(circuit_key, is_success=True)
+        else:
+            is_circuit_err = (
+                (status_code is not None and 500 <= status_code < 600)
+                or ("timed out" in (error_msg or "").lower())
+                or ("network connection error" in (error_msg or "").lower())
+                or ("connection error" in (error_msg or "").lower())
+            )
+            await circuit_breaker.record_result(circuit_key, is_success=False, is_circuit_error=is_circuit_err)
+            if is_circuit_err:
+                cb_info = await circuit_breaker.get_status(circuit_key)
+                if cb_info.get("state") == CircuitState.OPEN.value:
+                    record_circuit_breaker_trip()
+        cb_info = await circuit_breaker.get_status(circuit_key)
+        cb_state_val = cb_info.get("state")
 
     if is_success:
         event.status = EventStatus.DELIVERED
@@ -548,6 +632,7 @@ async def dispatch_event(
             "last_error": error_msg,
             "latency_ms": latency_ms,
             "is_success": is_success,
+            "circuit_state": cb_state_val,
         },
     )
 

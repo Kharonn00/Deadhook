@@ -213,6 +213,10 @@ class Endpoint(Base):
     archive_cold_storage: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
     custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     transformation_rules: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mtls_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    mtls_certificate_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    mtls_ca_cert_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -298,6 +302,26 @@ class Endpoint(Base):
         import json
         self.transformation_rules = json.dumps(rules)
 
+    @property
+    def mtls_private_key(self) -> Optional[str]:
+        """Decrypts and returns the mTLS client private key PEM."""
+        if not self.mtls_private_key_encrypted:
+            return None
+        from app.services.crypto import decrypt_payload
+        try:
+            return decrypt_payload(self.mtls_private_key_encrypted).decode("utf-8")
+        except Exception:
+            return None
+
+    @mtls_private_key.setter
+    def mtls_private_key(self, val: Optional[str]) -> None:
+        """Encrypts and stores the mTLS client private key PEM."""
+        if not val or not val.strip():
+            self.mtls_private_key_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        self.mtls_private_key_encrypted = encrypt_payload(val.encode("utf-8"))
+
 
 class EndpointDestination(Base):
     __tablename__ = "endpoint_destinations"
@@ -314,6 +338,10 @@ class EndpointDestination(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     transformation_rules: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mtls_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    mtls_certificate_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    mtls_ca_cert_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -366,6 +394,26 @@ class EndpointDestination(Base):
             return
         import json
         self.transformation_rules = json.dumps(rules)
+
+    @property
+    def mtls_private_key(self) -> Optional[str]:
+        """Decrypts and returns the destination mTLS client private key PEM."""
+        if not self.mtls_private_key_encrypted:
+            return None
+        from app.services.crypto import decrypt_payload
+        try:
+            return decrypt_payload(self.mtls_private_key_encrypted).decode("utf-8")
+        except Exception:
+            return None
+
+    @mtls_private_key.setter
+    def mtls_private_key(self, val: Optional[str]) -> None:
+        """Encrypts and stores the destination mTLS client private key PEM."""
+        if not val or not val.strip():
+            self.mtls_private_key_encrypted = None
+            return
+        from app.services.crypto import encrypt_payload
+        self.mtls_private_key_encrypted = encrypt_payload(val.encode("utf-8"))
 
 
 class WebhookEvent(Base):

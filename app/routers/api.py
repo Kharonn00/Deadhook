@@ -26,8 +26,15 @@ from app.schemas import (
     RetentionSweepResponse,
     TransformTestRequest,
     TransformTestResponse,
+    EndpointCircuitResponse,
+    CircuitBreakerStatus,
+    CircuitResetResponse,
+    MTLSValidateRequest,
+    MTLSValidateResponse,
 )
 from app.services.dispatcher import dispatch_event
+from app.services.circuit_breaker import circuit_breaker, CircuitState
+from app.services.mtls import mtls_manager, validate_mtls_credentials
 from app.services.auth import get_current_user
 from app.services.archival import execute_retention_sweep
 from app.services.tunnel import tunnel_manager
@@ -61,6 +68,12 @@ def _format_destination(d: EndpointDestination, mask_secret: bool = False) -> De
         is_active=d.is_active,
         custom_headers=display_d_headers,
         transformation_rules=d.parsed_transformation_rules,
+        mtls_enabled=d.mtls_enabled,
+        mtls_certificate_pem=d.mtls_certificate_pem,
+        mtls_ca_cert_pem=d.mtls_ca_cert_pem,
+        has_mtls_certificate=bool(d.mtls_certificate_pem),
+        has_mtls_private_key=bool(d.mtls_private_key_encrypted),
+        has_mtls_ca_cert=bool(d.mtls_ca_cert_pem),
         created_at=d.created_at,
         updated_at=d.updated_at,
     )
@@ -120,6 +133,12 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         archive_cold_storage=endpoint.archive_cold_storage,
         custom_headers=display_headers,
         transformation_rules=endpoint.parsed_transformation_rules,
+        mtls_enabled=endpoint.mtls_enabled,
+        mtls_certificate_pem=endpoint.mtls_certificate_pem,
+        mtls_ca_cert_pem=endpoint.mtls_ca_cert_pem,
+        has_mtls_certificate=bool(endpoint.mtls_certificate_pem),
+        has_mtls_private_key=bool(endpoint.mtls_private_key_encrypted),
+        has_mtls_ca_cert=bool(endpoint.mtls_ca_cert_pem),
         has_active_tunnel=tunnel_manager.has_active_forwarder(endpoint.id),
         destinations=dests,
         created_at=endpoint.created_at,
@@ -242,7 +261,12 @@ async def create_endpoint(
         retention_days_delivered=payload.retention_days_delivered,
         retention_days_dead_letter=payload.retention_days_dead_letter,
         archive_cold_storage=payload.archive_cold_storage,
+        mtls_enabled=payload.mtls_enabled,
+        mtls_certificate_pem=payload.mtls_certificate_pem,
+        mtls_ca_cert_pem=payload.mtls_ca_cert_pem,
     )
+    if payload.mtls_private_key:
+        endpoint.mtls_private_key = payload.mtls_private_key
     if payload.custom_headers:
         endpoint.set_custom_headers(payload.custom_headers)
     if payload.transformation_rules:
@@ -355,6 +379,10 @@ async def update_endpoint(
     if "transformation_rules" in update_data:
         rules = update_data.pop("transformation_rules")
         endpoint.set_transformation_rules(rules)
+    if "mtls_private_key" in update_data:
+        pk_val = update_data.pop("mtls_private_key")
+        if pk_val:
+            endpoint.mtls_private_key = pk_val
 
     for field, value in update_data.items():
         setattr(endpoint, field, value)
@@ -364,6 +392,7 @@ async def update_endpoint(
 
     invalidate_endpoint_cache(slug=old_slug, secret_token=old_secret)
     invalidate_endpoint_cache(slug=endpoint.slug, secret_token=endpoint.secret_token)
+    mtls_manager.invalidate(f"ep_{endpoint.id}")
 
     return _format_endpoint(endpoint, mask_secret=False)
 
@@ -386,13 +415,117 @@ async def delete_endpoint(
 
     slug = endpoint.slug
     secret = endpoint.secret_token
+    ep_id = endpoint.id
 
     await db.delete(endpoint)
     await db.commit()
 
     invalidate_endpoint_cache(slug=slug, secret_token=secret)
+    mtls_manager.invalidate(f"ep_{ep_id}")
 
     return None
+
+
+@router.get("/endpoints/{id_or_slug}/circuit", response_model=EndpointCircuitResponse)
+async def get_endpoint_circuit(
+    id_or_slug: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve circuit breaker status for an endpoint and all associated destinations."""
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
+    )
+    res = await db.execute(stmt)
+    endpoint = res.scalar_one_or_none()
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    primary_key = f"ep_{endpoint.id}"
+    ep_status = await circuit_breaker.get_status(primary_key)
+    primary_cb = CircuitBreakerStatus(
+        key=primary_key,
+        target_name=endpoint.name,
+        target_url=endpoint.target_url,
+        state=ep_status["state"],
+        failure_count=ep_status["failure_count"],
+        failure_threshold=ep_status["failure_threshold"],
+        success_count=ep_status["success_count"],
+        success_threshold=ep_status["success_threshold"],
+        cooldown_remaining_sec=ep_status["cooldown_remaining_sec"],
+        is_active=endpoint.is_active,
+    )
+
+    destinations_cb = []
+    for dst in endpoint.destinations:
+        dst_key = f"dst_{dst.id}"
+        dst_status = await circuit_breaker.get_status(dst_key)
+        destinations_cb.append(
+            CircuitBreakerStatus(
+                key=dst_key,
+                target_name=dst.name,
+                target_url=dst.target_url,
+                state=dst_status["state"],
+                failure_count=dst_status["failure_count"],
+                failure_threshold=dst_status["failure_threshold"],
+                success_count=dst_status["success_count"],
+                success_threshold=dst_status["success_threshold"],
+                cooldown_remaining_sec=dst_status["cooldown_remaining_sec"],
+                is_active=dst.is_active,
+            )
+        )
+
+    return EndpointCircuitResponse(
+        endpoint_id=endpoint.id,
+        slug=endpoint.slug,
+        primary_target=primary_cb,
+        destinations=destinations_cb,
+    )
+
+
+@router.post("/endpoints/{id_or_slug}/circuit/reset", response_model=CircuitResetResponse)
+async def reset_endpoint_circuit(
+    id_or_slug: str,
+    destination_id: Optional[str] = Query(None, description="Optional fan-out destination ID to reset"),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Manually reset the circuit breaker for an endpoint target or destination back to CLOSED."""
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
+    )
+    res = await db.execute(stmt)
+    endpoint = res.scalar_one_or_none()
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    if destination_id:
+        target_dst = next((d for d in endpoint.destinations if d.id == destination_id), None)
+        if not target_dst:
+            raise HTTPException(status_code=404, detail="Destination not found on this endpoint")
+        reset_key = f"dst_{target_dst.id}"
+        target_label = f"Destination '{target_dst.name}'"
+    else:
+        reset_key = f"ep_{endpoint.id}"
+        target_label = f"Endpoint '{endpoint.name}'"
+
+    await circuit_breaker.reset(reset_key)
+    return CircuitResetResponse(
+        success=True,
+        message=f"{target_label} circuit breaker reset to CLOSED.",
+        key=reset_key,
+        state=CircuitState.CLOSED.value,
+    )
 
 
 # --- Endpoint Destinations (Multi-Destination Fan-Out) ---
@@ -474,7 +607,12 @@ async def create_destination(
         name=payload.name,
         target_url=payload.target_url,
         is_active=payload.is_active,
+        mtls_enabled=payload.mtls_enabled,
+        mtls_certificate_pem=payload.mtls_certificate_pem,
+        mtls_ca_cert_pem=payload.mtls_ca_cert_pem,
     )
+    if payload.mtls_private_key:
+        dest.mtls_private_key = payload.mtls_private_key
     if payload.custom_headers:
         dest.set_custom_headers(payload.custom_headers)
     if payload.transformation_rules:
@@ -487,17 +625,7 @@ async def create_destination(
     # Invalidate cached endpoint in memory so ingress picks up new destinations
     invalidate_endpoint_cache(endpoint.slug, endpoint.secret_token)
 
-    return DestinationResponse(
-        id=dest.id,
-        endpoint_id=dest.endpoint_id,
-        name=dest.name,
-        target_url=dest.target_url,
-        is_active=dest.is_active,
-        custom_headers=dest.custom_headers,
-        transformation_rules=dest.parsed_transformation_rules,
-        created_at=dest.created_at,
-        updated_at=dest.updated_at,
-    )
+    return _format_destination(dest, mask_secret=False)
 
 
 @router.put("/endpoints/{endpoint_id}/destinations/{destination_id}", response_model=DestinationResponse)
@@ -559,24 +687,23 @@ async def update_destination(
         dest.set_custom_headers(payload.custom_headers)
     if payload.transformation_rules is not None:
         dest.set_transformation_rules(payload.transformation_rules)
+    if payload.mtls_enabled is not None:
+        dest.mtls_enabled = payload.mtls_enabled
+    if payload.mtls_certificate_pem is not None:
+        dest.mtls_certificate_pem = payload.mtls_certificate_pem
+    if payload.mtls_private_key is not None:
+        dest.mtls_private_key = payload.mtls_private_key
+    if payload.mtls_ca_cert_pem is not None:
+        dest.mtls_ca_cert_pem = payload.mtls_ca_cert_pem
 
     dest.updated_at = utcnow()
     await db.commit()
     await db.refresh(dest)
 
     invalidate_endpoint_cache(dest.endpoint.slug, dest.endpoint.secret_token)
+    mtls_manager.invalidate(f"dst_{dest.id}")
 
-    return DestinationResponse(
-        id=dest.id,
-        endpoint_id=dest.endpoint_id,
-        name=dest.name,
-        target_url=dest.target_url,
-        is_active=dest.is_active,
-        custom_headers=dest.custom_headers,
-        transformation_rules=dest.parsed_transformation_rules,
-        created_at=dest.created_at,
-        updated_at=dest.updated_at,
-    )
+    return _format_destination(dest, mask_secret=False)
 
 
 @router.delete("/endpoints/{endpoint_id}/destinations/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -604,11 +731,13 @@ async def delete_destination(
 
     slug = dest.endpoint.slug
     token = dest.endpoint.secret_token
+    dst_id = dest.id
 
     await db.delete(dest)
     await db.commit()
 
     invalidate_endpoint_cache(slug, token)
+    mtls_manager.invalidate(f"dst_{dst_id}")
     return None
 
 
@@ -922,4 +1051,22 @@ async def test_transformations(
             error=str(exc),
             latency_ms=latency_ms,
         )
+
+
+# --- Mutual TLS (mTLS) Credentials Validator ---
+
+@router.post("/mtls/validate", response_model=MTLSValidateResponse)
+async def validate_mtls(
+    payload: MTLSValidateRequest,
+    user: User = Depends(get_current_user),
+):
+    """Validate client certificate and private key pairing and format without persistence."""
+    is_valid, err = validate_mtls_credentials(
+        cert_pem=payload.certificate_pem,
+        key_pem=payload.private_key_pem,
+        ca_pem=payload.ca_cert_pem,
+    )
+    if not is_valid:
+        return MTLSValidateResponse(valid=False, error=err, message="mTLS validation failed")
+    return MTLSValidateResponse(valid=True, error=None, message="mTLS credentials are valid and key pair matches")
 

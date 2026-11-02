@@ -73,6 +73,10 @@ class EndpointBase(BaseModel):
         default=None,
         description="Declarative payload transformation rules applied before dispatch",
     )
+    mtls_enabled: bool = Field(default=False, description="Enable Mutual TLS client certificate presentation")
+    mtls_certificate_pem: Optional[str] = Field(default=None, description="Client X.509 certificate chain (PEM format)")
+    mtls_private_key: Optional[str] = Field(default=None, description="Client private key (PEM format)")
+    mtls_ca_cert_pem: Optional[str] = Field(default=None, description="Optional custom CA certificate bundle (PEM format)")
 
     @field_validator("custom_headers")
     @classmethod
@@ -116,6 +120,10 @@ class EndpointUpdate(BaseModel):
     archive_cold_storage: Optional[bool] = None
     custom_headers: Optional[Dict[str, str]] = None
     transformation_rules: Optional[List[Dict[str, Any]]] = None
+    mtls_enabled: Optional[bool] = None
+    mtls_certificate_pem: Optional[str] = None
+    mtls_private_key: Optional[str] = None
+    mtls_ca_cert_pem: Optional[str] = None
 
     @field_validator("custom_headers")
     @classmethod
@@ -145,6 +153,10 @@ class EndpointResponse(EndpointBase):
     secret_token: str
     ingest_url: str
     has_active_tunnel: bool = False
+    has_mtls_certificate: bool = False
+    has_mtls_private_key: bool = False
+    has_mtls_ca_cert: bool = False
+    mtls_private_key: Optional[str] = Field(default=None, exclude=True)
     destinations: List["DestinationResponse"] = []
     created_at: datetime
     updated_at: datetime
@@ -164,6 +176,10 @@ class DestinationBase(BaseModel):
         default=None,
         description="Optional per-destination payload transformation rules applied before dispatch",
     )
+    mtls_enabled: bool = Field(default=False, description="Enable Mutual TLS client certificate presentation")
+    mtls_certificate_pem: Optional[str] = Field(default=None, description="Client X.509 certificate chain (PEM format)")
+    mtls_private_key: Optional[str] = Field(default=None, description="Client private key (PEM format)")
+    mtls_ca_cert_pem: Optional[str] = Field(default=None, description="Optional custom CA certificate bundle (PEM format)")
 
     @field_validator("custom_headers")
     @classmethod
@@ -195,6 +211,10 @@ class DestinationUpdate(BaseModel):
     is_active: Optional[bool] = None
     custom_headers: Optional[Dict[str, str]] = None
     transformation_rules: Optional[List[Dict[str, Any]]] = None
+    mtls_enabled: Optional[bool] = None
+    mtls_certificate_pem: Optional[str] = None
+    mtls_private_key: Optional[str] = None
+    mtls_ca_cert_pem: Optional[str] = None
 
     @field_validator("custom_headers")
     @classmethod
@@ -221,6 +241,10 @@ class DestinationResponse(DestinationBase):
 
     id: str
     endpoint_id: str
+    has_mtls_certificate: bool = False
+    has_mtls_private_key: bool = False
+    has_mtls_ca_cert: bool = False
+    mtls_private_key: Optional[str] = Field(default=None, exclude=True)
     created_at: datetime
     updated_at: datetime
 
@@ -426,4 +450,47 @@ class OtpRequest(BaseModel):
 class OtpVerifyRequest(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
+
+
+# --- Circuit Breaker Schemas (Track 18) ---
+
+class CircuitBreakerStatus(BaseModel):
+    key: str
+    target_name: str
+    target_url: str
+    state: str
+    failure_count: int
+    failure_threshold: int
+    success_count: int
+    success_threshold: int
+    cooldown_remaining_sec: float
+    is_active: bool
+
+
+class EndpointCircuitResponse(BaseModel):
+    endpoint_id: str
+    slug: str
+    primary_target: CircuitBreakerStatus
+    destinations: List[CircuitBreakerStatus] = Field(default_factory=list)
+
+
+class CircuitResetResponse(BaseModel):
+    success: bool
+    message: str
+    key: str
+    state: str
+
+
+# --- Mutual TLS (mTLS) Schemas (Track 19) ---
+
+class MTLSValidateRequest(BaseModel):
+    certificate_pem: str = Field(..., description="Client X.509 certificate PEM")
+    private_key_pem: str = Field(..., description="Client private key PEM")
+    ca_cert_pem: Optional[str] = Field(None, description="Optional custom CA certificate PEM")
+
+
+class MTLSValidateResponse(BaseModel):
+    valid: bool
+    error: Optional[str] = None
+    message: str
 
