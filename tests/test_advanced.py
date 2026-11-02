@@ -100,14 +100,13 @@ async def test_hmac_signature_verification_passthrough(setup_test_db):
     received_forward_content = None
     received_signature_header = None
 
-    async def mock_downstream_request(*args, **kwargs):
+    async def mock_downstream_request(request, **kwargs):
         nonlocal received_forward_content, received_signature_header
-        received_forward_content = kwargs.get("content")
-        received_headers = kwargs.get("headers", {})
-        received_signature_header = received_headers.get("X-Signature-256")
+        received_forward_content = request.content
+        received_signature_header = request.headers.get("X-Signature-256")
         return httpx.Response(200, json={"received": True})
 
-    with patch.object(httpx.AsyncClient, "request", side_effect=mock_downstream_request):
+    with patch.object(httpx.AsyncClient, "send", side_effect=mock_downstream_request):
         async with database.AsyncSessionLocal() as session:
             success, err = await dispatch_event(session, event_id)
             assert success is True
@@ -148,7 +147,7 @@ async def test_non_retryable_400_moves_straight_to_dlq(setup_test_db):
 
     # Downstream returns 400 Bad Request
     mock_400 = httpx.Response(400, text="Bad Request: Missing customer_id")
-    with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as mock_req:
+    with patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = mock_400
 
         async with database.AsyncSessionLocal() as session:
@@ -310,7 +309,7 @@ async def test_filter_dispatcher_integration(setup_test_db):
         id_not_included = evt_not_included.id
 
     mock_resp = httpx.Response(200, json={"received": True})
-    with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as mock_req:
+    with patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = mock_resp
 
         async with database.AsyncSessionLocal() as session:

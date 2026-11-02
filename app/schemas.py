@@ -495,6 +495,30 @@ class CircuitResetResponse(BaseModel):
     state: str
 
 
+# --- Latency SLA Schemas (Track 22) ---
+
+class LatencySlaStatus(BaseModel):
+    key: str
+    target_name: str
+    target_url: str
+    state: str
+    p50_ms: float
+    p95_ms: float
+    samples: int
+    threshold_ms: float
+    min_samples: int
+    breach_count: int
+    cooldown_remaining_sec: float
+
+
+class EndpointLatencyResponse(BaseModel):
+    endpoint_id: str
+    slug: str
+    sla_enabled: bool
+    primary_target: LatencySlaStatus
+    destinations: List[LatencySlaStatus] = Field(default_factory=list)
+
+
 # --- Mutual TLS (mTLS) Schemas (Track 19) ---
 
 class MTLSValidateRequest(BaseModel):

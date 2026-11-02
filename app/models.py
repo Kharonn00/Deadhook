@@ -1,4 +1,5 @@
 import enum
+import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
@@ -22,6 +23,9 @@ from app.database import Base
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+logger = logging.getLogger(__name__)
 
 
 def generate_id(prefix: str) -> str:
@@ -243,18 +247,35 @@ class Endpoint(Base):
     )
 
     @property
+    def provider_secret_configured(self) -> bool:
+        """True when a secret is stored, whether or not it can be decrypted."""
+        return bool(self.provider_secret_encrypted)
+
+    @property
     def provider_secret(self) -> Optional[str]:
-        """Decrypts and returns the provider signing secret."""
+        """Decrypts and returns the provider signing secret.
+
+        A legacy plaintext value returns as written. A value that fails
+        authentication returns None and logs a critical error. The raw
+        ciphertext is never returned as a secret.
+        """
         if not self.provider_secret_encrypted:
             return None
-        from app.services.crypto import decrypt_payload
+        from app.services.crypto import PayloadIntegrityError, decrypt_payload
         try:
             return decrypt_payload(self.provider_secret_encrypted).decode("utf-8")
-        except Exception:
-            try:
-                return self.provider_secret_encrypted.decode("utf-8")
-            except Exception:
-                return None
+        except PayloadIntegrityError:
+            logger.critical(
+                f"Provider secret for endpoint {self.id} failed authentication. "
+                f"The stored value is corrupted, or the encryption key changed."
+            )
+            return None
+        except UnicodeDecodeError:
+            logger.warning(
+                f"Provider secret for endpoint {self.id} is not valid UTF-8. "
+                f"The value cannot be used as a signing secret."
+            )
+            return None
 
     @provider_secret.setter
     def provider_secret(self, val: Optional[str]) -> None:

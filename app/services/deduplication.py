@@ -28,6 +28,36 @@ logger = logging.getLogger(__name__)
 MAX_KEY_LENGTH = 255
 DEFAULT_MAX_CACHE_ENTRIES = 50000
 
+# Removes a reservation only when it still belongs to the calling event.
+# This prevents a failed request from deleting another request's reservation.
+LUA_RELEASE_RESERVATION = """
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"""
+
+
+def _dedup_redis_key(endpoint_id: str, idempotency_key: str) -> str:
+    """Builds the distributed reservation key for one endpoint and key."""
+    return f"deadhook:dedup:{endpoint_id}:{idempotency_key}"
+
+
+def _get_dedup_redis_client():
+    """Returns the active Redis client, or None when the broker is not Redis.
+
+    RedisQueueBroker keeps its client in `_client`. Older code read `_redis`,
+    which never exists, so the distributed path was unreachable. Both names are
+    accepted here so a future rename cannot break deduplication silently.
+    """
+    if getattr(settings, "QUEUE_BACKEND", "builtin").lower() != "redis":
+        return None
+
+    from app.services.queue import get_queue_broker
+
+    broker = get_queue_broker()
+    return getattr(broker, "_client", None) or getattr(broker, "_redis", None)
+
 
 def _extract_json_path(data: Any, path: str) -> Optional[str]:
     """Traverses a parsed JSON structure using dot-separated notation.
@@ -204,11 +234,9 @@ class DeduplicationStore:
         # Check Redis if distributed broker is enabled
         if getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis":
             try:
-                from app.services.queue import get_queue_broker
-                broker = get_queue_broker()
-                redis_client = getattr(broker, "_redis", None)
+                redis_client = _get_dedup_redis_client()
                 if redis_client is not None:
-                    redis_key = f"deadhook:dedup:{endpoint_id}:{idempotency_key}"
+                    redis_key = _dedup_redis_key(endpoint_id, idempotency_key)
                     was_set = await redis_client.set(redis_key, event_id, nx=True, ex=safe_window)
                     if was_set:
                         return False, None
@@ -243,6 +271,34 @@ class DeduplicationStore:
 
             self._entries[composite_key] = (now + float(safe_window), event_id)
             return False, None
+
+    async def release(self, endpoint_id: str, idempotency_key: str, event_id: str) -> None:
+        """Revokes a reservation that the calling request created.
+
+        The reservation is removed only when it still maps to event_id. Call
+        this method when the request did not store its event. Without the
+        release, a later legitimate retry is rejected as a duplicate of an
+        event that does not exist.
+        """
+        if getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis":
+            try:
+                redis_client = _get_dedup_redis_client()
+                if redis_client is not None:
+                    await redis_client.eval(
+                        LUA_RELEASE_RESERVATION,
+                        1,
+                        _dedup_redis_key(endpoint_id, idempotency_key),
+                        event_id,
+                    )
+                    return
+            except Exception as exc:
+                logger.warning(f"Redis deduplication release failed: {exc}")
+
+        composite_key = f"{endpoint_id}:{idempotency_key}"
+        async with self._lock:
+            existing = self._entries.get(composite_key)
+            if existing is not None and existing[1] == event_id:
+                self._entries.pop(composite_key, None)
 
     def _evict_expired(self, now: float) -> None:
         """Removes expired entries from the in-memory sliding window."""

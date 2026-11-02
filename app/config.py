@@ -86,6 +86,24 @@ class Settings(BaseSettings):
     CIRCUIT_FAILURE_THRESHOLD: int = 5
     CIRCUIT_RECOVERY_TIME_SEC: float = 30.0
     CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD: int = 2
+    # A HALF_OPEN trial probe must report a result within this period.
+    # After this period the probe is treated as abandoned and reclaimed.
+    # Bound: (max_hops + 1) x max_timeout + 20s margin = 60s at defaults.
+    CIRCUIT_PROBE_TIMEOUT_SEC: float = 60.0
+
+    # Dispatch bounds. These values also define the worker lease floor.
+    MAX_REDIRECT_HOPS: int = 3
+    MAX_ENDPOINT_TIMEOUT_SEC: float = 120.0
+    LEASE_SAFETY_MARGIN_SEC: float = 30.0
+
+    # Latency SLA Monitoring & Alerting (Track 22)
+    # A target breaches when p95 >= LATENCY_SLA_P95_MS over the rolling window.
+    LATENCY_SLA_ENABLED: bool = True
+    LATENCY_SLA_P95_MS: float = 2000.0
+    LATENCY_SLA_WINDOW_SIZE: int = 200
+    LATENCY_SLA_MIN_SAMPLES: int = 20
+    # One alert per target per cooldown period.
+    LATENCY_SLA_COOLDOWN_SEC: float = 300.0
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":

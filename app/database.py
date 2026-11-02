@@ -68,6 +68,17 @@ def _migrate_sqlite_schema(sync_conn) -> None:
         if not cursor.fetchone():
             return
 
+        # Alembic owns the schema once its version table holds a revision. The
+        # raw ALTER statements below exist only for databases created before
+        # Alembic was introduced. Running both paths lets the two disagree: the
+        # version table then claims a schema that the raw DDL changed.
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='alembic_version';")
+        if cursor.fetchone():
+            cursor.execute("SELECT version_num FROM alembic_version;")
+            if cursor.fetchone():
+                logger.debug("Alembic manages this SQLite database. Skipping the legacy column backfill.")
+                return
+
         cursor.execute("PRAGMA table_info(endpoints);")
         existing_cols = {row[1] for row in cursor.fetchall()}
 

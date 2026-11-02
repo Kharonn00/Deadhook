@@ -13,7 +13,7 @@ from app.services.transform import (
 )
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload, decrypt_payload
-from tests.conftest import TestSessionLocal
+from tests.conftest import TestSessionLocal, http_response as httpx_response
 
 
 def test_path_parsing_and_operations():
@@ -198,16 +198,11 @@ async def test_dispatcher_with_transformations(auth_client):
     # 3. Mock HTTP client and execute dispatch
     captured_requests = []
 
-    async def mock_request(*args, **kwargs):
-        captured_requests.append(kwargs)
-        mock_resp = AsyncMock()
-        mock_resp.status_code = 200
-        mock_resp.headers = {"Content-Type": "application/json"}
-        mock_resp.text = '{"status": "ok"}'
-        mock_resp.reason_phrase = "OK"
-        return mock_resp
+    async def mock_send(request, **kwargs):
+        captured_requests.append(request)
+        return httpx_response(200, content=b'{"status": "ok"}', headers={"Content-Type": "application/json"})
 
-    with patch("httpx.AsyncClient.request", side_effect=mock_request):
+    with patch("httpx.AsyncClient.send", side_effect=mock_send):
         async with TestSessionLocal() as session:
             success, err = await dispatch_event(session, event_id)
 
@@ -216,14 +211,14 @@ async def test_dispatcher_with_transformations(auth_client):
     sent_request = captured_requests[0]
 
     # Verify downstream received transformed JSON
-    sent_content = sent_request["content"]
+    sent_content = sent_request.content
     sent_data = json.loads(sent_content.decode("utf-8"))
     assert sent_data["accountId"] == "acc_777"
     assert sent_data["injected_by"] == "deadhook"
     assert "account_id" not in sent_data
 
     # Verify custom tracing header was injected
-    assert sent_request["headers"]["X-DeadHook-Transformed"] == "true"
+    assert sent_request.headers["X-DeadHook-Transformed"] == "true"
 
     # 4. Verify durable storage: raw_payload in DB must still equal original raw bytes!
     async with TestSessionLocal() as session:

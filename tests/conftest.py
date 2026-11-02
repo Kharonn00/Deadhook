@@ -19,6 +19,16 @@ test_engine = create_async_engine(TEST_DB_URL, echo=False)
 TestSessionLocal = async_sessionmaker(bind=test_engine, class_=AsyncSession, expire_on_commit=False)
 
 
+def http_response(status_code: int = 200, content: bytes = b"", headers: dict | None = None) -> httpx.Response:
+    """Builds a real httpx.Response for dispatcher tests.
+
+    The dispatcher reads the downstream body with aiter_bytes() and closes the
+    response with aclose(). A mock object cannot do either, so tests patch
+    httpx.AsyncClient.send with this factory.
+    """
+    return httpx.Response(status_code, content=content, headers=headers or {})
+
+
 async def override_get_db():
     async with TestSessionLocal() as session:
         yield session

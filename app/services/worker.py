@@ -16,6 +16,35 @@ from app.services.metrics import record_worker_sweep
 logger = logging.getLogger(__name__)
 
 
+def lease_floor_sec() -> float:
+    """Returns the shortest safe delivery lease in seconds.
+
+    The lease must outlast the slowest dispatch: every redirect hop at the
+    maximum endpoint timeout, plus bookkeeping margin.
+    """
+    return (
+        (settings.MAX_REDIRECT_HOPS + 1) * settings.MAX_ENDPOINT_TIMEOUT_SEC
+        + settings.LEASE_SAFETY_MARGIN_SEC
+    )
+
+
+def lease_duration_sec() -> float:
+    """Returns the delivery lease in seconds, raised to the safe floor.
+
+    A configured value below the floor cannot protect a dispatch that is still
+    running. It is raised to the floor and reported once at import.
+    """
+    return max(float(settings.WORKER_LEASE_DURATION_SEC), lease_floor_sec())
+
+
+_configured_lease = float(settings.WORKER_LEASE_DURATION_SEC)
+if _configured_lease < lease_floor_sec():
+    logger.warning(
+        f"WORKER_LEASE_DURATION_SEC={_configured_lease}s is below the safe floor "
+        f"{lease_floor_sec()}s. The floor is used."
+    )
+
+
 class RetryWorker:
     def __init__(self):
         self.is_running = False
@@ -61,8 +90,7 @@ class RetryWorker:
         """Atomically claims a delivery lease on the event to prevent duplicate dispatch."""
         async with AsyncSessionLocal() as lease_session:
             lease_now = utcnow()
-            # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
-            lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 510.0)
+            lease_duration = lease_duration_sec()
             lease_expiry = lease_now + timedelta(seconds=lease_duration)
             claim_stmt = (
                 update(WebhookEvent)
@@ -124,8 +152,7 @@ class RetryWorker:
         start_time = time.perf_counter()
         claimed_count = 0
         now = utcnow()
-        # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
-        lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 510.0)
+        lease_duration = lease_duration_sec()
         stale_cutoff = now - timedelta(seconds=lease_duration)
         async with AsyncSessionLocal() as session:
             # Fetch due RETRYING events and stale orphaned PENDING events

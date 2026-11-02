@@ -12,6 +12,7 @@ from app.database import init_db
 from app.services.worker import retry_worker
 from app.services.archival import archival_sweeper
 from app.services.queue import get_queue_broker
+from app.services.latency_sla import latency_sla
 from app.routers import ingest, api, dashboard, auth, billing, metrics, tunnel
 
 # Configure logging
@@ -52,6 +53,8 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down DeadHook background retry worker...")
     await retry_worker.stop()
     await broker.stop()
+    # Give in-flight latency SLA alerts a chance to reach the webhook.
+    await latency_sla.flush()
     logger.info("DeadHook stopped.")
 
 

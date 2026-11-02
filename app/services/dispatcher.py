@@ -16,12 +16,13 @@ from app.models import WebhookEvent, Endpoint, DeliveryAttempt, EventStatus, utc
 from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
 from app.services.crypto import decrypt_payload, PayloadIntegrityError
-from app.services.ssrf import validate_target_url
+from app.services.ssrf import resolve_and_validate
 from app.services.filter import evaluate_event_filter
 from app.services.queue import get_queue_broker
 from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
 from app.services.circuit_breaker import circuit_breaker, CircuitState
+from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager
 from app.services.metrics import (
     record_delivery_attempt,
@@ -386,7 +387,7 @@ async def dispatch_event(
     else:
         try:
             current_target = target_url
-            max_hops = 3
+            max_hops = settings.MAX_REDIRECT_HOPS
 
             # Mutual TLS (mTLS) Resolution (Track 19)
             ssl_ctx = None
@@ -413,42 +414,40 @@ async def dispatch_event(
                     if (attempt_deadline - time.monotonic()) <= 0:
                         error_msg = f"Dispatch timed out across redirect chain ({max_hops} hops)"
                         break
-                    validate_target_url(current_target)
+                    resolved = await resolve_and_validate(current_target)
+                    connect_url = resolved.connect_url
+                    hop_headers = forward_headers
+                    hop_extensions: Dict[str, Any] = {}
+                    if resolved.pinned:
+                        # Connect to the validated IP address.
+                        # Host and TLS SNI keep the logical hostname.
+                        hop_headers = {**forward_headers, "host": resolved.host_header}
+                        if resolved.sni_hostname:
+                            hop_extensions = {"sni_hostname": resolved.sni_hostname}
 
-                    # Check if client.request has been mocked (e.g. by unit tests)
-                    from unittest.mock import Mock
-                    if isinstance(client.request, Mock) or hasattr(client.request, "mock_calls"):
-                        response = await client.request(
-                            method=event.http_method,
-                            url=current_target,
-                            headers=forward_headers,
-                            params=event.query_params or {} if hop == 0 else {},
-                            content=dispatch_payload,
-                        )
+                    # One send path for production and for tests: a prepared
+                    # request with a bounded streaming read. Tests patch
+                    # httpx.AsyncClient.send and return a real httpx.Response.
+                    req_obj = client.build_request(
+                        method=event.http_method,
+                        url=connect_url,
+                        headers=hop_headers,
+                        params=event.query_params or {} if hop == 0 else {},
+                        content=dispatch_payload,
+                        extensions=hop_extensions,
+                    )
+                    response = await client.send(req_obj, stream=True)
+                    try:
                         status_code = response.status_code
                         resp_headers = dict(response.headers)
-                        resp_body_snippet = response.text[:4096] if response.text else None
-                    else:
-                        # Bounded streaming read up to 4KB to prevent memory exhaustion from large or infinite bodies
-                        req_obj = client.build_request(
-                            method=event.http_method,
-                            url=current_target,
-                            headers=forward_headers,
-                            params=event.query_params or {} if hop == 0 else {},
-                            content=dispatch_payload,
-                        )
-                        response = await client.send(req_obj, stream=True)
-                        try:
-                            status_code = response.status_code
-                            resp_headers = dict(response.headers)
-                            body_chunks = bytearray()
-                            async for chunk in response.aiter_bytes():
-                                body_chunks.extend(chunk)
-                                if len(body_chunks) >= 4096:
-                                    break
-                            resp_body_snippet = body_chunks[:4096].decode("utf-8", errors="replace") if body_chunks else None
-                        finally:
-                            await response.aclose()
+                        body_chunks = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            body_chunks.extend(chunk)
+                            if len(body_chunks) >= 4096:
+                                break
+                        resp_body_snippet = body_chunks[:4096].decode("utf-8", errors="replace") if body_chunks else None
+                    finally:
+                        await response.aclose()
 
                     # Validate redirects explicitly with per-hop SSRF check
                     if 300 <= status_code < 400 and "location" in response.headers:
@@ -553,6 +552,17 @@ async def dispatch_event(
         is_success=is_success,
         is_manual_replay=is_manual_replay,
         latency_sec=latency_ms / 1000.0,
+    )
+
+    # Rolling latency SLA feedback (Track 22). This never blocks the delivery:
+    # it appends one sample and, on a new breach, awaits one alert POST.
+    await latency_sla.record(
+        circuit_key,
+        latency_ms,
+        target_url=target_url,
+        endpoint_name=(
+            f"{endpoint.name} [{event.destination_name}]" if event.destination_name else endpoint.name
+        ),
     )
 
     # State Transition Logic

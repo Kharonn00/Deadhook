@@ -187,6 +187,72 @@ async def test_dispatcher_fast_reschedule_without_burning_retries(client, setup_
 
 
 @pytest.mark.asyncio
+async def test_abandoned_probe_is_reclaimed_so_circuit_cannot_wedge():
+    """Verify an abandoned HALF_OPEN probe cannot stall a target forever.
+
+    A dispatch that raises between acquire_permit() and record_result() never
+    releases the probe. Without a reclaim rule, every later event is deferred
+    indefinitely and the target stays dead until a manual reset.
+    """
+    key = "test_target_abandoned_probe"
+    await circuit_breaker.reset(key)
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    # Expire the cooldown so the breaker grants the first trial probe.
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+
+    allowed, _, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert is_probe is True
+
+    # A live probe still throttles other events.
+    allowed, wait_sec, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is False
+    assert wait_sec == 5.0
+    assert is_probe is False
+
+    # Age the probe past the reclaim timeout. This models a dispatch that aborted.
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].probe_started_at = (
+            time.monotonic() - (settings.CIRCUIT_PROBE_TIMEOUT_SEC + 1.0)
+        )
+
+    allowed, cooldown, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert cooldown == 0.0
+    assert is_probe is True
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_live_probe_within_timeout_is_not_reclaimed():
+    """Verify the reclaim rule does not steal a probe that is still in flight."""
+    key = "test_target_live_probe"
+    await circuit_breaker.reset(key)
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+
+    allowed, _, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True
+    assert is_probe is True
+
+    # The probe started now, so it must still throttle.
+    allowed, wait_sec, _ = await circuit_breaker.acquire_permit(key)
+    assert allowed is False
+    assert wait_sec == 5.0
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
 async def test_circuit_breaker_management_api(auth_client, setup_test_db):
     """Verify GET and POST /api/endpoints/{id}/circuit endpoints."""
     from app import database

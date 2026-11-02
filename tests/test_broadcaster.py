@@ -1,7 +1,9 @@
 import asyncio
 import json
+from typing import cast
 from unittest.mock import AsyncMock, patch
 import pytest
+from fastapi import WebSocket
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -10,9 +12,22 @@ from app.models import Endpoint, WebhookEvent, EventStatus, User, ApiKey
 from app.services.auth import generate_api_key, create_session_token
 from app.services.crypto import encrypt_payload
 from app.services.dispatcher import dispatch_event
-from app.services.broadcaster import DashboardBroadcaster, broadcaster
+from app.services.broadcaster import (
+    CLIENT_QUEUE_MAX_SIZE,
+    DashboardBroadcaster,
+    broadcaster,
+)
 from app.config import settings
 from tests.conftest import TestSessionLocal
+
+
+async def _wait_for_frames(received: list, expected: int, timeout: float = 1.0) -> bool:
+    """Waits until a client received the expected number of frames."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while len(received) < expected and loop.time() < deadline:
+        await asyncio.sleep(0.005)
+    return len(received) >= expected
 
 
 @pytest.mark.asyncio
@@ -45,7 +60,7 @@ async def test_broadcaster_unit_tenant_isolation():
         {"type": "event_ingested", "event_id": "evt_alpha_1"},
     )
 
-    assert len(received_user_1) == 1
+    assert await _wait_for_frames(received_user_1, 1)
     assert received_user_1[0]["event_id"] == "evt_alpha_1"
     assert len(received_user_2) == 0  # Beta must NOT receive Alpha's event
 
@@ -54,6 +69,58 @@ async def test_broadcaster_unit_tenant_isolation():
     await b.unregister("usr_beta", cid2)
     assert b.has_active_clients("usr_alpha") is False
     assert b.has_active_clients("usr_beta") is False
+
+
+@pytest.mark.asyncio
+async def test_slow_client_does_not_block_broadcast():
+    """Verify a stalled dashboard socket cannot delay the caller.
+
+    Ingest and dispatch await broadcast_event. A client that stops reading must
+    not add its latency to the webhook response.
+    """
+
+    class StalledWS:
+        def __init__(self):
+            self.calls = 0
+
+        async def send_text(self, text: str):
+            self.calls += 1
+            await asyncio.sleep(10)
+
+    b = DashboardBroadcaster()
+    user_id = "usr_stalled"
+    client_id = await b.register(user_id, cast(WebSocket, StalledWS()))
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    for _ in range(20):
+        await b.broadcast_event(user_id, {"type": "event_ingested", "event_id": "evt_x"})
+    elapsed = loop.time() - started
+
+    assert elapsed < 0.5, f"broadcast blocked for {elapsed:.2f}s on a stalled client"
+
+    await b.unregister(user_id, client_id)
+    assert b.has_active_clients(user_id) is False
+
+
+@pytest.mark.asyncio
+async def test_full_client_queue_drops_oldest_frame():
+    """Verify a full client queue drops frames instead of growing without limit."""
+
+    class StalledWS:
+        async def send_text(self, text: str):
+            await asyncio.sleep(10)
+
+    b = DashboardBroadcaster()
+    user_id = "usr_overflow"
+    client_id = await b.register(user_id, cast(WebSocket, StalledWS()))
+
+    for index in range(CLIENT_QUEUE_MAX_SIZE + 5):
+        await b.broadcast_event(user_id, {"type": "event_ingested", "event_id": f"evt_{index}"})
+
+    assert b.dropped_frames >= 1
+
+    await b.unregister(user_id, client_id)
 
 
 def test_websocket_events_unauthorized():

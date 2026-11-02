@@ -1,10 +1,55 @@
+"""SSRF target validation and DNS pinning.
+
+Two entry points exist.
+
+1. validate_target_url(): synchronous check. Resolves the host and rejects
+   private, loopback, link-local, and metadata addresses. Use it for control
+   plane input (endpoint create and update).
+
+2. resolve_and_validate(): asynchronous check for the dispatch path. It resolves
+   the host without blocking the event loop. It returns a ResolvedTarget that
+   carries a connect URL with a pinned IP address. The dispatcher connects to
+   that IP. The Host header and the TLS SNI name keep the logical hostname.
+
+Why pinning matters. A check-then-connect flow resolves the name two times. The
+first answer passes the check. A hostile DNS server can answer the second lookup
+with a private address. That is DNS rebinding. Pinning removes the second lookup.
+"""
+
+import asyncio
 import ipaddress
 import logging
 import socket
-from urllib.parse import urlparse
+import time
+from dataclasses import dataclass
+from typing import Dict, Optional, Tuple
+from urllib.parse import urlparse, urlunparse
+
 from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_PORTS = {"http": 80, "https": 443}
+
+# A positive DNS answer is cached for a short period.
+# The cached IP is the address that the validator approved. A cache hit keeps the
+# check and the connection on the same address.
+RESOLUTION_CACHE_TTL_SEC = 30.0
+
+_resolution_cache: Dict[Tuple[str, int], Tuple[float, str]] = {}
+
+
+@dataclass(frozen=True)
+class ResolvedTarget:
+    """A validated dispatch target with an optional pinned IP address."""
+
+    original_url: str
+    connect_url: str
+    host: str
+    host_header: str
+    ip: str
+    pinned: bool
+    sni_hostname: Optional[str]
 
 BLOCKED_NETWORKS = [
     ipaddress.ip_network("0.0.0.0/8"),
@@ -88,3 +133,156 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
             )
 
     return url
+
+
+def _parse_target(url: str):
+    """Parses the URL and checks its shape. Raises ValueError on a bad URL."""
+    if not url:
+        raise ValueError("Target URL cannot be empty.")
+
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Disallowed URL scheme: '{parsed.scheme}'. Only HTTP and HTTPS are permitted.")
+
+    if parsed.username or parsed.password:
+        raise ValueError("Target URL must not contain embedded user credentials.")
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("Target URL lacks a valid hostname.")
+
+    port = parsed.port or DEFAULT_PORTS[parsed.scheme]
+    return parsed, hostname, port
+
+
+def _host_header_value(hostname: str, port: int, scheme: str) -> str:
+    """Builds the Host header value. Default ports are omitted."""
+    if port == DEFAULT_PORTS[scheme]:
+        return hostname
+    return f"{hostname}:{port}"
+
+
+def _format_netloc(ip: str, port: int, scheme: str) -> str:
+    """Builds a URL netloc from a pinned IP address."""
+    host_part = f"[{ip}]" if ":" in ip else ip
+    if port == DEFAULT_PORTS[scheme]:
+        return host_part
+    return f"{host_part}:{port}"
+
+
+async def _resolve_public_ip(hostname: str, port: int) -> str:
+    """Resolves a hostname to one public IP address without blocking the event loop.
+
+    All answers are checked. If any answer is private, the target is rejected.
+    IPv4 answers are preferred for connection compatibility.
+    Raises ValueError on a lookup failure or a blocked address.
+    """
+    cache_key = (hostname.lower(), port)
+    cached = _resolution_cache.get(cache_key)
+    if cached is not None:
+        cached_at, cached_ip = cached
+        if (time.monotonic() - cached_at) < RESOLUTION_CACHE_TTL_SEC:
+            return cached_ip
+        _resolution_cache.pop(cache_key, None)
+
+    loop = asyncio.get_running_loop()
+    try:
+        addr_info = await loop.getaddrinfo(
+            hostname,
+            port,
+            type=socket.SOCK_STREAM,
+            proto=socket.IPPROTO_TCP,
+        )
+    except socket.gaierror as exc:
+        raise ValueError(f"Cannot resolve target hostname '{hostname}': {exc}") from exc
+
+    resolved_ips = []
+    for entry in addr_info:
+        sockaddr = entry[4]
+        resolved_ips.append(str(sockaddr[0]))
+    if not resolved_ips:
+        raise ValueError(f"Cannot resolve target hostname '{hostname}': no addresses returned")
+
+    for ip_str in resolved_ips:
+        if is_private_ip(ip_str):
+            raise ValueError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}"
+            )
+
+    chosen_ip = next((ip for ip in resolved_ips if ":" not in ip), resolved_ips[0])
+    _resolution_cache[cache_key] = (time.monotonic(), chosen_ip)
+    return chosen_ip
+
+
+async def resolve_and_validate(url: str, allow_private: bool = False) -> ResolvedTarget:
+    """Resolves a dispatch target and returns a pinned connection description.
+
+    The IP is pinned when private targets are blocked and the host is a name.
+    The IP is not pinned for a private-target deployment (local development) or
+    for an IP literal. An IP literal needs no lookup and cannot rebind.
+
+    Raises ValueError if the URL is invalid or resolves to a blocked address.
+    """
+    parsed, hostname, port = _parse_target(url)
+    scheme = parsed.scheme
+    host_header = _host_header_value(hostname, port, scheme)
+
+    try:
+        ipaddress.ip_address(hostname)
+        is_ip_literal = True
+    except ValueError:
+        is_ip_literal = False
+
+    if allow_private or settings.ALLOW_PRIVATE_TARGETS:
+        return ResolvedTarget(
+            original_url=url,
+            connect_url=url,
+            host=hostname,
+            host_header=host_header,
+            ip=hostname if is_ip_literal else "",
+            pinned=False,
+            sni_hostname=None,
+        )
+
+    if is_ip_literal:
+        if is_private_ip(hostname):
+            raise ValueError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            )
+        return ResolvedTarget(
+            original_url=url,
+            connect_url=url,
+            host=hostname,
+            host_header=host_header,
+            ip=hostname,
+            pinned=False,
+            sni_hostname=None,
+        )
+
+    pinned_ip = await _resolve_public_ip(hostname, port)
+    connect_netloc = _format_netloc(pinned_ip, port, scheme)
+    connect_url = urlunparse(
+        (
+            scheme,
+            connect_netloc,
+            parsed.path or "/",
+            parsed.params,
+            parsed.query,
+            "",  # Do not forward a fragment.
+        )
+    )
+
+    return ResolvedTarget(
+        original_url=url,
+        connect_url=connect_url,
+        host=hostname,
+        host_header=host_header,
+        ip=pinned_ip,
+        pinned=True,
+        sni_hostname=hostname if scheme == "https" else None,
+    )
+
+
+def clear_resolution_cache() -> None:
+    """Clears the pinned DNS cache. Use it in tests and after a DNS change."""
+    _resolution_cache.clear()

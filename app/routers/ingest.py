@@ -48,7 +48,8 @@ class CachedEndpoint:
     secret_token: str
     provider: Optional[str]
     provider_secret: Optional[str]
-    is_active: bool
+    provider_secret_configured: bool = False
+    is_active: bool = True
     user_id: Optional[str] = None
     name: str = ""
     max_retries: int = 5
@@ -102,6 +103,7 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         secret_token=endpoint.secret_token,
         provider=endpoint.provider,
         provider_secret=endpoint.provider_secret,
+        provider_secret_configured=endpoint.provider_secret_configured,
         is_active=endpoint.is_active,
         user_id=endpoint.user_id,
         name=endpoint.name or "",
@@ -226,8 +228,23 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             headers={"Retry-After": str(wait_sec)},
         )
 
+    endpoint_secret = endpoint.provider_secret
+
+    # Fail closed when a stored secret cannot be read. A wrong or rotated
+    # encryption key must not downgrade the endpoint to token-only auth.
+    if endpoint.provider_secret_configured and endpoint_secret is None:
+        record_ingest(provider_name, status.HTTP_500_INTERNAL_SERVER_ERROR, time.perf_counter() - start_time, payload_size)
+        logger.critical(
+            f"Endpoint '{endpoint.slug}' has a stored signing secret that cannot be decrypted. "
+            f"Ingest refused to prevent a silent authentication downgrade."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Endpoint signing secret is unreadable. Contact the administrator.",
+        )
+
     # Address verification: generic endpoints without provider_secret require secret_token
-    if not endpoint.provider_secret:
+    if not endpoint_secret:
         provided_token = None
         if token_or_slug == endpoint.secret_token:
             provided_token = token_or_slug
@@ -247,7 +264,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             )
 
     # Cryptographic signature gate: verify provider HMAC if provider_secret is configured
-    if endpoint.provider_secret:
+    if endpoint_secret:
         effective_url = str(request.url)
         fwd_proto = request.headers.get("x-forwarded-proto")
         fwd_host = request.headers.get("x-forwarded-host")
@@ -262,7 +279,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             provider=endpoint.provider,
             payload=raw_payload,
             headers=headers_dict,
-            secret=endpoint.provider_secret,
+            secret=endpoint_secret,
             url=effective_url,
         )
         if not is_valid:
@@ -421,7 +438,15 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         child_events.append(child_evt)
         db.add(child_evt)
 
-    await db.commit()
+    try:
+        await db.commit()
+    except Exception:
+        # The event was not stored. Release the idempotency reservation so a
+        # provider retry is accepted instead of being rejected as a duplicate
+        # of an event that does not exist.
+        if idempotency_key:
+            await deduplication_store.release(endpoint.id, idempotency_key, event_id)
+        raise
     # Note: Event IDs are pre-generated, eliminating redundant db.refresh SELECT round-trips.
 
     # Enqueue root and all fan-out child events for delivery via the configured queue broker

@@ -9,6 +9,7 @@ from app.services.ssrf import is_private_ip, validate_target_url
 from app.models import Endpoint, WebhookEvent, EventStatus
 from app.services.dispatcher import dispatch_event
 import app.database as db_module
+from tests.conftest import http_response as httpx_response
 
 
 def test_production_secrets_validation():
@@ -162,22 +163,17 @@ async def test_dispatcher_cross_origin_redirect_strips_sensitive_headers():
         # Hop 2: https://secondary.example.com/final returns 200 OK
         hop_requests = []
 
-        class MockResponse:
-            def __init__(self, status_code, headers=None, text="OK"):
-                self.status_code = status_code
-                self.headers = headers or {}
-                self.text = text
-
-        async def mock_request(method, url, headers=None, **kwargs):
-            hop_requests.append({"url": url, "headers": headers or {}})
+        async def mock_send(request, **kwargs):
+            url = str(request.url)
+            hop_requests.append({"url": url, "headers": dict(request.headers)})
             if url == "https://primary.example.com/hook":
-                return MockResponse(
-                    status_code=302,
+                return httpx_response(
+                    302,
                     headers={"location": "https://secondary.example.com/final"},
                 )
-            return MockResponse(status_code=200, text="Success")
+            return httpx_response(200, content=b"Success")
 
-        with patch("httpx.AsyncClient.request", side_effect=mock_request):
+        with patch("httpx.AsyncClient.send", side_effect=mock_send):
             success, err = await dispatch_event(session, evt.id)
 
         assert success is True

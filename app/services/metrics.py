@@ -86,6 +86,15 @@ CIRCUIT_BREAKER_SHORT_CIRCUITS_TOTAL = Counter(
 )
 
 
+# --- Latency SLA Metrics (Track 22) ---
+
+LATENCY_SLA_BREACHES_TOTAL = Counter(
+    "deadhook_latency_sla_breaches_total",
+    "Total latency SLA breaches that raised an alert.",
+    ["target_kind"],
+)
+
+
 # --- Background Worker Metrics ---
 
 WORKER_SWEEPS_TOTAL = Counter(
@@ -227,6 +236,16 @@ def record_circuit_breaker_short_circuit() -> None:
         CIRCUIT_BREAKER_SHORT_CIRCUITS_TOTAL.inc()
     except Exception as exc:
         logger.debug(f"Failed to record circuit breaker short circuit metric: {exc}")
+
+
+def record_latency_sla_breach(target_kind: str) -> None:
+    """Record a latency SLA breach that raised an alert."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        LATENCY_SLA_BREACHES_TOTAL.labels(target_kind=target_kind).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record latency SLA breach metric: {exc}")
 
 
 def record_worker_sweep(duration_sec: float, claimed_count: int) -> None:

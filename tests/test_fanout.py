@@ -6,7 +6,7 @@ from sqlalchemy.orm import selectinload
 from app.models import Endpoint, WebhookEvent, EndpointDestination, EventStatus, User
 from app.services.auth import hash_password, create_session_token
 from app.config import settings
-from tests.conftest import TestSessionLocal
+from tests.conftest import TestSessionLocal, http_response as httpx_response
 
 
 @pytest.mark.asyncio
@@ -272,25 +272,15 @@ async def test_fanout_dispatcher_independent_states():
     # prod -> 200 OK
     # analytics -> 503 Service Unavailable (retrying)
     # staging -> 404 Not Found (permanent 4xx -> dead letter)
-    def mock_request_handler(*args, **kwargs):
-        url = kwargs.get("url") or (args[1] if len(args) > 1 else "")
-        mock_resp = AsyncMock()
-        mock_resp.headers = {}
+    async def mock_send_handler(request, **kwargs):
+        url = str(request.url)
         if "prod.billing.com" in url:
-            mock_resp.status_code = 200
-            mock_resp.text = '{"status": "ok"}'
-            mock_resp.reason_phrase = "OK"
-        elif "analytics.billing.com" in url:
-            mock_resp.status_code = 503
-            mock_resp.text = '{"error": "busy"}'
-            mock_resp.reason_phrase = "Service Unavailable"
-        else:
-            mock_resp.status_code = 404
-            mock_resp.text = '{"error": "route not found"}'
-            mock_resp.reason_phrase = "Not Found"
-        return mock_resp
+            return httpx_response(200, content=b'{"status": "ok"}', headers={"content-type": "application/json"})
+        if "analytics.billing.com" in url:
+            return httpx_response(503, content=b'{"error": "busy"}', headers={"content-type": "application/json"})
+        return httpx_response(404, content=b'{"error": "route not found"}', headers={"content-type": "application/json"})
 
-    with patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=mock_request_handler):
+    with patch("httpx.AsyncClient.send", side_effect=mock_send_handler):
         async with TestSessionLocal() as session:
             ok_root, _ = await dispatch_event(session, root_id)
             assert ok_root is True

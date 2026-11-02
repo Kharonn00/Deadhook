@@ -132,7 +132,7 @@ async def test_dispatcher_successful_delivery(setup_test_db):
 
     # Mock httpx.AsyncClient to return 200 OK
     mock_resp = httpx.Response(200, json={"received": True})
-    with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as mock_req:
+    with patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = mock_resp
 
         async with database.AsyncSessionLocal() as session:
@@ -178,7 +178,7 @@ async def test_dispatcher_retries_and_dlq(setup_test_db):
 
     # First attempt: Downstream returns 503 Service Unavailable
     mock_resp_503 = httpx.Response(503, text="Database maintenance")
-    with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as mock_req:
+    with patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = mock_resp_503
 
         async with database.AsyncSessionLocal() as session:
@@ -193,7 +193,7 @@ async def test_dispatcher_retries_and_dlq(setup_test_db):
         assert event_after_1.next_retry_at is not None
 
     # Second attempt (hitting max_retries = 2): Downstream returns 503 again
-    with patch.object(httpx.AsyncClient, "request", new_callable=AsyncMock) as mock_req:
+    with patch.object(httpx.AsyncClient, "send", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = mock_resp_503
 
         async with database.AsyncSessionLocal() as session:

@@ -4,6 +4,7 @@ import asyncio
 import json
 import pytest
 
+from app.config import settings
 from app.services.deduplication import (
     DeduplicationStore,
     deduplication_store,
@@ -94,6 +95,149 @@ async def test_sliding_window_store_and_expiry():
     await store.clear("ep_1")
     is_dup3, _ = await store.check_and_record("ep_1", "key_abc", window_sec=1, event_id="evt_third")
     assert is_dup3 is False
+
+
+@pytest.mark.asyncio
+async def test_release_revokes_own_reservation_only():
+    """Verify release() removes the reservation that the caller created.
+
+    The event was never stored, so the key must go away. A later retry with the
+    same key must then be accepted as a new event, not rejected as a duplicate.
+    """
+    store = DeduplicationStore(max_entries=100)
+
+    is_dup, _ = await store.check_and_record("ep_rel", "key_rel", 300, "evt_owner")
+    assert is_dup is False
+
+    # A foreign event_id must not revoke the reservation.
+    await store.release("ep_rel", "key_rel", "evt_intruder")
+    is_dup, orig = await store.check_and_record("ep_rel", "key_rel", 300, "evt_other")
+    assert is_dup is True
+    assert orig == "evt_owner"
+
+    # The owner can revoke its own reservation.
+    await store.release("ep_rel", "key_rel", "evt_owner")
+    is_dup, orig = await store.check_and_record("ep_rel", "key_rel", 300, "evt_retry")
+    assert is_dup is False
+    assert orig is None
+
+
+class _FakeRedis:
+    """Minimal async Redis stand-in for SET NX EX, GET, and EVAL."""
+
+    def __init__(self):
+        self.data = {}
+        self.eval_calls = []
+
+    async def set(self, key, value, nx=False, ex=None):
+        if nx and key in self.data:
+            return False
+        self.data[key] = value
+        return True
+
+    async def get(self, key):
+        return self.data.get(key)
+
+    async def eval(self, script, numkeys, key, arg):
+        self.eval_calls.append((key, arg))
+        if self.data.get(key) == arg:
+            self.data.pop(key, None)
+            return 1
+        return 0
+
+
+class _FakeBroker:
+    """Broker stand-in that exposes the Redis client attribute used by the queue."""
+
+    def __init__(self, client):
+        self._client = client
+
+
+@pytest.mark.asyncio
+async def test_redis_backed_deduplication_uses_broker_client(monkeypatch):
+    """Verify the distributed SET NX EX path reaches RedisQueueBroker._client.
+
+    The earlier code read a `_redis` attribute that the broker never defines, so
+    the distributed path was dead and every deployment silently used local
+    memory.
+    """
+    from app.services import queue as queue_module
+
+    fake_redis = _FakeRedis()
+    monkeypatch.setattr(settings, "QUEUE_BACKEND", "redis")
+    monkeypatch.setattr(queue_module, "get_queue_broker", lambda: _FakeBroker(fake_redis))
+
+    store = DeduplicationStore(max_entries=10)
+
+    is_dup, _ = await store.check_and_record("ep_redis", "key_r", 60, "evt_r1")
+    assert is_dup is False
+    assert "deadhook:dedup:ep_redis:key_r" in fake_redis.data
+    assert fake_redis.data["deadhook:dedup:ep_redis:key_r"] == "evt_r1"
+
+    is_dup, orig = await store.check_and_record("ep_redis", "key_r", 60, "evt_r2")
+    assert is_dup is True
+    assert orig == "evt_r1"
+
+    # Local memory must stay empty when Redis holds the reservation.
+    assert store._entries == {}
+
+    # Release goes through the guarded Lua script.
+    await store.release("ep_redis", "key_r", "evt_intruder")
+    assert "deadhook:dedup:ep_redis:key_r" in fake_redis.data
+
+    await store.release("ep_redis", "key_r", "evt_r1")
+    assert "deadhook:dedup:ep_redis:key_r" not in fake_redis.data
+    assert fake_redis.eval_calls[-1][1] == "evt_r1"
+
+
+@pytest.mark.asyncio
+async def test_ingest_commit_failure_releases_reservation(auth_client, setup_test_db, monkeypatch):
+    """Verify a failed ingest commit does not poison the idempotency window."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    await deduplication_store.clear()
+
+    create_res = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Commit Failure EP",
+            "slug": "commit-failure-ep",
+            "target_url": "https://example.com/webhook",
+            "provider": "generic",
+            "deduplication_enabled": True,
+            "deduplication_window_sec": 300,
+            "deduplication_header": "X-Idempotency-Key",
+        },
+    )
+    assert create_res.status_code == 201
+    secret_token = create_res.json()["secret_token"]
+
+    original_commit = AsyncSession.commit
+    state = {"arm": False}
+
+    async def _flaky_commit(session_self):
+        if state["arm"]:
+            state["arm"] = False
+            raise RuntimeError("simulated commit failure")
+        return await original_commit(session_self)
+
+    monkeypatch.setattr(AsyncSession, "commit", _flaky_commit)
+
+    headers = {
+        "Content-Type": "application/json",
+        "X-Idempotency-Key": "order-commit-fail-1",
+    }
+
+    # The first delivery fails at commit time.
+    state["arm"] = True
+    with pytest.raises(RuntimeError):
+        await auth_client.post(f"/wh/{secret_token}", content=b'{"order_id": 7001}', headers=headers)
+
+    # The provider retries the same payload. It must not be called a duplicate.
+    retry_res = await auth_client.post(f"/wh/{secret_token}", content=b'{"order_id": 7001}', headers=headers)
+    assert retry_res.status_code == 202
+    assert "x-deadhook-duplicate" not in {k.lower() for k in retry_res.headers.keys()}
+    assert retry_res.json().get("duplicate") is not True
 
 
 @pytest.mark.asyncio

@@ -24,6 +24,7 @@ class _CircuitEntry:
         "last_failure_time",
         "cooldown_until",
         "probe_in_flight",
+        "probe_started_at",
         "last_activity",
     )
 
@@ -34,6 +35,7 @@ class _CircuitEntry:
         self.last_failure_time: float = 0.0
         self.cooldown_until: float = 0.0
         self.probe_in_flight: bool = False
+        self.probe_started_at: float = 0.0
         self.last_activity: float = now
 
 
@@ -90,6 +92,7 @@ class CircuitBreaker:
                     entry.state = CircuitState.HALF_OPEN
                     entry.success_count = 0
                     entry.probe_in_flight = True
+                    entry.probe_started_at = now
                     logger.info(f"Circuit Breaker for {key} transitioned to HALF_OPEN (trial probe initiated).")
                     return True, 0.0, True
 
@@ -99,9 +102,22 @@ class CircuitBreaker:
             if entry.state == CircuitState.HALF_OPEN:
                 if not entry.probe_in_flight:
                     entry.probe_in_flight = True
+                    entry.probe_started_at = now
                     return True, 0.0, True
 
-                # A trial probe is currently in flight. Defer other concurrent webhooks.
+                # A probe is in flight. Reclaim the probe if it stopped reporting.
+                # A dispatch that aborts unexpectedly never calls record_result.
+                # Without this reclaim, the circuit stays in HALF_OPEN forever.
+                probe_age = now - entry.probe_started_at
+                if probe_age >= settings.CIRCUIT_PROBE_TIMEOUT_SEC:
+                    logger.warning(
+                        f"Trial probe for {key} did not report a result within "
+                        f"{settings.CIRCUIT_PROBE_TIMEOUT_SEC}s. Reclaiming the probe."
+                    )
+                    entry.probe_started_at = now
+                    return True, 0.0, True
+
+                # A valid trial probe is currently in flight. Defer other concurrent webhooks.
                 return False, 5.0, False
 
             return True, 0.0, False
@@ -135,6 +151,7 @@ class CircuitBreaker:
             if is_success:
                 if entry.state == CircuitState.HALF_OPEN:
                     entry.probe_in_flight = False
+                    entry.probe_started_at = 0.0
                     entry.success_count += 1
                     if entry.success_count >= settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD:
                         entry.state = CircuitState.CLOSED
@@ -149,6 +166,7 @@ class CircuitBreaker:
                 if entry.state == CircuitState.HALF_OPEN:
                     # Probe failed. Return immediately to OPEN state.
                     entry.probe_in_flight = False
+                    entry.probe_started_at = 0.0
                     entry.state = CircuitState.OPEN
                     entry.success_count = 0
                     entry.cooldown_until = now + settings.CIRCUIT_RECOVERY_TIME_SEC
@@ -169,6 +187,7 @@ class CircuitBreaker:
                 # Non-circuit failure (such as 4xx client rejection). Release probe if set.
                 if entry.state == CircuitState.HALF_OPEN:
                     entry.probe_in_flight = False
+                    entry.probe_started_at = 0.0
 
     async def release_probe_if_in_flight(self, key: str) -> None:
         """Release probe flag if unexpected exception aborted dispatch."""
@@ -176,6 +195,7 @@ class CircuitBreaker:
             entry = self._entries.get(key)
             if entry and entry.state == CircuitState.HALF_OPEN:
                 entry.probe_in_flight = False
+                entry.probe_started_at = 0.0
 
     async def reset(self, key: str) -> None:
         """Manually close the circuit and reset all failure counts."""
@@ -190,6 +210,7 @@ class CircuitBreaker:
             entry.success_count = 0
             entry.cooldown_until = 0.0
             entry.probe_in_flight = False
+            entry.probe_started_at = 0.0
             entry.last_activity = now
             logger.info(f"Circuit Breaker for {key} manually reset to CLOSED.")
 
@@ -217,6 +238,7 @@ class CircuitBreaker:
                     entry.state = CircuitState.HALF_OPEN
                     entry.success_count = 0
                     entry.probe_in_flight = False
+                    entry.probe_started_at = 0.0
                 else:
                     remaining = round(entry.cooldown_until - now, 1)
 

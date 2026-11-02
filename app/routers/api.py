@@ -30,11 +30,14 @@ from app.schemas import (
     EndpointCircuitResponse,
     CircuitBreakerStatus,
     CircuitResetResponse,
+    EndpointLatencyResponse,
+    LatencySlaStatus,
     MTLSValidateRequest,
     MTLSValidateResponse,
 )
 from app.services.dispatcher import dispatch_event
 from app.services.circuit_breaker import circuit_breaker, CircuitState
+from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager, validate_mtls_credentials
 from app.services.auth import get_current_user
 from app.services.archival import execute_retention_sweep
@@ -508,6 +511,59 @@ async def get_endpoint_circuit(
     )
 
 
+@router.get("/endpoints/{id_or_slug}/latency", response_model=EndpointLatencyResponse)
+async def get_endpoint_latency(
+    id_or_slug: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Retrieve rolling latency SLA statistics for an endpoint and all destinations.
+
+    Statistics cover the deliveries that this process executed. A target without
+    samples reports `insufficient_data`.
+    """
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
+    )
+    res = await db.execute(stmt)
+    endpoint = res.scalar_one_or_none()
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    primary_key = f"ep_{endpoint.id}"
+    primary_stats = latency_sla.get_status(primary_key)
+    primary_sla = LatencySlaStatus(
+        target_name=endpoint.name,
+        target_url=endpoint.target_url,
+        **primary_stats,
+    )
+
+    destinations_sla = []
+    for dst in endpoint.destinations:
+        dst_key = f"dst_{dst.id}"
+        dst_stats = latency_sla.get_status(dst_key)
+        destinations_sla.append(
+            LatencySlaStatus(
+                target_name=dst.name,
+                target_url=dst.target_url,
+                **dst_stats,
+            )
+        )
+
+    return EndpointLatencyResponse(
+        endpoint_id=endpoint.id,
+        slug=endpoint.slug,
+        sla_enabled=settings.LATENCY_SLA_ENABLED,
+        primary_target=primary_sla,
+        destinations=destinations_sla,
+    )
+
+
 @router.post("/endpoints/{id_or_slug}/circuit/reset", response_model=CircuitResetResponse)
 async def reset_endpoint_circuit(
     id_or_slug: str,
@@ -894,6 +950,7 @@ async def replay_single_event(
         )
 
     # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
+    claim_now = utcnow()
     lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 510.0))
 
     claimable_states = [
