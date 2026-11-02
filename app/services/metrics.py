@@ -67,6 +67,12 @@ EVENTS_FILTERED_TOTAL = Counter(
     ["provider"],
 )
 
+EVENTS_DUPLICATE_TOTAL = Counter(
+    "deadhook_events_duplicate_total",
+    "Total duplicate webhook events rejected by the idempotency engine.",
+    ["provider"],
+)
+
 # --- Circuit Breaker Metrics (Track 18) ---
 
 CIRCUIT_BREAKER_TRIPS_TOTAL = Counter(
@@ -190,6 +196,17 @@ def record_event_filtered(provider: Optional[str]) -> None:
         EVENTS_FILTERED_TOTAL.labels(provider=norm_provider).inc()
     except Exception as exc:
         logger.debug(f"Failed to record event filtered metric: {exc}")
+
+
+def record_event_duplicate(provider: Optional[str]) -> None:
+    """Record a duplicate webhook event rejected by the idempotency engine."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        norm_provider = (provider or "generic").lower()
+        EVENTS_DUPLICATE_TOTAL.labels(provider=norm_provider).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record duplicate event metric: {exc}")
 
 
 def record_circuit_breaker_trip() -> None:

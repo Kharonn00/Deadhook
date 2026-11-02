@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import logging
 import secrets
 import time
-from typing import Optional
+from typing import Any, Optional
 from fastapi import APIRouter, Request, HTTPException, Depends, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import select, or_
@@ -17,7 +17,8 @@ from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.limiter import limiter
 from app.services.provider import verify_provider_signature, extract_event_type
-from app.services.metrics import record_ingest
+from app.services.deduplication import extract_idempotency_key, deduplication_store
+from app.services.metrics import record_ingest, record_event_duplicate
 from app.services.queue import get_queue_broker
 from app.services.broadcaster import broadcaster
 import app.database as db_module
@@ -53,6 +54,11 @@ class CachedEndpoint:
     max_retries: int = 5
     rate_limit_per_minute: int = 60
     rate_limit_burst: int = 10
+    deduplication_enabled: bool = False
+    deduplication_window_sec: int = 300
+    deduplication_header: Optional[str] = None
+    deduplication_json_path: Optional[str] = None
+    deduplication_use_payload_hash: bool = False
     destinations: tuple[CachedDestination, ...] = ()
 
 
@@ -102,6 +108,11 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         max_retries=getattr(endpoint, "max_retries", 5) or 5,
         rate_limit_per_minute=getattr(endpoint, "rate_limit_per_minute", 60) or 60,
         rate_limit_burst=getattr(endpoint, "rate_limit_burst", 10) or 10,
+        deduplication_enabled=bool(getattr(endpoint, "deduplication_enabled", False)),
+        deduplication_window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
+        deduplication_header=getattr(endpoint, "deduplication_header", None),
+        deduplication_json_path=getattr(endpoint, "deduplication_json_path", None),
+        deduplication_use_payload_hash=bool(getattr(endpoint, "deduplication_use_payload_hash", False)),
         destinations=active_dests,
     )
     expiry = time.monotonic() + CACHE_TTL_SEC
@@ -287,6 +298,85 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     endpoint_slug = endpoint.slug
     encrypted_payload = encrypt_payload(raw_payload)
 
+    # Inbound deduplication & idempotency check (Track 20)
+    idempotency_key: Optional[str] = None
+    if getattr(endpoint, "deduplication_enabled", False):
+        idempotency_key = extract_idempotency_key(
+            provider=provider_name,
+            headers=headers_dict,
+            payload=raw_payload,
+            custom_header=getattr(endpoint, "deduplication_header", None),
+            json_path=getattr(endpoint, "deduplication_json_path", None),
+            use_payload_hash=bool(getattr(endpoint, "deduplication_use_payload_hash", False)),
+        )
+        if idempotency_key:
+            is_dup, existing_event_id = await deduplication_store.check_and_record(
+                endpoint_id=endpoint.id,
+                idempotency_key=idempotency_key,
+                window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
+                event_id=event_id,
+            )
+            if is_dup:
+                record_event_duplicate(provider_name)
+                dup_event = WebhookEvent(
+                    id=event_id,
+                    endpoint_id=endpoint.id,
+                    destination_id=None,
+                    destination_name=None,
+                    parent_event_id=None,
+                    http_method=request.method,
+                    headers=stored_headers,
+                    raw_payload=encrypted_payload,
+                    content_type=content_type,
+                    query_params=stored_query_params,
+                    source_ip=source_ip,
+                    status=EventStatus.FILTERED,
+                    idempotency_key=idempotency_key,
+                    is_duplicate=True,
+                    last_error=f"Duplicate webhook ignored (idempotency key: {idempotency_key})",
+                )
+                db.add(dup_event)
+                await db.commit()
+
+                extracted_event_type = extract_event_type(provider_name, stored_headers, raw_payload)
+                await broadcaster.broadcast_event(
+                    user_id=endpoint.user_id,
+                    event_data={
+                        "type": "event_ingested",
+                        "event": {
+                            "id": event_id,
+                            "endpoint_id": endpoint.id,
+                            "endpoint_name": endpoint.name or endpoint.slug,
+                            "endpoint_slug": endpoint_slug,
+                            "destination_name": None,
+                            "provider": provider_name,
+                            "event_type": extracted_event_type,
+                            "status": "filtered",
+                            "is_duplicate": True,
+                            "idempotency_key": idempotency_key,
+                            "http_method": request.method,
+                            "attempts_count": 0,
+                            "max_retries": getattr(endpoint, "max_retries", 5) or 5,
+                            "created_at": dup_event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if dup_event.created_at else None,
+                        },
+                    },
+                )
+
+                record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
+                return JSONResponse(
+                    status_code=status.HTTP_202_ACCEPTED,
+                    headers={"X-DeadHook-Duplicate": "true"},
+                    content={
+                        "status": "accepted",
+                        "duplicate": True,
+                        "event_id": event_id,
+                        "original_event_id": existing_event_id,
+                        "idempotency_key": idempotency_key,
+                        "endpoint": endpoint_slug,
+                        "message": "Duplicate webhook received; downstream dispatch skipped",
+                    },
+                )
+
     # Primary target webhook event
     event = WebhookEvent(
         id=event_id,
@@ -301,6 +391,8 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         query_params=stored_query_params,
         source_ip=source_ip,
         status=EventStatus.PENDING,
+        idempotency_key=idempotency_key,
+        is_duplicate=False,
     )
     db.add(event)
 
@@ -323,6 +415,8 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             query_params=stored_query_params,
             source_ip=source_ip,
             status=EventStatus.PENDING,
+            idempotency_key=idempotency_key,
+            is_duplicate=False,
         )
         child_events.append(child_evt)
         db.add(child_evt)

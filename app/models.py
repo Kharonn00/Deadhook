@@ -217,6 +217,11 @@ class Endpoint(Base):
     mtls_certificate_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     mtls_ca_cert_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    deduplication_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    deduplication_window_sec: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
+    deduplication_header: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    deduplication_json_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    deduplication_use_payload_hash: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -457,6 +462,8 @@ class WebhookEvent(Base):
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     manual_replay_count: Mapped[int] = mapped_column(Integer, default=0)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
+    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

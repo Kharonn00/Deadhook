@@ -139,6 +139,11 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         has_mtls_certificate=bool(endpoint.mtls_certificate_pem),
         has_mtls_private_key=bool(endpoint.mtls_private_key_encrypted),
         has_mtls_ca_cert=bool(endpoint.mtls_ca_cert_pem),
+        deduplication_enabled=bool(getattr(endpoint, "deduplication_enabled", False)),
+        deduplication_window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
+        deduplication_header=getattr(endpoint, "deduplication_header", None),
+        deduplication_json_path=getattr(endpoint, "deduplication_json_path", None),
+        deduplication_use_payload_hash=bool(getattr(endpoint, "deduplication_use_payload_hash", False)),
         has_active_tunnel=tunnel_manager.has_active_forwarder(endpoint.id),
         destinations=dests,
         created_at=endpoint.created_at,
@@ -264,6 +269,11 @@ async def create_endpoint(
         mtls_enabled=payload.mtls_enabled,
         mtls_certificate_pem=payload.mtls_certificate_pem,
         mtls_ca_cert_pem=payload.mtls_ca_cert_pem,
+        deduplication_enabled=payload.deduplication_enabled,
+        deduplication_window_sec=payload.deduplication_window_sec,
+        deduplication_header=payload.deduplication_header,
+        deduplication_json_path=payload.deduplication_json_path,
+        deduplication_use_payload_hash=payload.deduplication_use_payload_hash,
     )
     if payload.mtls_private_key:
         endpoint.mtls_private_key = payload.mtls_private_key
@@ -800,6 +810,8 @@ async def get_event_detail(
         last_error=event.last_error,
         last_status_code=event.last_status_code,
         manual_replay_count=event.manual_replay_count,
+        idempotency_key=getattr(event, "idempotency_key", None),
+        is_duplicate=bool(getattr(event, "is_duplicate", False)),
         provider=event.provider,
         event_type=event.event_type,
         created_at=event.created_at,

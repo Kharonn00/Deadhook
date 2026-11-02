@@ -236,9 +236,15 @@
                                     <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
                                 </span>
                             {% elif evt.status.value == 'filtered' %}
+                                {% if evt.is_duplicate %}
+                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-cyan-950/80 text-cyan-300 border border-cyan-800/50" title="Duplicate webhook ignored by idempotency engine">
+                                    <span class="h-1.5 w-1.5 rounded-full bg-cyan-400"></span> Duplicate
+                                </span>
+                                {% else %}
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
                                     <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Filtered
                                 </span>
+                                {% endif %}
                             {% elif evt.status.value == 'manually_resolved' %}
                                 <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">
                                     <span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span> Resolved

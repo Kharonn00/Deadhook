@@ -1,0 +1,269 @@
+"""Inbound webhook deduplication and idempotency engine.
+
+Extracts idempotency keys from provider headers, JSON payload paths, or
+SHA-256 payload digests. Maintains an atomic sliding-window store to detect
+and reject duplicate webhook deliveries before downstream dispatch.
+"""
+
+import asyncio
+from collections import OrderedDict
+import hashlib
+import json
+import logging
+import time
+from typing import Any, Dict, Optional, Tuple
+from urllib.parse import parse_qs
+
+from app.config import settings
+from app.services.provider import (
+    PROVIDER_GITHUB,
+    PROVIDER_SHOPIFY,
+    PROVIDER_STRIPE,
+    PROVIDER_TWILIO,
+    _get_header,
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_KEY_LENGTH = 255
+DEFAULT_MAX_CACHE_ENTRIES = 50000
+
+
+def _extract_json_path(data: Any, path: str) -> Optional[str]:
+    """Traverses a parsed JSON structure using dot-separated notation.
+
+    Returns the target scalar value as a string, or None if the path does not exist.
+    """
+    if not path or data is None:
+        return None
+
+    parts = [p for p in path.strip().split(".") if p]
+    if not parts:
+        return None
+
+    curr = data
+    for part in parts:
+        if isinstance(curr, dict) and part in curr:
+            curr = curr[part]
+        elif isinstance(curr, list) and part.isdigit():
+            idx = int(part)
+            if 0 <= idx < len(curr):
+                curr = curr[idx]
+            else:
+                return None
+        else:
+            return None
+
+    if curr is not None and not isinstance(curr, (dict, list)) and str(curr).strip():
+        return str(curr).strip()[:MAX_KEY_LENGTH]
+    return None
+
+
+def extract_idempotency_key(
+    provider: str,
+    headers: Dict[str, Any],
+    payload: bytes,
+    custom_header: Optional[str] = None,
+    json_path: Optional[str] = None,
+    use_payload_hash: bool = False,
+) -> Optional[str]:
+    """Resolves a unique idempotency key for an incoming webhook.
+
+    Resolution order:
+    1. Custom HTTP header configured on the endpoint.
+    2. Custom JSON path configured on the endpoint.
+    3. Provider-specific default header or payload identifier.
+    4. SHA-256 payload digest if use_payload_hash is True.
+    """
+    headers = headers or {}
+
+    # 1. Check user-configured custom header
+    if custom_header and custom_header.strip():
+        val = _get_header(headers, custom_header.strip())
+        if val and val.strip():
+            return val.strip()[:MAX_KEY_LENGTH]
+
+    # Helper to parse JSON once on demand
+    parsed_json: Any = None
+    json_parsed_attempted = False
+
+    def get_json() -> Any:
+        nonlocal parsed_json, json_parsed_attempted
+        if not json_parsed_attempted:
+            json_parsed_attempted = True
+            if payload:
+                try:
+                    parsed_json = json.loads(payload.decode("utf-8"))
+                except Exception:
+                    parsed_json = None
+        return parsed_json
+
+    # 2. Check user-configured JSON path
+    if json_path and json_path.strip():
+        extracted = _extract_json_path(get_json(), json_path.strip())
+        if extracted:
+            return extracted
+
+    # 3. Check provider-native identifiers
+    norm_provider = (provider or "generic").lower()
+
+    if norm_provider == PROVIDER_STRIPE:
+        data = get_json()
+        if isinstance(data, dict):
+            stripe_id = data.get("id")
+            if stripe_id and isinstance(stripe_id, (str, int)):
+                return str(stripe_id).strip()[:MAX_KEY_LENGTH]
+
+    elif norm_provider == PROVIDER_GITHUB:
+        gh_delivery = _get_header(headers, "x-github-delivery")
+        if gh_delivery and gh_delivery.strip():
+            return gh_delivery.strip()[:MAX_KEY_LENGTH]
+
+    elif norm_provider == PROVIDER_SHOPIFY:
+        shopify_id = _get_header(headers, "x-shopify-webhook-id")
+        if shopify_id and shopify_id.strip():
+            return shopify_id.strip()[:MAX_KEY_LENGTH]
+        data = get_json()
+        if isinstance(data, dict) and data.get("id"):
+            return str(data["id"]).strip()[:MAX_KEY_LENGTH]
+
+    elif norm_provider == PROVIDER_TWILIO:
+        for hdr in ("i-twilio-idempotency-token", "twilio-request-id"):
+            tw_hdr = _get_header(headers, hdr)
+            if tw_hdr and tw_hdr.strip():
+                return tw_hdr.strip()[:MAX_KEY_LENGTH]
+        if payload:
+            try:
+                form_data = parse_qs(payload.decode("utf-8", errors="replace"))
+                for sid_key in ("MessageSid", "CallSid", "SmsSid"):
+                    if sid_key in form_data and form_data[sid_key]:
+                        val = form_data[sid_key][0].strip()
+                        if val:
+                            return val[:MAX_KEY_LENGTH]
+            except Exception:
+                pass
+
+    # Standard generic headers fallback
+    for std_header in (
+        "idempotency-key",
+        "x-idempotency-key",
+        "x-webhook-id",
+        "x-delivery-id",
+        "x-request-id",
+        "stripe-event-id",
+        "x-github-delivery",
+        "x-shopify-webhook-id",
+    ):
+        hdr_val = _get_header(headers, std_header)
+        if hdr_val and hdr_val.strip():
+            return hdr_val.strip()[:MAX_KEY_LENGTH]
+
+    # Generic JSON top-level id fallback
+    data = get_json()
+    if isinstance(data, dict):
+        for field in ("id", "event_id", "webhook_id", "delivery_id"):
+            val = data.get(field)
+            if val is not None and not isinstance(val, (dict, list)) and str(val).strip():
+                return str(val).strip()[:MAX_KEY_LENGTH]
+
+    # 4. Optional SHA-256 payload digest
+    if use_payload_hash and payload is not None:
+        digest = hashlib.sha256(payload).hexdigest()
+        return f"sha256:{digest}"
+
+    return None
+
+
+class DeduplicationStore:
+    """Atomic sliding-window store for webhook idempotency keys.
+
+    Uses bounded in-memory OrderedDict storage with asyncio.Lock synchronization.
+    Supports distributed Redis SET NX EX when the Redis queue broker is active.
+    """
+
+    def __init__(self, max_entries: int = DEFAULT_MAX_CACHE_ENTRIES):
+        self._max_entries = max(100, max_entries)
+        self._entries: OrderedDict[str, Tuple[float, str]] = OrderedDict()
+        self._lock = asyncio.Lock()
+        self._ops_count = 0
+
+    async def check_and_record(
+        self,
+        endpoint_id: str,
+        idempotency_key: str,
+        window_sec: int,
+        event_id: str,
+    ) -> Tuple[bool, Optional[str]]:
+        """Atomically checks if an idempotency key exists within the time window.
+
+        If the key does not exist or has expired, records the new event_id and returns (False, None).
+        If the key is active within the window, returns (True, original_event_id).
+        """
+        safe_window = max(1, int(window_sec or 300))
+
+        # Check Redis if distributed broker is enabled
+        if getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis":
+            try:
+                from app.services.queue import get_queue_broker
+                broker = get_queue_broker()
+                redis_client = getattr(broker, "_redis", None)
+                if redis_client is not None:
+                    redis_key = f"deadhook:dedup:{endpoint_id}:{idempotency_key}"
+                    was_set = await redis_client.set(redis_key, event_id, nx=True, ex=safe_window)
+                    if was_set:
+                        return False, None
+                    existing_id = await redis_client.get(redis_key)
+                    if isinstance(existing_id, bytes):
+                        existing_id = existing_id.decode("utf-8", errors="replace")
+                    return True, str(existing_id) if existing_id else None
+            except Exception as exc:
+                logger.warning(f"Redis deduplication check failed, falling back to local memory: {exc}")
+
+        composite_key = f"{endpoint_id}:{idempotency_key}"
+
+        async with self._lock:
+            now = time.monotonic()
+            self._ops_count += 1
+
+            if self._ops_count >= 200:
+                self._evict_expired(now)
+                self._ops_count = 0
+
+            existing = self._entries.get(composite_key)
+            if existing is not None:
+                expiry, original_event_id = existing
+                if now < expiry:
+                    return True, original_event_id
+                # Expired entry: remove it
+                self._entries.pop(composite_key, None)
+
+            # Enforce hard capacity limit (FIFO eviction)
+            while len(self._entries) >= self._max_entries:
+                self._entries.popitem(last=False)
+
+            self._entries[composite_key] = (now + float(safe_window), event_id)
+            return False, None
+
+    def _evict_expired(self, now: float) -> None:
+        """Removes expired entries from the in-memory sliding window."""
+        expired_keys = [
+            k for k, (expiry, _) in self._entries.items()
+            if now >= expiry
+        ]
+        for k in expired_keys:
+            self._entries.pop(k, None)
+
+    async def clear(self, endpoint_id: Optional[str] = None) -> None:
+        """Clears cached idempotency keys globally or for a specific endpoint."""
+        async with self._lock:
+            if endpoint_id is None:
+                self._entries.clear()
+            else:
+                prefix = f"{endpoint_id}:"
+                to_remove = [k for k in self._entries if k.startswith(prefix)]
+                for k in to_remove:
+                    self._entries.pop(k, None)
+
+
+# Global singleton deduplication store
+deduplication_store = DeduplicationStore()

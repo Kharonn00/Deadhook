@@ -183,6 +183,46 @@
                 </div>
             </details>
 
+            <!-- Collapsible Section 5: Inbound Deduplication & Idempotency -->
+            <details class="group bg-slate-950/60 border border-slate-800 rounded-lg p-4">
+                <summary class="cursor-pointer text-xs font-semibold text-slate-300 flex items-center justify-between select-none">
+                    <span>🛡️ Inbound Deduplication &amp; Idempotency <span class="text-slate-400 font-normal ml-1">(Automatic duplicate webhook rejection)</span></span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                </summary>
+                <div class="space-y-4 mt-4">
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="ep-dedup-enabled" class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-indigo-500">
+                        <label for="ep-dedup-enabled" class="text-xs font-medium text-slate-300">Enable inbound webhook deduplication within sliding window</label>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label for="ep-dedup-window" class="block text-xs font-medium text-slate-300 mb-1">
+                                Sliding Window (seconds)
+                            </label>
+                            <input type="number" id="ep-dedup-window" value="300" min="1" max="86400" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div>
+                            <label for="ep-dedup-header" class="block text-xs font-medium text-slate-300 mb-1">
+                                Custom Idempotency Header <span class="text-slate-400 font-normal">(optional)</span>
+                            </label>
+                            <input type="text" id="ep-dedup-header" placeholder="e.g. Idempotency-Key" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                        <div>
+                            <label for="ep-dedup-json-path" class="block text-xs font-medium text-slate-300 mb-1">
+                                Custom JSON Key Path <span class="text-slate-400 font-normal">(optional)</span>
+                            </label>
+                            <input type="text" id="ep-dedup-json-path" placeholder="e.g. data.object.id" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                        </div>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <input type="checkbox" id="ep-dedup-payload-hash" class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-indigo-500">
+                        <label for="ep-dedup-payload-hash" class="text-xs text-slate-300">Fallback to SHA-256 payload digest when no header or JSON key is found</label>
+                    </div>
+                </div>
+            </details>
+
             <div class="pt-2 flex justify-end">
                 <button type="submit" class="px-5 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                     Create Endpoint
@@ -253,6 +293,11 @@
                             {% if ep.mtls_enabled %}
                             <span class="px-2 py-0.5 rounded text-xs font-semibold bg-indigo-950 text-indigo-300 border border-indigo-700/60 flex items-center gap-1" title="Mutual TLS Client Certificate Authentication Active">
                                 <span>🔒</span> mTLS ACTIVE
+                            </span>
+                            {% endif %}
+                            {% if ep.deduplication_enabled %}
+                            <span class="px-2 py-0.5 rounded text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-700/60 flex items-center gap-1" title="Inbound Deduplication Active ({{ ep.deduplication_window_sec }}s window)">
+                                <span>🛡️</span> DEDUP ({{ ep.deduplication_window_sec }}s)
                             </span>
                             {% endif %}
                         </div>
@@ -769,6 +814,15 @@
             payload.mtls_certificate_pem = mtlsCert;
             payload.mtls_private_key = mtlsKey;
             payload.mtls_ca_cert_pem = mtlsCA;
+        }
+
+        const dedupEnabled = document.getElementById('ep-dedup-enabled')?.checked || false;
+        if (dedupEnabled) {
+            payload.deduplication_enabled = true;
+            payload.deduplication_window_sec = parseInt(document.getElementById('ep-dedup-window')?.value) || 300;
+            payload.deduplication_header = document.getElementById('ep-dedup-header')?.value.trim() || null;
+            payload.deduplication_json_path = document.getElementById('ep-dedup-json-path')?.value.trim() || null;
+            payload.deduplication_use_payload_hash = document.getElementById('ep-dedup-payload-hash')?.checked || false;
         }
 
         try {

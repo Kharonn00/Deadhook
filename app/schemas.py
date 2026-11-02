@@ -77,6 +77,11 @@ class EndpointBase(BaseModel):
     mtls_certificate_pem: Optional[str] = Field(default=None, description="Client X.509 certificate chain (PEM format)")
     mtls_private_key: Optional[str] = Field(default=None, description="Client private key (PEM format)")
     mtls_ca_cert_pem: Optional[str] = Field(default=None, description="Optional custom CA certificate bundle (PEM format)")
+    deduplication_enabled: bool = Field(default=False, description="Enable inbound webhook deduplication")
+    deduplication_window_sec: int = Field(default=300, ge=1, le=86400, description="Deduplication sliding window in seconds")
+    deduplication_header: Optional[str] = Field(default=None, max_length=100, description="Custom HTTP header for idempotency key")
+    deduplication_json_path: Optional[str] = Field(default=None, max_length=255, description="Dot-notation JSON path for idempotency key")
+    deduplication_use_payload_hash: bool = Field(default=False, description="Fallback to SHA-256 payload digest if no key is found")
 
     @field_validator("custom_headers")
     @classmethod
@@ -124,6 +129,11 @@ class EndpointUpdate(BaseModel):
     mtls_certificate_pem: Optional[str] = None
     mtls_private_key: Optional[str] = None
     mtls_ca_cert_pem: Optional[str] = None
+    deduplication_enabled: Optional[bool] = None
+    deduplication_window_sec: Optional[int] = Field(None, ge=1, le=86400)
+    deduplication_header: Optional[str] = Field(None, max_length=100)
+    deduplication_json_path: Optional[str] = Field(None, max_length=255)
+    deduplication_use_payload_hash: Optional[bool] = None
 
     @field_validator("custom_headers")
     @classmethod
@@ -286,6 +296,8 @@ class EventResponse(BaseModel):
     last_error: Optional[str]
     last_status_code: Optional[int]
     manual_replay_count: int
+    idempotency_key: Optional[str] = None
+    is_duplicate: bool = False
     provider: str = "generic"
     event_type: Optional[str] = None
     created_at: datetime

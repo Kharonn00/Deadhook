@@ -36,7 +36,11 @@
                     {% elif event.status.value == 'dead_letter' %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-950 text-rose-400 border border-rose-800/50">Dead Letter (DLQ)</span>
                     {% elif event.status.value == 'filtered' %}
+                        {% if event.is_duplicate %}
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/50">Duplicate Ignored</span>
+                        {% else %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Filtered</span>
+                        {% endif %}
                     {% elif event.status.value == 'manually_resolved' %}
                         <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800/50">Resolved</span>
                     {% else %}
@@ -67,6 +71,9 @@
                     {% endif %}
                     {% if event.event_type %}
                         <span class="font-mono text-xs text-indigo-300 font-semibold px-2 py-0.5 bg-indigo-950/60 rounded border border-indigo-900/50">{{ event.event_type }}</span>
+                    {% endif %}
+                    {% if event.idempotency_key %}
+                        <span class="font-mono text-xs text-cyan-300 px-2 py-0.5 bg-cyan-950/60 rounded border border-cyan-900/50" title="Idempotency Key">🛡️ Key: {{ event.idempotency_key }}</span>
                     {% endif %}
                 </div>
             </div>
