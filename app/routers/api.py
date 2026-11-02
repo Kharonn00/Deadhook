@@ -42,7 +42,8 @@ from app.services.mtls import mtls_manager, validate_mtls_credentials
 from app.services.auth import get_current_user
 from app.services.archival import execute_retention_sweep
 from app.services.tunnel import tunnel_manager
-from app.services.ssrf import validate_target_url
+from urllib.parse import urlparse, urlunparse
+from app.services.ssrf import validate_target_url, validate_proxy_url, resolve_and_validate_proxy
 from app.routers.ingest import invalidate_endpoint_cache
 from app.config import settings
 
@@ -83,6 +84,30 @@ def _format_destination(d: EndpointDestination, mask_secret: bool = False) -> De
     )
 
 
+def _mask_proxy_url(proxy_url: Optional[str]) -> Optional[str]:
+    """Masks proxy URL credentials before returning the URL in an API response.
+
+    Keeps the scheme, host, port, and path. Replaces the password with '****'.
+    An embedded username stays visible so operators can tell which proxy
+    account a route uses. A URL without credentials passes through unchanged.
+    """
+    if not proxy_url:
+        return proxy_url
+    try:
+        parsed = urlparse(proxy_url)
+        if not parsed.password:
+            return proxy_url
+        masked_netloc = parsed.hostname or ""
+        if parsed.username:
+            masked_netloc = f"{parsed.username}:****@{masked_netloc}"
+        if parsed.port:
+            masked_netloc = f"{masked_netloc}:{parsed.port}"
+        return urlunparse(parsed._replace(netloc=masked_netloc))
+    except ValueError:
+        # Malformed URL: fall back to full masking instead of leaking input
+        return "********"
+
+
 # Helper to format endpoint response with full ingest URL
 def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointResponse:
     if mask_secret and endpoint.secret_token:
@@ -120,6 +145,18 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
     else:
         signing_secret_display = getattr(endpoint, "signing_secret", None)
 
+    egress_proxy_display = None
+    if endpoint.egress_proxy_url_encrypted:
+        try:
+            from app.services.crypto import decrypt_value
+            egress_proxy_display = _mask_proxy_url(decrypt_value(endpoint.egress_proxy_url_encrypted))
+        except Exception as exc:
+            logger.critical(f"Failed to decrypt egress proxy for endpoint {endpoint.id}: {exc}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to decrypt stored egress proxy URL",
+            )
+
     return EndpointResponse(
         id=endpoint.id,
         user_id=endpoint.user_id,
@@ -150,6 +187,7 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         has_mtls_certificate=bool(endpoint.mtls_certificate_pem),
         has_mtls_private_key=bool(endpoint.mtls_private_key_encrypted),
         has_mtls_ca_cert=bool(endpoint.mtls_ca_cert_pem),
+        egress_proxy_url=egress_proxy_display,
         deduplication_enabled=bool(getattr(endpoint, "deduplication_enabled", False)),
         deduplication_window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
         deduplication_header=getattr(endpoint, "deduplication_header", None),
@@ -239,6 +277,12 @@ async def create_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
 
+    if payload.egress_proxy_url:
+        try:
+            await resolve_and_validate_proxy(payload.egress_proxy_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid egress proxy URL: {str(exc)}")
+
     # Check slug uniqueness
     stmt = select(Endpoint).where(Endpoint.slug == payload.slug)
     res = await db.execute(stmt)
@@ -294,6 +338,8 @@ async def create_endpoint(
         endpoint.set_transformation_rules(payload.transformation_rules)
     if payload.signing_secret:
         endpoint.signing_secret = payload.signing_secret
+    if payload.egress_proxy_url:
+        endpoint.egress_proxy_url = payload.egress_proxy_url
     db.add(endpoint)
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
@@ -406,6 +452,16 @@ async def update_endpoint(
         pk_val = update_data.pop("mtls_private_key")
         if pk_val:
             endpoint.mtls_private_key = pk_val
+    if "egress_proxy_url" in update_data:
+        proxy_val = update_data.pop("egress_proxy_url")
+        if proxy_val:
+            try:
+                await resolve_and_validate_proxy(proxy_val)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid egress proxy URL: {str(exc)}")
+            endpoint.egress_proxy_url = proxy_val
+        else:
+            endpoint.egress_proxy_url_encrypted = None
 
     for field, value in update_data.items():
         setattr(endpoint, field, value)

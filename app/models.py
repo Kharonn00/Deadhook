@@ -222,6 +222,7 @@ class Endpoint(Base):
     mtls_certificate_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     mtls_ca_cert_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    egress_proxy_url_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     deduplication_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     deduplication_window_sec: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
     deduplication_header: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
@@ -348,6 +349,23 @@ class Endpoint(Base):
             return
         from app.services.crypto import encrypt_payload
         self.mtls_private_key_encrypted = encrypt_payload(val.encode("utf-8"))
+
+    @property
+    def egress_proxy_url(self) -> Optional[str]:
+        """Decrypts and returns the egress proxy URL."""
+        if not self.egress_proxy_url_encrypted:
+            return None
+        from app.services.crypto import decrypt_value
+        return decrypt_value(self.egress_proxy_url_encrypted)
+
+    @egress_proxy_url.setter
+    def egress_proxy_url(self, val: Optional[str]) -> None:
+        """Encrypts and stores the egress proxy URL."""
+        if not val or not val.strip():
+            self.egress_proxy_url_encrypted = None
+            return
+        from app.services.crypto import encrypt_value
+        self.egress_proxy_url_encrypted = encrypt_value(val.strip())
 
 
 class EndpointDestination(Base):

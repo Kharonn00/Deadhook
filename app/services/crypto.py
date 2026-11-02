@@ -1,7 +1,7 @@
 import hashlib
 import logging
 import os
-from typing import Optional
+from typing import Optional, Union
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.config import settings
@@ -97,16 +97,75 @@ def decrypt_payload(payload: bytes) -> bytes:
 
     # Check if this blob has the DeadHook GCM envelope
     min_length = len(MAGIC_PREFIX) + NONCE_LENGTH + TAG_LENGTH
-    if not (payload.startswith(MAGIC_PREFIX) and len(payload) >= min_length):
-        # Legacy or plaintext payload
-        return payload
+    if payload.startswith(MAGIC_PREFIX):
+        if len(payload) < min_length:
+            raise PayloadIntegrityError("Payload integrity check failed (truncated ciphertext envelope)")
+        try:
+            cipher = _get_cipher()
+            nonce = payload[len(MAGIC_PREFIX):len(MAGIC_PREFIX) + NONCE_LENGTH]
+            ciphertext = payload[len(MAGIC_PREFIX) + NONCE_LENGTH:]
+            return cipher.decrypt(nonce, ciphertext, None)
+        except Exception as exc:
+            logger.critical(f"Integrity check failed for stored encrypted payload: {exc}")
+            # Fail closed: never return corrupted or raw ciphertext downstream
+            raise PayloadIntegrityError("Payload integrity check failed (corrupted or tampered ciphertext)") from exc
+
+    # Legacy or plaintext payload
+    return payload
+
+
+def encrypt_value(value: Optional[str]) -> Optional[str]:
+    """
+    Encrypts a plaintext string value using AES-256-GCM.
+    Returns hex-encoded encrypted payload envelope, or None if value is None/empty.
+    """
+    if value is None:
+        return None
+    val_str = value.strip()
+    if not val_str:
+        return None
+    encrypted_bytes = encrypt_payload(val_str.encode("utf-8"))
+    return encrypted_bytes.hex()
+
+
+def decrypt_value(value: Optional[Union[str, bytes]]) -> Optional[str]:
+    """
+    Decrypts an AES-256-GCM encrypted value (hex-encoded string or raw bytes).
+    Returns the decrypted UTF-8 plaintext string.
+    Raises PayloadIntegrityError if decryption fails or authentication tag is invalid (fail-closed).
+    Returns None if value is None.
+    """
+    if value is None:
+        return None
+
+    if isinstance(value, bytes):
+        raw_bytes = value
+    elif isinstance(value, str):
+        val_str = value.strip()
+        if not val_str:
+            return None
+        hex_magic = MAGIC_PREFIX.hex()
+        if val_str.startswith(hex_magic):
+            try:
+                raw_bytes = bytes.fromhex(val_str)
+            except ValueError as exc:
+                raise PayloadIntegrityError(f"Corrupted hex encoding in encrypted envelope: {exc}") from exc
+        else:
+            try:
+                raw_bytes = bytes.fromhex(val_str)
+            except ValueError:
+                raw_bytes = val_str.encode("utf-8")
+    else:
+        raise PayloadIntegrityError(f"Unsupported value type for decryption: {type(value)}")
+
+    if not raw_bytes:
+        return ""
 
     try:
-        cipher = _get_cipher()
-        nonce = payload[len(MAGIC_PREFIX):len(MAGIC_PREFIX) + NONCE_LENGTH]
-        ciphertext = payload[len(MAGIC_PREFIX) + NONCE_LENGTH:]
-        return cipher.decrypt(nonce, ciphertext, None)
+        decrypted_bytes = decrypt_payload(raw_bytes)
+        return decrypted_bytes.decode("utf-8")
+    except PayloadIntegrityError:
+        raise
     except Exception as exc:
-        logger.critical(f"Integrity check failed for stored encrypted payload: {exc}")
-        # Fail closed: never return corrupted or raw ciphertext downstream
-        raise PayloadIntegrityError("Payload integrity check failed (corrupted or tampered ciphertext)") from exc
+        logger.critical(f"Failed to decrypt value: {exc}", exc_info=True)
+        raise PayloadIntegrityError(f"Failed to decrypt value: {exc}") from exc

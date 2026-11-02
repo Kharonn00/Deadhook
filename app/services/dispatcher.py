@@ -15,8 +15,8 @@ from app.config import settings
 from app.models import WebhookEvent, Endpoint, DeliveryAttempt, EventStatus, utcnow
 from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
-from app.services.crypto import decrypt_payload, PayloadIntegrityError
-from app.services.ssrf import resolve_and_validate
+from app.services.crypto import decrypt_payload, decrypt_value, PayloadIntegrityError
+from app.services.ssrf import resolve_and_validate, resolve_and_validate_proxy
 from app.services.filter import evaluate_event_filter
 from app.services.queue import get_queue_broker
 from app.services.tunnel import tunnel_manager
@@ -217,6 +217,55 @@ async def dispatch_event(
         )
         return False, integrity_err
 
+    # Egress proxy resolution and fail-closed integrity check (Track 21)
+    proxy_url: Optional[str] = None
+    if endpoint.egress_proxy_url_encrypted:
+        try:
+            proxy_url = decrypt_value(endpoint.egress_proxy_url_encrypted)
+        except Exception as pie:
+            perf_end = time.perf_counter()
+            finished_at = utcnow()
+            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            integrity_err = f"Egress proxy decryption failed: {pie}"
+            logger.critical(f"Aborting delivery of event {event_id}: {integrity_err}")
+
+            event.status = EventStatus.DEAD_LETTER
+            event.next_retry_at = None
+            event.last_error = integrity_err
+
+            attempt = DeliveryAttempt(
+                event_id=event.id,
+                attempt_number=event.attempts_count + 1,
+                target_url=endpoint.target_url,
+                started_at=started_at,
+                finished_at=finished_at,
+                latency_ms=latency_ms,
+                response_status_code=None,
+                response_headers=None,
+                response_body=None,
+                error_message=integrity_err,
+                is_success=False,
+                is_manual_replay=is_manual_replay,
+            )
+            session.add(attempt)
+            await session.commit()
+            record_delivery_attempt(
+                status_code_class="integrity_error",
+                is_success=False,
+                is_manual_replay=is_manual_replay,
+                latency_sec=latency_ms / 1000.0,
+            )
+            record_dead_letter(reason="proxy_integrity_error")
+            await send_dead_letter_alert(
+                event.id,
+                endpoint.name,
+                endpoint.target_url,
+                attempt.attempt_number,
+                None,
+                integrity_err,
+            )
+            return False, integrity_err
+
     # Event Filtering Gate: Drop unwanted events before rate limiting and delivery attempts
     if not is_manual_replay:
         should_drop, filter_reason = evaluate_event_filter(
@@ -409,21 +458,36 @@ async def dispatch_event(
             client_verify = ssl_ctx if ssl_ctx is not None else True
             # Enforce overall cumulative deadline across redirect hops
             attempt_deadline = time.monotonic() + (timeout * (max_hops + 1))
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, verify=client_verify) as client:
+
+            if proxy_url:
+                await resolve_and_validate_proxy(proxy_url)
+
+            client_kwargs: Dict[str, Any] = {
+                "timeout": timeout,
+                "follow_redirects": False,
+                "verify": client_verify,
+            }
+            if proxy_url:
+                client_kwargs["proxy"] = proxy_url
+
+            async with httpx.AsyncClient(**client_kwargs) as client:
                 for hop in range(max_hops + 1):
                     if (attempt_deadline - time.monotonic()) <= 0:
                         error_msg = f"Dispatch timed out across redirect chain ({max_hops} hops)"
                         break
                     resolved = await resolve_and_validate(current_target)
-                    connect_url = resolved.connect_url
                     hop_headers = forward_headers
                     hop_extensions: Dict[str, Any] = {}
-                    if resolved.pinned:
-                        # Connect to the validated IP address.
-                        # Host and TLS SNI keep the logical hostname.
-                        hop_headers = {**forward_headers, "host": resolved.host_header}
-                        if resolved.sni_hostname:
-                            hop_extensions = {"sni_hostname": resolved.sni_hostname}
+                    if proxy_url:
+                        connect_url = current_target
+                    else:
+                        connect_url = resolved.connect_url
+                        if resolved.pinned:
+                            # Connect to the validated IP address.
+                            # Host and TLS SNI keep the logical hostname.
+                            hop_headers = {**forward_headers, "host": resolved.host_header}
+                            if resolved.sni_hostname:
+                                hop_extensions = {"sni_hostname": resolved.sni_hostname}
 
                     # One send path for production and for tests: a prepared
                     # request with a bounded streaming read. Tests patch

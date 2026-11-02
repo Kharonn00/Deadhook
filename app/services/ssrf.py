@@ -286,3 +286,99 @@ async def resolve_and_validate(url: str, allow_private: bool = False) -> Resolve
 def clear_resolution_cache() -> None:
     """Clears the pinned DNS cache. Use it in tests and after a DNS change."""
     _resolution_cache.clear()
+
+
+def validate_proxy_url(url: str, allow_private: bool = False) -> str:
+    """Validates that an egress proxy URL is safe and well-formed.
+
+    Checks scheme (http/https), validates hostname, and resolves DNS to prevent
+    internal proxy exploitation (e.g., SSRF targeting loopback, private ranges,
+    or cloud metadata services). Embedded proxy credentials (user:pass) are permitted.
+    Raises ValueError if the proxy URL is invalid or targets a forbidden network.
+    """
+    if not url or not url.strip():
+        raise ValueError("Proxy URL cannot be empty.")
+
+    url_str = url.strip()
+    parsed = urlparse(url_str)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted."
+        )
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("Proxy URL lacks a valid hostname.")
+
+    if allow_private or settings.ALLOW_PRIVATE_TARGETS:
+        return url_str
+
+    try:
+        ipaddress.ip_address(hostname)
+        is_ip_literal = True
+    except ValueError:
+        is_ip_literal = False
+
+    if is_ip_literal:
+        if is_private_ip(hostname):
+            raise ValueError(
+                f"Proxy URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            )
+        return url_str
+
+    port = parsed.port or DEFAULT_PORTS[parsed.scheme]
+    try:
+        addr_info = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except socket.gaierror as exc:
+        raise ValueError(f"Cannot resolve proxy hostname '{hostname}': {exc}") from exc
+
+    for entry in addr_info:
+        sockaddr = entry[4]
+        ip_str = sockaddr[0]
+        if is_private_ip(ip_str):
+            raise ValueError(
+                f"Proxy URL resolves to restricted private or cloud metadata IP address: {ip_str}"
+            )
+
+    return url_str
+
+
+async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> str:
+    """Asynchronously validates an egress proxy URL against SSRF and private networks.
+
+    Resolves the proxy hostname without blocking the event loop.
+    Raises ValueError if the proxy URL is invalid or resolves to a restricted address.
+    """
+    if not url or not url.strip():
+        raise ValueError("Proxy URL cannot be empty.")
+
+    url_str = url.strip()
+    parsed = urlparse(url_str)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(
+            f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted."
+        )
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("Proxy URL lacks a valid hostname.")
+
+    if allow_private or settings.ALLOW_PRIVATE_TARGETS:
+        return url_str
+
+    try:
+        ipaddress.ip_address(hostname)
+        is_ip_literal = True
+    except ValueError:
+        is_ip_literal = False
+
+    if is_ip_literal:
+        if is_private_ip(hostname):
+            raise ValueError(
+                f"Proxy URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            )
+        return url_str
+
+    port = parsed.port or DEFAULT_PORTS[parsed.scheme]
+    await _resolve_public_ip(hostname, port)
+    return url_str

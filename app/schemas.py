@@ -78,6 +78,11 @@ class EndpointBase(BaseModel):
     mtls_certificate_pem: Optional[str] = Field(default=None, description="Client X.509 certificate chain (PEM format)")
     mtls_private_key: Optional[str] = Field(default=None, description="Client private key (PEM format)")
     mtls_ca_cert_pem: Optional[str] = Field(default=None, description="Optional custom CA certificate bundle (PEM format)")
+    egress_proxy_url: Optional[str] = Field(
+        default=None,
+        max_length=2048,
+        description="Encrypted static egress proxy URL for outbound delivery (e.g. http://proxy.corp:8080)",
+    )
     deduplication_enabled: bool = Field(default=False, description="Enable inbound webhook deduplication")
     deduplication_window_sec: int = Field(default=300, ge=1, le=86400, description="Deduplication sliding window in seconds")
     deduplication_header: Optional[str] = Field(default=None, max_length=100, description="Custom HTTP header for idempotency key")
@@ -131,6 +136,7 @@ class EndpointUpdate(BaseModel):
     mtls_certificate_pem: Optional[str] = None
     mtls_private_key: Optional[str] = None
     mtls_ca_cert_pem: Optional[str] = None
+    egress_proxy_url: Optional[str] = Field(None, max_length=2048, description="Encrypted static egress proxy URL")
     deduplication_enabled: Optional[bool] = None
     deduplication_window_sec: Optional[int] = Field(None, ge=1, le=86400)
     deduplication_header: Optional[str] = Field(None, max_length=100)
