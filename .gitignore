@@ -10,6 +10,7 @@
 *.db-journal
 *.db-wal
 *.db-shm
+*.bak
 
 # Python cache & virtual environment
 __pycache__/

@@ -177,7 +177,7 @@ async def get_optional_user(
                                 req_host = host_header.split(":")[0].lower()
                                 if parsed.hostname and parsed.hostname.lower() == req_host:
                                     is_valid_csrf = True
-                            if not is_valid_csrf and (settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS):
+                            if not is_valid_csrf and settings.DEBUG:
                                 if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
                                     is_valid_csrf = True
 

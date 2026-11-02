@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import uuid
 from datetime import timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -110,6 +111,12 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
     else:
         provider_secret_display = endpoint.provider_secret
 
+    if mask_secret and getattr(endpoint, "signing_secret", None):
+        ss = endpoint.signing_secret
+        signing_secret_display = f"{ss[:6]}...{ss[-4:]}" if len(ss) > 10 else "********"
+    else:
+        signing_secret_display = getattr(endpoint, "signing_secret", None)
+
     return EndpointResponse(
         id=endpoint.id,
         user_id=endpoint.user_id,
@@ -117,6 +124,7 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
         slug=endpoint.slug,
         target_url=endpoint.target_url,
         secret_token=secret_display,
+        signing_secret=signing_secret_display,
         ingest_url=ingest_url,
         description=endpoint.description,
         is_active=endpoint.is_active,
@@ -281,6 +289,8 @@ async def create_endpoint(
         endpoint.set_custom_headers(payload.custom_headers)
     if payload.transformation_rules:
         endpoint.set_transformation_rules(payload.transformation_rules)
+    if payload.signing_secret:
+        endpoint.signing_secret = payload.signing_secret
     db.add(endpoint)
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
@@ -536,6 +546,32 @@ async def reset_endpoint_circuit(
         key=reset_key,
         state=CircuitState.CLOSED.value,
     )
+
+
+@router.post("/endpoints/{id_or_slug}/rotate-signing-secret", response_model=EndpointResponse)
+async def rotate_endpoint_signing_secret(
+    id_or_slug: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Rotates the outbound X-DeadHook-Signature HMAC signing secret independently of the ingest secret token."""
+    stmt = (
+        select(Endpoint)
+        .where(
+            or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+            Endpoint.user_id == user.id,
+        )
+        .options(selectinload(Endpoint.destinations))
+    )
+    res = await db.execute(stmt)
+    endpoint = res.scalar_one_or_none()
+    if not endpoint:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+
+    endpoint.signing_secret = uuid.uuid4().hex
+    await db.commit()
+    await db.refresh(endpoint, ["destinations"])
+    return _format_endpoint(endpoint)
 
 
 # --- Endpoint Destinations (Multi-Destination Fan-Out) ---
@@ -857,8 +893,8 @@ async def replay_single_event(
             detail="Event has already been delivered successfully. To re-dispatch, provide ?force=true.",
         )
 
-    claim_now = utcnow()
-    lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
+    # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
+    lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 510.0))
 
     claimable_states = [
         EventStatus.DEAD_LETTER,
@@ -948,7 +984,8 @@ async def batch_replay_events(
             message=f"No events with status '{target_status.value}' found for replay",
         )
 
-    lease_expiry = utcnow() + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 150.0))
+    # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
+    lease_expiry = utcnow() + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 510.0))
     claim_stmt = (
         update(WebhookEvent)
         .where(

@@ -329,7 +329,7 @@ async def dispatch_event(
         forward_headers["Content-Type"] = "application/json"
 
     # Cryptographic Outbound Signing: DeadHook signs the final dispatch payload
-    signing_secret = endpoint.secret_token
+    signing_secret = endpoint.signing_secret or endpoint.secret_token
     if signing_secret:
         from app.services.signature import generate_deadhook_signature
         forward_headers["X-DeadHook-Signature"] = generate_deadhook_signature(
@@ -406,8 +406,13 @@ async def dispatch_event(
                 )
 
             client_verify = ssl_ctx if ssl_ctx is not None else True
+            # Enforce overall cumulative deadline across redirect hops
+            attempt_deadline = time.monotonic() + (timeout * (max_hops + 1))
             async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, verify=client_verify) as client:
                 for hop in range(max_hops + 1):
+                    if (attempt_deadline - time.monotonic()) <= 0:
+                        error_msg = f"Dispatch timed out across redirect chain ({max_hops} hops)"
+                        break
                     validate_target_url(current_target)
 
                     # Check if client.request has been mocked (e.g. by unit tests)

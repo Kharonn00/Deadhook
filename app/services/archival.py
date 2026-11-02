@@ -79,7 +79,7 @@ async def export_events_to_jsonl(
             "manual_replay_count": event.manual_replay_count,
             "created_at": event.created_at.isoformat() if event.created_at else None,
             "updated_at": event.updated_at.isoformat() if event.updated_at else None,
-            "payload": event.payload_text,
+            "payload_encrypted_hex": event.raw_payload.hex() if event.raw_payload else None,
             "attempts": [
                 {
                     "attempt_id": att.id,
@@ -101,6 +101,15 @@ async def export_events_to_jsonl(
 
     await asyncio.to_thread(_append_jsonl_records_sync, target_path, lines)
     return target_path
+
+
+def decode_archived_payload(payload_encrypted_hex: Optional[str]) -> bytes:
+    """Decodes and decrypts an archived webhook payload from cold storage."""
+    if not payload_encrypted_hex:
+        return b""
+    raw_encrypted = bytes.fromhex(payload_encrypted_hex)
+    from app.services.crypto import decrypt_payload
+    return decrypt_payload(raw_encrypted)
 
 
 async def execute_retention_sweep(

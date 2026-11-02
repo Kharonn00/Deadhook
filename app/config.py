@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     # Background retry worker
     WORKER_POLL_INTERVAL_SEC: float = 1.0
     WORKER_BATCH_SIZE: int = 50
-    WORKER_LEASE_DURATION_SEC: float = 60.0
+    WORKER_LEASE_DURATION_SEC: float = 510.0
 
     # Pluggable Queue Broker Configuration
     QUEUE_BACKEND: str = "builtin"  # "builtin" or "redis"
@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     RETENTION_DEFAULT_DEAD_LETTER_DAYS: int = 30
     RETENTION_FREE_DELIVERED_DAYS: int = 1
     RETENTION_FREE_DEAD_LETTER_DAYS: int = 7
-    RETENTION_ARCHIVE_COLD_STORAGE: bool = True
+    RETENTION_ARCHIVE_COLD_STORAGE: bool = False
     RETENTION_ARCHIVE_DIR: str = "./archives"
 
     # Stripe Billing Configuration ($19/mo SaaS Pro Plan)
@@ -100,6 +100,10 @@ class Settings(BaseSettings):
             if self.ENCRYPT_PAYLOADS_AT_REST and not self.PAYLOAD_ENCRYPTION_KEY:
                 raise ValueError(
                     "Refusing to start with DEBUG=False: PAYLOAD_ENCRYPTION_KEY must be explicitly set when ENCRYPT_PAYLOADS_AT_REST=True."
+                )
+            if self.ALLOW_PRIVATE_TARGETS:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: ALLOW_PRIVATE_TARGETS must not be enabled outside debug mode."
                 )
         return self
 

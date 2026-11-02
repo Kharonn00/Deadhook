@@ -16,8 +16,8 @@ router = APIRouter(tags=["Observability"])
 
 @router.get("/metrics", response_class=Response)
 def get_metrics(
-    authorization: Optional[str] = Header(None),
-    token: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(default=None),
+    token: Optional[str] = Query(default=None),
 ):
     """Expose Prometheus formatted metrics.
 
@@ -35,7 +35,7 @@ def get_metrics(
         provided_token = None
         if authorization and authorization.lower().startswith("bearer "):
             provided_token = authorization.split(" ", 1)[1].strip()
-        elif token and (settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS):
+        elif token and settings.DEBUG:
             provided_token = token.strip()
 
         if not provided_token or not secrets.compare_digest(provided_token, configured_token):
@@ -43,7 +43,7 @@ def get_metrics(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing metrics scrape token",
             )
-    elif not settings.DEBUG and not settings.ALLOW_PRIVATE_TARGETS:
+    elif not settings.DEBUG:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Metrics scrape token is not configured.",

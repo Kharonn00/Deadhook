@@ -198,6 +198,7 @@ class Endpoint(Base):
     slug: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
     target_url: Mapped[str] = mapped_column(String(2048), nullable=False)
     secret_token: Mapped[str] = mapped_column(String(64), unique=True, index=True, default=lambda: uuid.uuid4().hex)
+    signing_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, default=lambda: uuid.uuid4().hex)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     max_retries: Mapped[int] = mapped_column(Integer, default=5)

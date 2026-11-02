@@ -40,7 +40,7 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
         if parsed.hostname and parsed.hostname.lower() == req_host:
             return True
 
-    if settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
+    if settings.DEBUG:
         if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
             return True
 
@@ -56,7 +56,7 @@ async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Opt
         secret_key = api_key_header
     elif auth_header and auth_header.lower().startswith("bearer "):
         secret_key = auth_header[7:].strip()
-    elif settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS:
+    elif settings.DEBUG:
         secret_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
 
     if not secret_key:

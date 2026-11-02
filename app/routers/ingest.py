@@ -233,7 +233,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             provided_token = token_or_slug
         else:
             provided_token = request.headers.get("x-deadhook-secret")
-            if not provided_token and (settings.DEBUG or settings.ALLOW_PRIVATE_TARGETS):
+            if not provided_token and settings.DEBUG:
                 provided_token = request.query_params.get("token")
 
         if not provided_token or not secrets.compare_digest(provided_token, endpoint.secret_token):

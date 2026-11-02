@@ -61,7 +61,8 @@ class RetryWorker:
         """Atomically claims a delivery lease on the event to prevent duplicate dispatch."""
         async with AsyncSessionLocal() as lease_session:
             lease_now = utcnow()
-            lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 150.0)
+            # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
+            lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 510.0)
             lease_expiry = lease_now + timedelta(seconds=lease_duration)
             claim_stmt = (
                 update(WebhookEvent)
@@ -123,7 +124,8 @@ class RetryWorker:
         start_time = time.perf_counter()
         claimed_count = 0
         now = utcnow()
-        lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 150.0)
+        # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
+        lease_duration = max(settings.WORKER_LEASE_DURATION_SEC, 510.0)
         stale_cutoff = now - timedelta(seconds=lease_duration)
         async with AsyncSessionLocal() as session:
             # Fetch due RETRYING events and stale orphaned PENDING events

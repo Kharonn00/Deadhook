@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +24,14 @@ logger = logging.getLogger("deadhook")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    web_concurrency = int(os.environ.get("WEB_CONCURRENCY", "1"))
+    if web_concurrency > 1 and settings.QUEUE_BACKEND == "builtin":
+        logger.warning(
+            f"WEB_CONCURRENCY={web_concurrency} detected with QUEUE_BACKEND='builtin'. "
+            "In-memory rate limiters, circuit breakers, and deduplication state will not be shared across processes. "
+            "Set QUEUE_BACKEND='redis' for multi-process deployments."
+        )
+
     logger.info("Initializing DeadHook storage & database...")
     await init_db()
 
@@ -89,6 +98,8 @@ async def add_security_headers(request, call_next):
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data: https: https://fastapi.tiangolo.com; "
             "connect-src 'self' ws: wss:; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
             "frame-ancestors 'none';"
         )
     else:
@@ -99,6 +110,9 @@ async def add_security_headers(request, call_next):
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data: https:; "
             "connect-src 'self' ws: wss:; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
             "frame-ancestors 'none';"
         )
     if not settings.DEBUG:
