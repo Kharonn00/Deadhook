@@ -60,6 +60,7 @@ class User(Base):
     backup_codes_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     totp_secret_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     backup_codes_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    totp_last_used_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

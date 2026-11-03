@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block robots %}noindex,nofollow{% endblock %}
 
 {% block content %}
 <div id="live-region" class="space-y-8">
@@ -6,7 +7,7 @@
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
             <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Activity & DLQ</h1>
-            <p class="text-slate-400 text-sm mt-1 flex items-center gap-2"><span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span><span id="live-status-text">Connecting to live stream...</span> · <span id="live-age">just now</span></p>
+            <p class="text-slate-400 text-sm mt-1 flex items-center gap-2"><span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span><span id="live-status-text" aria-live="polite">Connecting to live stream...</span> · <span id="live-age">just now</span></p>
         </div>
         <div class="flex items-center gap-3">
             <button onclick="window.location.reload()" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
@@ -563,7 +564,7 @@
             const fullUtcLabel = escapeHtml(evt.created_at || isoTime);
 
             tr.innerHTML = `
-                <td data-label="Status" id="status-cell-${evt.id}" class="py-4 px-6 whitespace-nowrap">
+                <td data-label="Status" id="status-cell-${escapeHtml(evt.id)}" class="py-4 px-6 whitespace-nowrap">
                     ${renderStatusBadgeHtml(statusVal)}
                 </td>
                 <td data-label="Event ID" class="py-4 px-4 font-mono text-slate-300">
@@ -944,8 +945,6 @@
             if (!dlqDialog) return;
             if (typeof dlqDialog.showModal === 'function') {
                 dlqDialog.showModal();
-            } else {
-                dlqDialog.setAttribute('open', '');
             }
             updateDlqScopeCount();
         };

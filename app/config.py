@@ -1,6 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import model_validator
-from typing import Optional
+from pydantic import field_validator, model_validator
+from typing import Any, Optional
 
 INSECURE_DEFAULT_SECRET_KEY = "deadhook_insecure_default_secret_key_change_in_production"
 
@@ -44,10 +44,41 @@ class Settings(BaseSettings):
     SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
     SESSION_COOKIE_NAME: str = "deadhook_session"
     SESSION_EXPIRY_SECONDS: int = 86400 * 7  # 7 days
+    COOKIE_SECURE: Optional[bool] = None  # None delegates to (not DEBUG)
+
+    # Allowed hosts for Host/Origin header validation (F-10)
+    ALLOWED_HOSTS: list[str] = ["*"]
+
+    @field_validator("ALLOWED_HOSTS", mode="before")
+    @classmethod
+    def parse_allowed_hosts(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            v_stripped = v.strip()
+            if v_stripped.startswith("[") and v_stripped.endswith("]"):
+                import json
+                try:
+                    parsed = json.loads(v_stripped)
+                    if isinstance(parsed, list):
+                        return [str(h).strip().lower() for h in parsed if str(h).strip()]
+                except Exception:
+                    pass
+            return [h.strip().lower() for h in v.split(",") if h.strip()]
+        if isinstance(v, (list, tuple, set)):
+            return [str(h).strip().lower() for h in v if str(h).strip()]
+        return ["*"]
+
+    @property
+    def cookie_secure(self) -> bool:
+        if self.COOKIE_SECURE is not None:
+            return self.COOKIE_SECURE
+        return not self.DEBUG
 
     # At-Rest Payload Encryption (AES-256-GCM)
     ENCRYPT_PAYLOADS_AT_REST: bool = True
     PAYLOAD_ENCRYPTION_KEY: Optional[str] = None
+
+    # Request Body Governance (F-1)
+    MAX_BODY_BYTES: int = 2 * 1024 * 1024  # 2 MB default cap for API and control-plane bodies
 
     # Optional alerting for Dead Letter events (Discord, Slack, or generic webhook)
     ALERT_WEBHOOK_URL: Optional[str] = None
@@ -107,6 +138,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
+        if self.MAX_BODY_BYTES > 10 * 1024 * 1024:
+            raise ValueError(
+                "MAX_BODY_BYTES must not exceed 10 MB (10485760 bytes)."
+            )
         if not self.DEBUG:
             if (
                 self.SECRET_KEY == INSECURE_DEFAULT_SECRET_KEY

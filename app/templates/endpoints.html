@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}Endpoints | DeadHook Webhook Proxy{% endblock %}
 
@@ -235,7 +236,7 @@
     <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden shadow-sm">
         <div class="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
             <h2 class="text-base font-semibold text-slate-200">Configured Endpoints</h2>
-            <button onclick="triggerRetentionSweep()" class="px-3 py-1.5 text-xs text-indigo-300 hover:text-white bg-indigo-950/60 hover:bg-indigo-900/60 border border-indigo-800/60 rounded-lg transition flex items-center gap-1.5">
+            <button type="button" onclick="triggerRetentionSweep()" class="px-3 py-1.5 text-xs text-indigo-300 hover:text-white bg-indigo-950/60 hover:bg-indigo-900/60 border border-indigo-800/60 rounded-lg transition flex items-center gap-1.5">
                 <span>🧹 Run Retention Sweep</span>
             </button>
         </div>
@@ -303,14 +304,14 @@
                         </div>
                         <div class="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-3">
                             <span>Destination: <span class="font-mono text-indigo-400">{{ ep.target_url }}</span></span>
-                            <span class="text-slate-600">•</span>
+                            <span class="text-slate-600" aria-hidden="true">•</span>
                             <span>Limit: <span class="text-slate-300 font-mono">{{ ep.rate_limit_per_minute }}/min</span></span>
-                            <span class="text-slate-600">•</span>
+                            <span class="text-slate-600" aria-hidden="true">•</span>
                             <span>Burst: <span class="text-slate-300 font-mono">{{ ep.rate_limit_burst }}</span></span>
-                            <span class="text-slate-600">•</span>
+                            <span class="text-slate-600" aria-hidden="true">•</span>
                             <span>Retention: <span class="text-slate-300 font-mono">{{ eff_del }}d delivered / {{ eff_dlq }}d DLQ</span></span>
                             {% if ep.archive_cold_storage != False %}
-                            <span class="text-slate-600">•</span>
+                            <span class="text-slate-600" aria-hidden="true">•</span>
                             <span class="text-indigo-400 font-mono">📦 JSONL Archive</span>
                             {% endif %}
                         </div>
@@ -423,7 +424,7 @@
                         <div class="text-xs uppercase font-semibold text-slate-400 mb-1">Friendly Slug URL</div>
                         <div class="flex items-center justify-between gap-2">
                             <code class="text-indigo-300 truncate">{{ base_url }}/wh/{{ ep.slug }}</code>
-                            <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.slug }}')" class="text-slate-400 hover:text-white shrink-0 font-medium">Copy</button>
+                            <button type="button" onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.slug }}')" class="text-slate-400 hover:text-white shrink-0 font-medium">Copy</button>
                         </div>
                     </div>
                 </div>
@@ -468,7 +469,7 @@
                 <h2 class="text-base font-semibold text-slate-200">Developer API Keys</h2>
                 <p class="text-xs text-slate-400 mt-0.5">Use API keys to authenticate programmatic requests to the DeadHook REST API and CLI tunnel.</p>
             </div>
-            <button onclick="openCreateKeyModal()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
+            <button type="button" onclick="openCreateKeyModal()" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
                 + Generate API Key
             </button>
         </div>
@@ -557,8 +558,6 @@
         if (!dlg) return;
         if (typeof dlg.showModal === 'function') {
             if (!dlg.open) dlg.showModal();
-        } else {
-            dlg.setAttribute('open', '');
         }
     }
 
@@ -566,8 +565,6 @@
         if (!dlg) return;
         if (typeof dlg.close === 'function' && dlg.open) {
             dlg.close();
-        } else {
-            dlg.removeAttribute('open');
         }
     }
 
@@ -650,7 +647,7 @@
                         </div>
                     </div>
                     <div>
-                        <button onclick="revokeApiKey('${encodeURIComponent(k.id)}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
+                        <button type="button" onclick="revokeApiKey('${encodeURIComponent(k.id)}')" class="px-3 py-1.5 text-xs text-rose-400 hover:bg-rose-950/40 border border-rose-900/40 rounded-lg transition">
                             Revoke
                         </button>
                     </div>

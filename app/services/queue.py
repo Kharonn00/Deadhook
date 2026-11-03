@@ -24,14 +24,14 @@ from app.services.metrics import (
 logger = logging.getLogger(__name__)
 
 
-async def _dispatch_in_background(event_id: str) -> None:
+async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False) -> None:
     """Fallback executor when running in-process or when Redis is unavailable."""
     from app.database import AsyncSessionLocal
     from app.services.dispatcher import dispatch_event
 
     try:
         async with AsyncSessionLocal() as session:
-            await dispatch_event(session, event_id, is_manual_replay=False)
+            await dispatch_event(session, event_id, is_manual_replay=is_manual_replay)
     except Exception as exc:
         logger.error(
             f"Error in background dispatch for event {event_id}: {exc}",
@@ -59,7 +59,7 @@ class BaseQueueBroker(ABC):
         pass
 
     @abstractmethod
-    async def enqueue_dispatch(self, event_id: str) -> bool:
+    async def enqueue_dispatch(self, event_id: str, is_manual_replay: bool = False) -> bool:
         """Enqueue an event for immediate downstream delivery."""
         pass
 
@@ -113,14 +113,14 @@ class BuiltinQueueBroker(BaseQueueBroker):
     async def stop(self) -> None:
         pass
 
-    async def _guarded_dispatch(self, event_id: str) -> None:
+    async def _guarded_dispatch(self, event_id: str, is_manual_replay: bool = False) -> None:
         sem = self._get_semaphore()
         async with sem:
-            await _dispatch_in_background(event_id)
+            await _dispatch_in_background(event_id, is_manual_replay=is_manual_replay)
 
-    async def enqueue_dispatch(self, event_id: str) -> bool:
+    async def enqueue_dispatch(self, event_id: str, is_manual_replay: bool = False) -> bool:
         """Spawns an async in-process task with bounded concurrency for delivery."""
-        asyncio.create_task(self._guarded_dispatch(event_id))
+        asyncio.create_task(self._guarded_dispatch(event_id, is_manual_replay=is_manual_replay))
         record_queue_enqueue("builtin", True)
         return True
 
@@ -187,10 +187,10 @@ class RedisQueueBroker(BaseQueueBroker):
             self._fallback_loop = current_loop
         return self._fallback_sem
 
-    async def _guarded_fallback_dispatch(self, event_id: str) -> None:
+    async def _guarded_fallback_dispatch(self, event_id: str, is_manual_replay: bool = False) -> None:
         sem = self._get_fallback_semaphore()
         async with sem:
-            await _dispatch_in_background(event_id)
+            await _dispatch_in_background(event_id, is_manual_replay=is_manual_replay)
 
     @property
     def backend_name(self) -> str:
@@ -224,7 +224,7 @@ class RedisQueueBroker(BaseQueueBroker):
                 logger.debug(f"Error closing Redis client: {exc}")
             self._client = None
 
-    async def enqueue_dispatch(self, event_id: str) -> bool:
+    async def enqueue_dispatch(self, event_id: str, is_manual_replay: bool = False) -> bool:
         """Pushes event_id to the Redis dispatch queue.
 
         Falls back to in-process dispatch if Redis is down.
@@ -240,7 +240,7 @@ class RedisQueueBroker(BaseQueueBroker):
                 record_queue_enqueue("redis", False)
 
         # Fallback to in-memory execution with bounded concurrency
-        asyncio.create_task(self._guarded_fallback_dispatch(event_id))
+        asyncio.create_task(self._guarded_fallback_dispatch(event_id, is_manual_replay=is_manual_replay))
         return True
 
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:

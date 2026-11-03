@@ -1,0 +1,627 @@
+{% extends "base.html" %}
+
+{% block title %}DeadHook Guide — Webhook Signatures, Retries, DLQ &amp; Circuit Breaker{% endblock %}
+{% block meta_description %}Verify Stripe, GitHub, Shopify and Twilio webhook signatures, forward to localhost, and understand retries, the dead-letter queue and circuit breaker in DeadHook.{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-10 py-4">
+
+    <!-- Header & Hero -->
+    <div class="space-y-3 border-b border-slate-800 pb-8">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/80 border border-indigo-800/60 text-xs font-semibold text-indigo-300">
+            <span>Documentation &amp; Interactive Reference</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+            DeadHook Developer Guide
+        </h1>
+        <p class="text-slate-400 text-base max-w-3xl leading-relaxed">
+            DeadHook operates between third-party webhook senders and your servers. 
+            It buffers incoming payloads in less than 15 milliseconds, validates cryptographic signatures, 
+            protects downstream targets with circuit breakers, and isolates failures in a Dead-Letter Queue.
+        </p>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <div class="flex flex-wrap gap-2 border-b border-slate-800 pb-3" role="tablist" aria-label="Guide Categories">
+        <button type="button" role="tab" id="tab-btn-providers" aria-selected="true" aria-controls="tab-providers"
+            onclick="switchTab('providers')"
+            class="guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-indigo-600 text-white">
+            1. Provider Presets &amp; HMAC
+        </button>
+        <button type="button" role="tab" id="tab-btn-cli" aria-selected="false" aria-controls="tab-cli"
+            onclick="switchTab('cli')"
+            class="guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-slate-900 text-slate-400 hover:text-white border border-slate-800">
+            2. Local CLI Forwarding
+        </button>
+        <button type="button" role="tab" id="tab-btn-circuit" aria-selected="false" aria-controls="tab-circuit"
+            onclick="switchTab('circuit')"
+            class="guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-slate-900 text-slate-400 hover:text-white border border-slate-800">
+            3. Circuit Breaker
+        </button>
+        <button type="button" role="tab" id="tab-btn-dlq" aria-selected="false" aria-controls="tab-dlq"
+            onclick="switchTab('dlq')"
+            class="guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-slate-900 text-slate-400 hover:text-white border border-slate-800">
+            4. DLQ &amp; Retries
+        </button>
+        <button type="button" role="tab" id="tab-btn-transform" aria-selected="false" aria-controls="tab-transform"
+            onclick="switchTab('transform')"
+            class="guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-slate-900 text-slate-400 hover:text-white border border-slate-800">
+            5. Payload Transformations
+        </button>
+    </div>
+
+    <!-- TAB 1: PROVIDER PRESETS -->
+    <section id="tab-providers" role="tabpanel" aria-labelledby="tab-btn-providers" class="space-y-8">
+        <div>
+            <h2 class="text-2xl font-bold text-white">1. Provider Presets &amp; Cryptographic Signatures</h2>
+            <p class="text-slate-400 text-sm mt-1">
+                DeadHook validates signatures on raw bytes before saving events. Select a provider below to view header specifications and test commands.
+            </p>
+        </div>
+
+        <!-- Provider Sub-selector -->
+        <div class="flex flex-wrap gap-2" role="tablist" aria-label="Webhook providers">
+            <button type="button" role="tab" aria-selected="true" aria-controls="pdetail-stripe" onclick="selectProvider('stripe')" id="pbtn-stripe"
+                class="provider-pill px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600/30 text-indigo-300 border border-indigo-500/50">
+                Stripe
+            </button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="pdetail-github" onclick="selectProvider('github')" id="pbtn-github"
+                class="provider-pill px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-800 hover:text-white">
+                GitHub
+            </button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="pdetail-shopify" onclick="selectProvider('shopify')" id="pbtn-shopify"
+                class="provider-pill px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-800 hover:text-white">
+                Shopify
+            </button>
+            <button type="button" role="tab" aria-selected="false" aria-controls="pdetail-twilio" onclick="selectProvider('twilio')" id="pbtn-twilio"
+                class="provider-pill px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-800 hover:text-white">
+                Twilio
+            </button>
+        </div>
+
+        <!-- Provider Detail Panels -->
+        <!-- Stripe -->
+        <div id="pdetail-stripe" role="tabpanel" aria-labelledby="pbtn-stripe" class="provider-detail space-y-4 bg-slate-900/60 border border-slate-800 rounded-xl p-6">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <span class="text-sm font-bold text-white flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>
+                    Stripe Webhook Ingestion
+                </span>
+                <span class="text-xs font-mono text-indigo-400 bg-indigo-950/60 px-2.5 py-1 rounded border border-indigo-800/40">
+                    Header: Stripe-Signature
+                </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-300">
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Algorithm</span>
+                    <p class="font-mono text-slate-200">HMAC-SHA256 (t=timestamp, v1=hex_digest)</p>
+                </div>
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Secret Format</span>
+                    <p class="font-mono text-slate-200">whsec_... (Stored encrypted with AES-256-GCM)</p>
+                </div>
+            </div>
+            <div class="space-y-2 pt-2">
+                <span class="text-xs font-semibold text-slate-300">Test Ingestion Command:</span>
+                <div class="relative">
+                    <pre class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-indigo-200 overflow-x-auto border border-slate-800/80"><code>curl -X POST "{{ base_url }}/wh/&lt;endpoint-slug-or-token&gt;" \
+  -H "Content-Type: application/json" \
+  -H "Stripe-Signature: t=1614556800,v1=9c4a8677e4fa815e9a4f4...d7a8e" \
+  -d '{"id": "evt_test_01", "object": "event", "type": "payment_intent.succeeded"}'</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-3 right-3 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded transition border border-slate-700">Copy</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- GitHub -->
+        <div id="pdetail-github" role="tabpanel" aria-labelledby="pbtn-github" class="provider-detail space-y-4 bg-slate-900/60 border border-slate-800 rounded-xl p-6" hidden>
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <span class="text-sm font-bold text-white flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block"></span>
+                    GitHub Webhook Ingestion
+                </span>
+                <span class="text-xs font-mono text-cyan-400 bg-cyan-950/60 px-2.5 py-1 rounded border border-cyan-800/40">
+                    Header: X-Hub-Signature-256
+                </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-300">
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Algorithm</span>
+                    <p class="font-mono text-slate-200">HMAC-SHA256 (sha256=hex_digest)</p>
+                </div>
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Deduplication Key</span>
+                    <p class="font-mono text-slate-200">X-GitHub-Delivery (UUID header)</p>
+                </div>
+            </div>
+            <div class="space-y-2 pt-2">
+                <span class="text-xs font-semibold text-slate-300">Test Ingestion Command:</span>
+                <div class="relative">
+                    <pre class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-cyan-200 overflow-x-auto border border-slate-800/80"><code>curl -X POST "{{ base_url }}/wh/&lt;endpoint-slug-or-token&gt;" \
+  -H "Content-Type: application/json" \
+  -H "X-GitHub-Delivery: 72d3162e-cc78-11e3-81ab-4c9367dc0958" \
+  -H "X-Hub-Signature-256: sha256=52579f349392...71e16f5" \
+  -d '{"action": "opened", "issue": {"number": 42, "title": "Bug fix"}}'</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-3 right-3 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded transition border border-slate-700">Copy</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Shopify -->
+        <div id="pdetail-shopify" role="tabpanel" aria-labelledby="pbtn-shopify" class="provider-detail space-y-4 bg-slate-900/60 border border-slate-800 rounded-xl p-6" hidden>
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <span class="text-sm font-bold text-white flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block"></span>
+                    Shopify Webhook Ingestion
+                </span>
+                <span class="text-xs font-mono text-emerald-400 bg-emerald-950/60 px-2.5 py-1 rounded border border-emerald-800/40">
+                    Header: X-Shopify-Hmac-Sha256
+                </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-300">
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Algorithm</span>
+                    <p class="font-mono text-slate-200">HMAC-SHA256 (Base64 encoded)</p>
+                </div>
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Deduplication Key</span>
+                    <p class="font-mono text-slate-200">X-Shopify-Webhook-Id</p>
+                </div>
+            </div>
+            <div class="space-y-2 pt-2">
+                <span class="text-xs font-semibold text-slate-300">Test Ingestion Command:</span>
+                <div class="relative">
+                    <pre class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-emerald-200 overflow-x-auto border border-slate-800/80"><code>curl -X POST "{{ base_url }}/wh/&lt;endpoint-slug-or-token&gt;" \
+  -H "Content-Type: application/json" \
+  -H "X-Shopify-Topic: orders/create" \
+  -H "X-Shopify-Hmac-Sha256: 2wJ6...VvU=" \
+  -d '{"id": 820982911946154508, "total_price": "199.00"}'</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-3 right-3 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded transition border border-slate-700">Copy</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Twilio -->
+        <div id="pdetail-twilio" role="tabpanel" aria-labelledby="pbtn-twilio" class="provider-detail space-y-4 bg-slate-900/60 border border-slate-800 rounded-xl p-6" hidden>
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <span class="text-sm font-bold text-white flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block"></span>
+                    Twilio Webhook Ingestion
+                </span>
+                <span class="text-xs font-mono text-rose-400 bg-rose-950/60 px-2.5 py-1 rounded border border-rose-800/40">
+                    Header: X-Twilio-Signature
+                </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-slate-300">
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Algorithm</span>
+                    <p class="font-mono text-slate-200">HMAC-SHA1 (URL + sorted form params, Base64)</p>
+                </div>
+                <div class="space-y-1">
+                    <span class="text-slate-400 font-semibold uppercase tracking-wider text-[11px]">Content-Type</span>
+                    <p class="font-mono text-slate-200">application/x-www-form-urlencoded</p>
+                </div>
+            </div>
+            <div class="space-y-2 pt-2">
+                <span class="text-xs font-semibold text-slate-300">Test Ingestion Command:</span>
+                <div class="relative">
+                    <pre class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-rose-200 overflow-x-auto border border-slate-800/80"><code>curl -X POST "{{ base_url }}/wh/&lt;endpoint-slug-or-token&gt;" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -H "X-Twilio-Signature: 0j2H...m1k=" \
+  -d "MessageSid=SM123456&From=%2B1234567890&Body=Hello+DeadHook"</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-3 right-3 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded transition border border-slate-700">Copy</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Outbound DeadHook Signing -->
+        <div class="bg-slate-900/40 border border-slate-800 rounded-xl p-6 space-y-3">
+            <h3 class="text-base font-semibold text-white">Outbound Webhook Verification (<code class="text-indigo-400 text-xs">X-DeadHook-Signature</code>)</h3>
+            <p class="text-slate-400 text-xs leading-relaxed">
+                When DeadHook forwards webhooks to your target server, it attaches a signature header:
+                <code class="text-slate-200 font-mono">X-DeadHook-Signature: t=&lt;timestamp&gt;,v1=&lt;hex_hmac_sha256&gt;</code>.
+                The signature is calculated over <code class="text-slate-200 font-mono">&lt;timestamp&gt;.&lt;raw_bytes&gt;</code> 
+                using your endpoint <code class="text-slate-200 font-mono">signing_secret</code>.
+            </p>
+        </div>
+    </section>
+
+    <!-- TAB 2: LOCAL CLI FORWARDING -->
+    <section id="tab-cli" role="tabpanel" aria-labelledby="tab-btn-cli" class="space-y-8" hidden>
+        <div>
+            <h2 class="text-2xl font-bold text-white">2. Local CLI Tunnel &amp; Live Forwarding</h2>
+            <p class="text-slate-400 text-sm mt-1">
+                Forward production or test webhooks directly to your local development machine without public DNS or port forwarding.
+            </p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <!-- Step 1 -->
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 space-y-3">
+                <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-bold">1</span>
+                    <h3 class="text-sm font-semibold text-white">Generate an API Key</h3>
+                </div>
+                <p class="text-slate-400 text-xs leading-relaxed">
+                    Open your <a href="/endpoints-ui" class="text-indigo-400 hover:underline">Endpoints &amp; Keys</a> page. 
+                    Scroll to the <strong>API Keys</strong> card and create a key with the prefix <code class="font-mono text-slate-300">key_live_...</code>.
+                </p>
+            </div>
+
+            <!-- Step 2 -->
+            <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-5 space-y-3">
+                <div class="flex items-center gap-2">
+                    <span class="w-6 h-6 rounded-full bg-indigo-600 text-white flex items-center justify-center text-xs font-bold">2</span>
+                    <h3 class="text-sm font-semibold text-white">Install the DeadHook CLI</h3>
+                </div>
+                <p class="text-slate-400 text-xs leading-relaxed">
+                    Install the standalone DeadHook package into your Python environment:
+                </p>
+                <div class="relative">
+                    <pre class="bg-slate-950 p-2.5 rounded font-mono text-xs text-indigo-300 border border-slate-800"><code>pip install deadhook</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-2 right-2 text-[11px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded">Copy</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- CLI Commands -->
+        <div class="space-y-4">
+            <h3 class="text-base font-semibold text-white">Forwarding Webhooks to Localhost</h3>
+            <div class="space-y-3">
+                <div class="relative">
+                    <pre class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-emerald-300 overflow-x-auto border border-slate-800"><code>deadhook listen -e my-stripe-endpoint -f http://localhost:3000/api/webhooks -k key_live_abc123...</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-3 right-3 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded border border-slate-700">Copy</button>
+                </div>
+                <p class="text-xs text-slate-400">
+                    This command establishes an authenticated WebSocket session to <code class="text-slate-300 font-mono">/api/ws/tunnel</code>. 
+                    Every webhook received at that endpoint is dispatched instantly to your local service.
+                </p>
+            </div>
+
+            <h3 class="text-base font-semibold text-white pt-2">Inspecting Events in Terminal</h3>
+            <div class="space-y-3">
+                <div class="relative">
+                    <pre class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-cyan-300 overflow-x-auto border border-slate-800"><code>deadhook tail -e my-stripe-endpoint -k key_live_abc123...</code></pre>
+                    <button onclick="copySnippet(this)" class="absolute top-3 right-3 text-xs bg-slate-800 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded border border-slate-700">Copy</button>
+                </div>
+                <p class="text-xs text-slate-400">
+                    Streams incoming HTTP status codes, latencies, and payload headers in real time.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <!-- TAB 3: CIRCUIT BREAKER -->
+    <section id="tab-circuit" role="tabpanel" aria-labelledby="tab-btn-circuit" class="space-y-8" hidden>
+        <div>
+            <h2 class="text-2xl font-bold text-white">3. Circuit Breaker Lifecycle &amp; Recovery</h2>
+            <p class="text-slate-400 text-sm mt-1">
+                DeadHook protects failing downstream servers from overload. If your server returns repeated 5xx errors or timeouts, the circuit opens to prevent worker pool starvation.
+            </p>
+        </div>
+
+        <!-- Visual Circuit Breaker States -->
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="bg-emerald-950/20 border border-emerald-900/40 rounded-xl p-5 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-emerald-400 uppercase tracking-wider">State 1</span>
+                    <span class="px-2 py-0.5 rounded text-xs font-mono bg-emerald-900/60 text-emerald-200 border border-emerald-700/40">CLOSED</span>
+                </div>
+                <h4 class="text-sm font-semibold text-white">Normal Operation</h4>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    All deliveries are dispatched to target URLs immediately.
+                </p>
+                <div class="text-[11px] text-slate-400 border-t border-slate-800/80 pt-2 mt-2">
+                    Trips to <strong>OPEN</strong> after <strong>5 consecutive failures</strong>.
+                </div>
+            </div>
+
+            <div class="bg-rose-950/20 border border-rose-900/40 rounded-xl p-5 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-rose-400 uppercase tracking-wider">State 2</span>
+                    <span class="px-2 py-0.5 rounded text-xs font-mono bg-rose-900/60 text-rose-200 border border-rose-700/40">OPEN</span>
+                </div>
+                <h4 class="text-sm font-semibold text-white">Protection Active</h4>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Delivery attempts are fast-rescheduled without hitting your server or burning retries.
+                </p>
+                <div class="text-[11px] text-slate-400 border-t border-slate-800/80 pt-2 mt-2">
+                    Transitions to <strong>HALF_OPEN</strong> after <strong>30s cooldown</strong>.
+                </div>
+            </div>
+
+            <div class="bg-amber-950/20 border border-amber-900/40 rounded-xl p-5 space-y-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-amber-400 uppercase tracking-wider">State 3</span>
+                    <span class="px-2 py-0.5 rounded text-xs font-mono bg-amber-900/60 text-amber-200 border border-amber-700/40">HALF_OPEN</span>
+                </div>
+                <h4 class="text-sm font-semibold text-white">Health Probe</h4>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                    Allows exactly 1 probe request through to verify server recovery.
+                </p>
+                <div class="text-[11px] text-slate-400 border-t border-slate-800/80 pt-2 mt-2">
+                    Needs <strong>2 consecutive successes</strong> to return to <strong>CLOSED</strong>.
+                </div>
+            </div>
+        </div>
+
+        <!-- Manual Reset Workflow -->
+        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+            <h3 class="text-base font-semibold text-white">How to Manually Reset an Open Circuit</h3>
+            <p class="text-slate-400 text-xs leading-relaxed">
+                If you have resolved your downstream server outage and do not want to wait for the automatic 30-second cooldown:
+            </p>
+            <ol class="list-decimal list-inside space-y-1 text-xs text-slate-300">
+                <li>Navigate to <a href="/endpoints-ui" class="text-indigo-400 hover:underline">Endpoints &amp; Keys</a>.</li>
+                <li>Locate the endpoint showing the red <code class="font-mono text-rose-300">CIRCUIT: OPEN</code> badge.</li>
+                <li>Click <strong>Reset Breaker</strong> to restore the circuit state to <code class="font-mono text-emerald-300">CLOSED</code> instantly.</li>
+            </ol>
+        </div>
+    </section>
+
+    <!-- TAB 4: DLQ & RETRIES -->
+    <section id="tab-dlq" role="tabpanel" aria-labelledby="tab-btn-dlq" class="space-y-8" hidden>
+        <div>
+            <h2 class="text-2xl font-bold text-white">4. Dead-Letter Queue (DLQ) &amp; Retry Math</h2>
+            <p class="text-slate-400 text-sm mt-1">
+                DeadHook classifies HTTP response status codes to avoid retry loops on permanent client errors.
+            </p>
+        </div>
+
+        <!-- Status Classification Table -->
+        <div class="overflow-x-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-950 text-slate-400 uppercase font-semibold border-b border-slate-800">
+                    <tr>
+                        <th class="p-3">Status / Error</th>
+                        <th class="p-3">Classification</th>
+                        <th class="p-3">Action Taken</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/60 bg-slate-900/30">
+                    <tr>
+                        <td class="p-3 font-mono text-emerald-400">200 - 299</td>
+                        <td class="p-3 font-semibold text-emerald-300">Delivered</td>
+                        <td class="p-3 text-slate-400">Mark event delivered; stop retry sequence.</td>
+                    </tr>
+                    <tr>
+                        <td class="p-3 font-mono text-rose-400">400, 401, 403, 404</td>
+                        <td class="p-3 font-semibold text-rose-300">Non-Transient Error</td>
+                        <td class="p-3 text-slate-400">Send immediately to <strong>Dead-Letter Queue (DLQ)</strong>. No retry burn.</td>
+                    </tr>
+                    <tr>
+                        <td class="p-3 font-mono text-amber-400">429, 500, 502, 503, Timeout</td>
+                        <td class="p-3 font-semibold text-amber-300">Transient Error</td>
+                        <td class="p-3 text-slate-400">Retry with <strong>exponential backoff and full jitter</strong>.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Retry Backoff Formula -->
+        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+            <h3 class="text-base font-semibold text-white">Backoff with Full Jitter</h3>
+            <p class="text-slate-400 text-xs leading-relaxed">
+                Retries follow an exponential backoff formula with full randomized jitter to prevent thundering herds:
+            </p>
+            <div class="bg-slate-950 p-3 rounded font-mono text-xs text-indigo-300 border border-slate-800">
+                t = min(t_max, t_base * 2^(attempt - 1)) ± uniform_random(0, jitter)
+            </div>
+            <p class="text-slate-400 text-xs leading-relaxed">
+                When retries are exhausted (default 5 attempts), the event transitions to <code class="text-rose-300 font-mono">dead_letter</code> status.
+            </p>
+        </div>
+
+        <!-- Manual Replay -->
+        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-3">
+            <h3 class="text-base font-semibold text-white">Atomic Replay Guarantee</h3>
+            <p class="text-slate-400 text-xs leading-relaxed">
+                You can manually replay any DLQ event from the event detail page. 
+                DeadHook acquires an atomic worker lease (<code class="font-mono text-slate-300">worker_lease_token</code>) 
+                before initiating delivery to prevent concurrent duplicate delivery.
+            </p>
+        </div>
+    </section>
+
+    <!-- TAB 5: PAYLOAD TRANSFORMATIONS -->
+    <section id="tab-transform" role="tabpanel" aria-labelledby="tab-btn-transform" class="space-y-8" hidden>
+        <div>
+            <h2 class="text-2xl font-bold text-white">5. Declarative Payload Transformations</h2>
+            <p class="text-slate-400 text-sm mt-1">
+                DeadHook allows mutating webhook JSON payloads before delivery using pure declarative rules. No code required.
+            </p>
+        </div>
+
+        <!-- Interactive Sandbox -->
+        <div class="bg-slate-900/60 border border-slate-800 rounded-xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <span class="text-sm font-semibold text-white">Interactive Transformation Preview</span>
+                <span class="text-xs text-slate-400">Click a preset below to see the mutation</span>
+            </div>
+
+            <div class="flex flex-wrap gap-2" role="tablist" aria-label="Transformation presets">
+                <button type="button" role="tab" aria-selected="true" onclick="applyPreset('rename')" id="pr-rename"
+                    class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-indigo-600 text-white">
+                    Rename Key
+                </button>
+                <button type="button" role="tab" aria-selected="false" onclick="applyPreset('mask')" id="pr-mask"
+                    class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">
+                    Mask Field
+                </button>
+                <button type="button" role="tab" aria-selected="false" onclick="applyPreset('remove')" id="pr-remove"
+                    class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">
+                    Remove Field
+                </button>
+                <button type="button" role="tab" aria-selected="false" onclick="applyPreset('set')" id="pr-set"
+                    class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">
+                    Set Static Value
+                </button>
+            </div>
+
+            <!-- Before and After Diff Grid -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                <div class="space-y-1">
+                    <span class="text-xs font-mono text-slate-400">Incoming Raw Payload:</span>
+                    <pre id="payload-before" class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-slate-300 border border-slate-800 h-44 overflow-auto"><code>{
+  "customer_id": "cus_123",
+  "amount_in_cents": 5000,
+  "card_number": "4242424242424242"
+}</code></pre>
+                </div>
+                <div class="space-y-1">
+                    <span class="text-xs font-mono text-emerald-400">Transformed Downstream Payload:</span>
+                    <pre id="payload-after" class="bg-slate-950 p-4 rounded-lg font-mono text-xs text-emerald-300 border border-slate-800 h-44 overflow-auto"><code>{
+  "user_id": "cus_123",
+  "amount_in_cents": 5000,
+  "card_number": "4242424242424242"
+}</code></pre>
+                </div>
+            </div>
+
+            <!-- Rule JSON format -->
+            <div class="space-y-1 pt-2">
+                <span class="text-xs font-mono text-slate-400">Applied Rule Configuration:</span>
+                <pre id="rule-config" class="bg-slate-950 p-3 rounded font-mono text-xs text-indigo-300 border border-slate-800 overflow-x-auto"><code>[{"action": "rename", "path": "customer_id", "target": "user_id"}]</code></pre>
+            </div>
+        </div>
+
+        <!-- Mutation Engine Rules Reference -->
+        <div class="overflow-x-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-left text-xs text-slate-300">
+                <thead class="bg-slate-950 text-slate-400 uppercase font-semibold border-b border-slate-800">
+                    <tr>
+                        <th class="p-3">Action</th>
+                        <th class="p-3">Description</th>
+                        <th class="p-3">Required Fields</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/60 bg-slate-900/30">
+                    <tr>
+                        <td class="p-3 font-mono text-indigo-400">rename</td>
+                        <td class="p-3 text-slate-300">Renames a JSON key at path to target.</td>
+                        <td class="p-3 font-mono text-slate-400">path, target</td>
+                    </tr>
+                    <tr>
+                        <td class="p-3 font-mono text-rose-400">remove</td>
+                        <td class="p-3 text-slate-300">Deletes the field at path from the payload.</td>
+                        <td class="p-3 font-mono text-slate-400">path</td>
+                    </tr>
+                    <tr>
+                        <td class="p-3 font-mono text-amber-400">mask</td>
+                        <td class="p-3 text-slate-300">Masks sensitive PII or token data (e.g., credit cards).</td>
+                        <td class="p-3 font-mono text-slate-400">path</td>
+                    </tr>
+                    <tr>
+                        <td class="p-3 font-mono text-emerald-400">set</td>
+                        <td class="p-3 text-slate-300">Sets a static value or environment flag at path.</td>
+                        <td class="p-3 font-mono text-slate-400">path, value</td>
+                    </tr>
+                    <tr>
+                        <td class="p-3 font-mono text-cyan-400">extract_root</td>
+                        <td class="p-3 text-slate-300">Extracts an inner JSON object to become the entire payload root.</td>
+                        <td class="p-3 font-mono text-slate-400">path</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+</div>
+
+<!-- Client-side Interactive Scripts (Zero External CDN dependencies) -->
+<script>
+    // Tab switching logic
+    function switchTab(tabName) {
+        const tabs = ['providers', 'cli', 'circuit', 'dlq', 'transform'];
+        tabs.forEach(t => {
+            const el = document.getElementById('tab-' + t);
+            const btn = document.getElementById('tab-btn-' + t);
+            if (!el || !btn) return;
+            if (t === tabName) {
+                el.hidden = false;
+                btn.setAttribute('aria-selected', 'true');
+                btn.className = 'guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-indigo-600 text-white';
+            } else {
+                el.hidden = true;
+                btn.setAttribute('aria-selected', 'false');
+                btn.className = 'guide-tab-btn px-4 py-2 rounded-lg text-sm font-semibold transition bg-slate-900 text-slate-400 hover:text-white border border-slate-800';
+            }
+        });
+    }
+
+    // Provider detail selector
+    function selectProvider(prov) {
+        const providers = ['stripe', 'github', 'shopify', 'twilio'];
+        providers.forEach(p => {
+            const detail = document.getElementById('pdetail-' + p);
+            const btn = document.getElementById('pbtn-' + p);
+            if (!detail || !btn) return;
+            if (p === prov) {
+                detail.hidden = false;
+                btn.setAttribute('aria-selected', 'true');
+                btn.className = 'provider-pill px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600/30 text-indigo-300 border border-indigo-500/50';
+            } else {
+                detail.hidden = true;
+                btn.setAttribute('aria-selected', 'false');
+                btn.className = 'provider-pill px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-800 hover:text-white';
+            }
+        });
+    }
+
+    // Copy snippet helper
+    function copySnippet(btn) {
+        const pre = btn.parentElement.querySelector('code');
+        if (!pre) return;
+        navigator.clipboard.writeText(pre.textContent).then(() => {
+            const orig = btn.textContent;
+            btn.textContent = 'Copied!';
+            setTimeout(() => { btn.textContent = orig; }, 2000);
+        });
+    }
+
+    // Transformation Sandbox Presets
+    const presets = {
+        rename: {
+            rules: [{"action": "rename", "path": "customer_id", "target": "user_id"}],
+            before: { "customer_id": "cus_123", "amount_in_cents": 5000, "card_number": "4242424242424242" },
+            after: { "user_id": "cus_123", "amount_in_cents": 5000, "card_number": "4242424242424242" }
+        },
+        mask: {
+            rules: [{"action": "mask", "path": "card_number"}],
+            before: { "customer_id": "cus_123", "amount_in_cents": 5000, "card_number": "4242424242424242" },
+            after: { "customer_id": "cus_123", "amount_in_cents": 5000, "card_number": "************4242" }
+        },
+        remove: {
+            rules: [{"action": "remove", "path": "card_number"}],
+            before: { "customer_id": "cus_123", "amount_in_cents": 5000, "card_number": "4242424242424242" },
+            after: { "customer_id": "cus_123", "amount_in_cents": 5000 }
+        },
+        set: {
+            rules: [{"action": "set", "path": "environment", "value": "production"}],
+            before: { "customer_id": "cus_123", "amount_in_cents": 5000 },
+            after: { "customer_id": "cus_123", "amount_in_cents": 5000, "environment": "production" }
+        }
+    };
+
+    function applyPreset(name) {
+        const item = presets[name];
+        if (!item) return;
+
+        ['rename', 'mask', 'remove', 'set'].forEach(k => {
+            const btn = document.getElementById('pr-' + k);
+            if (!btn) return;
+            if (k === name) {
+                btn.setAttribute('aria-selected', 'true');
+                btn.className = 'trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-indigo-600 text-white';
+            } else {
+                btn.setAttribute('aria-selected', 'false');
+                btn.className = 'trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white';
+            }
+        });
+
+        document.getElementById('payload-before').textContent = JSON.stringify(item.before, null, 2);
+        document.getElementById('payload-after').textContent = JSON.stringify(item.after, null, 2);
+        document.getElementById('rule-config').textContent = JSON.stringify(item.rules);
+    }
+</script>
+{% endblock %}

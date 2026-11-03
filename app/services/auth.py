@@ -21,6 +21,36 @@ from app.models import ApiKey, User, EmailOtp, utcnow
 logger = logging.getLogger(__name__)
 
 
+def is_allowed_host(host: Optional[str]) -> bool:
+    """Validate whether an incoming host header is an authorized domain (F-10)."""
+    if not host:
+        return False
+    host_clean = host.split(":")[0].strip().lower()
+    if not host_clean:
+        return False
+
+    from urllib.parse import urlparse
+    base_host = (urlparse(settings.BASE_URL).hostname or "").lower()
+    if base_host and host_clean == base_host:
+        return True
+
+    allowed = getattr(settings, "ALLOWED_HOSTS", ["*"]) or ["*"]
+    if "*" in allowed:
+        return True
+
+    for pattern in allowed:
+        pat_clean = pattern.strip().lower()
+        if pat_clean == host_clean:
+            return True
+        if pat_clean.startswith("*.") and host_clean.endswith(pat_clean[1:]):
+            return True
+
+    if settings.DEBUG and host_clean in ("localhost", "127.0.0.1", "testserver", "test"):
+        return True
+
+    return False
+
+
 def hash_password(password: str) -> str:
     """Hash a plaintext password using scrypt with a random 16-byte salt."""
     salt = secrets.token_bytes(16)
@@ -175,8 +205,9 @@ async def get_optional_user(
                             host_header = request.headers.get("x-forwarded-host") or request.headers.get("host")
                             if host_header:
                                 req_host = host_header.split(":")[0].lower()
-                                if parsed.hostname and parsed.hostname.lower() == req_host:
-                                    is_valid_csrf = True
+                                if is_allowed_host(req_host):
+                                    if parsed.hostname and parsed.hostname.lower() == req_host:
+                                        is_valid_csrf = True
                             if not is_valid_csrf and settings.DEBUG:
                                 if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
                                     is_valid_csrf = True
@@ -205,9 +236,12 @@ async def get_optional_user(
         )
         api_key = result.scalar_one_or_none()
         if api_key:
-            # Update last used timestamp asynchronously
-            api_key.last_used_at = datetime.now(timezone.utc)
-            await db.commit()
+            # Batch last_used_at updates to reduce database write lock contention (F-14)
+            now = datetime.now(timezone.utc)
+            last_used = api_key.last_used_at
+            if not last_used or (now - (last_used if last_used.tzinfo else last_used.replace(tzinfo=timezone.utc))).total_seconds() >= 60.0:
+                api_key.last_used_at = now
+                await db.commit()
 
             user_res = await db.execute(
                 select(User).where(User.id == api_key.user_id, User.is_active.is_(True))
@@ -307,18 +341,29 @@ def generate_totp_code(secret: str, time_step: Optional[int] = None) -> str:
     return f"{code:06d}"
 
 
-def verify_totp_code(secret: str, code: str, drift: int = 1) -> bool:
-    """Verify a 6-digit code against a TOTP secret with drift tolerance."""
+def verify_totp_code(
+    secret: str,
+    code: str,
+    drift: int = 1,
+    last_used_step: Optional[int] = None,
+) -> Tuple[bool, Optional[int]]:
+    """Verify a 6-digit code against a TOTP secret with drift tolerance and replay rejection.
+
+    Returns (is_valid, matched_step).
+    """
     code_clean = code.strip()
     if len(code_clean) != 6 or not code_clean.isdigit():
-        return False
+        return False, None
 
     current_step = int(time.time() // 30)
     for offset in range(-drift, drift + 1):
-        expected = generate_totp_code(secret, current_step + offset)
+        step = current_step + offset
+        if last_used_step is not None and step <= last_used_step:
+            continue
+        expected = generate_totp_code(secret, step)
         if secrets.compare_digest(expected, code_clean):
-            return True
-    return False
+            return True, step
+    return False, None
 
 
 def _peppered_hash(secret_value: str) -> str:

@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 import app.database as db_module
 from app.models import ApiKey, Endpoint, User
-from app.services.auth import hash_api_key, verify_session_token
+from app.services.auth import hash_api_key, verify_session_token, is_allowed_host
 from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
 
@@ -37,8 +37,9 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
     host_header = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host")
     if host_header:
         req_host = host_header.split(":")[0].lower()
-        if parsed.hostname and parsed.hostname.lower() == req_host:
-            return True
+        if is_allowed_host(req_host):
+            if parsed.hostname and parsed.hostname.lower() == req_host:
+                return True
 
     if settings.DEBUG:
         if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
@@ -82,8 +83,11 @@ async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Opt
         )
         api_key = result.scalar_one_or_none()
         if api_key:
-            api_key.last_used_at = datetime.now(timezone.utc)
-            await db.commit()
+            now = datetime.now(timezone.utc)
+            last_used = api_key.last_used_at
+            if not last_used or (now - (last_used if last_used.tzinfo else last_used.replace(tzinfo=timezone.utc))).total_seconds() >= 60.0:
+                api_key.last_used_at = now
+                await db.commit()
             user_res = await db.execute(
                 select(User).where(User.id == api_key.user_id, User.is_active.is_(True))
             )

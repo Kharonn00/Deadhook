@@ -51,6 +51,7 @@ class ResolvedTarget:
     pinned: bool
     sni_hostname: Optional[str]
 
+
 BLOCKED_NETWORKS = [
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
@@ -135,6 +136,51 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     return url
 
 
+async def resolve_and_validate_target_url(url: str, allow_private: bool = False) -> str:
+    """Asynchronously validates that a destination URL is safe to dispatch to.
+
+    Resolves the hostname without blocking the event loop (F-5).
+    Raises ValueError if URL is invalid or targets a forbidden network.
+    """
+    if not url or not url.strip():
+        raise ValueError("Target URL cannot be empty.")
+
+    url_clean = url.strip()
+    if url_clean == "tunnel" or url_clean.startswith("tunnel://"):
+        return url_clean
+
+    parsed = urlparse(url_clean)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Disallowed URL scheme: '{parsed.scheme}'. Only HTTP and HTTPS are permitted.")
+
+    if parsed.username or parsed.password:
+        raise ValueError("Target URL must not contain embedded user credentials.")
+
+    hostname = parsed.hostname
+    if not hostname:
+        raise ValueError("Target URL lacks a valid hostname.")
+
+    if allow_private or settings.ALLOW_PRIVATE_TARGETS:
+        return url_clean
+
+    try:
+        ipaddress.ip_address(hostname)
+        is_ip_literal = True
+    except ValueError:
+        is_ip_literal = False
+
+    if is_ip_literal:
+        if is_private_ip(hostname):
+            raise ValueError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            )
+        return url_clean
+
+    port = parsed.port or DEFAULT_PORTS[parsed.scheme]
+    await _resolve_public_ip(hostname, port)
+    return url_clean
+
+
 def _parse_target(url: str):
     """Parses the URL and checks its shape. Raises ValueError on a bad URL."""
     if not url:
@@ -152,11 +198,11 @@ def _parse_target(url: str):
         raise ValueError("Target URL lacks a valid hostname.")
 
     port = parsed.port or DEFAULT_PORTS[parsed.scheme]
-    return parsed, hostname, port
+    return parsed, hostname, port, parsed.scheme
 
 
-def _host_header_value(hostname: str, port: int, scheme: str) -> str:
-    """Builds the Host header value. Default ports are omitted."""
+def _format_host_header(hostname: str, port: int, scheme: str) -> str:
+    """Builds a Host header value that includes the port only when non-default."""
     if port == DEFAULT_PORTS[scheme]:
         return hostname
     return f"{hostname}:{port}"
@@ -218,14 +264,11 @@ async def resolve_and_validate(url: str, allow_private: bool = False) -> Resolve
     """Resolves a dispatch target and returns a pinned connection description.
 
     The IP is pinned when private targets are blocked and the host is a name.
-    The IP is not pinned for a private-target deployment (local development) or
-    for an IP literal. An IP literal needs no lookup and cannot rebind.
-
-    Raises ValueError if the URL is invalid or resolves to a blocked address.
+    The connect URL uses the pinned IP. The Host header and the TLS SNI name keep
+    the logical hostname.
     """
-    parsed, hostname, port = _parse_target(url)
-    scheme = parsed.scheme
-    host_header = _host_header_value(hostname, port, scheme)
+    parsed, hostname, port, scheme = _parse_target(url)
+    host_header = _format_host_header(hostname, port, scheme)
 
     try:
         ipaddress.ip_address(hostname)

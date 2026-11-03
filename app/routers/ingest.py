@@ -15,7 +15,7 @@ from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
-from app.services.limiter import limiter
+from app.services.limiter import limiter, TokenBucketLimiter
 from app.services.provider import verify_provider_signature, extract_event_type
 from app.services.deduplication import extract_idempotency_key, deduplication_store
 from app.services.metrics import record_ingest, record_event_duplicate
@@ -29,6 +29,7 @@ router = APIRouter(tags=["Ingest Gateway"])
 
 
 MAX_BODY_BYTES = 1048576  # 1 MB maximum ingestion payload
+ingest_ip_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
 
 
 @dataclass(slots=True, frozen=True)
@@ -206,26 +207,27 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     provider_name = endpoint.provider or "generic"
 
+    # Pre-authentication client IP rate limiter to protect against flood attacks
+    client_ip = request.client.host if request.client else "unknown"
+    ip_allowed, ip_retry_after = await ingest_ip_limiter.acquire(
+        f"ingest_ip:{client_ip}",
+        rate_per_minute=120,
+        burst=30,
+    )
+    if not ip_allowed:
+        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
+        wait_sec = int(ip_retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many webhook requests from this IP address. Retry after {wait_sec}s",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     if not endpoint.is_active:
         record_ingest(provider_name, status.HTTP_403_FORBIDDEN, time.perf_counter() - start_time, payload_size)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=f"Webhook endpoint '{token_or_slug}' is inactive",
-        )
-
-    # Ingress rate limit check per endpoint before persisting to DB
-    allowed, retry_after = await limiter.acquire(
-        endpoint.id,
-        rate_per_minute=endpoint.rate_limit_per_minute,
-        burst=endpoint.rate_limit_burst,
-    )
-    if not allowed:
-        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
-        wait_sec = int(retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limit exceeded for endpoint '{token_or_slug}'. Retry after {wait_sec}s",
-            headers={"Retry-After": str(wait_sec)},
         )
 
     endpoint_secret = endpoint.provider_secret
@@ -291,6 +293,21 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail=f"Cryptographic signature verification failed for provider '{endpoint.provider}'",
             )
+
+    # Ingress rate limit check per endpoint after authentication succeeds
+    allowed, retry_after = await limiter.acquire(
+        endpoint.id,
+        rate_per_minute=endpoint.rate_limit_per_minute,
+        burst=endpoint.rate_limit_burst,
+    )
+    if not allowed:
+        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded for endpoint '{endpoint.slug}'. Retry after {wait_sec}s",
+            headers={"Retry-After": str(wait_sec)},
+        )
 
     # Redact sensitive bearer secrets before persisting headers and query parameters
     sensitive_ingest_headers = {

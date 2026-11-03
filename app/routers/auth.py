@@ -112,7 +112,7 @@ async def register(
         max_age=settings.SESSION_EXPIRY_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
 
     return user
@@ -162,7 +162,7 @@ async def login(
             max_age=300,
             httponly=True,
             samesite="lax",
-            secure=not settings.DEBUG,
+            secure=settings.cookie_secure,
         )
         return UserResponse(
             id=user.id,
@@ -179,7 +179,7 @@ async def login(
         max_age=settings.SESSION_EXPIRY_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
 
     return user
@@ -228,7 +228,14 @@ async def verify_2fa_challenge(
     # 1. Try TOTP code verification
     is_valid = False
     if user.totp_secret:
-        is_valid = verify_totp_code(user.totp_secret, payload.code)
+        is_valid, matched_step = verify_totp_code(
+            user.totp_secret,
+            payload.code,
+            last_used_step=user.totp_last_used_step,
+        )
+        if is_valid and matched_step is not None:
+            user.totp_last_used_step = matched_step
+            await db.commit()
 
     # 2. Try backup recovery code if TOTP failed
     if not is_valid:
@@ -260,7 +267,7 @@ async def verify_2fa_challenge(
         max_age=settings.SESSION_EXPIRY_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
 
     return user
@@ -314,13 +321,15 @@ async def enable_two_factor(
             detail="Provided secret does not match the pending server-issued setup secret.",
         )
 
-    if not verify_totp_code(pending_secret, payload.code):
+    is_valid, matched_step = verify_totp_code(pending_secret, payload.code)
+    if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Verification code does not match the secret key. Please try again.",
         )
 
     user.totp_secret = pending_secret
+    user.totp_last_used_step = matched_step
     user.set_backup_codes(user.pending_backup_codes)
     user.totp_secret_pending = None
     user.set_pending_backup_codes(None)
@@ -358,7 +367,11 @@ async def disable_two_factor(
 
     is_valid = False
     if user.totp_secret:
-        is_valid = verify_totp_code(user.totp_secret, payload.code)
+        is_valid, _ = verify_totp_code(
+            user.totp_secret,
+            payload.code,
+            last_used_step=user.totp_last_used_step,
+        )
     if not is_valid:
         is_valid = verify_and_consume_backup_code(user, payload.code)
 
@@ -370,6 +383,7 @@ async def disable_two_factor(
 
     user.is_totp_enabled = False
     user.totp_secret = None
+    user.totp_last_used_step = None
     user.set_backup_codes(None)
     user.totp_secret_pending = None
     user.set_pending_backup_codes(None)
@@ -445,7 +459,7 @@ async def verify_email_otp_login(
         max_age=settings.SESSION_EXPIRY_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
 
     return user
@@ -468,7 +482,7 @@ async def logout(
         path="/",
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
     return {"message": "Logged out successfully."}
 
@@ -586,7 +600,7 @@ async def oauth_redirect(
         max_age=600,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
     return res
 
@@ -607,7 +621,11 @@ async def oauth_callback(
         return RedirectResponse(url="/login?error=Unsupported+provider", status_code=status.HTTP_302_FOUND)
 
     if error:
-        return RedirectResponse(url=f"/login?error={quote(error)}", status_code=status.HTTP_302_FOUND)
+        logger.warning(f"OAuth provider {p} reported error: {error}")
+        return RedirectResponse(
+            url="/login?error=Authentication+was+cancelled+or+failed+at+the+provider.",
+            status_code=status.HTTP_302_FOUND,
+        )
 
     if not code or not state:
         return RedirectResponse(url="/login?error=Missing+authorization+code+or+state", status_code=status.HTTP_302_FOUND)
@@ -636,7 +654,10 @@ async def oauth_callback(
             profile = await exchange_google_code(code, redirect_uri)
     except Exception as exc:
         logger.warning(f"OAuth exchange failed for {p}: {exc}")
-        return RedirectResponse(url=f"/login?error={quote(str(exc))}", status_code=status.HTTP_302_FOUND)
+        return RedirectResponse(
+            url="/login?error=Failed+to+complete+OAuth+authentication.+Please+try+again.",
+            status_code=status.HTTP_302_FOUND,
+        )
 
     provider_user_id = profile["provider_user_id"]
     email = profile["email"].lower().strip()
@@ -708,7 +729,7 @@ async def oauth_callback(
             max_age=300,
             httponly=True,
             samesite="lax",
-            secure=not settings.DEBUG,
+            secure=settings.cookie_secure,
         )
         return redir_res
 
@@ -722,6 +743,6 @@ async def oauth_callback(
         max_age=settings.SESSION_EXPIRY_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=not settings.DEBUG,
+        secure=settings.cookie_secure,
     )
     return redir_res

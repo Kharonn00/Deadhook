@@ -1,6 +1,6 @@
 from typing import Optional
 from fastapi import APIRouter, Request, Depends, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
@@ -18,6 +18,40 @@ router = APIRouter(include_in_schema=False)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
+templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
+
+
+@router.get("/robots.txt", response_class=PlainTextResponse)
+async def robots_txt():
+    """Return robots.txt instructions for search engine crawlers."""
+    base = settings.BASE_URL.rstrip("/")
+    return (
+        "User-agent: *\n"
+        "Disallow: /api/\n"
+        "Disallow: /wh/\n"
+        "Disallow: /metrics\n"
+        f"Sitemap: {base}/sitemap.xml\n"
+    )
+
+
+@router.get("/sitemap.xml")
+async def sitemap_xml():
+    """Return XML sitemap for indexing public routes."""
+    base = settings.BASE_URL.rstrip("/")
+    routes = ["/", "/guide", "/privacy", "/register"]
+    urls = "".join(f"<url><loc>{base}{r}</loc></url>" for r in routes)
+    return Response(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+        media_type="application/xml",
+    )
+
+
+@router.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico():
+    """Redirect favicon.ico requests to the static SVG icon."""
+    return RedirectResponse(url="/static/favicon.svg", status_code=307)
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -329,5 +363,23 @@ async def privacy_policy(
             "app_name": settings.APP_NAME,
             "base_url": settings.BASE_URL,
             "user": user,
+        },
+    )
+
+
+@router.get("/guide", response_class=HTMLResponse)
+async def guide_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Interactive documentation and step-by-step developer guide."""
+    return templates.TemplateResponse(
+        request=request,
+        name="guide.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "base_url": settings.BASE_URL,
+            "user": user,
+            "nav_active": "guide",
         },
     )

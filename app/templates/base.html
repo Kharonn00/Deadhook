@@ -3,24 +3,24 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}DeadHook | Smart Webhook Proxy & DLQ{% endblock %}</title>
-    <meta name="description" content="DeadHook buffers webhooks, retries failed deliveries with jitter, and keeps a dead-letter queue you can replay with one click.">
+    <title>{% block title %}DeadHook — Webhook Retry Proxy &amp; Dead-Letter Queue{% endblock %}</title>
+    <meta name="description" content="{% block meta_description %}DeadHook buffers incoming webhooks, retries failed deliveries with exponential backoff and jitter, and keeps a dead-letter queue you can replay.{% endblock %}">
+    <meta name="robots" content="{% block robots %}index,follow{% endblock %}">
+    <link rel="canonical" href="{{ base_url }}{{ request.url.path }}">
     <meta name="theme-color" content="#05060d">
-    <meta property="og:title" content="DeadHook | Never lose a webhook">
-    <meta property="og:description" content="Buffer, retry and replay webhooks from Stripe, Shopify and GitHub.">
+    <meta name="color-scheme" content="dark">
+    <meta property="og:site_name" content="DeadHook">
     <meta property="og:type" content="website">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234f46e5'/%3E%3Ccircle cx='17' cy='8' r='3' fill='none' stroke='white' stroke-width='2.6'/%3E%3Cpath d='M17 11v10a5 5 0 0 1-10 0' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E">
-    <!-- Fonts load in parallel with the page. "display=swap" shows text at once. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+    <meta property="og:title" content="{{ self.title() }}">
+    <meta property="og:description" content="{{ self.meta_description() }}">
+    <meta property="og:url" content="{{ base_url }}{{ request.url.path }}">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="preload" href="/static/fonts/plus-jakarta-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     <!-- Compiled Tailwind file. Run "npm run build:css" after you change a class. -->
     <link rel="stylesheet" href="/static/tailwind.css">
     <link rel="stylesheet" href="/static/deadhook.css">
-    <style>
-        body { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; }
-        code, pre, .font-mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
-    </style>
+    {% block head_extra %}{% endblock %}
 </head>
 <body class="text-slate-100 min-h-screen flex flex-col antialiased">
     <a href="#main" class="dh-skip">Skip to main content</a>
@@ -37,17 +37,18 @@
                 </a>
 
                 <!-- Menu button. It shows on small screens only. -->
-                <button id="nav-toggle" type="button" class="md:hidden dh-touch rounded-lg border border-slate-700 text-slate-200"
-                        aria-expanded="false" aria-controls="nav-menu" aria-label="Open menu">
+                <button id="nav-toggle" type="button" class="lg:hidden dh-touch rounded-lg border border-slate-700 text-slate-200"
+                        aria-expanded="false" aria-controls="nav-menu" aria-label="Main menu">
                     <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
                 </button>
 
-                <div id="nav-menu" class="hidden absolute left-0 right-0 top-16 flex-col gap-1 border-b border-slate-800 bg-slate-950 p-4 text-sm md:static md:flex md:flex-row md:items-center md:gap-6 md:border-0 md:bg-transparent md:p-0">
+                <div id="nav-menu" class="hidden absolute left-0 right-0 top-16 flex-col gap-1 border-b border-slate-800 bg-slate-950 p-4 text-sm lg:static lg:flex lg:flex-row lg:items-center lg:gap-6 lg:border-0 lg:bg-transparent lg:p-0">
                     {% if user %}
-                    <a href="/dashboard" {% if nav_active == 'dashboard' %}aria-current="page"{% endif %} class="py-3 md:py-0 {% if nav_active == 'dashboard' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Dashboard</a>
-                    <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %} class="py-3 md:py-0 {% if nav_active == 'endpoints' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Endpoints &amp; Keys</a>
-                    <a href="/docs" target="_blank" rel="noopener" class="py-3 md:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
-                    <div class="flex flex-wrap items-center gap-3 pt-3 mt-2 border-t border-slate-800 md:border-t-0 md:border-l md:pt-0 md:mt-0 md:pl-4">
+                    <a href="/dashboard" {% if nav_active == 'dashboard' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'dashboard' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Dashboard</a>
+                    <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'endpoints' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Endpoints &amp; Keys</a>
+                    <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'guide' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Guide</a>
+                    <a href="/docs" target="_blank" rel="noopener" class="py-3 lg:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
+                    <div class="flex flex-wrap items-center gap-3 pt-3 mt-2 border-t border-slate-800 lg:border-t-0 lg:border-l lg:pt-0 lg:mt-0 lg:pl-4">
                         {% if user.plan == 'pro' %}
                         <button onclick="openPortal()" class="dh-touch text-xs px-2.5 py-1 rounded-full font-semibold bg-indigo-900/60 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-800/60 transition">PRO · Billing</button>
                         {% else %}
@@ -57,9 +58,10 @@
                         <button onclick="handleLogout()" class="dh-touch text-xs text-slate-300 hover:text-rose-300 transition font-medium">Log out</button>
                     </div>
                     {% else %}
-                    <a href="/#pricing" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Pricing</a>
-                    <a href="/docs" target="_blank" rel="noopener" class="py-3 md:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
-                    <a href="/login" class="py-3 md:py-0 text-slate-300 hover:text-white font-medium transition">Log In</a>
+                    <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'guide' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Guide</a>
+                    <a href="/#pricing" class="py-3 lg:py-0 text-slate-300 hover:text-white font-medium transition">Pricing</a>
+                    <a href="/docs" target="_blank" rel="noopener" class="py-3 lg:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
+                    <a href="/login" class="py-3 lg:py-0 text-slate-300 hover:text-white font-medium transition">Log In</a>
                     <a href="/register" class="dh-touch dh-btn-primary px-4 py-2 rounded-lg text-white font-semibold text-xs">Get started free →</a>
                     {% endif %}
                 </div>
@@ -83,6 +85,7 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
             <span>DeadHook Webhook Proxy &amp; DLQ • The Tireless Webhook Doorman</span>
             <div class="flex items-center gap-4 text-slate-400">
+                <a href="/guide" class="hover:text-slate-200 transition">Guide</a>
                 <a href="/privacy" class="hover:text-slate-200 transition">Privacy Policy</a>
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-slate-200 transition">API Docs</a>
             </div>
@@ -138,12 +141,33 @@
             const btn = document.getElementById('nav-toggle');
             const menu = document.getElementById('nav-menu');
             if (!btn || !menu) return;
+            function isOpen() {
+                return btn.getAttribute('aria-expanded') === 'true';
+            }
+            function setOpen(open, returnFocus = false) {
+                btn.setAttribute('aria-expanded', String(open));
+                menu.classList.toggle('hidden', !open);
+                menu.classList.toggle('flex', open);
+                if (returnFocus) btn.focus();
+            }
             btn.addEventListener('click', () => {
-                const open = btn.getAttribute('aria-expanded') === 'true';
-                btn.setAttribute('aria-expanded', String(!open));
-                btn.setAttribute('aria-label', open ? 'Open menu' : 'Close menu');
-                menu.classList.toggle('hidden', open);
-                menu.classList.toggle('flex', !open);
+                setOpen(!isOpen());
+            });
+            menu.addEventListener('click', (e) => {
+                if (e.target.closest('a')) setOpen(false);
+            });
+            document.addEventListener('click', (e) => {
+                if (isOpen() && !menu.contains(e.target) && !btn.contains(e.target)) {
+                    setOpen(false);
+                }
+            });
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && isOpen()) {
+                    setOpen(false, true);
+                }
+            });
+            window.matchMedia('(min-width: 1024px)').addEventListener('change', (e) => {
+                if (e.matches) setOpen(false);
             });
         })();
 

@@ -42,8 +42,15 @@ from app.services.mtls import mtls_manager, validate_mtls_credentials
 from app.services.auth import get_current_user
 from app.services.archival import execute_retention_sweep
 from app.services.tunnel import tunnel_manager
+from app.services.limiter import TokenBucketLimiter
+from app.services.queue import get_queue_broker
 from urllib.parse import urlparse, urlunparse
-from app.services.ssrf import validate_target_url, validate_proxy_url, resolve_and_validate_proxy
+from app.services.ssrf import (
+    validate_target_url,
+    validate_proxy_url,
+    resolve_and_validate_proxy,
+    resolve_and_validate_target_url,
+)
 from app.routers.ingest import invalidate_endpoint_cache
 from app.config import settings
 
@@ -267,13 +274,14 @@ async def get_system_stats(
 @router.post("/endpoints", response_model=EndpointResponse, status_code=status.HTTP_201_CREATED)
 async def create_endpoint(
     payload: EndpointCreate,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new destination endpoint and generates a unique webhook ingress URL."""
-    # SSRF protection
+    # SSRF protection (F-5: async DNS resolution)
     try:
-        validate_target_url(payload.target_url)
+        await resolve_and_validate_target_url(payload.target_url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
 
@@ -289,19 +297,29 @@ async def create_endpoint(
     if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail=f"Endpoint with slug '{payload.slug}' already exists")
 
-    # Free tier limit: max 3 active endpoints
-    if payload.is_active and getattr(user, "plan", "free") == "free":
-        ep_count_stmt = select(func.count(Endpoint.id)).where(
-            Endpoint.user_id == user.id,
-            Endpoint.is_active == True,
-        )
-        ep_count_res = await db.execute(ep_count_stmt)
-        active_count = ep_count_res.scalar() or 0
-        if active_count >= 3:
+    # Free tier limit: max 10 total endpoints, max 3 active endpoints (F-13)
+    if getattr(user, "plan", "free") == "free":
+        total_count_stmt = select(func.count(Endpoint.id)).where(Endpoint.user_id == user.id)
+        total_count_res = await db.execute(total_count_stmt)
+        total_count = total_count_res.scalar() or 0
+        if total_count >= 10:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
+                detail="Free plan is limited to 10 total endpoints. Upgrade to Pro for unlimited endpoints.",
             )
+
+        if payload.is_active:
+            ep_count_stmt = select(func.count(Endpoint.id)).where(
+                Endpoint.user_id == user.id,
+                Endpoint.is_active == True,
+            )
+            ep_count_res = await db.execute(ep_count_stmt)
+            active_count = ep_count_res.scalar() or 0
+            if active_count >= 3:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
+                )
 
     endpoint = Endpoint(
         user_id=user.id,
@@ -343,6 +361,11 @@ async def create_endpoint(
     db.add(endpoint)
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
+
     return _format_endpoint(endpoint, mask_secret=False)
 
 
@@ -399,6 +422,7 @@ async def get_endpoint(
 async def update_endpoint(
     id_or_slug: str,
     payload: EndpointUpdate,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -423,7 +447,7 @@ async def update_endpoint(
 
     if "target_url" in update_data and update_data["target_url"]:
         try:
-            validate_target_url(update_data["target_url"])
+            await resolve_and_validate_target_url(update_data["target_url"])
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
 
@@ -472,6 +496,9 @@ async def update_endpoint(
     invalidate_endpoint_cache(slug=old_slug, secret_token=old_secret)
     invalidate_endpoint_cache(slug=endpoint.slug, secret_token=endpoint.secret_token)
     mtls_manager.invalidate(f"ep_{endpoint.id}")
+
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
 
     return _format_endpoint(endpoint, mask_secret=False)
 
@@ -663,6 +690,7 @@ async def reset_endpoint_circuit(
 @router.post("/endpoints/{id_or_slug}/rotate-signing-secret", response_model=EndpointResponse)
 async def rotate_endpoint_signing_secret(
     id_or_slug: str,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -683,6 +711,8 @@ async def rotate_endpoint_signing_secret(
     endpoint.signing_secret = uuid.uuid4().hex
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
     return _format_endpoint(endpoint)
 
 
@@ -732,15 +762,27 @@ async def create_destination(
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
-    # SSRF protection
+    # SSRF protection (F-5: async DNS resolution)
     try:
-        validate_target_url(payload.target_url)
+        await resolve_and_validate_target_url(payload.target_url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
 
-    # Plan limit enforcement on active fan-out destinations (M-06)
+    # Plan limit enforcement on fan-out destinations (M-06 & F-13)
+    is_free = getattr(user, "plan", "free") == "free"
+    if is_free:
+        total_dest_stmt = select(func.count(EndpointDestination.id)).where(
+            EndpointDestination.endpoint_id == endpoint.id,
+        )
+        total_dest_res = await db.execute(total_dest_stmt)
+        total_dest_count = total_dest_res.scalar() or 0
+        if total_dest_count >= 3:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Free plan is limited to 3 total fan-out destinations per endpoint. Upgrade to Pro for up to 10 destinations.",
+            )
+
     if payload.is_active:
-        is_free = getattr(user, "plan", "free") == "free"
         max_destinations = 1 if is_free else 10
         dest_count_stmt = select(func.count(EndpointDestination.id)).where(
             EndpointDestination.endpoint_id == endpoint.id,
@@ -812,7 +854,7 @@ async def update_destination(
 
     if payload.target_url is not None:
         try:
-            validate_target_url(payload.target_url)
+            await resolve_and_validate_target_url(payload.target_url)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
         dest.target_url = payload.target_url
@@ -973,6 +1015,9 @@ async def get_event_detail(
 
 # --- Replay Engine ---
 
+replay_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+
+
 async def _run_replay_async(event_id: str):
     async with AsyncSessionLocal() as session:
         try:
@@ -989,6 +1034,15 @@ async def replay_single_event(
     db: AsyncSession = Depends(get_db),
 ):
     """1-Click Replay: Atomically claims and re-queues a webhook event for delivery."""
+    allowed, retry_after = await replay_limiter.acquire(f"user_replay:{user.id}", rate_per_minute=60, burst=15)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Replay rate limit exceeded. Retry after {wait_sec}s.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     stmt = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
@@ -1052,8 +1106,9 @@ async def replay_single_event(
             message=f"Event {event.id} is already in flight",
         )
 
-    # Trigger replay asynchronously
-    asyncio.create_task(_run_replay_async(event.id))
+    # Trigger replay asynchronously via broker with bounded worker concurrency
+    broker = get_queue_broker()
+    await broker.enqueue_dispatch(event.id, is_manual_replay=True)
 
     return ReplayResponse(
         event_id=event.id,
@@ -1069,6 +1124,15 @@ async def batch_replay_events(
     db: AsyncSession = Depends(get_db),
 ):
     """Replays dead-lettered webhooks with tenant scoping and batch bounding."""
+    allowed, retry_after = await replay_limiter.acquire(f"user_batch_replay:{user.id}", rate_per_minute=10, burst=2)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Batch replay rate limit exceeded. Retry after {wait_sec}s.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     target_status = payload.status or EventStatus.DEAD_LETTER
     if target_status != EventStatus.DEAD_LETTER:
         raise HTTPException(
@@ -1117,8 +1181,9 @@ async def batch_replay_events(
     await db.commit()
 
     # Trigger async replay only for events actually claimed by this update
+    broker = get_queue_broker()
     for eid in claimed_ids:
-        asyncio.create_task(_run_replay_async(eid))
+        await broker.enqueue_dispatch(eid, is_manual_replay=True)
 
     return BatchReplayResponse(
         replayed_count=len(claimed_ids),

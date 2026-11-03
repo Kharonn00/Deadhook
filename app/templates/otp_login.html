@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}Passwordless Login — DeadHook{% endblock %}
 
@@ -13,7 +14,7 @@
             <p class="text-xs text-slate-400">Receive a secure 6-digit PIN in your email to log in without a password.</p>
         </div>
 
-        <div id="error-alert" class="hidden p-3 rounded-lg bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs font-medium"></div>
+        <div id="error-alert" role="alert" class="hidden p-3 rounded-lg bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs font-medium"></div>
         <div id="info-alert" class="hidden p-3 rounded-lg bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs font-medium"></div>
 
         <!-- Step 1: Request OTP -->
@@ -26,6 +27,7 @@
                     type="email"
                     id="email"
                     required
+                    autocomplete="email"
                     placeholder="alex@example.com"
                     class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-600 text-slate-100 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
@@ -51,6 +53,7 @@
                     id="otp-code"
                     required
                     maxlength="6"
+                    autocomplete="one-time-code"
                     placeholder="123456"
                     class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-600 text-slate-100 placeholder-slate-400 text-center text-xl tracking-widest font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />

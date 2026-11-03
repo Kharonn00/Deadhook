@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
 
 from app.config import settings
@@ -78,6 +79,66 @@ if settings.DEBUG:
         "http://127.0.0.1:8002",
     ])
 
+class _BodyTooLargeException(Exception):
+    """Internal sentinel exception for request body exceeding configured cap."""
+    pass
+
+
+class RequestBodyLimitMiddleware:
+    """Enforces request body size bounds across all HTTP endpoints (F-1)."""
+
+    def __init__(self, app: ASGIApp, max_body_bytes: int):
+        self.app = app
+        self.max_body_bytes = max_body_bytes
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        # Fast rejection on Content-Length header
+        for key, value in scope.get("headers", []):
+            if key.lower() == b"content-length":
+                try:
+                    if int(value) > self.max_body_bytes:
+                        response = JSONResponse(
+                            status_code=413,
+                            content={"detail": f"Request body exceeds maximum allowed size of {self.max_body_bytes} bytes."},
+                        )
+                        await response(scope, receive, send)
+                        return
+                except ValueError:
+                    pass
+                break
+
+        # Metered receive channel to block chunked transfer encoding bypass
+        bytes_received = 0
+
+        async def metered_receive():
+            nonlocal bytes_received
+            message = await receive()
+            if message.get("type") == "http.request":
+                body = message.get("body", b"")
+                bytes_received += len(body)
+                if bytes_received > self.max_body_bytes:
+                    raise _BodyTooLargeException()
+            return message
+
+        try:
+            await self.app(scope, metered_receive, send)
+        except _BodyTooLargeException:
+            response = JSONResponse(
+                status_code=413,
+                content={"detail": f"Request body exceeds maximum allowed size of {self.max_body_bytes} bytes."},
+            )
+            await response(scope, receive, send)
+
+
+app.add_middleware(
+    RequestBodyLimitMiddleware,
+    max_body_bytes=settings.MAX_BODY_BYTES,
+)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
@@ -93,6 +154,8 @@ async def add_security_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/auth/")):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if request.url.path in ("/docs", "/redoc", "/openapi.json"):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
@@ -109,8 +172,8 @@ async def add_security_headers(request, call_next):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline'; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-            "font-src 'self' https://fonts.gstatic.com; "
+            "style-src 'self' 'unsafe-inline'; "
+            "font-src 'self'; "
             "img-src 'self' data: https:; "
             "connect-src 'self' ws: wss:; "
             "object-src 'none'; "

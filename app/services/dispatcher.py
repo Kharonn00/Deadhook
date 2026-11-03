@@ -572,6 +572,8 @@ async def dispatch_event(
             finished_at = utcnow()
             latency_ms = round((perf_end - perf_start) * 1000, 2)
             error_msg = f"Unexpected dispatcher error: {str(exc)}"
+            if is_probe:
+                await circuit_breaker.release_probe_if_in_flight(circuit_key)
 
     # Record delivery attempt
     attempt = DeliveryAttempt(

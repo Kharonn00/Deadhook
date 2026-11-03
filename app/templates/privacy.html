@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}Privacy Policy · {{ app_name }}{% endblock %}
+{% block title %}Privacy Policy &amp; Data Handling — DeadHook{% endblock %}
+{% block meta_description %}Learn how DeadHook encrypts webhook payloads at rest using AES-256-GCM, enforces strict retention, and guarantees tenant data isolation.{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto py-8">
@@ -43,7 +44,7 @@
             </p>
             <ul class="list-disc list-inside space-y-2 mt-3 text-slate-300">
                 <li><strong class="text-white">Successfully Delivered Webhooks:</strong> Retained for 7 days by default (or 24 hours on the Free plan) before automated purge.</li>
-                <li><strong class="text-white">Dead-Letter Queue (DLQ):</strong> Permanently exhausted or rejected webhooks are retained for 30 days to facilitate operator inspection and replay.</li>
+                <li><strong class="text-white">Dead-Letter Queue (DLQ):</strong> Permanently exhausted or rejected webhooks are retained for 7 days on Free plans and 30 days on Pro plans to facilitate inspection and replay.</li>
                 <li><strong class="text-white">In-Flight Safety:</strong> Webhooks currently pending or retrying are never deleted during retention sweeps.</li>
                 <li><strong class="text-white">Cold Storage Exports:</strong> If enabled, archived records are written to restricted files with owner-only filesystem permissions (0700/0600).</li>
             </ul>

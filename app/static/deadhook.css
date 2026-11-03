@@ -3,6 +3,26 @@
    the background, the hero animation, and the mobile table layout.
    All motion stops when the user asks for reduced motion. */
 
+/* Typography: Local self-hosted font faces (Zero-CDN). */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/static/fonts/plus-jakarta-sans-latin-var.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-var.woff2") format("woff2");
+}
+
+body { font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+code, pre, .font-mono { font-family: "JetBrains Mono", ui-monospace, monospace; }
+
 :root {
   --dh-bg: #05060d;
   --dh-ink: #e2e8f0;
@@ -180,6 +200,24 @@ select:focus-visible, textarea:focus-visible, summary:focus-visible,
   }
   .dh-table td[data-label="Actions"] { justify-content: flex-end; padding-top: .7rem !important; }
   .dh-table td[data-label="Actions"]::before { content: none; }
+}
+
+/* Mobile navigation scroll boundary. */
+@media (max-width: 1023px) {
+  #nav-menu { max-height: calc(100vh - 4rem); max-height: calc(100dvh - 4rem); overflow-y: auto; overscroll-behavior: contain; }
+}
+
+/* Narrow mobile layout for the hero animation: stack nodes vertically. */
+@media (max-width: 480px) {
+  .dh-flow-grid { grid-template-columns: 1fr; gap: .75rem; }
+  .dh-track, .dh-packet { display: none; }
+}
+
+/* Animation pause state for user control (WCAG 2.2.2). */
+.dh-flow.dh-paused *,
+.dh-flow.dh-paused *::before,
+.dh-flow.dh-paused *::after {
+  animation-play-state: paused !important;
 }
 
 /* Touch targets. Small controls get more room on touch screens. */

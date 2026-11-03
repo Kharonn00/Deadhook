@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}DeadHook — Webhook Buffer, Smart Proxy & Dead-Letter Queue{% endblock %}
+{% block title %}DeadHook — Webhook Buffer, Smart Proxy &amp; Dead-Letter Queue{% endblock %}
+{% block meta_description %}Never lose customer webhooks during deployments or outages. DeadHook buffers raw bytes, verifies provider HMAC signatures, and retries failed requests with exponential backoff and jitter.{% endblock %}
 
 {% block content %}
 <div class="space-y-24 py-6">
@@ -31,7 +32,7 @@
         </div>
 
     <!-- Hero animation. It shows the story in 10 seconds and loops. -->
-    <div class="dh-flow" role="img" aria-label="Animation. Stripe sends a webhook. Your server is asleep, so DeadHook answers 202 and keeps the webhook. When the server wakes up, DeadHook delivers it.">
+    <div id="hero-flow" class="dh-flow" role="region" aria-label="Webhook delivery animation">
         <div class="dh-flow-grid" aria-hidden="true">
             <div class="dh-track"></div>
             <div class="dh-packet"></div>
@@ -46,6 +47,12 @@
             <span>2. Your server is asleep. DeadHook says 202 and keeps the exact bytes.</span>
             <span>3. The server wakes up. DeadHook delivers with a valid signature.</span>
         </p>
+        <div class="flex justify-center mt-3">
+            <button id="hero-anim-toggle" type="button" class="dh-touch text-xs text-slate-400 hover:text-slate-200 px-3 py-1 rounded border border-slate-800 bg-slate-900/60 transition flex items-center gap-1.5" aria-pressed="false" aria-label="Pause webhook animation">
+                <span id="hero-anim-icon" aria-hidden="true">⏸</span>
+                <span id="hero-anim-label">Pause animation</span>
+            </button>
+        </div>
     </div>
     </div>
 
@@ -167,10 +174,10 @@
                     </div>
                     <p class="text-sm text-slate-400">For side projects, indie hackers, and local testing.</p>
                     <ul class="space-y-2.5 text-sm text-slate-300 pt-2">
-                        <li class="flex items-center gap-2">✓ 10,000 webhooks / mo</li>
-                        <li class="flex items-center gap-2">✓ 3 destination endpoints</li>
+                        <li class="flex items-center gap-2">✓ Rate-limited ingress (60 req/min)</li>
+                        <li class="flex items-center gap-2">✓ 3 active endpoints (1 destination fan-out)</li>
                         <li class="flex items-center gap-2">✓ 5 retries with exponential backoff</li>
-                        <li class="flex items-center gap-2">✓ 24-hour event retention</li>
+                        <li class="flex items-center gap-2">✓ 24h delivered / 7-day DLQ retention</li>
                         <li class="flex items-center gap-2">✓ Live developer dashboard</li>
                     </ul>
                 </div>
@@ -192,8 +199,8 @@
                     </div>
                     <p class="text-sm text-slate-400">For commercial apps where lost webhooks mean lost revenue.</p>
                     <ul class="space-y-2.5 text-sm text-slate-200 pt-2">
-                        <li class="flex items-center gap-2">✓ <span class="font-semibold text-white">Unlimited</span> webhooks</li>
-                        <li class="flex items-center gap-2">✓ <span class="font-semibold text-white">Unlimited</span> endpoints</li>
+                        <li class="flex items-center gap-2">✓ High-throughput ingress (bursts up to 100/min)</li>
+                        <li class="flex items-center gap-2">✓ Unlimited endpoints &amp; multi-destination fan-out</li>
                         <li class="flex items-center gap-2">✓ Up to 20 custom retries</li>
                         <li class="flex items-center gap-2">✓ 30-day payload retention & audit trail</li>
                         <li class="flex items-center gap-2">✓ Discord & Slack DLQ instant alerts</li>
@@ -222,4 +229,21 @@
     </div>
 
 </div>
+
+<script>
+(function() {
+    const btn = document.getElementById('hero-anim-toggle');
+    const flow = document.getElementById('hero-flow');
+    const icon = document.getElementById('hero-anim-icon');
+    const label = document.getElementById('hero-anim-label');
+    if (!btn || !flow) return;
+    btn.addEventListener('click', () => {
+        const isPaused = flow.classList.toggle('dh-paused');
+        btn.setAttribute('aria-pressed', String(isPaused));
+        btn.setAttribute('aria-label', isPaused ? 'Resume webhook animation' : 'Pause webhook animation');
+        icon.textContent = isPaused ? '▶' : '⏸';
+        label.textContent = isPaused ? 'Resume animation' : 'Pause animation';
+    });
+})();
+</script>
 {% endblock %}
