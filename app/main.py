@@ -10,6 +10,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.database import init_db
+from app.services.redis_client import init_redis_client, close_redis_client
 from app.services.worker import retry_worker
 from app.services.archival import archival_sweeper
 from app.services.queue import get_queue_broker
@@ -27,12 +28,14 @@ logger = logging.getLogger("deadhook")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     web_concurrency = int(os.environ.get("WEB_CONCURRENCY", "1"))
-    if web_concurrency > 1 and settings.QUEUE_BACKEND == "builtin":
+    if web_concurrency > 1 and (settings.QUEUE_BACKEND == "builtin" or settings.STATE_BACKEND == "memory"):
         logger.warning(
-            f"WEB_CONCURRENCY={web_concurrency} detected with QUEUE_BACKEND='builtin'. "
-            "In-memory rate limiters, circuit breakers, and deduplication state will not be shared across processes. "
-            "Set QUEUE_BACKEND='redis' for multi-process deployments."
+            f"WEB_CONCURRENCY={web_concurrency} detected with process-local memory settings. "
+            "Rate limiters, circuit breakers, and deduplication state will not be shared across processes. "
+            "Set QUEUE_BACKEND='redis' and STATE_BACKEND='redis' for multi-process deployments."
         )
+
+    await init_redis_client()
 
     logger.info("Initializing DeadHook storage & database...")
     await init_db()
@@ -54,6 +57,7 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down DeadHook background retry worker...")
     await retry_worker.stop()
     await broker.stop()
+    await close_redis_client()
     # Give in-flight latency SLA alerts a chance to reach the webhook.
     await latency_sla.flush()
     logger.info("DeadHook stopped.")

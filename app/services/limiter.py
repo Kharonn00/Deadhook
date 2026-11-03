@@ -1,6 +1,13 @@
 import asyncio
+import logging
+import math
 import time
 from typing import Dict, Tuple
+
+from app.config import settings
+from app.services.redis_client import get_redis_client
+
+logger = logging.getLogger(__name__)
 
 
 class _Bucket:
@@ -11,17 +18,63 @@ class _Bucket:
         self.last_refill: float = last_refill
 
 
+# Atomic Lua script for token bucket rate limiting in Redis
+_LUA_ACQUIRE_TOKEN = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local burst = tonumber(ARGV[2])
+local refill_rate = tonumber(ARGV[3])
+local ttl_sec = tonumber(ARGV[4])
+
+local data = redis.call("HMGET", key, "tokens", "last_refill")
+local tokens = tonumber(data[1])
+local last_refill = tonumber(data[2])
+
+if not tokens or not last_refill then
+    tokens = burst
+    last_refill = now
+else
+    local elapsed = now - last_refill
+    if elapsed > 0 then
+        tokens = math.min(burst, tokens + (elapsed * refill_rate))
+        last_refill = now
+    end
+end
+
+if tokens >= 1.0 then
+    tokens = tokens - 1.0
+    redis.call("HMSET", key, "tokens", tostring(tokens), "last_refill", tostring(last_refill))
+    redis.call("EXPIRE", key, ttl_sec)
+    return {1, "0.0"}
+else
+    local deficit = 1.0 - tokens
+    local retry_after = deficit / refill_rate
+    if retry_after < 0.1 then
+        retry_after = 0.1
+    end
+    redis.call("HMSET", key, "tokens", tostring(tokens), "last_refill", tostring(last_refill))
+    redis.call("EXPIRE", key, ttl_sec)
+    return {0, string.format("%.3f", retry_after)}
+end
+"""
+
+
 class TokenBucketLimiter:
     """
-    Asynchronous in-memory Token Bucket rate limiter per endpoint.
-    Guarantees that downstream delivery does not exceed configured rate limits.
+    Token Bucket rate limiter per key (endpoint ID, IP address, or user ID).
+    Supports in-memory backend and distributed Redis backend with atomic Lua scripts.
+    Guarantees that traffic does not exceed configured rate limits.
     """
 
-    def __init__(self, idle_ttl_seconds: float = 600.0):
+    def __init__(self, idle_ttl_seconds: float = 600.0, prefix: str = "limiter"):
         self._buckets: Dict[str, _Bucket] = {}
         self._lock = asyncio.Lock()
         self._idle_ttl = idle_ttl_seconds
+        self._prefix = prefix
         self._ops_count = 0
+
+    def _redis_key(self, key: str) -> str:
+        return f"deadhook:{self._prefix}:{key}"
 
     async def acquire(
         self,
@@ -30,7 +83,7 @@ class TokenBucketLimiter:
         burst: int = 10,
     ) -> Tuple[bool, float]:
         """
-        Attempt to acquire 1 token for an endpoint.
+        Attempt to acquire 1 token for an identifier.
 
         Returns:
             Tuple[bool, float]: (allowed, retry_after_seconds)
@@ -41,22 +94,44 @@ class TokenBucketLimiter:
         safe_burst = max(burst, 1)
         refill_rate = safe_rate / 60.0  # tokens per second
 
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    now = time.time()
+                    ttl_sec = int(max(self._idle_ttl, math.ceil(safe_burst / refill_rate) + 60))
+                    res = await client.eval(
+                        _LUA_ACQUIRE_TOKEN,
+                        1,
+                        self._redis_key(endpoint_id),
+                        str(now),
+                        str(safe_burst),
+                        str(refill_rate),
+                        str(ttl_sec),
+                    )
+                    allowed = bool(res[0])
+                    retry_after = float(res[1])
+                    return allowed, retry_after
+            except Exception as e:
+                logger.error("Redis error in limiter.acquire for %s: %s", endpoint_id, e)
+                if not settings.DEBUG:
+                    # In production, fail-closed to prevent abuse during Redis outages
+                    return False, 1.0
+
+        # In-memory execution path
         async with self._lock:
             now = time.monotonic()
             self._ops_count += 1
 
-            # Opportunistic eviction of stale buckets every 200 operations
             if self._ops_count >= 200:
                 self._evict_stale_buckets(now)
                 self._ops_count = 0
 
             bucket = self._buckets.get(endpoint_id)
             if bucket is None:
-                # Initialize bucket with full burst capacity
                 bucket = _Bucket(tokens=float(safe_burst), last_refill=now)
                 self._buckets[endpoint_id] = bucket
             else:
-                # Refill tokens based on elapsed time
                 elapsed = max(0.0, now - bucket.last_refill)
                 bucket.tokens = min(float(safe_burst), bucket.tokens + (elapsed * refill_rate))
                 bucket.last_refill = now
@@ -65,7 +140,6 @@ class TokenBucketLimiter:
                 bucket.tokens -= 1.0
                 return True, 0.0
 
-            # Calculate exact seconds until 1 full token is refilled
             deficit = 1.0 - bucket.tokens
             retry_after = deficit / refill_rate
             return False, max(retry_after, 0.1)
@@ -80,12 +154,32 @@ class TokenBucketLimiter:
             self._buckets.pop(k, None)
 
     async def reset(self, endpoint_id: str) -> None:
-        """Reset the bucket for a given endpoint."""
+        """Reset the bucket for a given identifier."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    await client.delete(self._redis_key(endpoint_id))
+            except Exception as e:
+                logger.error("Redis error in limiter.reset for %s: %s", endpoint_id, e)
+
         async with self._lock:
             self._buckets.pop(endpoint_id, None)
 
     async def clear(self) -> None:
-        """Clear all rate limiting buckets."""
+        """Clear all rate limiting buckets in this namespace."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    keys = []
+                    async for k in client.scan_iter(f"deadhook:{self._prefix}:*"):
+                        keys.append(k)
+                    if keys:
+                        await client.delete(*keys)
+            except Exception as e:
+                logger.error("Redis error in limiter.clear: %s", e)
+
         async with self._lock:
             self._buckets.clear()
 

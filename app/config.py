@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     REDIS_RETRY_ZSET: str = "deadhook:queue:retries"
     REDIS_MAX_CONNECTIONS: int = 20
 
+    # Distributed State Plane Configuration (Track 24)
+    STATE_BACKEND: str = "memory"  # "memory" or "redis"
+
     # Authentication & Session Security
     SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
     SESSION_COOKIE_NAME: str = "deadhook_session"
@@ -142,7 +145,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MAX_BODY_BYTES must not exceed 10 MB (10485760 bytes)."
             )
+        if self.STATE_BACKEND.lower() not in ("memory", "redis"):
+            raise ValueError("STATE_BACKEND must be either 'memory' or 'redis'.")
         if not self.DEBUG:
+            if self.STATE_BACKEND.lower() == "redis" and not self.REDIS_URL:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: REDIS_URL must be set when STATE_BACKEND='redis'."
+                )
             if (
                 self.SECRET_KEY == INSECURE_DEFAULT_SECRET_KEY
                 or len(self.SECRET_KEY) < 32

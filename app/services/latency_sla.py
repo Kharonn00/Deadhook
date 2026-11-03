@@ -1,11 +1,11 @@
-"""Rolling latency SLA monitor (Track 22).
+"""Rolling latency SLA monitor (Track 22 & Track 24).
 
 Each downstream target keeps a bounded window of delivery latencies. The
 monitor reports a breach when p95 reaches the threshold and the window holds
 enough samples. A per-target cooldown suppresses repeat alerts.
 
-The monitor holds state in process memory. It measures the delivery path that
-this process executed. It is not a distributed aggregate.
+Supports process memory backend and distributed Redis backend with atomic
+cooldown locking across worker processes.
 """
 
 import asyncio
@@ -149,6 +149,77 @@ class LatencySlaMonitor:
         now: Optional[float] = None,
     ) -> Optional[dict]:
         """Records one delivery latency and sends an alert on a new breach."""
+        if not settings.LATENCY_SLA_ENABLED:
+            return None
+
+        if getattr(settings, "STATE_BACKEND", "memory").lower() == "redis":
+            try:
+                from app.services.redis_client import get_redis_client
+                client = await get_redis_client()
+                if client is not None:
+                    samples_key = f"deadhook:sla:samples:{key}"
+                    cooldown_key = f"deadhook:sla:cooldown:{key}"
+                    breach_count_key = f"deadhook:sla:breaches:{key}"
+
+                    window_size = int(settings.LATENCY_SLA_WINDOW_SIZE)
+                    min_samples = int(settings.LATENCY_SLA_MIN_SAMPLES)
+                    threshold_ms = float(settings.LATENCY_SLA_P95_MS)
+                    cooldown_sec = int(settings.LATENCY_SLA_COOLDOWN_SEC)
+
+                    pipe = client.pipeline()
+                    pipe.rpush(samples_key, str(latency_ms))
+                    pipe.ltrim(samples_key, -window_size, -1)
+                    pipe.expire(samples_key, 86400)
+                    pipe.lrange(samples_key, 0, -1)
+                    _, _, _, raw_samples = await pipe.execute()
+
+                    float_samples = sorted([float(s) for s in raw_samples])
+                    num_samples = len(float_samples)
+                    p50 = percentile(float_samples, 50)
+                    p95 = percentile(float_samples, 95)
+
+                    if num_samples >= min_samples and p95 >= threshold_ms:
+                        # Attempt to acquire alert cooldown lock atomically
+                        locked = await client.set(cooldown_key, "1", nx=True, ex=cooldown_sec)
+                        if locked:
+                            breach_count = await client.incr(breach_count_key)
+                            await client.expire(breach_count_key, 86400)
+                            metrics.record_latency_sla_breach(target_kind(key))
+                            logger.warning(
+                                f"Latency SLA breach on {key}: p95 {round(p95, 2)}ms "
+                                f">= {threshold_ms}ms over {num_samples} samples (Redis)"
+                            )
+                            breach = {
+                                "key": key,
+                                "state": STATE_BREACHING,
+                                "p50_ms": round(p50, 2),
+                                "p95_ms": round(p95, 2),
+                                "samples": num_samples,
+                                "threshold_ms": threshold_ms,
+                                "min_samples": min_samples,
+                                "breach_count": breach_count,
+                                "cooldown_remaining_sec": float(cooldown_sec),
+                            }
+                            task = asyncio.create_task(
+                                send_latency_sla_alert(
+                                    target_key=key,
+                                    endpoint_name=endpoint_name or key,
+                                    target_url=target_url or "unknown",
+                                    p50_ms=breach["p50_ms"],
+                                    p95_ms=breach["p95_ms"],
+                                    samples=breach["samples"],
+                                    threshold_ms=breach["threshold_ms"],
+                                )
+                            )
+                            self._alert_tasks.add(task)
+                            task.add_done_callback(self._on_alert_done)
+                            return breach
+                        return None
+                    return None
+            except Exception as exc:
+                logger.error("Redis error in latency_sla.record for %s: %s. Falling back to local memory.", key, exc)
+
+        # In-memory execution path
         breach = self.observe(key, latency_ms, now=now)
         if breach is None:
             return None
@@ -159,8 +230,6 @@ class LatencySlaMonitor:
             f">= {breach['threshold_ms']}ms over {breach['samples']} samples"
         )
 
-        # The alert runs in its own task. The delivery path must not wait for a
-        # webhook POST, because the delivery that tripped the SLA is already slow.
         task = asyncio.create_task(
             send_latency_sla_alert(
                 target_key=key,
@@ -196,19 +265,94 @@ class LatencySlaMonitor:
             logger.warning("Latency SLA alert tasks did not finish before the flush timeout.")
 
     def get_status(self, key: str) -> dict:
-        """Returns the current statistics for one target without adding a sample."""
+        """Returns the current statistics for one target from local memory without adding a sample."""
         window = self._windows.get(key)
         if window is None:
             empty = _TargetWindow()
             return self._stats(key, empty, time.monotonic())
         return self._stats(key, window, time.monotonic())
 
+    async def get_status_async(self, key: str) -> dict:
+        """Returns current statistics for one target, reading from Redis if active."""
+        if getattr(settings, "STATE_BACKEND", "memory").lower() == "redis":
+            try:
+                from app.services.redis_client import get_redis_client
+                client = await get_redis_client()
+                if client is not None:
+                    samples_key = f"deadhook:sla:samples:{key}"
+                    cooldown_key = f"deadhook:sla:cooldown:{key}"
+                    breach_count_key = f"deadhook:sla:breaches:{key}"
+
+                    pipe = client.pipeline()
+                    pipe.lrange(samples_key, 0, -1)
+                    pipe.ttl(cooldown_key)
+                    pipe.get(breach_count_key)
+                    raw_samples, ttl_val, raw_breach_count = await pipe.execute()
+
+                    float_samples = sorted([float(s) for s in raw_samples]) if raw_samples else []
+                    num_samples = len(float_samples)
+                    threshold_ms = float(settings.LATENCY_SLA_P95_MS)
+                    min_samples = int(settings.LATENCY_SLA_MIN_SAMPLES)
+                    p50 = percentile(float_samples, 50)
+                    p95 = percentile(float_samples, 95)
+
+                    if num_samples < min_samples:
+                        state = STATE_INSUFFICIENT_DATA
+                    elif p95 >= threshold_ms:
+                        state = STATE_BREACHING
+                    else:
+                        state = STATE_HEALTHY
+
+                    cooldown_remaining = max(0.0, float(ttl_val)) if ttl_val and ttl_val > 0 else 0.0
+                    breach_count = int(raw_breach_count) if raw_breach_count else 0
+
+                    return {
+                        "key": key,
+                        "state": state,
+                        "p50_ms": round(p50, 2),
+                        "p95_ms": round(p95, 2),
+                        "samples": num_samples,
+                        "threshold_ms": threshold_ms,
+                        "min_samples": min_samples,
+                        "breach_count": breach_count,
+                        "cooldown_remaining_sec": round(cooldown_remaining, 2),
+                    }
+            except Exception as exc:
+                logger.error("Redis error in latency_sla.get_status_async for %s: %s", key, exc)
+
+        # In-memory fallback
+        return self.get_status(key)
+
     def reset(self, key: Optional[str] = None) -> None:
-        """Clears samples and alert state for one target, or for all targets."""
+        """Clears samples and alert state in local memory."""
         if key is None:
             self._windows.clear()
             return
         self._windows.pop(key, None)
+
+    async def reset_async(self, key: Optional[str] = None) -> None:
+        """Clears samples and alert state in Redis and local memory."""
+        if getattr(settings, "STATE_BACKEND", "memory").lower() == "redis":
+            try:
+                from app.services.redis_client import get_redis_client
+                client = await get_redis_client()
+                if client is not None:
+                    if key is None:
+                        keys = []
+                        async for k in client.scan_iter("deadhook:sla:*"):
+                            keys.append(k)
+                        if keys:
+                            await client.delete(*keys)
+                    else:
+                        await client.delete(
+                            f"deadhook:sla:samples:{key}",
+                            f"deadhook:sla:cooldown:{key}",
+                            f"deadhook:sla:breaches:{key}",
+                        )
+            except Exception as exc:
+                logger.error("Redis error in latency_sla.reset_async: %s", exc)
+
+        self.reset(key)
 
 
 latency_sla = LatencySlaMonitor()

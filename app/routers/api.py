@@ -619,7 +619,7 @@ async def get_endpoint_latency(
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
     primary_key = f"ep_{endpoint.id}"
-    primary_stats = latency_sla.get_status(primary_key)
+    primary_stats = await latency_sla.get_status_async(primary_key)
     primary_sla = LatencySlaStatus(
         target_name=endpoint.name,
         target_url=endpoint.target_url,
@@ -629,7 +629,7 @@ async def get_endpoint_latency(
     destinations_sla = []
     for dst in endpoint.destinations:
         dst_key = f"dst_{dst.id}"
-        dst_stats = latency_sla.get_status(dst_key)
+        dst_stats = await latency_sla.get_status_async(dst_key)
         destinations_sla.append(
             LatencySlaStatus(
                 target_name=dst.name,

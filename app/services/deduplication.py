@@ -43,15 +43,21 @@ def _dedup_redis_key(endpoint_id: str, idempotency_key: str) -> str:
     return f"deadhook:dedup:{endpoint_id}:{idempotency_key}"
 
 
-def _get_dedup_redis_client():
-    """Returns the active Redis client, or None when the broker is not Redis.
-
-    RedisQueueBroker keeps its client in `_client`. Older code read `_redis`,
-    which never exists, so the distributed path was unreachable. Both names are
-    accepted here so a future rename cannot break deduplication silently.
-    """
-    if getattr(settings, "QUEUE_BACKEND", "builtin").lower() != "redis":
+async def _get_dedup_redis_client():
+    """Returns the active Redis client, or None when Redis is not enabled."""
+    if (
+        getattr(settings, "STATE_BACKEND", "memory").lower() != "redis"
+        and getattr(settings, "QUEUE_BACKEND", "builtin").lower() != "redis"
+    ):
         return None
+
+    try:
+        from app.services.redis_client import get_redis_client
+        client = await get_redis_client()
+        if client is not None:
+            return client
+    except Exception:
+        pass
 
     from app.services.queue import get_queue_broker
 
@@ -231,10 +237,13 @@ class DeduplicationStore:
         """
         safe_window = max(1, int(window_sec or 300))
 
-        # Check Redis if distributed broker is enabled
-        if getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis":
+        # Check Redis if distributed state or queue broker is enabled
+        if (
+            getattr(settings, "STATE_BACKEND", "memory").lower() == "redis"
+            or getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis"
+        ):
             try:
-                redis_client = _get_dedup_redis_client()
+                redis_client = await _get_dedup_redis_client()
                 if redis_client is not None:
                     redis_key = _dedup_redis_key(endpoint_id, idempotency_key)
                     was_set = await redis_client.set(redis_key, event_id, nx=True, ex=safe_window)
@@ -280,9 +289,12 @@ class DeduplicationStore:
         release, a later legitimate retry is rejected as a duplicate of an
         event that does not exist.
         """
-        if getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis":
+        if (
+            getattr(settings, "STATE_BACKEND", "memory").lower() == "redis"
+            or getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis"
+        ):
             try:
-                redis_client = _get_dedup_redis_client()
+                redis_client = await _get_dedup_redis_client()
                 if redis_client is not None:
                     await redis_client.eval(
                         LUA_RELEASE_RESERVATION,
@@ -311,6 +323,26 @@ class DeduplicationStore:
 
     async def clear(self, endpoint_id: Optional[str] = None) -> None:
         """Clears cached idempotency keys globally or for a specific endpoint."""
+        if (
+            getattr(settings, "STATE_BACKEND", "memory").lower() == "redis"
+            or getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis"
+        ):
+            try:
+                redis_client = await _get_dedup_redis_client()
+                if redis_client is not None:
+                    match_pattern = (
+                        f"deadhook:dedup:{endpoint_id}:*"
+                        if endpoint_id
+                        else "deadhook:dedup:*"
+                    )
+                    keys = []
+                    async for k in redis_client.scan_iter(match=match_pattern):
+                        keys.append(k)
+                    if keys:
+                        await redis_client.delete(*keys)
+            except Exception as exc:
+                logger.error("Redis deduplication clear failed: %s", exc)
+
         async with self._lock:
             if endpoint_id is None:
                 self._entries.clear()

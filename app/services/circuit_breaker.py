@@ -5,6 +5,7 @@ import time
 from typing import Dict, Optional, Tuple, Any
 
 from app.config import settings
+from app.services.redis_client import get_redis_client, get_redis_time
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +40,191 @@ class _CircuitEntry:
         self.last_activity: float = now
 
 
+# Atomic Lua script for acquiring a permit from Redis
+_LUA_ACQUIRE_PERMIT = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local failure_threshold = tonumber(ARGV[2])
+local recovery_time_sec = tonumber(ARGV[3])
+local half_open_success_threshold = tonumber(ARGV[4])
+local probe_timeout_sec = tonumber(ARGV[5])
+local ttl_sec = tonumber(ARGV[6])
+
+local state = redis.call("HGET", key, "state")
+if not state or state == "closed" then
+    return {1, "0.0", 0}
+end
+
+if state == "open" then
+    local cooldown_until = tonumber(redis.call("HGET", key, "cooldown_until") or "0")
+    if now >= cooldown_until then
+        -- Cooldown period completed. Switch to half_open and permit trial probe.
+        redis.call("HMSET", key,
+            "state", "half_open",
+            "success_count", "0",
+            "probe_in_flight", "1",
+            "probe_started_at", tostring(now),
+            "last_activity", tostring(now)
+        )
+        redis.call("EXPIRE", key, ttl_sec)
+        return {1, "0.0", 1}
+    end
+    local remaining = cooldown_until - now
+    if remaining < 0.5 then
+        remaining = 0.5
+    end
+    return {0, string.format("%.2f", remaining), 0}
+end
+
+if state == "half_open" then
+    local probe_in_flight = redis.call("HGET", key, "probe_in_flight")
+    if probe_in_flight ~= "1" then
+        redis.call("HMSET", key,
+            "probe_in_flight", "1",
+            "probe_started_at", tostring(now),
+            "last_activity", tostring(now)
+        )
+        redis.call("EXPIRE", key, ttl_sec)
+        return {1, "0.0", 1}
+    end
+
+    local probe_started_at = tonumber(redis.call("HGET", key, "probe_started_at") or "0")
+    local probe_age = now - probe_started_at
+    if probe_age >= probe_timeout_sec then
+        -- Reclaim probe if it expired without reporting
+        redis.call("HMSET", key,
+            "probe_started_at", tostring(now),
+            "last_activity", tostring(now)
+        )
+        redis.call("EXPIRE", key, ttl_sec)
+        return {1, "0.0", 1}
+    end
+
+    -- Valid trial probe is in flight. Defer concurrent dispatch.
+    return {0, "5.0", 0}
+end
+
+return {1, "0.0", 0}
+"""
+
+# Atomic Lua script for recording an attempt result into Redis
+_LUA_RECORD_RESULT = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local is_success = (ARGV[2] == "1")
+local is_circuit_error = (ARGV[3] == "1")
+local failure_threshold = tonumber(ARGV[4])
+local recovery_time_sec = tonumber(ARGV[5])
+local half_open_success_threshold = tonumber(ARGV[6])
+local ttl_sec = tonumber(ARGV[7])
+
+local state = redis.call("HGET", key, "state") or "closed"
+
+if is_success then
+    if state == "half_open" then
+        local success_count = tonumber(redis.call("HGET", key, "success_count") or "0") + 1
+        if success_count >= half_open_success_threshold then
+            redis.call("HMSET", key,
+                "state", "closed",
+                "failure_count", "0",
+                "success_count", "0",
+                "cooldown_until", "0.0",
+                "probe_in_flight", "0",
+                "probe_started_at", "0.0",
+                "last_activity", tostring(now)
+            )
+        else
+            redis.call("HMSET", key,
+                "success_count", tostring(success_count),
+                "probe_in_flight", "0",
+                "probe_started_at", "0.0",
+                "last_activity", tostring(now)
+            )
+        end
+    elseif state == "closed" then
+        redis.call("HMSET", key,
+            "failure_count", "0",
+            "probe_in_flight", "0",
+            "last_activity", tostring(now)
+        )
+    end
+elseif is_circuit_error then
+    if state == "half_open" then
+        local cooldown = now + recovery_time_sec
+        redis.call("HMSET", key,
+            "state", "open",
+            "success_count", "0",
+            "cooldown_until", string.format("%.3f", cooldown),
+            "probe_in_flight", "0",
+            "probe_started_at", "0.0",
+            "last_activity", tostring(now)
+        )
+    elseif state == "closed" then
+        local failure_count = tonumber(redis.call("HGET", key, "failure_count") or "0") + 1
+        if failure_count >= failure_threshold then
+            local cooldown = now + recovery_time_sec
+            redis.call("HMSET", key,
+                "state", "open",
+                "failure_count", tostring(failure_count),
+                "cooldown_until", string.format("%.3f", cooldown),
+                "last_activity", tostring(now)
+            )
+        else
+            redis.call("HMSET", key,
+                "failure_count", tostring(failure_count),
+                "last_activity", tostring(now)
+            )
+        end
+    end
+else
+    -- Non-circuit failure (such as 4xx). Release probe if set.
+    if state == "half_open" then
+        redis.call("HMSET", key,
+            "probe_in_flight", "0",
+            "probe_started_at", "0.0",
+            "last_activity", tostring(now)
+        )
+    end
+end
+
+redis.call("EXPIRE", key, ttl_sec)
+return 1
+"""
+
+# Atomic Lua script for resetting circuit breaker state in Redis
+_LUA_RESET = """
+local key = KEYS[1]
+local now = ARGV[1]
+local ttl_sec = tonumber(ARGV[2])
+redis.call("HMSET", key,
+    "state", "closed",
+    "failure_count", "0",
+    "success_count", "0",
+    "cooldown_until", "0.0",
+    "probe_in_flight", "0",
+    "probe_started_at", "0.0",
+    "last_activity", now
+)
+redis.call("EXPIRE", key, ttl_sec)
+return 1
+"""
+
+# Atomic Lua script for releasing a probe in Redis
+_LUA_RELEASE_PROBE = """
+local key = KEYS[1]
+local state = redis.call("HGET", key, "state")
+if state == "half_open" then
+    redis.call("HMSET", key, "probe_in_flight", "0", "probe_started_at", "0.0")
+end
+return 1
+"""
+
+
 class CircuitBreaker:
     """
-    In-memory asynchronous Circuit Breaker per downstream target.
-    
-    Protects downstream servers, dispatch concurrency slots, and database locks.
+    Circuit Breaker per downstream target.
+    Supports in-memory backend and distributed Redis backend with atomic Lua scripts.
+
     States:
       - CLOSED: Outbound requests dispatch normally.
       - OPEN: Outbound requests are blocked. Events fast-reschedule.
@@ -55,6 +236,9 @@ class CircuitBreaker:
         self._lock = asyncio.Lock()
         self._idle_ttl = idle_ttl_sec
         self._ops_count = 0
+
+    def _redis_key(self, key: str) -> str:
+        return f"deadhook:cb:{key}"
 
     async def acquire_permit(self, key: str) -> Tuple[bool, float, bool]:
         """
@@ -69,6 +253,33 @@ class CircuitBreaker:
         if not settings.CIRCUIT_BREAKER_ENABLED:
             return True, 0.0, False
 
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    now = time.time()
+                    res = await client.eval(
+                        _LUA_ACQUIRE_PERMIT,
+                        1,
+                        self._redis_key(key),
+                        str(now),
+                        str(settings.CIRCUIT_FAILURE_THRESHOLD),
+                        str(settings.CIRCUIT_RECOVERY_TIME_SEC),
+                        str(settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD),
+                        str(settings.CIRCUIT_PROBE_TIMEOUT_SEC),
+                        str(int(self._idle_ttl)),
+                    )
+                    allowed = bool(res[0])
+                    cooldown = float(res[1])
+                    is_probe = bool(res[2])
+                    return allowed, cooldown, is_probe
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.acquire_permit for %s: %s", key, e)
+                if not settings.DEBUG:
+                    # In production, fail-closed to protect downstream servers
+                    return False, 5.0, False
+
+        # In-memory execution path
         async with self._lock:
             now = time.monotonic()
             self._ops_count += 1
@@ -88,7 +299,6 @@ class CircuitBreaker:
 
             if entry.state == CircuitState.OPEN:
                 if now >= entry.cooldown_until:
-                    # Cooldown period completed. Switch to HALF_OPEN and permit trial probe.
                     entry.state = CircuitState.HALF_OPEN
                     entry.success_count = 0
                     entry.probe_in_flight = True
@@ -105,9 +315,6 @@ class CircuitBreaker:
                     entry.probe_started_at = now
                     return True, 0.0, True
 
-                # A probe is in flight. Reclaim the probe if it stopped reporting.
-                # A dispatch that aborts unexpectedly never calls record_result.
-                # Without this reclaim, the circuit stays in HALF_OPEN forever.
                 probe_age = now - entry.probe_started_at
                 if probe_age >= settings.CIRCUIT_PROBE_TIMEOUT_SEC:
                     logger.warning(
@@ -117,7 +324,6 @@ class CircuitBreaker:
                     entry.probe_started_at = now
                     return True, 0.0, True
 
-                # A valid trial probe is currently in flight. Defer other concurrent webhooks.
                 return False, 5.0, False
 
             return True, 0.0, False
@@ -139,6 +345,30 @@ class CircuitBreaker:
         if not settings.CIRCUIT_BREAKER_ENABLED:
             return
 
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    now = time.time()
+                    await client.eval(
+                        _LUA_RECORD_RESULT,
+                        1,
+                        self._redis_key(key),
+                        str(now),
+                        "1" if is_success else "0",
+                        "1" if is_circuit_error else "0",
+                        str(settings.CIRCUIT_FAILURE_THRESHOLD),
+                        str(settings.CIRCUIT_RECOVERY_TIME_SEC),
+                        str(settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD),
+                        str(int(self._idle_ttl)),
+                    )
+                    return
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.record_result for %s: %s", key, e)
+                if not settings.DEBUG:
+                    return
+
+        # In-memory execution path
         async with self._lock:
             now = time.monotonic()
             entry = self._entries.get(key)
@@ -164,7 +394,6 @@ class CircuitBreaker:
                     entry.probe_in_flight = False
             elif is_circuit_error:
                 if entry.state == CircuitState.HALF_OPEN:
-                    # Probe failed. Return immediately to OPEN state.
                     entry.probe_in_flight = False
                     entry.probe_started_at = 0.0
                     entry.state = CircuitState.OPEN
@@ -184,13 +413,23 @@ class CircuitBreaker:
                             f"Cooldown: {settings.CIRCUIT_RECOVERY_TIME_SEC}s."
                         )
             else:
-                # Non-circuit failure (such as 4xx client rejection). Release probe if set.
                 if entry.state == CircuitState.HALF_OPEN:
                     entry.probe_in_flight = False
                     entry.probe_started_at = 0.0
 
     async def release_probe_if_in_flight(self, key: str) -> None:
         """Release probe flag if unexpected exception aborted dispatch."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    await client.eval(_LUA_RELEASE_PROBE, 1, self._redis_key(key))
+                    return
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.release_probe_if_in_flight for %s: %s", key, e)
+                if not settings.DEBUG:
+                    return
+
         async with self._lock:
             entry = self._entries.get(key)
             if entry and entry.state == CircuitState.HALF_OPEN:
@@ -199,6 +438,25 @@ class CircuitBreaker:
 
     async def reset(self, key: str) -> None:
         """Manually close the circuit and reset all failure counts."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    now = time.time()
+                    await client.eval(
+                        _LUA_RESET,
+                        1,
+                        self._redis_key(key),
+                        str(now),
+                        str(int(self._idle_ttl)),
+                    )
+                    logger.info(f"Circuit Breaker for {key} manually reset to CLOSED (Redis).")
+                    return
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.reset for %s: %s", key, e)
+                if not settings.DEBUG:
+                    return
+
         async with self._lock:
             now = time.monotonic()
             entry = self._entries.get(key)
@@ -216,6 +474,61 @@ class CircuitBreaker:
 
     async def get_status(self, key: str) -> Dict[str, Any]:
         """Return the current circuit status for a target."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    now = time.time()
+                    raw = await client.hgetall(self._redis_key(key))
+                    if not raw:
+                        return {
+                            "key": key,
+                            "state": CircuitState.CLOSED.value,
+                            "failure_count": 0,
+                            "failure_threshold": settings.CIRCUIT_FAILURE_THRESHOLD,
+                            "success_count": 0,
+                            "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
+                            "cooldown_remaining_sec": 0.0,
+                            "is_active": True,
+                        }
+
+                    state_str = raw.get("state", CircuitState.CLOSED.value)
+                    failure_count = int(raw.get("failure_count", 0))
+                    success_count = int(raw.get("success_count", 0))
+                    cooldown_until = float(raw.get("cooldown_until", 0.0))
+
+                    remaining = 0.0
+                    if state_str == CircuitState.OPEN.value:
+                        if now >= cooldown_until:
+                            state_str = CircuitState.HALF_OPEN.value
+                            success_count = 0
+                        else:
+                            remaining = round(cooldown_until - now, 1)
+
+                    return {
+                        "key": key,
+                        "state": state_str,
+                        "failure_count": failure_count,
+                        "failure_threshold": settings.CIRCUIT_FAILURE_THRESHOLD,
+                        "success_count": success_count,
+                        "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
+                        "cooldown_remaining_sec": max(0.0, remaining),
+                        "is_active": True,
+                    }
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.get_status for %s: %s", key, e)
+                if not settings.DEBUG:
+                    return {
+                        "key": key,
+                        "state": CircuitState.OPEN.value,
+                        "failure_count": settings.CIRCUIT_FAILURE_THRESHOLD,
+                        "failure_threshold": settings.CIRCUIT_FAILURE_THRESHOLD,
+                        "success_count": 0,
+                        "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
+                        "cooldown_remaining_sec": 5.0,
+                        "is_active": False,
+                    }
+
         async with self._lock:
             now = time.monotonic()
             entry = self._entries.get(key)
@@ -234,7 +547,6 @@ class CircuitBreaker:
             remaining = 0.0
             if entry.state == CircuitState.OPEN:
                 if now >= entry.cooldown_until:
-                    # Transition to HALF_OPEN on query if cooldown expired
                     entry.state = CircuitState.HALF_OPEN
                     entry.success_count = 0
                     entry.probe_in_flight = False
@@ -265,6 +577,18 @@ class CircuitBreaker:
 
     async def clear(self) -> None:
         """Clear all circuit breaker records."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = await get_redis_client()
+                if client is not None:
+                    keys = []
+                    async for k in client.scan_iter("deadhook:cb:*"):
+                        keys.append(k)
+                    if keys:
+                        await client.delete(*keys)
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.clear: %s", e)
+
         async with self._lock:
             self._entries.clear()
 

@@ -1,0 +1,86 @@
+"""Shared Redis client and connection lifecycle manager (Track 24).
+
+Provides a centralized Redis connection pool for distributed services:
+1. Distributed Circuit Breaker
+2. Distributed Token Bucket Rate Limiter
+3. Inbound Deduplication Engine
+4. Distributed Latency SLA Monitor
+"""
+
+import logging
+import time
+from typing import Optional
+
+import redis.asyncio as aioredis
+from redis.exceptions import RedisError
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+_redis_client: Optional[aioredis.Redis] = None
+
+
+async def init_redis_client() -> None:
+    """Initializes the shared Redis connection pool."""
+    global _redis_client
+
+    if settings.STATE_BACKEND.lower() != "redis":
+        logger.info("State backend set to 'memory'. Redis state plane is inactive.")
+        return
+
+    if not settings.REDIS_URL:
+        msg = "STATE_BACKEND is 'redis' but REDIS_URL is not set."
+        if not settings.DEBUG:
+            raise ValueError(msg)
+        logger.warning(f"{msg} Operating with in-memory fallback.")
+        return
+
+    try:
+        _redis_client = aioredis.from_url(
+            settings.REDIS_URL,
+            max_connections=settings.REDIS_MAX_CONNECTIONS,
+            decode_responses=True,
+        )
+        await _redis_client.ping()
+        logger.info(f"Connected to shared Redis state plane at {settings.REDIS_URL}.")
+    except (RedisError, OSError) as exc:
+        _redis_client = None
+        msg = f"Failed to connect to Redis at {settings.REDIS_URL}: {exc}"
+        if not settings.DEBUG:
+            raise RuntimeError(f"Fail-closed: {msg}") from exc
+        logger.warning(f"{msg}. Operating with in-memory fallback.")
+
+
+async def close_redis_client() -> None:
+    """Closes the shared Redis connection pool."""
+    global _redis_client
+    if _redis_client is not None:
+        try:
+            await _redis_client.aclose()
+            logger.info("Closed shared Redis state plane connection pool.")
+        except Exception as exc:
+            logger.debug(f"Error closing Redis client: {exc}")
+        finally:
+            _redis_client = None
+
+
+def get_redis_client() -> Optional[aioredis.Redis]:
+    """Returns the shared Redis client, or None if inactive or failed."""
+    return _redis_client
+
+
+async def get_redis_time() -> float:
+    """Returns current UNIX timestamp in seconds.
+    
+    Reads time directly from Redis server to eliminate cross-worker clock drift.
+    Falls back to system time if Redis is unavailable.
+    """
+    client = get_redis_client()
+    if client is not None:
+        try:
+            sec, microsec = await client.time()
+            return float(sec) + (float(microsec) / 1_000_000.0)
+        except Exception as exc:
+            logger.debug(f"Redis time query failed ({exc}), falling back to local time.")
+    return time.time()
