@@ -15,6 +15,7 @@ from app.services.worker import retry_worker
 from app.services.archival import archival_sweeper
 from app.services.queue import get_queue_broker
 from app.services.latency_sla import latency_sla
+from app.services.broadcaster import broadcaster
 from app.routers import ingest, api, dashboard, auth, billing, metrics, tunnel
 
 # Configure logging
@@ -42,20 +43,30 @@ async def lifespan(app: FastAPI):
 
     broker = get_queue_broker()
     await broker.start()
+    await broadcaster.start()
 
-    logger.info("Starting DeadHook background retry worker...")
-    await retry_worker.start()
+    if settings.PROCESS_MODE == "server":
+        logger.info("Starting DeadHook background retry worker...")
+        await retry_worker.start()
 
-    logger.info("Starting DeadHook archival sweeper...")
-    await archival_sweeper.start()
+        logger.info("Starting DeadHook archival sweeper...")
+        await archival_sweeper.start()
+    else:
+        logger.info(
+            f"DeadHook starting in '{settings.PROCESS_MODE}' mode. "
+            "Background retry worker and archival sweeper loops are disabled."
+        )
 
     yield
 
-    logger.info("Shutting down DeadHook archival sweeper...")
-    await archival_sweeper.stop()
+    if settings.PROCESS_MODE == "server":
+        logger.info("Shutting down DeadHook archival sweeper...")
+        await archival_sweeper.stop()
 
-    logger.info("Shutting down DeadHook background retry worker...")
-    await retry_worker.stop()
+        logger.info("Shutting down DeadHook background retry worker...")
+        await retry_worker.stop()
+
+    await broadcaster.stop()
     await broker.stop()
     await close_redis_client()
     # Give in-flight latency SLA alerts a chance to reach the webhook.

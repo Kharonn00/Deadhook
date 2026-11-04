@@ -16,11 +16,12 @@ engine_kwargs = {
 
 if "sqlite" in settings.DATABASE_URL:
     engine_kwargs["connect_args"] = {"check_same_thread": False}
-elif "postgresql" in settings.DATABASE_URL:
-    engine_kwargs["pool_size"] = 20
-    engine_kwargs["max_overflow"] = 40
-    engine_kwargs["pool_pre_ping"] = True
-    engine_kwargs["pool_recycle"] = 300
+elif "postgresql" in settings.DATABASE_URL or "asyncpg" in settings.DATABASE_URL:
+    engine_kwargs["pool_size"] = settings.DB_POOL_SIZE
+    engine_kwargs["max_overflow"] = settings.DB_MAX_OVERFLOW
+    engine_kwargs["pool_timeout"] = settings.DB_POOL_TIMEOUT
+    engine_kwargs["pool_recycle"] = settings.DB_POOL_RECYCLE
+    engine_kwargs["pool_pre_ping"] = settings.DB_POOL_PRE_PING
 
 engine = create_async_engine(
     settings.DATABASE_URL,

@@ -219,8 +219,8 @@ async def ping_server(server_url: str) -> bool:
         return False
 
 
-def main(args: Optional[list[str]] = None):
-    """Main CLI entrypoint."""
+def build_cli_parser() -> argparse.ArgumentParser:
+    """Build and return the DeadHook command-line interface argument parser."""
     parser = argparse.ArgumentParser(
         prog="deadhook",
         description="DeadHook Developer CLI: Tunnel live webhooks to localhost.",
@@ -249,11 +249,24 @@ def main(args: Optional[list[str]] = None):
     tail_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
 
     # Subcommand: server
-    server_p = subparsers.add_parser("server", help="Start the DeadHook API and web console server.")
+    server_p = subparsers.add_parser("server", help="Start the DeadHook API and web console server (unified mode).")
     server_p.add_argument("-H", "--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0).")
     server_p.add_argument("-p", "--port", type=int, default=8000, help="Port to bind (default: 8000).")
     server_p.add_argument("-r", "--reload", action="store_true", help="Enable automatic file reload.")
     server_p.add_argument("-w", "--workers", type=int, default=1, help="Number of worker processes (default: 1).")
+
+    # Subcommand: api
+    api_p = subparsers.add_parser("api", help="Start the DeadHook API and ingest server (decoupled, no background workers).")
+    api_p.add_argument("-H", "--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0).")
+    api_p.add_argument("-p", "--port", type=int, default=8000, help="Port to bind (default: 8000).")
+    api_p.add_argument("-r", "--reload", action="store_true", help="Enable automatic file reload.")
+    api_p.add_argument("-w", "--workers", type=int, default=1, help="Number of web concurrency processes (default: 1).")
+
+    # Subcommand: worker
+    worker_p = subparsers.add_parser("worker", help="Start the DeadHook background delivery worker daemon.")
+    worker_p.add_argument("-b", "--batch-size", type=int, default=None, help="Batch size for queue dequeue and retry sweep.")
+    worker_p.add_argument("--poll-interval", type=float, default=None, help="Worker polling interval in seconds.")
+    worker_p.add_argument("--metrics-port", type=int, default=None, help="Expose worker Prometheus metrics on this port.")
 
     # Subcommand: ping
     ping_p = subparsers.add_parser("ping", help="Check connectivity to a DeadHook server.")
@@ -265,11 +278,22 @@ def main(args: Optional[list[str]] = None):
     db_sub.add_parser("upgrade", help="Run pending database migrations to head.")
     db_sub.add_parser("current", help="Display the current database migration revision.")
 
+    return parser
+
+
+def main(args: Optional[list[str]] = None):
+    """Main CLI entrypoint."""
+    parser = build_cli_parser()
     parsed_args = parser.parse_args(args)
 
-    if parsed_args.command == "server":
+    if parsed_args.command in ("server", "api"):
         import uvicorn
-        print(f"\n{CLR_BOLD}{CLR_CYAN}Starting DeadHook server on http://{parsed_args.host}:{parsed_args.port}...{CLR_RESET}\n")
+        process_mode = "server" if parsed_args.command == "server" else "api"
+        os.environ["PROCESS_MODE"] = process_mode
+        os.environ["DEADHOOK_PROCESS_MODE"] = process_mode
+
+        title = "DeadHook unified server (API + Worker)" if process_mode == "server" else "DeadHook API server (ingest only)"
+        print(f"\n{CLR_BOLD}{CLR_CYAN}Starting {title} on http://{parsed_args.host}:{parsed_args.port}...{CLR_RESET}\n")
         uvicorn_kwargs = {
             "host": parsed_args.host,
             "port": parsed_args.port,
@@ -278,6 +302,25 @@ def main(args: Optional[list[str]] = None):
         if parsed_args.workers and parsed_args.workers > 1 and not parsed_args.reload:
             uvicorn_kwargs["workers"] = parsed_args.workers
         uvicorn.run("app.main:app", **uvicorn_kwargs)
+        return
+
+    if parsed_args.command == "worker":
+        from app.services.worker import run_worker_daemon
+        os.environ["PROCESS_MODE"] = "worker"
+        os.environ["DEADHOOK_PROCESS_MODE"] = "worker"
+
+        print(f"\n{CLR_BOLD}{CLR_CYAN}Starting DeadHook background worker daemon...{CLR_RESET}\n")
+        try:
+            asyncio.run(
+                run_worker_daemon(
+                    batch_size=parsed_args.batch_size,
+                    poll_interval=parsed_args.poll_interval,
+                    metrics_port=parsed_args.metrics_port,
+                )
+            )
+        except KeyboardInterrupt:
+            print(f"\n{CLR_BOLD}DeadHook worker daemon stopped. Goodbye!{CLR_RESET}")
+            sys.exit(0)
         return
 
     if parsed_args.command == "ping":

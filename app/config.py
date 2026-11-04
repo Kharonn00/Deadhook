@@ -11,14 +11,20 @@ class Settings(BaseSettings):
     APP_NAME: str = "DeadHook"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = False
+    ENVIRONMENT: str = "development"  # "development", "staging", "production", or "test"
     
     # Server configuration
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 8000
     BASE_URL: str = "http://localhost:8000"
 
-    # Database: Async SQLite with WAL mode by default, or async PostgreSQL
+    # Database: Async SQLite for development/testing, or async PostgreSQL for production (Track 26)
     DATABASE_URL: str = "sqlite+aiosqlite:///./deadhook.db"
+    DB_POOL_SIZE: int = 20
+    DB_MAX_OVERFLOW: int = 40
+    DB_POOL_TIMEOUT: float = 30.0
+    DB_POOL_RECYCLE: int = 300
+    DB_POOL_PRE_PING: bool = True
 
     # Delivery & Retry Defaults
     DEFAULT_MAX_RETRIES: int = 5
@@ -42,6 +48,27 @@ class Settings(BaseSettings):
 
     # Distributed State Plane Configuration (Track 24)
     STATE_BACKEND: str = "memory"  # "memory" or "redis"
+
+    # Process Execution Mode (Track 25: "server" unified, "api" ingest-only, or "worker" delivery daemon)
+    PROCESS_MODE: str = "server"
+
+    @field_validator("PROCESS_MODE", mode="before")
+    @classmethod
+    def validate_process_mode(cls, v: Any) -> str:
+        if isinstance(v, str):
+            val = v.strip().lower()
+            if val in ("server", "api", "worker"):
+                return val
+        raise ValueError("PROCESS_MODE must be one of: 'server', 'api', 'worker'.")
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def validate_environment(cls, v: Any) -> str:
+        if isinstance(v, str):
+            val = v.strip().lower()
+            if val in ("development", "staging", "production", "test"):
+                return val
+        raise ValueError("ENVIRONMENT must be one of: 'development', 'staging', 'production', 'test'.")
 
     # Authentication & Session Security
     SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
@@ -147,6 +174,13 @@ class Settings(BaseSettings):
             )
         if self.STATE_BACKEND.lower() not in ("memory", "redis"):
             raise ValueError("STATE_BACKEND must be either 'memory' or 'redis'.")
+        is_production = (self.ENVIRONMENT == "production") or (not self.DEBUG and self.ENVIRONMENT != "test")
+        if is_production and "sqlite" in self.DATABASE_URL.lower():
+            raise ValueError(
+                "Refusing to start in production environment with SQLite database. "
+                "PostgreSQL is mandated for production deployments (Track 26). "
+                "Set DATABASE_URL='postgresql+asyncpg://...' or run with ENVIRONMENT='development' / DEBUG=True."
+            )
         if not self.DEBUG:
             if self.STATE_BACKEND.lower() == "redis" and not self.REDIS_URL:
                 raise ValueError(
@@ -162,6 +196,10 @@ class Settings(BaseSettings):
             if self.ENCRYPT_PAYLOADS_AT_REST and not self.PAYLOAD_ENCRYPTION_KEY:
                 raise ValueError(
                     "Refusing to start with DEBUG=False: PAYLOAD_ENCRYPTION_KEY must be explicitly set when ENCRYPT_PAYLOADS_AT_REST=True."
+                )
+            if self.PROCESS_MODE in ("api", "worker") and self.QUEUE_BACKEND != "redis":
+                raise ValueError(
+                    f"Refusing to start with DEBUG=False: PROCESS_MODE='{self.PROCESS_MODE}' requires QUEUE_BACKEND='redis' for inter-process message distribution."
                 )
             if self.ALLOW_PRIVATE_TARGETS:
                 raise ValueError(

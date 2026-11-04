@@ -1,0 +1,137 @@
+"""Tests for Track 26: Production Datastore Mandate & PostgreSQL Hardening.
+
+Verifies:
+1. Environment validation (development, staging, production, test).
+2. Production rejects SQLite and mandates PostgreSQL.
+3. Connection pool tuning settings.
+4. Worker batch retry leasing behavior across SQLite and PostgreSQL dialects.
+"""
+
+from unittest.mock import AsyncMock, MagicMock, patch
+import pytest
+
+from app.config import Settings
+from app.services.worker import RetryWorker
+
+
+def test_environment_validation():
+    """Verify ENVIRONMENT accepts valid environments and rejects invalid values."""
+    s_dev = Settings(ENVIRONMENT="development")
+    assert s_dev.ENVIRONMENT == "development"
+
+    s_prod = Settings(ENVIRONMENT="production", DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/db")
+    assert s_prod.ENVIRONMENT == "production"
+
+    s_test = Settings(ENVIRONMENT="test")
+    assert s_test.ENVIRONMENT == "test"
+
+    with pytest.raises(ValueError, match="ENVIRONMENT must be one of"):
+        Settings(ENVIRONMENT="invalid_env")
+
+
+def test_production_rejects_sqlite():
+    """Verify that ENVIRONMENT='production' strictly rejects SQLite."""
+    with pytest.raises(ValueError, match="PostgreSQL is mandated for production deployments"):
+        Settings(
+            ENVIRONMENT="production",
+            DATABASE_URL="sqlite+aiosqlite:///./deadhook.db",
+        )
+
+
+def test_production_allows_postgresql():
+    """Verify that ENVIRONMENT='production' allows PostgreSQL."""
+    s = Settings(
+        ENVIRONMENT="production",
+        DATABASE_URL="postgresql+asyncpg://postgres:secret@localhost:5432/deadhook",
+    )
+    assert "postgresql" in s.DATABASE_URL
+
+
+def test_debug_false_mandates_postgresql_unless_test():
+    """Verify that DEBUG=False rejects SQLite outside test environments."""
+    with pytest.raises(ValueError, match="PostgreSQL is mandated for production deployments"):
+        Settings(
+            DEBUG=False,
+            ENVIRONMENT="development",
+            SECRET_KEY="a" * 32,
+            PAYLOAD_ENCRYPTION_KEY="b" * 32,
+            DATABASE_URL="sqlite+aiosqlite:///./deadhook.db",
+        )
+
+    # In test environment, SQLite is permitted for local test harnesses
+    s_test = Settings(
+        DEBUG=False,
+        ENVIRONMENT="test",
+        SECRET_KEY="a" * 32,
+        PAYLOAD_ENCRYPTION_KEY="b" * 32,
+        DATABASE_URL="sqlite+aiosqlite:///./test_deadhook.db",
+    )
+    assert s_test.ENVIRONMENT == "test"
+
+
+def test_connection_pool_configuration():
+    """Verify PostgreSQL connection pool settings are configurable."""
+    s = Settings(
+        DB_POOL_SIZE=30,
+        DB_MAX_OVERFLOW=60,
+        DB_POOL_TIMEOUT=45.0,
+        DB_POOL_RECYCLE=600,
+        DB_POOL_PRE_PING=True,
+    )
+    assert s.DB_POOL_SIZE == 30
+    assert s.DB_MAX_OVERFLOW == 60
+    assert s.DB_POOL_TIMEOUT == 45.0
+    assert s.DB_POOL_RECYCLE == 600
+    assert s.DB_POOL_PRE_PING is True
+
+
+@pytest.mark.asyncio
+async def test_worker_fetch_and_claim_postgresql_skip_locked():
+    """Verify PostgreSQL dialect executes FOR UPDATE SKIP LOCKED batch lease."""
+    worker = RetryWorker()
+
+    mock_session = AsyncMock()
+    # Mock dialect name as postgresql
+    mock_session.bind.dialect.name = "postgresql"
+
+    # Mock select result returning 2 event IDs
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = ["evt_001", "evt_002"]
+    mock_session.execute.return_value = mock_result
+
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.return_value = mock_session
+    mock_cm.__aexit__.return_value = None
+
+    with patch("app.services.worker.AsyncSessionLocal", return_value=mock_cm):
+        claimed_ids = await worker._fetch_and_claim_due_retries(batch_size=50)
+
+    assert claimed_ids == ["evt_001", "evt_002"]
+    # Verify execute was called twice: once for SELECT FOR UPDATE, once for UPDATE
+    assert mock_session.execute.await_count == 2
+    mock_session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_worker_fetch_and_claim_sqlite_fallback():
+    """Verify SQLite dialect queries candidate IDs and claims individually."""
+    worker = RetryWorker()
+    worker.is_running = True
+
+    mock_session = AsyncMock()
+    mock_session.bind.dialect.name = "sqlite"
+
+    mock_result = MagicMock()
+    mock_result.scalars.return_value.all.return_value = ["evt_003", "evt_004"]
+    mock_session.execute.return_value = mock_result
+
+    mock_cm = AsyncMock()
+    mock_cm.__aenter__.return_value = mock_session
+    mock_cm.__aexit__.return_value = None
+
+    with patch("app.services.worker.AsyncSessionLocal", return_value=mock_cm), \
+         patch.object(worker, "_claim_lease", AsyncMock(side_effect=[True, False])):
+        claimed_ids = await worker._fetch_and_claim_due_retries(batch_size=50)
+
+    # First event claimed successfully, second collided and skipped
+    assert claimed_ids == ["evt_003"]

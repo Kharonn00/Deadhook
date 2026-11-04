@@ -44,6 +44,69 @@ class DashboardBroadcaster:
         self._lock = asyncio.Lock()
         # Frames dropped because a client queue was full.
         self.dropped_frames = 0
+        self._instance_id = f"proc_{uuid.uuid4().hex[:8]}"
+        self._pubsub_task: Optional[asyncio.Task] = None
+        self.is_running = False
+
+    async def start(self) -> None:
+        """Start the Redis Pub/Sub listener if Redis is configured."""
+        self.is_running = True
+        try:
+            from app.services.redis_client import get_redis_client
+            client = get_redis_client()
+            if client and self._pubsub_task is None:
+                self._pubsub_task = asyncio.create_task(self._listen_redis())
+                logger.info("DashboardBroadcaster Redis Pub/Sub listener started.")
+        except Exception as exc:
+            logger.debug(f"DashboardBroadcaster Redis listener could not be started: {exc}")
+
+    async def stop(self) -> None:
+        """Stop the Redis Pub/Sub listener and cancel active client drain tasks."""
+        self.is_running = False
+        if self._pubsub_task is not None:
+            self._pubsub_task.cancel()
+            try:
+                await self._pubsub_task
+            except asyncio.CancelledError:
+                pass
+            self._pubsub_task = None
+
+    async def _listen_redis(self) -> None:
+        """Listen for broadcast frames published by other processes (e.g. workers)."""
+        from app.services.redis_client import get_redis_client
+        while self.is_running:
+            client = get_redis_client()
+            if not client:
+                await asyncio.sleep(2.0)
+                continue
+            try:
+                pubsub = client.pubsub()
+                await pubsub.subscribe("deadhook:broadcast:events")
+                while self.is_running:
+                    msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    if msg and msg.get("type") == "message":
+                        raw = msg.get("data")
+                        if isinstance(raw, bytes):
+                            raw = raw.decode("utf-8")
+                        try:
+                            payload = json.loads(raw)
+                            if payload.get("sender_id") != self._instance_id:
+                                user_id = payload.get("user_id")
+                                event_data = payload.get("event_data", {})
+                                await self._local_broadcast(user_id, event_data)
+                        except Exception as parse_err:
+                            logger.debug(f"Invalid Pub/Sub broadcast payload: {parse_err}")
+                    await asyncio.sleep(0.01)
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.debug(f"Redis Pub/Sub subscriber connection interrupted: {exc}")
+                await asyncio.sleep(2.0)
+            finally:
+                try:
+                    await pubsub.close()
+                except Exception:
+                    pass
 
     async def register(self, user_id: Optional[str], websocket: WebSocket) -> str:
         """Register a new dashboard client connection and start its drain task."""
@@ -86,12 +149,8 @@ class DashboardBroadcaster:
             return bool(self._connections.get(user_id))
         return bool(self._anon_connections) or bool(self._connections)
 
-    async def broadcast_event(self, user_id: Optional[str], event_data: dict) -> None:
-        """Queue an event update for all active dashboard sessions of the user.
-
-        This method never awaits a socket write, so the caller keeps its latency
-        budget even when a client stops reading.
-        """
+    async def _local_broadcast(self, user_id: Optional[str], event_data: dict) -> None:
+        """Enqueues the frame to local client queues."""
         raw_text = json.dumps(event_data)
         targets: List[_Client] = []
 
@@ -99,11 +158,31 @@ class DashboardBroadcaster:
             if user_id and user_id in self._connections:
                 targets.extend(list(self._connections[user_id].values()))
             if not user_id:
-                # If the event has no user_id, send to all connected anon dashboards
                 targets.extend(list(self._anon_connections.values()))
 
         for client in targets:
             self._enqueue(client, raw_text)
+
+    async def broadcast_event(self, user_id: Optional[str], event_data: dict) -> None:
+        """Queue an event update for active dashboard sessions.
+
+        Enqueues to local client sockets and publishes to Redis Pub/Sub for cross-process delivery.
+        This method never awaits a socket write, preserving the latency budget.
+        """
+        await self._local_broadcast(user_id, event_data)
+
+        try:
+            from app.services.redis_client import get_redis_client
+            client = get_redis_client()
+            if client:
+                envelope = json.dumps({
+                    "sender_id": self._instance_id,
+                    "user_id": user_id,
+                    "event_data": event_data,
+                })
+                await client.publish("deadhook:broadcast:events", envelope)
+        except Exception as exc:
+            logger.debug(f"Failed to publish broadcast event to Redis: {exc}")
 
     def _enqueue(self, client: _Client, raw_text: str) -> None:
         """Adds one frame to a client queue. Drops the oldest frame when full."""

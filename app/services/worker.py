@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import signal
 import time
 from datetime import timedelta
 from typing import Optional
@@ -148,54 +149,94 @@ class RetryWorker:
                 logger.error(f"Unexpected error in queue consumer loop: {e}", exc_info=True)
                 await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
-    async def _process_due_retries(self):
-        start_time = time.perf_counter()
-        claimed_count = 0
+    async def _fetch_and_claim_due_retries(self, batch_size: int) -> list[str]:
+        """Atomically fetch and claim due retry events.
+
+        On PostgreSQL: Uses SELECT ... FOR UPDATE SKIP LOCKED to prevent lock
+        contention across worker processes, immediately updates next_retry_at to
+        lease_expiry, and commits in a short transaction (< 2ms).
+        On SQLite: Selects candidate IDs and claims leases individually using
+        optimistic single-row conditional updates.
+        """
         now = utcnow()
         lease_duration = lease_duration_sec()
+        lease_expiry = now + timedelta(seconds=lease_duration)
         stale_cutoff = now - timedelta(seconds=lease_duration)
-        async with AsyncSessionLocal() as session:
-            # Fetch due RETRYING events and stale orphaned PENDING events
-            stmt = (
-                select(WebhookEvent.id)
-                .where(
-                    or_(
-                        and_(
-                            WebhookEvent.status == EventStatus.RETRYING,
-                            WebhookEvent.next_retry_at <= now,
-                        ),
-                        and_(
-                            WebhookEvent.status == EventStatus.PENDING,
-                            WebhookEvent.created_at <= stale_cutoff,
-                            or_(
-                                WebhookEvent.next_retry_at.is_(None),
-                                WebhookEvent.next_retry_at <= now,
-                            ),
-                        ),
-                    )
-                )
-                .order_by(WebhookEvent.next_retry_at.asc())
-                .limit(settings.WORKER_BATCH_SIZE)
-            )
-            result = await session.execute(stmt)
-            event_ids = result.scalars().all()
 
-        if not event_ids:
+        where_clause = or_(
+            and_(
+                WebhookEvent.status == EventStatus.RETRYING,
+                WebhookEvent.next_retry_at <= now,
+            ),
+            and_(
+                WebhookEvent.status == EventStatus.PENDING,
+                WebhookEvent.created_at <= stale_cutoff,
+                or_(
+                    WebhookEvent.next_retry_at.is_(None),
+                    WebhookEvent.next_retry_at <= now,
+                ),
+            ),
+        )
+
+        async with AsyncSessionLocal() as session:
+            bind = session.bind or getattr(session, "_bind", None)
+            dialect_name = bind.dialect.name if bind and hasattr(bind, "dialect") else ""
+
+            if dialect_name == "postgresql":
+                stmt = (
+                    select(WebhookEvent.id)
+                    .where(where_clause)
+                    .order_by(WebhookEvent.next_retry_at.asc())
+                    .limit(batch_size)
+                    .with_for_update(skip_locked=True)
+                )
+                result = await session.execute(stmt)
+                claimed_ids = list(result.scalars().all())
+
+                if claimed_ids:
+                    update_stmt = (
+                        update(WebhookEvent)
+                        .where(WebhookEvent.id.in_(claimed_ids))
+                        .values(next_retry_at=lease_expiry)
+                    )
+                    await session.execute(update_stmt)
+                    await session.commit()
+                return claimed_ids
+
+            else:
+                stmt = (
+                    select(WebhookEvent.id)
+                    .where(where_clause)
+                    .order_by(WebhookEvent.next_retry_at.asc())
+                    .limit(batch_size)
+                )
+                result = await session.execute(stmt)
+                candidate_ids = list(result.scalars().all())
+
+        if not candidate_ids:
+            return []
+
+        claimed_ids = []
+        for event_id in candidate_ids:
+            if not self.is_running:
+                break
+            if await self._claim_lease(event_id, allow_missing=False):
+                claimed_ids.append(event_id)
+        return claimed_ids
+
+    async def _process_due_retries(self):
+        start_time = time.perf_counter()
+        claimed_ids = await self._fetch_and_claim_due_retries(settings.WORKER_BATCH_SIZE)
+
+        if not claimed_ids:
             record_worker_sweep(time.perf_counter() - start_time, 0)
             return
 
-        logger.info(f"RetryWorker found {len(event_ids)} events due for retry.")
+        logger.info(f"RetryWorker claimed {len(claimed_ids)} events due for retry.")
 
-        # Dispatch each event with an atomic lease claim to prevent duplicate deliveries across worker processes
-        for event_id in event_ids:
+        for event_id in claimed_ids:
             if not self.is_running:
                 break
-
-            if not await self._claim_lease(event_id, allow_missing=False):
-                # Another worker process or node already claimed this lease
-                continue
-
-            claimed_count += 1
 
             try:
                 async with AsyncSessionLocal() as dispatch_session:
@@ -203,7 +244,88 @@ class RetryWorker:
             except Exception as exc:
                 logger.error(f"Error executing retry dispatch for event {event_id}: {exc}", exc_info=True)
 
-        record_worker_sweep(time.perf_counter() - start_time, claimed_count)
+        record_worker_sweep(time.perf_counter() - start_time, len(claimed_ids))
 
 
 retry_worker = RetryWorker()
+
+
+async def run_worker_daemon(
+    batch_size: Optional[int] = None,
+    poll_interval: Optional[float] = None,
+    metrics_port: Optional[int] = None,
+) -> None:
+    """Run the DeadHook background delivery worker as a standalone daemon.
+
+    Consumes Redis dispatch queues, executes retries, and runs archival sweeps.
+    """
+    from app.database import init_db
+    from app.services.redis_client import init_redis_client, close_redis_client
+    from app.services.archival import archival_sweeper
+    from app.services.latency_sla import latency_sla
+
+    logger.info("Initializing DeadHook background worker daemon...")
+
+    if batch_size is not None:
+        settings.WORKER_BATCH_SIZE = batch_size
+    if poll_interval is not None:
+        settings.WORKER_POLL_INTERVAL_SEC = poll_interval
+
+    if settings.QUEUE_BACKEND != "redis":
+        logger.warning(
+            f"DeadHook worker running with QUEUE_BACKEND='{settings.QUEUE_BACKEND}'. "
+            "Without Redis, the worker only sweeps scheduled retries and orphaned events from the SQL database. "
+            "It cannot receive immediate dispatches from a decoupled 'deadhook api' instance. "
+            "Set QUEUE_BACKEND='redis' for full distributed queue support."
+        )
+
+    await init_redis_client()
+    await init_db()
+
+    broker = get_queue_broker()
+    await broker.start()
+
+    if metrics_port is not None and settings.METRICS_ENABLED:
+        try:
+            from prometheus_client import start_http_server
+            start_http_server(metrics_port)
+            logger.info(f"Worker Prometheus metrics server listening on port {metrics_port}")
+        except Exception as exc:
+            logger.error(f"Failed to start worker metrics server on port {metrics_port}: {exc}")
+
+    logger.info("Starting background retry worker in daemon mode...")
+    await retry_worker.start()
+
+    if settings.RETENTION_SWEEPER_ENABLED:
+        logger.info("Starting data retention archival sweeper in daemon mode...")
+        await archival_sweeper.start()
+
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _handle_stop_signal():
+        logger.info("Stop signal received. Initiating clean worker shutdown...")
+        stop_event.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _handle_stop_signal)
+        except (NotImplementedError, AttributeError):
+            pass
+
+    logger.info("DeadHook worker daemon is running. Waiting for webhook tasks...")
+
+    try:
+        while not stop_event.is_set():
+            await asyncio.sleep(0.5)
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        logger.info("Keyboard interrupt received.")
+    finally:
+        logger.info("Shutting down DeadHook worker daemon components...")
+        if settings.RETENTION_SWEEPER_ENABLED:
+            await archival_sweeper.stop()
+        await retry_worker.stop()
+        await broker.stop()
+        await close_redis_client()
+        await latency_sla.flush()
+        logger.info("DeadHook worker daemon stopped cleanly.")
