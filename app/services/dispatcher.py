@@ -2,6 +2,7 @@ import asyncio
 import logging
 import random
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple
 from urllib.parse import urljoin, urlsplit
@@ -15,6 +16,7 @@ from app.config import settings
 from app.models import WebhookEvent, Endpoint, DeliveryAttempt, EventStatus, utcnow
 from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
+from app.services.egress import egress_guard
 from app.services.crypto import decrypt_payload, decrypt_value, PayloadIntegrityError
 from app.services.ssrf import resolve_and_validate, resolve_and_validate_proxy
 from app.services.filter import evaluate_event_filter
@@ -28,6 +30,7 @@ from app.services.metrics import (
     record_delivery_attempt,
     record_dead_letter,
     record_rate_limit_exceeded,
+    record_egress_domain_rate_limit,
     record_event_filtered,
     record_circuit_breaker_trip,
     record_circuit_breaker_short_circuit,
@@ -312,6 +315,27 @@ async def dispatch_event(
     is_tunnel_target = (target_url == "tunnel" or target_url.startswith("tunnel://"))
     has_forwarder = tunnel_manager.has_active_forwarder(endpoint.id)
 
+    # Destination Domain Global Egress Rate Limiting (Track 27: DDoS Defense)
+    target_domain = ""
+    if not (has_forwarder or is_tunnel_target):
+        target_domain = (urlsplit(target_url).hostname or "").lower()
+        if target_domain and getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True) and not is_manual_replay:
+            egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
+            egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
+            domain_allowed, domain_retry_after = await limiter.acquire(
+                f"egress_domain_{target_domain}", egress_rpm, egress_burst
+            )
+            if not domain_allowed:
+                record_egress_domain_rate_limit(target_domain)
+                event.status = EventStatus.RETRYING
+                event.next_retry_at = utcnow() + timedelta(seconds=max(domain_retry_after, 0.5))
+                event.last_error = f"Destination domain '{target_domain}' egress rate limit exceeded ({egress_rpm} req/min). Rescheduled in {domain_retry_after:.1f}s"
+                await session.commit()
+                logger.info(
+                    f"Destination domain '{target_domain}' rate limited. Rescheduled event {event_id} in {domain_retry_after:.1f}s"
+                )
+                return False, f"Domain rate limited: retry in {domain_retry_after:.1f}s"
+
     # Downstream Circuit Breaker Check (Track 18)
     circuit_key = f"dst_{event.destination_id}" if event.destination_id else f"ep_{endpoint.id}"
     is_probe = False
@@ -470,81 +494,95 @@ async def dispatch_event(
             if proxy_url:
                 client_kwargs["proxy"] = proxy_url
 
-            async with httpx.AsyncClient(**client_kwargs) as client:
-                for hop in range(max_hops + 1):
-                    if (attempt_deadline - time.monotonic()) <= 0:
-                        error_msg = f"Dispatch timed out across redirect chain ({max_hops} hops)"
-                        break
-                    resolved = await resolve_and_validate(current_target)
-                    hop_headers = forward_headers
-                    hop_extensions: Dict[str, Any] = {}
-                    if proxy_url:
-                        connect_url = current_target
-                    else:
-                        connect_url = resolved.connect_url
-                        if resolved.pinned:
-                            # Connect to the validated IP address.
-                            # Host and TLS SNI keep the logical hostname.
-                            hop_headers = {**forward_headers, "host": resolved.host_header}
-                            if resolved.sni_hostname:
-                                hop_extensions = {"sni_hostname": resolved.sni_hostname}
-
-                    # One send path for production and for tests: a prepared
-                    # request with a bounded streaming read. Tests patch
-                    # httpx.AsyncClient.send and return a real httpx.Response.
-                    req_obj = client.build_request(
-                        method=event.http_method,
-                        url=connect_url,
-                        headers=hop_headers,
-                        params=event.query_params or {} if hop == 0 else {},
-                        content=dispatch_payload,
-                        extensions=hop_extensions,
+            guard_domain = target_domain if getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True) else ""
+            guard_ctx = egress_guard.guard(guard_domain) if guard_domain else nullcontext(True)
+            async with guard_ctx as slot_acquired:
+                if not slot_acquired:
+                    event.attempts_count = max(0, event.attempts_count - 1)
+                    event.status = EventStatus.RETRYING
+                    event.next_retry_at = utcnow() + timedelta(seconds=1.5)
+                    event.last_error = f"Destination domain '{target_domain}' concurrent connection cap reached. Rescheduled in 1.5s."
+                    await session.commit()
+                    logger.info(
+                        f"Destination domain '{target_domain}' concurrency cap reached. Rescheduled event {event_id} in 1.5s."
                     )
-                    response = await client.send(req_obj, stream=True)
-                    try:
-                        status_code = response.status_code
-                        resp_headers = dict(response.headers)
-                        body_chunks = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            body_chunks.extend(chunk)
-                            if len(body_chunks) >= 4096:
-                                break
-                        resp_body_snippet = body_chunks[:4096].decode("utf-8", errors="replace") if body_chunks else None
-                    finally:
-                        await response.aclose()
+                    return False, f"Domain concurrency cap reached for '{target_domain}'"
 
-                    # Validate redirects explicitly with per-hop SSRF check
-                    if 300 <= status_code < 400 and "location" in response.headers:
-                        if hop >= max_hops:
-                            error_msg = f"Exceeded maximum redirect limit ({max_hops} hops)"
+                async with httpx.AsyncClient(**client_kwargs) as client:
+                    for hop in range(max_hops + 1):
+                        if (attempt_deadline - time.monotonic()) <= 0:
+                            error_msg = f"Dispatch timed out across redirect chain ({max_hops} hops)"
                             break
-                        location = response.headers["location"]
-                        next_target = urljoin(current_target, location)
+                        resolved = await resolve_and_validate(current_target)
+                        hop_headers = forward_headers
+                        hop_extensions: Dict[str, Any] = {}
+                        if proxy_url:
+                            connect_url = current_target
+                        else:
+                            connect_url = resolved.connect_url
+                            if resolved.pinned:
+                                # Connect to the validated IP address.
+                                # Host and TLS SNI keep the logical hostname.
+                                hop_headers = {**forward_headers, "host": resolved.host_header}
+                                if resolved.sni_hostname:
+                                    hop_extensions = {"sni_hostname": resolved.sni_hostname}
 
-                        # Credential Leakage Guardrail: Strip auth credentials on cross-origin redirects
-                        orig_host = urlsplit(current_target).netloc.lower()
-                        next_host = urlsplit(next_target).netloc.lower()
-                        if orig_host != next_host:
-                            sensitive_keys = {"authorization"}
-                            if merged_custom_headers:
-                                sensitive_keys.update(k.lower() for k in merged_custom_headers.keys())
-                            forward_headers = {
-                                k: v for k, v in forward_headers.items()
-                                if k.lower() not in sensitive_keys
-                            }
+                        # One send path for production and for tests: a prepared
+                        # request with a bounded streaming read. Tests patch
+                        # httpx.AsyncClient.send and return a real httpx.Response.
+                        req_obj = client.build_request(
+                            method=event.http_method,
+                            url=connect_url,
+                            headers=hop_headers,
+                            params=event.query_params or {} if hop == 0 else {},
+                            content=dispatch_payload,
+                            extensions=hop_extensions,
+                        )
+                        response = await client.send(req_obj, stream=True)
+                        try:
+                            status_code = response.status_code
+                            resp_headers = dict(response.headers)
+                            body_chunks = bytearray()
+                            async for chunk in response.aiter_bytes():
+                                body_chunks.extend(chunk)
+                                if len(body_chunks) >= 4096:
+                                    break
+                            resp_body_snippet = body_chunks[:4096].decode("utf-8", errors="replace") if body_chunks else None
+                        finally:
+                            await response.aclose()
 
-                        current_target = next_target
-                        continue
+                        # Validate redirects explicitly with per-hop SSRF check
+                        if 300 <= status_code < 400 and "location" in response.headers:
+                            if hop >= max_hops:
+                                error_msg = f"Exceeded maximum redirect limit ({max_hops} hops)"
+                                break
+                            location = response.headers["location"]
+                            next_target = urljoin(current_target, location)
 
-                    if 200 <= status_code < 300:
-                        is_success = True
-                    else:
-                        error_msg = f"HTTP {status_code}: {response.reason_phrase}"
-                    break
+                            # Credential Leakage Guardrail: Strip auth credentials on cross-origin redirects
+                            orig_host = urlsplit(current_target).netloc.lower()
+                            next_host = urlsplit(next_target).netloc.lower()
+                            if orig_host != next_host:
+                                sensitive_keys = {"authorization"}
+                                if merged_custom_headers:
+                                    sensitive_keys.update(k.lower() for k in merged_custom_headers.keys())
+                                forward_headers = {
+                                    k: v for k, v in forward_headers.items()
+                                    if k.lower() not in sensitive_keys
+                                }
 
-                perf_end = time.perf_counter()
-                finished_at = utcnow()
-                latency_ms = round((perf_end - perf_start) * 1000, 2)
+                            current_target = next_target
+                            continue
+
+                        if 200 <= status_code < 300:
+                            is_success = True
+                        else:
+                            error_msg = f"HTTP {status_code}: {response.reason_phrase}"
+                        break
+
+                    perf_end = time.perf_counter()
+                    finished_at = utcnow()
+                    latency_ms = round((perf_end - perf_start) * 1000, 2)
 
         except ValueError as val_err:
             perf_end = time.perf_counter()

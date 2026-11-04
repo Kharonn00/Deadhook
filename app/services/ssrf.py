@@ -26,6 +26,7 @@ from typing import Dict, Optional, Tuple
 from urllib.parse import urlparse, urlunparse
 
 from app.config import settings
+from app.services.metrics import record_dns_cache_hit, record_dns_cache_miss
 
 logger = logging.getLogger(__name__)
 
@@ -216,6 +217,29 @@ def _format_netloc(ip: str, port: int, scheme: str) -> str:
     return f"{host_part}:{port}"
 
 
+def clear_dns_cache() -> None:
+    """Clear all cached DNS resolutions (used for testing and cache reset)."""
+    _resolution_cache.clear()
+
+
+def _prune_resolution_cache(now: float) -> None:
+    """Removes expired entries from DNS cache, and prunes oldest entries if over capacity."""
+    ttl = getattr(settings, "DNS_CACHE_TTL_SEC", 30.0)
+    max_entries = getattr(settings, "DNS_CACHE_MAX_ENTRIES", 1000)
+
+    # 1. Prune expired entries
+    expired_keys = [k for k, (cached_at, _) in _resolution_cache.items() if (now - cached_at) >= ttl]
+    for k in expired_keys:
+        _resolution_cache.pop(k, None)
+
+    # 2. If still over capacity, evict oldest 20%
+    if len(_resolution_cache) >= max_entries:
+        sorted_keys = sorted(_resolution_cache.keys(), key=lambda k: _resolution_cache[k][0])
+        evict_count = max(1, len(sorted_keys) // 5)
+        for k in sorted_keys[:evict_count]:
+            _resolution_cache.pop(k, None)
+
+
 async def _resolve_public_ip(hostname: str, port: int) -> str:
     """Resolves a hostname to one public IP address without blocking the event loop.
 
@@ -224,13 +248,18 @@ async def _resolve_public_ip(hostname: str, port: int) -> str:
     Raises ValueError on a lookup failure or a blocked address.
     """
     cache_key = (hostname.lower(), port)
+    now = time.monotonic()
+    ttl = getattr(settings, "DNS_CACHE_TTL_SEC", 30.0)
+
     cached = _resolution_cache.get(cache_key)
     if cached is not None:
         cached_at, cached_ip = cached
-        if (time.monotonic() - cached_at) < RESOLUTION_CACHE_TTL_SEC:
+        if (now - cached_at) < ttl:
+            record_dns_cache_hit()
             return cached_ip
         _resolution_cache.pop(cache_key, None)
 
+    record_dns_cache_miss()
     loop = asyncio.get_running_loop()
     try:
         addr_info = await loop.getaddrinfo(
@@ -256,7 +285,8 @@ async def _resolve_public_ip(hostname: str, port: int) -> str:
             )
 
     chosen_ip = next((ip for ip in resolved_ips if ":" not in ip), resolved_ips[0])
-    _resolution_cache[cache_key] = (time.monotonic(), chosen_ip)
+    _prune_resolution_cache(now)
+    _resolution_cache[cache_key] = (now, chosen_ip)
     return chosen_ip
 
 

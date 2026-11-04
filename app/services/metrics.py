@@ -133,6 +133,30 @@ QUEUE_FALLBACK_TOTAL = Counter(
     ["reason"],
 )
 
+# --- Egress Defense & DNS Metrics (Track 27) ---
+
+EGRESS_DOMAIN_RATE_LIMIT_TOTAL = Counter(
+    "deadhook_egress_domain_rate_limit_exceeded_total",
+    "Total egress webhook dispatches delayed due to per-domain rate limits.",
+    ["domain"],
+)
+
+EGRESS_DOMAIN_CONCURRENCY_LIMIT_TOTAL = Counter(
+    "deadhook_egress_domain_concurrency_limit_total",
+    "Total egress webhook dispatches delayed due to per-domain concurrent connection caps.",
+    ["domain"],
+)
+
+DNS_CACHE_HITS_TOTAL = Counter(
+    "deadhook_dns_cache_hits_total",
+    "Total DNS resolution cache hits.",
+)
+
+DNS_CACHE_MISSES_TOTAL = Counter(
+    "deadhook_dns_cache_misses_total",
+    "Total DNS resolution cache misses.",
+)
+
 
 # --- Helper Functions for Instrumentation ---
 
@@ -290,4 +314,44 @@ def record_queue_fallback(reason: str) -> None:
         QUEUE_FALLBACK_TOTAL.labels(reason=reason).inc()
     except Exception as exc:
         logger.debug(f"Failed to record queue fallback metric: {exc}")
+
+
+def record_egress_domain_rate_limit(domain: str) -> None:
+    """Record an outbound delivery delayed due to domain egress rate limiting."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        EGRESS_DOMAIN_RATE_LIMIT_TOTAL.labels(domain=domain).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record egress domain rate limit metric: {exc}")
+
+
+def record_egress_domain_concurrency_limit(domain: str) -> None:
+    """Record an outbound delivery delayed due to domain concurrent connection caps."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        EGRESS_DOMAIN_CONCURRENCY_LIMIT_TOTAL.labels(domain=domain).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record egress domain concurrency limit metric: {exc}")
+
+
+def record_dns_cache_hit() -> None:
+    """Record a DNS resolution served from the in-memory cache."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        DNS_CACHE_HITS_TOTAL.inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record DNS cache hit metric: {exc}")
+
+
+def record_dns_cache_miss() -> None:
+    """Record a DNS resolution requiring network lookup."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        DNS_CACHE_MISSES_TOTAL.inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record DNS cache miss metric: {exc}")
 

@@ -166,6 +166,15 @@ class Settings(BaseSettings):
     # One alert per target per cooldown period.
     LATENCY_SLA_COOLDOWN_SEC: float = 300.0
 
+    # Outbound Target Throttling & DDoS Defense (Track 27)
+    EGRESS_DOMAIN_THROTTLING_ENABLED: bool = True
+    EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE: int = 1200
+    EGRESS_DOMAIN_BURST: int = 50
+    EGRESS_DOMAIN_MAX_CONCURRENT: int = 20
+    EGRESS_DOMAIN_ACQUIRE_TIMEOUT_SEC: float = 2.0
+    DNS_CACHE_TTL_SEC: float = 30.0
+    DNS_CACHE_MAX_ENTRIES: int = 1000
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.MAX_BODY_BYTES > 10 * 1024 * 1024:
