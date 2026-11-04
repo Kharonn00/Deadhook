@@ -55,6 +55,7 @@ from app.services.oauth import (
     exchange_google_code,
 )
 from app.services.limiter import TokenBucketLimiter
+from app.services.audit import record_audit_event, AuditEventType
 
 router = APIRouter(tags=["Authentication & API Keys"])
 logger = logging.getLogger(__name__)
@@ -244,6 +245,15 @@ async def verify_2fa_challenge(
             await db.commit()
 
     if not is_valid:
+        record_audit_event(
+            event_type=AuditEventType.TWO_FACTOR_FAILED,
+            actor_user_id=user_id,
+            actor_ip=client_ip,
+            resource_type="user",
+            resource_id=user_id,
+            status="failure",
+            details={"reason": "invalid_code_or_pin"},
+        )
         failures_ok, _ = await auth_limiter.acquire(f"2fa_fail:{user_id}", rate_per_minute=1, burst=5)
         if not failures_ok:
             response.delete_cookie(key="deadhook_2fa_pending")
@@ -258,6 +268,16 @@ async def verify_2fa_challenge(
 
     # Clear intermediate challenge cookie
     response.delete_cookie(key="deadhook_2fa_pending")
+
+    record_audit_event(
+        event_type=AuditEventType.TWO_FACTOR_VERIFIED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=client_ip,
+        resource_type="user",
+        resource_id=user.id,
+        status="success",
+    )
 
     # Issue authenticated session cookie
     token = create_session_token(user.id, session_version=user.session_version)
@@ -297,6 +317,7 @@ async def setup_two_factor(
 @router.post("/api/auth/2fa/enable")
 async def enable_two_factor(
     payload: TwoFactorEnableRequest,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -336,6 +357,16 @@ async def enable_two_factor(
     user.is_totp_enabled = True
     user.session_version = (user.session_version or 1) + 1
     await db.commit()
+
+    record_audit_event(
+        event_type=AuditEventType.TWO_FACTOR_ENABLED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=request.client.host if request and request.client else None,
+        resource_type="user",
+        resource_id=user.id,
+        details={"method": "totp"},
+    )
 
     return {"message": "Two-factor authentication enabled successfully."}
 
@@ -389,6 +420,15 @@ async def disable_two_factor(
     user.set_pending_backup_codes(None)
     user.session_version = (user.session_version or 1) + 1
     await db.commit()
+
+    record_audit_event(
+        event_type=AuditEventType.TWO_FACTOR_DISABLED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=client_ip,
+        resource_type="user",
+        resource_id=user.id,
+    )
 
     return {"message": "Two-factor authentication disabled successfully."}
 
@@ -535,6 +575,16 @@ async def create_new_api_key(
     await db.commit()
     await db.refresh(api_key)
 
+    record_audit_event(
+        event_type=AuditEventType.API_KEY_CREATED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="api_key",
+        resource_id=api_key.id,
+        resource_name=api_key.name,
+        details={"key_prefix": api_key.key_prefix},
+    )
+
     return ApiKeyCreatedResponse(
         id=api_key.id,
         name=api_key.name,
@@ -563,6 +613,16 @@ async def revoke_api_key(
 
     api_key.is_active = False
     await db.commit()
+
+    record_audit_event(
+        event_type=AuditEventType.API_KEY_REVOKED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="api_key",
+        resource_id=api_key.id,
+        resource_name=api_key.name,
+    )
+
     return {"message": "API key revoked successfully."}
 
 

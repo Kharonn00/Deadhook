@@ -175,6 +175,14 @@ class Settings(BaseSettings):
     DNS_CACHE_TTL_SEC: float = 30.0
     DNS_CACHE_MAX_ENTRIES: int = 1000
 
+    # OpenTelemetry & Structured Audit Logging (Track 28)
+    OTEL_ENABLED: bool = False
+    OTEL_SERVICE_NAME: str = "deadhook"
+    OTEL_EXPORTER_OTLP_ENDPOINT: Optional[str] = None
+    OTEL_EXPORTER_OTLP_HEADERS: Optional[str] = None
+    AUDIT_LOG_ENABLED: bool = True
+    AUDIT_LOG_FILE: Optional[str] = None
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.MAX_BODY_BYTES > 10 * 1024 * 1024:

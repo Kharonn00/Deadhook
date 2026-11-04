@@ -109,6 +109,12 @@ def decode_archived_payload(payload_encrypted_hex: Optional[str]) -> bytes:
         return b""
     raw_encrypted = bytes.fromhex(payload_encrypted_hex)
     from app.services.crypto import decrypt_payload
+    from app.services.audit import record_audit_event, AuditEventType
+    record_audit_event(
+        event_type=AuditEventType.PAYLOAD_ARCHIVE_ACCESSED,
+        resource_type="cold_storage_payload",
+        details={"payload_size": len(raw_encrypted)},
+    )
     return decrypt_payload(raw_encrypted)
 
 

@@ -21,6 +21,7 @@ from app.services.deduplication import extract_idempotency_key, deduplication_st
 from app.services.metrics import record_ingest, record_event_duplicate
 from app.services.queue import get_queue_broker
 from app.services.broadcaster import broadcaster
+from app.services.tracing import extract_or_generate_trace_context, Span, otlp_exporter
 import app.database as db_module
 
 logger = logging.getLogger(__name__)
@@ -328,6 +329,23 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         for k, v in query_params_dict.items()
     }
 
+    # Distributed OpenTelemetry tracing context (Track 28)
+    trace_ctx, is_new_root = extract_or_generate_trace_context(headers_dict)
+    stored_headers["traceparent"] = trace_ctx.to_traceparent()
+    if trace_ctx.tracestate:
+        stored_headers["tracestate"] = trace_ctx.tracestate
+
+    ingest_span = Span(
+        name="webhook.ingest",
+        trace_id=trace_ctx.trace_id,
+        span_id=trace_ctx.span_id,
+        parent_span_id=trace_ctx.parent_id,
+        kind=2,  # SERVER
+    )
+    ingest_span.set_attribute("deadhook.endpoint_slug", endpoint.slug)
+    ingest_span.set_attribute("deadhook.provider", provider_name)
+    ingest_span.set_attribute("http.method", request.method)
+
     event_id = generate_id("evt")
     endpoint_slug = endpoint.slug
     encrypted_payload = encrypt_payload(raw_payload)
@@ -397,9 +415,18 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 )
 
                 record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
+                ingest_span.set_attribute("http.status_code", status.HTTP_202_ACCEPTED)
+                ingest_span.set_attribute("deadhook.duplicate", True)
+                ingest_span.set_status("OK")
+                ingest_span.finish()
+                otlp_exporter.record_span(ingest_span)
+
                 return JSONResponse(
                     status_code=status.HTTP_202_ACCEPTED,
-                    headers={"X-DeadHook-Duplicate": "true"},
+                    headers={
+                        "X-DeadHook-Duplicate": "true",
+                        "traceparent": trace_ctx.to_traceparent(),
+                    },
                     content={
                         "status": "accepted",
                         "duplicate": True,
@@ -520,6 +547,11 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         )
 
     record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
+    ingest_span.set_attribute("http.status_code", status.HTTP_202_ACCEPTED)
+    ingest_span.set_attribute("deadhook.duplicate", False)
+    ingest_span.set_status("OK")
+    ingest_span.finish()
+    otlp_exporter.record_span(ingest_span)
 
     resp_content: dict[str, Any] = {
         "status": "accepted",
@@ -533,5 +565,6 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
+        headers={"traceparent": trace_ctx.to_traceparent()},
         content=resp_content,
     )

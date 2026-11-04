@@ -41,6 +41,7 @@ from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager, validate_mtls_credentials
 from app.services.auth import get_current_user
 from app.services.archival import execute_retention_sweep
+from app.services.audit import record_audit_event, AuditEventType
 from app.services.tunnel import tunnel_manager
 from app.services.limiter import TokenBucketLimiter
 from app.services.queue import get_queue_broker
@@ -361,8 +362,21 @@ async def create_endpoint(
     db.add(endpoint)
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
-    if response is not None:
-        response.headers["Cache-Control"] = "no-store"
+
+    record_audit_event(
+        event_type=AuditEventType.ENDPOINT_CREATED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="endpoint",
+        resource_id=endpoint.id,
+        resource_name=endpoint.name,
+        details={
+            "slug": endpoint.slug,
+            "target_url": endpoint.target_url,
+            "provider": endpoint.provider,
+        },
+    )
+
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
 
@@ -493,6 +507,20 @@ async def update_endpoint(
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
 
+    record_audit_event(
+        event_type=AuditEventType.ENDPOINT_UPDATED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="endpoint",
+        resource_id=endpoint.id,
+        resource_name=endpoint.name,
+        details={
+            "slug": endpoint.slug,
+            "target_url": endpoint.target_url,
+            "is_active": endpoint.is_active,
+        },
+    )
+
     invalidate_endpoint_cache(slug=old_slug, secret_token=old_secret)
     invalidate_endpoint_cache(slug=endpoint.slug, secret_token=endpoint.secret_token)
     mtls_manager.invalidate(f"ep_{endpoint.id}")
@@ -525,6 +553,16 @@ async def delete_endpoint(
 
     await db.delete(endpoint)
     await db.commit()
+
+    record_audit_event(
+        event_type=AuditEventType.ENDPOINT_DELETED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="endpoint",
+        resource_id=ep_id,
+        resource_name=endpoint.name,
+        details={"slug": slug},
+    )
 
     invalidate_endpoint_cache(slug=slug, secret_token=secret)
     mtls_manager.invalidate(f"ep_{ep_id}")
@@ -711,6 +749,17 @@ async def rotate_endpoint_signing_secret(
     endpoint.signing_secret = uuid.uuid4().hex
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
+
+    record_audit_event(
+        event_type=AuditEventType.SIGNING_SECRET_ROTATED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="endpoint",
+        resource_id=endpoint.id,
+        resource_name=endpoint.name,
+        details={"slug": endpoint.slug},
+    )
+
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
     return _format_endpoint(endpoint)

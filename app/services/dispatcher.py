@@ -26,6 +26,13 @@ from app.services.broadcaster import broadcaster
 from app.services.circuit_breaker import circuit_breaker, CircuitState
 from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager
+from app.services.tracing import (
+    extract_or_generate_trace_context,
+    create_child_trace_context,
+    Span,
+    TraceContext,
+    otlp_exporter,
+)
 from app.services.metrics import (
     record_delivery_attempt,
     record_dead_letter,
@@ -90,6 +97,7 @@ def prepare_forward_headers(
     attempt_number: int,
     is_manual_replay: bool,
     custom_headers: Optional[Dict[str, str]] = None,
+    trace_context: Optional[TraceContext] = None,
 ) -> Dict[str, str]:
     """Prepares sanitized headers for forwarding, preserving provider webhook signatures
     and injecting configured outbound custom authentication headers."""
@@ -103,6 +111,12 @@ def prepare_forward_headers(
     clean_headers["X-DeadHook-Event-ID"] = event_id
     clean_headers["X-DeadHook-Attempt"] = str(attempt_number)
     clean_headers["X-DeadHook-Delivery"] = "manual_replay" if is_manual_replay else "live"
+
+    # W3C Distributed Tracing header propagation (Track 28)
+    if trace_context:
+        clean_headers["traceparent"] = trace_context.to_traceparent()
+        if trace_context.tracestate:
+            clean_headers["tracestate"] = trace_context.tracestate
 
     # Inject configured outbound custom headers (tokens, api keys, environment tags)
     if custom_headers:
@@ -391,12 +405,30 @@ async def dispatch_event(
             logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
 
     timeout = endpoint.timeout_sec or settings.DEFAULT_TIMEOUT_SEC
+
+    # OpenTelemetry distributed trace context propagation (Track 28)
+    inbound_trace_ctx, _ = extract_or_generate_trace_context(event.headers or {})
+    delivery_trace_ctx = create_child_trace_context(inbound_trace_ctx)
+
+    delivery_span = Span(
+        name="webhook.deliver",
+        trace_id=delivery_trace_ctx.trace_id,
+        span_id=delivery_trace_ctx.span_id,
+        parent_span_id=delivery_trace_ctx.parent_id,
+        kind=3,  # CLIENT
+    )
+    delivery_span.set_attribute("deadhook.event_id", event.id)
+    delivery_span.set_attribute("deadhook.endpoint_id", endpoint.id)
+    delivery_span.set_attribute("deadhook.attempt", attempt_num)
+    delivery_span.set_attribute("http.url", target_url)
+
     forward_headers = prepare_forward_headers(
         event.headers or {},
         event.id,
         attempt_num,
         is_manual_replay,
         custom_headers=merged_custom_headers,
+        trace_context=delivery_trace_ctx,
     )
     if was_transformed:
         forward_headers["X-DeadHook-Transformed"] = "true"
@@ -768,5 +800,14 @@ async def dispatch_event(
                 "error": error_msg,
             },
         )
+
+    # Export OpenTelemetry delivery span
+    delivery_span.set_attribute("http.status_code", status_code or 0)
+    if is_success:
+        delivery_span.set_status("OK")
+    else:
+        delivery_span.set_status("ERROR", error_msg)
+    delivery_span.finish()
+    otlp_exporter.record_span(delivery_span)
 
     return is_success, error_msg
