@@ -1,3 +1,5 @@
+import hashlib
+from functools import lru_cache
 from typing import Optional
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response
@@ -20,6 +22,19 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
 templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
+
+
+@lru_cache(maxsize=64)
+def _static_version(relative_path: str) -> str:
+    """Return a short content hash for one static asset. The URL changes when the file changes."""
+    try:
+        data = (BASE_DIR / "static" / relative_path).read_bytes()
+    except OSError:
+        return "0"
+    return hashlib.sha256(data).hexdigest()[:10]
+
+
+templates.env.globals["static_url"] = lambda name: f"/static/{name}?v={_static_version(name)}"
 
 
 @router.get("/robots.txt", response_class=PlainTextResponse)

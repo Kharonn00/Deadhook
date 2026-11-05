@@ -1,10 +1,12 @@
 import logging
+import mimetypes
 import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
 
@@ -72,6 +74,11 @@ async def lifespan(app: FastAPI):
     # Give in-flight latency SLA alerts a chance to reach the webhook.
     await latency_sla.flush()
     logger.info("DeadHook stopped.")
+
+
+# Python does not know the font MIME types on every platform. Register them once.
+mimetypes.add_type("font/woff2", ".woff2")
+mimetypes.add_type("font/woff", ".woff")
 
 
 app = FastAPI(
@@ -169,7 +176,7 @@ async def add_security_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/auth/")):
+    if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/auth/")) or request.url.path in ("/docs", "/redoc", "/openapi.json"):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if request.url.path in ("/docs", "/redoc", "/openapi.json"):
         response.headers["Content-Security-Policy"] = (
@@ -200,8 +207,28 @@ async def add_security_headers(request, call_next):
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
 
-# Serve the CSS files from app/static.
-app.mount("/static", StaticFiles(directory=str(Path(__file__).resolve().parent / "static")), name="static")
+# Compression: the live Render deployment already sends Content-Encoding: gzip for HTML
+# and CSS. A proxy sits in front of uvicorn and passes those bytes through, so app-level
+# compression only adds CPU work. Add GZipMiddleware only for direct self-hosting with no
+# compressing proxy.
+class VersionedStaticFiles(StaticFiles):
+    """Serve static files with cache headers. Give a long cache only to versioned URLs."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code >= 400:
+            return response
+        if path.replace("\\", "/").startswith("fonts/"):
+            response.headers["Cache-Control"] = "public, max-age=2592000"
+        elif any(part.startswith(b"v=") for part in scope.get("query_string", b"").split(b"&")):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "public, max-age=3600"
+        return response
+
+
+# Serve the CSS, JS and font files from app/static.
+app.mount("/static", VersionedStaticFiles(directory=str(Path(__file__).resolve().parent / "static")), name="static")
 
 # Mount Routers
 app.include_router(auth.router)

@@ -60,4 +60,5 @@ include = ["app*"]
 app = [
     "templates/*",
     "static/*",
+    "static/**/*",
 ]

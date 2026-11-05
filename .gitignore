@@ -59,3 +59,6 @@ GEMINI.md
 scratch/
 tmp/
 temp/
+
+# Local frontend audit handoff. Keep it out of the repository.
+docs/FRONTEND_HANDOFF.md

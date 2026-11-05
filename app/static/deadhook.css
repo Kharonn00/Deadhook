@@ -34,7 +34,7 @@ code, pre, .font-mono { font-family: "JetBrains Mono", ui-monospace, monospace; 
   --dh-bad: #fb7185;
 }
 
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; scroll-padding-top: 5rem; }
 body { background: var(--dh-bg); }
 
 /* Ensure the native HTML hidden attribute always hides elements,
@@ -74,6 +74,18 @@ select:focus-visible, textarea:focus-visible, summary:focus-visible,
   outline-offset: 2px;
 }
 
+/* The skip link moves focus to the main region. That region is not interactive,
+   so it must not show a focus ring. */
+main#main:focus-visible { outline: none !important; }
+
+/* Permalink anchors in the guide. The hit area is at least 24x24 px (WCAG 2.5.8). */
+.dh-anchor {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 1.5rem; min-height: 1.5rem; border-radius: .375rem;
+  text-decoration: none;
+}
+.dh-anchor:hover { background: rgba(99, 102, 241, .15); }
+
 /* Gradient text for the main headline. */
 .dh-gradient-text {
   background: linear-gradient(100deg, #a5b4fc 0%, #c4b5fd 45%, #67e8f9 100%);
@@ -89,10 +101,12 @@ select:focus-visible, textarea:focus-visible, summary:focus-visible,
   border-radius: .9rem;
   transition: border-color .2s, box-shadow .2s, transform .2s;
 }
-.dh-card:hover {
-  border-color: rgba(129, 140, 248, .55);
-  box-shadow: 0 14px 40px -16px rgba(99, 102, 241, .55);
-  transform: translateY(-2px);
+@media (hover: hover) {
+  .dh-card:hover {
+    border-color: rgba(129, 140, 248, .55);
+    box-shadow: 0 14px 40px -16px rgba(99, 102, 241, .55);
+    transform: translateY(-2px);
+  }
 }
 .dh-card-static:hover {
   border-color: rgba(100, 116, 139, .25);
@@ -116,7 +130,9 @@ select:focus-visible, textarea:focus-visible, summary:focus-visible,
   box-shadow: 0 8px 24px -8px rgba(124, 58, 237, .65), inset 0 1px 0 rgba(255, 255, 255, .18);
   transition: filter .15s, transform .15s, box-shadow .15s;
 }
-.dh-btn-primary:hover { filter: brightness(1.12); transform: translateY(-1px); }
+@media (hover: hover) {
+  .dh-btn-primary:hover { filter: brightness(1.12); transform: translateY(-1px); }
+}
 
 /* Live indicator in the dashboard header. */
 .dh-live-dot {

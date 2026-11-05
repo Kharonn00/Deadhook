@@ -19,7 +19,7 @@
         </h1>
 
         <p class="text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto">
-            Servers reboot during deployments and glitch during traffic spikes. DeadHook intercepts incoming webhooks in &lt;15ms, stores raw bytes safely, and retries with full jitter until your server is ready.
+            Servers reboot during deployments and glitch during traffic spikes. DeadHook answers the provider immediately with 202 Accepted, stores the raw bytes safely, and retries with full jitter until your server is ready.
         </p>
 
         <div class="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
@@ -31,13 +31,15 @@
             </a>
         </div>
 
-    <!-- Hero animation. It shows the story in 10 seconds and loops. -->
-    <div id="hero-flow" class="dh-flow" role="region" aria-label="Webhook delivery animation">
+    <!-- Hero animation. It shows the story in 10 seconds and loops.
+         The visual is aria-hidden. A text version follows for screen readers. -->
+    <p class="sr-only">How DeadHook works. Step 1: Stripe sends the webhook. Step 2: your server is asleep, so DeadHook replies 202 Accepted and stores the exact bytes. Step 3: your server wakes up, and DeadHook delivers the event with a valid signature.</p>
+    <div id="hero-flow" class="dh-flow">
         <div class="dh-flow-grid" aria-hidden="true">
             <div class="dh-track"></div>
             <div class="dh-packet"></div>
             <div class="dh-node"><b>Stripe</b><small>charge.succeeded</small></div>
-            <div class="dh-node dh-node-hub"><b>DeadHook</b><small>202 in 8 ms · buffered</small></div>
+            <div class="dh-node dh-node-hub"><b>DeadHook</b><small>202 Accepted · buffered</small></div>
             <div class="dh-node"><b>Your server</b>
                 <small><span class="dh-srv-asleep">asleep · 503</span><span class="dh-srv-awake">awake · 200 OK</span></small>
             </div>
@@ -97,7 +99,7 @@
                         1. Stripe emits: <span class="text-indigo-300">charge.succeeded ($50.00)</span>
                     </div>
                     <div class="p-3 bg-slate-900/80 rounded border border-emerald-900/40 font-mono text-xs text-emerald-300">
-                        2. DeadHook replies <span class="font-bold">202 Accepted in 8ms</span> and buffers raw bytes.
+                        2. DeadHook replies <span class="font-bold">202 Accepted</span> and buffers raw bytes.
                     </div>
                     <div class="p-3 bg-slate-900/80 rounded border border-emerald-900/40 font-mono text-xs text-emerald-300">
                         3. Server finishes deployment. DeadHook delivers with valid HMAC signature.
@@ -120,7 +122,7 @@
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div class="dh-card p-6 space-y-3">
                 <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></div>
-                <h3 class="text-lg font-bold text-white">&lt;15ms Ingest Gateway</h3>
+                <h3 class="text-lg font-bold text-white">Fast 202 Ingest Gateway</h3>
                 <p class="text-sm text-slate-400">Commits raw bytes to durable storage and responds immediately with 202 Accepted to prevent provider timeouts.</p>
             </div>
 
