@@ -1,8 +1,9 @@
 import hashlib
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Optional
 from fastapi import APIRouter, Request, Depends, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response, FileResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
@@ -54,18 +55,34 @@ async def robots_txt():
 async def sitemap_xml():
     """Return XML sitemap for indexing public routes."""
     base = settings.BASE_URL.rstrip("/")
-    routes = ["/", "/privacy", "/register"]
-    urls = "".join(f"<url><loc>{base}{r}</loc></url>" for r in routes)
+    # The lastmod value is the template file time. It is accurate, not a constant.
+    pages = (
+        ("/", "landing.html"),
+        ("/privacy", "privacy.html"),
+        ("/register", "register.html"),
+    )
+    urls = []
+    for route, template_name in pages:
+        lastmod = ""
+        try:
+            mtime = (BASE_DIR / "templates" / template_name).stat().st_mtime
+            lastmod = f"<lastmod>{datetime.fromtimestamp(mtime, tz=timezone.utc).strftime('%Y-%m-%d')}</lastmod>"
+        except OSError:
+            pass
+        urls.append(f"<url><loc>{base}{route}</loc>{lastmod}</url>")
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{"".join(urls)}</urlset>',
         media_type="application/xml",
     )
 
 
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon_ico():
-    """Redirect favicon.ico requests to the static SVG icon."""
+    """Return a real icon file for the legacy /favicon.ico path."""
+    icon = BASE_DIR / "static" / "favicon.ico"
+    if icon.exists():
+        return FileResponse(icon, media_type="image/x-icon")
     return RedirectResponse(url="/static/favicon.svg", status_code=307)
 
 

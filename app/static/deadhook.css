@@ -256,6 +256,7 @@ html { overflow-x: clip; }
   vertical-align: middle;
 }
 .dh-help-btn a {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -301,6 +302,16 @@ html { overflow-x: clip; }
 .dh-help-btn:focus-within .dh-help-tip {
   display: block;
 }
+/* A dismissed tooltip stays hidden after Escape (WCAG 1.4.13). */
+.dh-help-btn[data-dismissed] .dh-help-tip {
+  display: none;
+}
+/* WCAG 2.2 AA target size: 0.95rem plus two 0.5rem margins is about 31px. */
+.dh-help-btn a::after {
+  content: "";
+  position: absolute;
+  inset: -0.5rem;
+}
 
 /* Animation pause state for user control (WCAG 2.2.2). */
 .dh-flow.dh-paused *,
@@ -312,6 +323,16 @@ html { overflow-x: clip; }
 /* Touch targets. Small controls get more room on touch screens. */
 @media (pointer: coarse) {
   .dh-touch { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
+}
+
+/* The session banner is fixed, so it does not move the page content. */
+.dh-session-banner {
+  position: fixed;
+  top: 5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(48rem, calc(100% - 2rem));
+  z-index: 40;
 }
 
 /* Reduced motion: stop all loops. Show the end state of the hero. */

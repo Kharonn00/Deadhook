@@ -27,13 +27,13 @@
         <aside class="w-full md:w-80 md:float-right md:ml-8 mb-8 bg-slate-900 border border-slate-700 rounded-lg p-4 shadow-lg text-xs space-y-4">
             <div class="text-center border-b border-slate-800 pb-2">
                 <span class="font-bold text-sm text-white block">DeadHook</span>
-                <span class="text-slate-400 text-[11px]">Webhook Buffer, Proxy &amp; Dead-Letter Queue</span>
+                <span class="text-slate-400 text-xs">Webhook Buffer, Proxy &amp; Dead-Letter Queue</span>
             </div>
 
             <div class="rounded bg-slate-950 p-2.5 border border-slate-800 text-center">
-                <span class="text-slate-400 block text-[10px] uppercase tracking-wider font-semibold">Warm latency (p50, local)</span>
+                <span class="text-slate-400 block text-xs uppercase tracking-wider font-semibold">Warm latency (p50, local)</span>
                 <span class="text-emerald-400 font-mono font-bold text-lg">13.6 ms</span>
-                <span class="text-slate-400 block text-[10px]">One request · local SQLite · no network</span>
+                <span class="text-slate-400 block text-xs">One request · local SQLite · no network</span>
             </div>
 
             <table class="w-full border-collapse text-left">
@@ -73,7 +73,7 @@
                 </tbody>
             </table>
 
-            <div class="border-t border-slate-800 pt-2 text-[11px] text-slate-400">
+            <div class="border-t border-slate-800 pt-2 text-xs text-slate-400">
                 <span class="font-semibold text-slate-300">Operational Invariant:</span>
                 Exact byte preservation via binary storage to maintain cryptographic validity.
             </div>
@@ -221,7 +221,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Endpoint Name (<code class="text-xs text-indigo-300">ep-name</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">String · Required</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">String · Required</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         A friendly descriptive label for this webhook stream (e.g. <em class="text-slate-200">"Shopify US Store Orders"</em> or <em class="text-slate-200">"Stripe Billing"</em>).
@@ -239,7 +239,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Slug (Identifier) (<code class="text-xs text-indigo-300">ep-slug</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Slug · Required · Unique</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Slug · Required · Unique</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         The URL path segment that uniquely identifies this endpoint for incoming webhooks. Your public ingest URL will be:
@@ -259,7 +259,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Provider Preset (<code class="text-xs text-indigo-300">ep-provider</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Enum · Required</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Enum · Required</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Selects the cryptographic verification algorithm and header extraction rules.
@@ -290,7 +290,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Downstream Destination URL (<code class="text-xs text-indigo-300">ep-target</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">URL · Required</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">URL · Required</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         The HTTPS endpoint on your web application server that accepts the forwarded webhook.
@@ -307,7 +307,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Provider Signing Secret (<code class="text-xs text-indigo-300">ep-provider-secret</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Secret · Optional</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Secret · Optional</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         The secret key issued by the provider (e.g. <code class="font-mono text-xs text-slate-200">whsec_...</code> from Stripe or webhook secret from GitHub).
@@ -325,7 +325,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Max Retries (<code class="text-xs text-indigo-300">ep-retries</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 5</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 5</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         The maximum count of redelivery attempts before DeadHook flags the event as dead-lettered (<code class="font-mono text-xs text-rose-400">dead_letter</code>).
@@ -343,7 +343,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Timeout (seconds) (<code class="text-xs text-indigo-300">ep-timeout</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Float · Default: 10.0</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Float · Default: 10.0</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         The maximum time in seconds DeadHook waits for your destination target to accept the HTTP connection and finish returning response headers.
@@ -361,7 +361,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Rate Limit (req/min) (<code class="text-xs text-indigo-300">ep-rate-limit</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 60</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 60</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Steady-state delivery rate cap in requests per minute dispatched toward this target.
@@ -378,7 +378,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Burst Capacity (<code class="text-xs text-indigo-300">ep-burst</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 10</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 10</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         The maximum count of instantaneous tokens permitted above the steady-state rate during traffic spikes.
@@ -392,7 +392,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Include Event Patterns (<code class="text-xs text-indigo-300">ep-filter-include</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Glob List · Optional</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Glob List · Optional</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Comma-separated glob list of event types to dispatch (e.g. <code class="font-mono text-xs text-indigo-300">payment_intent.*, orders/create</code>).
@@ -409,7 +409,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Exclude Event Patterns (<code class="text-xs text-indigo-300">ep-filter-exclude</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Glob List · Optional</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Glob List · Optional</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Comma-separated glob list of noisy events to drop (e.g. <code class="font-mono text-xs text-indigo-300">charge.updated, ping</code>). Exclude filters take precedence over include filters.
@@ -423,7 +423,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Delivered Retention (days) (<code class="text-xs text-indigo-300">ep-retention-delivered</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Days</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Days</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         How long successfully delivered events (<code class="text-emerald-400 font-mono text-xs">delivered</code>) stay in active database storage before automated pruning.
@@ -437,7 +437,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Dead-Letter Retention (days) (<code class="text-xs text-indigo-300">ep-retention-dead-letter</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Days</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Days</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         How long failed and exhausted events stay in the Dead-Letter Queue before automated purging.
@@ -451,7 +451,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Archive Cold Storage (<code class="text-xs text-indigo-300">ep-archive-storage</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Boolean · Checkbox</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Boolean · Checkbox</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         When enabled, pruned events are appended to a tamper-evident, encrypted JSONL cold export file instead of hard deletion.
@@ -465,7 +465,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Custom Forwarding Headers (<code class="text-xs text-indigo-300">ep-custom-headers</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">JSON Object · Encrypted</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">JSON Object · Encrypted</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Static HTTP headers injected into outbound webhook dispatches (e.g. <code class="font-mono text-xs text-slate-200">{"Authorization": "Bearer secret-token", "X-Target-Env": "prod"}</code>).
@@ -482,7 +482,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Payload Transformation Rules (<code class="text-xs text-indigo-300">ep-transform-rules</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">JSON Array · Declarative</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">JSON Array · Declarative</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Declarative list of JSON manipulation rules applied before downstream dispatch: <code class="text-indigo-400 font-mono">rename</code>, <code class="text-rose-400 font-mono">remove</code>, <code class="text-emerald-400 font-mono">set</code>, <code class="text-amber-400 font-mono">mask</code>, or <code class="text-cyan-400 font-mono">extract_root</code>.
@@ -496,7 +496,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Static Egress Proxy (<code class="text-xs text-indigo-300">ep-egress-proxy</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Proxy URI · Encrypted</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Proxy URI · Encrypted</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         HTTP/HTTPS forward proxy URL (e.g. <code class="font-mono text-xs text-slate-200">http://proxy-user:password@corporate-proxy:8080</code>). Enables delivery through corporate firewalls and static IP NAT gateways.
@@ -510,7 +510,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Mutual TLS (mTLS) (<code class="text-xs text-indigo-300">ep-mtls-enabled</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Enterprise Security</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Enterprise Security</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         When enabled, DeadHook presents a client X.509 certificate and private key during the TLS handshake with your target server.
@@ -529,7 +529,7 @@
                             <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
                             Webhook Deduplication (<code class="text-xs text-indigo-300">ep-dedup-enabled</code>)
                         </h3>
-                        <span class="text-[11px] font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Idempotency Governance</span>
+                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Idempotency Governance</span>
                     </div>
                     <p class="text-xs sm:text-sm text-slate-300">
                         Prevents duplicate event processing when third-party emitters retry rapidly.
@@ -562,7 +562,7 @@
                         <span class="font-bold text-white flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Stripe
                         </span>
-                        <code class="font-mono text-indigo-400 text-[11px]">Stripe-Signature</code>
+                        <code class="font-mono text-indigo-400 text-xs">Stripe-Signature</code>
                     </div>
                     <p class="text-slate-300">Algorithm: HMAC-SHA256 with timestamp anti-replay (<code class="font-mono text-slate-200">t=timestamp,v1=hex_digest</code>).</p>
                     <p class="text-slate-400">Secret Format: Starts with <code class="font-mono text-slate-200">whsec_...</code></p>
@@ -574,7 +574,7 @@
                         <span class="font-bold text-white flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-slate-300"></span> GitHub
                         </span>
-                        <code class="font-mono text-indigo-400 text-[11px]">X-Hub-Signature-256</code>
+                        <code class="font-mono text-indigo-400 text-xs">X-Hub-Signature-256</code>
                     </div>
                     <p class="text-slate-300">Algorithm: HMAC-SHA256 raw digest (<code class="font-mono text-slate-200">sha256=hex_digest</code>).</p>
                     <p class="text-slate-400">Secret Format: Plaintext secret string.</p>
@@ -586,7 +586,7 @@
                         <span class="font-bold text-white flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Shopify
                         </span>
-                        <code class="font-mono text-indigo-400 text-[11px]">X-Shopify-Hmac-Sha256</code>
+                        <code class="font-mono text-indigo-400 text-xs">X-Shopify-Hmac-Sha256</code>
                     </div>
                     <p class="text-slate-300">Algorithm: HMAC-SHA256 with base64 encoded digest.</p>
                     <p class="text-slate-400">Secret Format: Shopify app client secret or webhook secret.</p>
@@ -598,7 +598,7 @@
                         <span class="font-bold text-white flex items-center gap-2">
                             <span class="w-2 h-2 rounded-full bg-rose-400"></span> Twilio
                         </span>
-                        <code class="font-mono text-indigo-400 text-[11px]">X-Twilio-Signature</code>
+                        <code class="font-mono text-indigo-400 text-xs">X-Twilio-Signature</code>
                     </div>
                     <p class="text-slate-300">Algorithm: HMAC-SHA1 over full URL + alphabetically sorted POST parameters.</p>
                     <p class="text-slate-400">Secret Format: Twilio primary Auth Token.</p>
@@ -621,7 +621,7 @@
                     <div class="text-slate-400 mb-1"># Forward webhooks to local development server</div>
                     <div class="text-indigo-300 flex items-center justify-between">
                         <span>deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</span>
-                        <button type="button" onclick="copyText('deadhook listen -e <slug> -f http://localhost:3000/api/webhooks -k <api_key>')" class="text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Copy</button>
+                        <button type="button" onclick="copyText('deadhook listen -e <slug> -f http://localhost:3000/api/webhooks -k <api_key>')" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Copy</button>
                     </div>
                 </div>
 
@@ -629,7 +629,7 @@
                     <div class="text-slate-400 mb-1"># Live stream incoming webhook metadata</div>
                     <div class="text-indigo-300 flex items-center justify-between">
                         <span>deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</span>
-                        <button type="button" onclick="copyText('deadhook tail -e <slug> -k <api_key>')" class="text-[11px] text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Copy</button>
+                        <button type="button" onclick="copyText('deadhook tail -e <slug> -k <api_key>')" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Copy</button>
                     </div>
                 </div>
             </div>
