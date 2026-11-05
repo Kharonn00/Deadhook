@@ -1,5 +1,4 @@
 import hashlib
-from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Optional
 from fastapi import APIRouter, Request, Depends, HTTPException
@@ -55,24 +54,13 @@ async def robots_txt():
 async def sitemap_xml():
     """Return XML sitemap for indexing public routes."""
     base = settings.BASE_URL.rstrip("/")
-    # The lastmod value is the template file time. It is accurate, not a constant.
-    pages = (
-        ("/", "landing.html"),
-        ("/privacy", "privacy.html"),
-        ("/register", "register.html"),
-    )
-    urls = []
-    for route, template_name in pages:
-        lastmod = ""
-        try:
-            mtime = (BASE_DIR / "templates" / template_name).stat().st_mtime
-            lastmod = f"<lastmod>{datetime.fromtimestamp(mtime, tz=timezone.utc).strftime('%Y-%m-%d')}</lastmod>"
-        except OSError:
-            pass
-        urls.append(f"<url><loc>{base}{route}</loc>{lastmod}</url>")
+    # No <lastmod>: on Render every checkout file has the deploy time, so the
+    # value would claim that every page changed on every deploy. Omit it.
+    routes = ["/", "/privacy", "/register"]
+    urls = "".join(f"<url><loc>{base}{r}</loc></url>" for r in routes)
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{"".join(urls)}</urlset>',
+        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
         media_type="application/xml",
     )
 
