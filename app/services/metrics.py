@@ -138,13 +138,11 @@ QUEUE_FALLBACK_TOTAL = Counter(
 EGRESS_DOMAIN_RATE_LIMIT_TOTAL = Counter(
     "deadhook_egress_domain_rate_limit_exceeded_total",
     "Total egress webhook dispatches delayed due to per-domain rate limits.",
-    ["domain"],
 )
 
 EGRESS_DOMAIN_CONCURRENCY_LIMIT_TOTAL = Counter(
     "deadhook_egress_domain_concurrency_limit_total",
     "Total egress webhook dispatches delayed due to per-domain concurrent connection caps.",
-    ["domain"],
 )
 
 DNS_CACHE_HITS_TOTAL = Counter(
@@ -316,22 +314,22 @@ def record_queue_fallback(reason: str) -> None:
         logger.debug(f"Failed to record queue fallback metric: {exc}")
 
 
-def record_egress_domain_rate_limit(domain: str) -> None:
+def record_egress_domain_rate_limit(domain: Optional[str] = None) -> None:
     """Record an outbound delivery delayed due to domain egress rate limiting."""
     if not settings.METRICS_ENABLED:
         return
     try:
-        EGRESS_DOMAIN_RATE_LIMIT_TOTAL.labels(domain=domain).inc()
+        EGRESS_DOMAIN_RATE_LIMIT_TOTAL.inc()
     except Exception as exc:
         logger.debug(f"Failed to record egress domain rate limit metric: {exc}")
 
 
-def record_egress_domain_concurrency_limit(domain: str) -> None:
+def record_egress_domain_concurrency_limit(domain: Optional[str] = None) -> None:
     """Record an outbound delivery delayed due to domain concurrent connection caps."""
     if not settings.METRICS_ENABLED:
         return
     try:
-        EGRESS_DOMAIN_CONCURRENCY_LIMIT_TOTAL.labels(domain=domain).inc()
+        EGRESS_DOMAIN_CONCURRENCY_LIMIT_TOTAL.inc()
     except Exception as exc:
         logger.debug(f"Failed to record egress domain concurrency limit metric: {exc}")
 

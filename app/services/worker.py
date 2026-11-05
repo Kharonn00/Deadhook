@@ -128,19 +128,25 @@ class RetryWorker:
                 # 2. Dequeue events from Redis dispatch queue
                 event_ids = await broker.dequeue_dispatches(batch_size=settings.WORKER_BATCH_SIZE)
                 if event_ids:
-                    for event_id in event_ids:
-                        if not self.is_running:
-                            break
-                        if not await self._claim_lease(event_id, allow_missing=True):
-                            continue
-                        try:
-                            async with AsyncSessionLocal() as session:
-                                await dispatch_event(session, event_id, is_manual_replay=False)
-                        except Exception as exc:
-                            logger.error(
-                                f"Error executing queue dispatch for event {event_id}: {exc}",
-                                exc_info=True,
-                            )
+                    concurrency = getattr(settings, "BUILTIN_MAX_DISPATCH_CONCURRENCY", 10)
+                    sem = asyncio.Semaphore(concurrency)
+
+                    async def _dispatch_queued_event(eid: str):
+                        async with sem:
+                            if not self.is_running:
+                                return
+                            if not await self._claim_lease(eid, allow_missing=True):
+                                return
+                            try:
+                                async with AsyncSessionLocal() as session:
+                                    await dispatch_event(session, eid, is_manual_replay=False)
+                            except Exception as exc:
+                                logger.error(
+                                    f"Error executing queue dispatch for event {eid}: {exc}",
+                                    exc_info=True,
+                                )
+
+                    await asyncio.gather(*[_dispatch_queued_event(eid) for eid in event_ids])
                 else:
                     await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
             except asyncio.CancelledError:
@@ -234,15 +240,20 @@ class RetryWorker:
 
         logger.info(f"RetryWorker claimed {len(claimed_ids)} events due for retry.")
 
-        for event_id in claimed_ids:
-            if not self.is_running:
-                break
+        concurrency = getattr(settings, "BUILTIN_MAX_DISPATCH_CONCURRENCY", 10)
+        sem = asyncio.Semaphore(concurrency)
 
-            try:
-                async with AsyncSessionLocal() as dispatch_session:
-                    await dispatch_event(dispatch_session, event_id, is_manual_replay=False)
-            except Exception as exc:
-                logger.error(f"Error executing retry dispatch for event {event_id}: {exc}", exc_info=True)
+        async def _dispatch_claimed_retry(eid: str):
+            async with sem:
+                if not self.is_running:
+                    return
+                try:
+                    async with AsyncSessionLocal() as dispatch_session:
+                        await dispatch_event(dispatch_session, eid, is_manual_replay=False)
+                except Exception as exc:
+                    logger.error(f"Error executing retry dispatch for event {eid}: {exc}", exc_info=True)
+
+        await asyncio.gather(*[_dispatch_claimed_retry(eid) for eid in claimed_ids])
 
         record_worker_sweep(time.perf_counter() - start_time, len(claimed_ids))
 
@@ -288,8 +299,8 @@ async def run_worker_daemon(
     if metrics_port is not None and settings.METRICS_ENABLED:
         try:
             from prometheus_client import start_http_server
-            start_http_server(metrics_port)
-            logger.info(f"Worker Prometheus metrics server listening on port {metrics_port}")
+            start_http_server(metrics_port, addr="127.0.0.1")
+            logger.info(f"Worker Prometheus metrics server listening on 127.0.0.1:{metrics_port}")
         except Exception as exc:
             logger.error(f"Failed to start worker metrics server on port {metrics_port}: {exc}")
 

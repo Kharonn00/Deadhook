@@ -154,10 +154,8 @@ async def exchange_github_code(code: str, redirect_uri: str) -> Dict[str, Any]:
                         verified_email = e.get("email")
                         break
 
-        # Fallback to profile email if marked
-        if not verified_email and user_info.get("email"):
-            verified_email = user_info.get("email")
-
+        # Strict security: Only accept verified email addresses from the user/emails endpoint.
+        # Never fall back to user_info.get("email"), which contains unverified profile text.
         if not verified_email:
             raise ValueError("GitHub account has no verified email address.")
 

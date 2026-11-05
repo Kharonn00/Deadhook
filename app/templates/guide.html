@@ -439,20 +439,20 @@
                 <span class="text-xs text-slate-400">Click a preset below to see the mutation</span>
             </div>
 
-            <div class="flex flex-wrap gap-2" role="tablist" aria-label="Transformation presets">
-                <button type="button" role="tab" aria-selected="true" onclick="applyPreset('rename')" id="pr-rename"
+            <div class="flex flex-wrap gap-2" role="group" aria-label="Transformation presets">
+                <button type="button" aria-pressed="true" onclick="applyPreset('rename')" id="pr-rename"
                     class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-indigo-600 text-white">
                     Rename Key
                 </button>
-                <button type="button" role="tab" aria-selected="false" onclick="applyPreset('mask')" id="pr-mask"
+                <button type="button" aria-pressed="false" onclick="applyPreset('mask')" id="pr-mask"
                     class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">
                     Mask Field
                 </button>
-                <button type="button" role="tab" aria-selected="false" onclick="applyPreset('remove')" id="pr-remove"
+                <button type="button" aria-pressed="false" onclick="applyPreset('remove')" id="pr-remove"
                     class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">
                     Remove Field
                 </button>
-                <button type="button" role="tab" aria-selected="false" onclick="applyPreset('set')" id="pr-set"
+                <button type="button" aria-pressed="false" onclick="applyPreset('set')" id="pr-set"
                     class="trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">
                     Set Static Value
                 </button>
@@ -481,7 +481,7 @@
             <!-- Rule JSON format -->
             <div class="space-y-1 pt-2">
                 <span class="text-xs font-mono text-slate-400">Applied Rule Configuration:</span>
-                <pre id="rule-config" class="bg-slate-950 p-3 rounded font-mono text-xs text-indigo-300 border border-slate-800 overflow-x-auto"><code>[{"action": "rename", "path": "customer_id", "target": "user_id"}]</code></pre>
+                <pre id="rule-config" class="bg-slate-950 p-3 rounded font-mono text-xs text-indigo-300 border border-slate-800 overflow-x-auto"><code>[{"action": "rename", "from_path": "customer_id", "to_path": "user_id"}]</code></pre>
             </div>
         </div>
 
@@ -498,8 +498,8 @@
                 <tbody class="divide-y divide-slate-800/60 bg-slate-900/30">
                     <tr>
                         <td class="p-3 font-mono text-indigo-400">rename</td>
-                        <td class="p-3 text-slate-300">Renames a JSON key at path to target.</td>
-                        <td class="p-3 font-mono text-slate-400">path, target</td>
+                        <td class="p-3 text-slate-300">Renames a JSON key at from_path to to_path.</td>
+                        <td class="p-3 font-mono text-slate-400">from_path, to_path</td>
                     </tr>
                     <tr>
                         <td class="p-3 font-mono text-rose-400">remove</td>
@@ -582,7 +582,7 @@
     // Transformation Sandbox Presets
     const presets = {
         rename: {
-            rules: [{"action": "rename", "path": "customer_id", "target": "user_id"}],
+            rules: [{"action": "rename", "from_path": "customer_id", "to_path": "user_id"}],
             before: { "customer_id": "cus_123", "amount_in_cents": 5000, "card_number": "4242424242424242" },
             after: { "user_id": "cus_123", "amount_in_cents": 5000, "card_number": "4242424242424242" }
         },
@@ -611,10 +611,10 @@
             const btn = document.getElementById('pr-' + k);
             if (!btn) return;
             if (k === name) {
-                btn.setAttribute('aria-selected', 'true');
+                btn.setAttribute('aria-pressed', 'true');
                 btn.className = 'trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-indigo-600 text-white';
             } else {
-                btn.setAttribute('aria-selected', 'false');
+                btn.setAttribute('aria-pressed', 'false');
                 btn.className = 'trans-preset px-3 py-1.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white';
             }
         });

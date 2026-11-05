@@ -24,7 +24,7 @@ def upgrade() -> None:
         if "provider_secret" in ep_cols:
             # Backfill any unencrypted provider secrets into provider_secret_encrypted
             try:
-                from app.services.crypto import encrypt_value
+                from app.services.crypto import encrypt_payload
                 rows = bind.execute(
                     sa.text("SELECT id, provider_secret, provider_secret_encrypted FROM endpoints WHERE provider_secret IS NOT NULL")
                 ).fetchall()
@@ -33,14 +33,17 @@ def upgrade() -> None:
                     plain_secret = row[1]
                     encrypted_val = row[2]
                     if plain_secret and not encrypted_val:
-                        cipher_blob = encrypt_value(plain_secret)
+                        cipher_blob = encrypt_payload(plain_secret.encode("utf-8"))
                         bind.execute(
                             sa.text("UPDATE endpoints SET provider_secret_encrypted = :cipher WHERE id = :id"),
                             {"cipher": cipher_blob, "id": ep_id},
                         )
-            except Exception:
-                # If crypto key is missing during an offline migration, proceed to drop the column
-                pass
+            except Exception as exc:
+                import logging
+                logging.getLogger("alembic").critical(
+                    f"Failed to encrypt legacy provider secrets during migration 0010: {exc}"
+                )
+                raise
 
             with op.batch_alter_table("endpoints") as batch_op:
                 batch_op.drop_column("provider_secret")

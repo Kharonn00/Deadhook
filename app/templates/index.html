@@ -25,7 +25,7 @@
     <!-- KPI Metric Cards -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <!-- Total Ingested -->
-        <button type="button" data-kpi-filter="" class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
+        <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}" class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Total Ingested</span>
                 <span class="text-slate-400" aria-hidden="true">📥</span>
@@ -35,7 +35,7 @@
         </button>
 
         <!-- Delivered -->
-        <button type="button" data-kpi-filter="delivered" class="dh-card dh-kpi dh-kpi-ok p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
+        <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}" class="dh-card dh-kpi dh-kpi-ok p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-emerald-400 uppercase tracking-wider">Delivered</span>
                 <span class="text-emerald-500" aria-hidden="true">✅</span>
@@ -45,7 +45,7 @@
         </button>
 
         <!-- In-Flight / Retrying -->
-        <button type="button" data-kpi-filter="retrying" class="dh-card dh-kpi dh-kpi-warn p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
+        <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}" class="dh-card dh-kpi dh-kpi-warn p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-amber-400 uppercase tracking-wider">Retrying</span>
                 <span class="relative flex h-3 w-3">
@@ -60,7 +60,7 @@
         </button>
 
         <!-- Dead Letter Queue (DLQ) -->
-        <button type="button" data-kpi-filter="dead_letter" class="dh-card dh-kpi dh-kpi-bad p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
+        <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}" class="dh-card dh-kpi dh-kpi-bad p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-medium text-rose-400 uppercase tracking-wider">Dead Letters</span>
                 <span class="text-rose-500" aria-hidden="true">🚨</span>
@@ -202,13 +202,13 @@
                 <caption class="sr-only">Recent webhook events stream</caption>
                 <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
                     <tr>
-                        <th class="py-3 px-6">Status</th>
-                        <th class="py-3 px-4">Event ID</th>
-                        <th class="py-3 px-4">Endpoint</th>
-                        <th class="py-3 px-4">Attempts</th>
-                        <th class="py-3 px-4">Last Status</th>
-                        <th class="py-3 px-4">Received At</th>
-                        <th class="py-3 px-6 text-right">Actions</th>
+                        <th scope="col" class="py-3 px-6">Status</th>
+                        <th scope="col" class="py-3 px-4">Event ID</th>
+                        <th scope="col" class="py-3 px-4">Endpoint</th>
+                        <th scope="col" class="py-3 px-4">Attempts</th>
+                        <th scope="col" class="py-3 px-4">Last Status</th>
+                        <th scope="col" class="py-3 px-4">Received At</th>
+                        <th scope="col" class="py-3 px-6 text-right">Actions</th>
                     </tr>
                 </thead>
                 <tbody id="events-tbody" class="divide-y divide-slate-800/60">
@@ -627,7 +627,8 @@
             });
             kpiCards.forEach((card) => {
                 const kpiSt = card.dataset.kpiFilter || '';
-                const isSelected = kpiSt !== '' && kpiSt === activeStatusFilter;
+                const isSelected = kpiSt === '' ? !activeStatusFilter : kpiSt === activeStatusFilter;
+                card.setAttribute('aria-pressed', String(isSelected));
                 card.classList.toggle('ring-2', isSelected);
                 card.classList.toggle('ring-indigo-500', isSelected);
             });

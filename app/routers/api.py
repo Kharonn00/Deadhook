@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 import uuid
 from datetime import timedelta
 from typing import List, Optional
@@ -43,12 +44,10 @@ from app.services.auth import get_current_user
 from app.services.archival import execute_retention_sweep
 from app.services.audit import record_audit_event, AuditEventType
 from app.services.tunnel import tunnel_manager
-from app.services.limiter import TokenBucketLimiter
+from app.services.limiter import TokenBucketLimiter, limiter
 from app.services.queue import get_queue_broker
 from urllib.parse import urlparse, urlunparse
 from app.services.ssrf import (
-    validate_target_url,
-    validate_proxy_url,
     resolve_and_validate_proxy,
     resolve_and_validate_target_url,
 )
@@ -378,7 +377,7 @@ async def create_endpoint(
     )
 
     if response is not None:
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
 
     return _format_endpoint(endpoint, mask_secret=False)
 
@@ -526,9 +525,9 @@ async def update_endpoint(
     mtls_manager.invalidate(f"ep_{endpoint.id}")
 
     if response is not None:
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
 
-    return _format_endpoint(endpoint, mask_secret=False)
+    return _format_endpoint(endpoint, mask_secret=True)
 
 
 @router.delete("/endpoints/{id_or_slug}", status_code=status.HTTP_204_NO_CONTENT)
@@ -798,6 +797,7 @@ async def list_destinations(
 async def create_destination(
     endpoint_id: str,
     payload: DestinationCreate,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -874,6 +874,9 @@ async def create_destination(
     # Invalidate cached endpoint in memory so ingress picks up new destinations
     invalidate_endpoint_cache(endpoint.slug, endpoint.secret_token)
 
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+
     return _format_destination(dest, mask_secret=False)
 
 
@@ -882,6 +885,7 @@ async def update_destination(
     endpoint_id: str,
     destination_id: str,
     payload: DestinationUpdate,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -952,7 +956,10 @@ async def update_destination(
     invalidate_endpoint_cache(dest.endpoint.slug, dest.endpoint.secret_token)
     mtls_manager.invalidate(f"dst_{dest.id}")
 
-    return _format_destination(dest, mask_secret=False)
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+
+    return _format_destination(dest, mask_secret=True)
 
 
 @router.delete("/endpoints/{endpoint_id}/destinations/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -1067,14 +1074,6 @@ async def get_event_detail(
 replay_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
 
 
-async def _run_replay_async(event_id: str):
-    async with AsyncSessionLocal() as session:
-        try:
-            await dispatch_event(session, event_id, is_manual_replay=True)
-        except Exception as e:
-            logger.error(f"Error executing manual replay for event {event_id}: {e}", exc_info=True)
-
-
 @router.post("/events/{event_id}/replay", response_model=ReplayResponse)
 async def replay_single_event(
     event_id: str,
@@ -1140,7 +1139,7 @@ async def replay_single_event(
         )
         .values(
             status=EventStatus.PENDING,
-            next_retry_at=lease_expiry,
+            next_retry_at=claim_now,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
         )
         .execution_options(synchronize_session=False)
@@ -1210,8 +1209,7 @@ async def batch_replay_events(
             message=f"No events with status '{target_status.value}' found for replay",
         )
 
-    # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
-    lease_expiry = utcnow() + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 510.0))
+    claim_now = utcnow()
     claim_stmt = (
         update(WebhookEvent)
         .where(
@@ -1220,7 +1218,7 @@ async def batch_replay_events(
         )
         .values(
             status=EventStatus.PENDING,
-            next_retry_at=lease_expiry,
+            next_retry_at=claim_now,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
         )
         .returning(WebhookEvent.id)
@@ -1250,6 +1248,15 @@ async def trigger_retention_sweep(
     db: AsyncSession = Depends(get_db),
 ):
     """Executes a data retention sweep for the authenticated user's endpoints."""
+    allowed, retry_after = await limiter.acquire(f"retention_sweep:{user.id}", rate_per_minute=5, burst=2)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Retention sweep rate limit exceeded. Retry after {wait_sec}s",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     if endpoint_id:
         ep = await db.scalar(
             select(Endpoint).where(Endpoint.id == endpoint_id, Endpoint.user_id == user.id)
@@ -1270,11 +1277,13 @@ async def trigger_retention_sweep(
         f"deleted {summary.total_deleted}, archived {summary.total_archived}."
     )
 
+    safe_archive_files = [os.path.basename(f) for f in summary.archive_files]
+
     return RetentionSweepResponse(
         total_scanned=summary.total_scanned,
         total_deleted=summary.total_deleted,
         total_archived=summary.total_archived,
-        archive_files=summary.archive_files,
+        archive_files=safe_archive_files,
         elapsed_ms=summary.elapsed_ms,
         dry_run=summary.dry_run,
         message=message,

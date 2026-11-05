@@ -152,6 +152,22 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     provider_name = "generic"
     payload_size = 0
 
+    # Pre-authentication client IP rate limiter to protect against flood attacks
+    client_ip = request.client.host if request.client else "unknown"
+    ip_allowed, ip_retry_after = await ingest_ip_limiter.acquire(
+        f"ingest_ip:{client_ip}",
+        rate_per_minute=120,
+        burst=30,
+    )
+    if not ip_allowed:
+        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, 0)
+        wait_sec = int(ip_retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many webhook requests from this IP address. Retry after {wait_sec}s",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -202,33 +218,17 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             record_ingest(provider_name, status.HTTP_404_NOT_FOUND, time.perf_counter() - start_time, payload_size)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Webhook endpoint '{token_or_slug}' not found",
+                detail="Webhook endpoint not found",
             )
         endpoint = set_cached_endpoint(db_endpoint)
 
     provider_name = endpoint.provider or "generic"
 
-    # Pre-authentication client IP rate limiter to protect against flood attacks
-    client_ip = request.client.host if request.client else "unknown"
-    ip_allowed, ip_retry_after = await ingest_ip_limiter.acquire(
-        f"ingest_ip:{client_ip}",
-        rate_per_minute=120,
-        burst=30,
-    )
-    if not ip_allowed:
-        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
-        wait_sec = int(ip_retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Too many webhook requests from this IP address. Retry after {wait_sec}s",
-            headers={"Retry-After": str(wait_sec)},
-        )
-
     if not endpoint.is_active:
         record_ingest(provider_name, status.HTTP_403_FORBIDDEN, time.perf_counter() - start_time, payload_size)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Webhook endpoint '{token_or_slug}' is inactive",
+            detail="Webhook endpoint is inactive",
         )
 
     endpoint_secret = endpoint.provider_secret
@@ -263,7 +263,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Webhook endpoint '{token_or_slug}' requires secret token for ingestion",
+                detail="Authentication required for ingestion",
             )
 
     # Cryptographic signature gate: verify provider HMAC if provider_secret is configured
@@ -292,7 +292,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Cryptographic signature verification failed for provider '{endpoint.provider}'",
+                detail="Cryptographic signature verification failed",
             )
 
     # Ingress rate limit check per endpoint after authentication succeeds

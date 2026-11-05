@@ -10,11 +10,13 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+from app.config import settings
+
 logger = logging.getLogger(__name__)
 
 # Maximum depth and list index bounds to prevent memory exhaustion (OOM)
-MAX_PATH_DEPTH = 32
-MAX_PATH_INDEX = 10_000
+MAX_PATH_DEPTH = 12
+MAX_PATH_INDEX = 100
 
 
 def parse_path(path_str: str) -> List[Union[str, int]]:
@@ -243,6 +245,18 @@ def apply_transformations(
 
     try:
         transformed_bytes = json.dumps(data, indent=2).encode("utf-8")
+        if len(transformed_bytes) > settings.MAX_BODY_BYTES:
+            if isinstance(payload, bytes):
+                raw_bytes = payload
+            elif isinstance(payload, str):
+                raw_bytes = payload.encode("utf-8")
+            else:
+                raw_bytes = json.dumps(payload, indent=2).encode("utf-8")
+            return (
+                raw_bytes,
+                False,
+                f"Transformed payload size ({len(transformed_bytes)} bytes) exceeds maximum allowed size ({settings.MAX_BODY_BYTES} bytes)",
+            )
         return transformed_bytes, was_modified, None
     except Exception as exc:
         raw_bytes = payload if isinstance(payload, bytes) else str(payload).encode("utf-8")

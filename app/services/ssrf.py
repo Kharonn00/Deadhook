@@ -453,5 +453,15 @@ async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> s
         return url_str
 
     port = parsed.port or DEFAULT_PORTS[parsed.scheme]
-    await _resolve_public_ip(hostname, port)
-    return url_str
+    pinned_ip = await _resolve_public_ip(hostname, port)
+
+    # Reconstruct URL with pinned IP to prevent proxy DNS rebinding
+    netloc = f"{pinned_ip}:{port}"
+    if parsed.username or parsed.password:
+        user_info = ""
+        if parsed.username:
+            user_info += parsed.username
+        if parsed.password:
+            user_info += f":{parsed.password}"
+        netloc = f"{user_info}@{netloc}"
+    return urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))

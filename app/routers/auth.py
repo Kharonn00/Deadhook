@@ -44,6 +44,7 @@ from app.services.auth import (
     get_optional_user,
     hash_password,
     verify_password,
+    validate_csrf_request,
 )
 from app.services.oauth import (
     is_oauth_configured,
@@ -67,6 +68,15 @@ auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
 DUMMY_PASSWORD_HASH = hash_password("dummy_password_timing_mitigation_pad")
 
 
+def _enforce_csrf(request: Request) -> None:
+    """Reject state-changing requests missing CSRF verification."""
+    if not validate_csrf_request(request):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="CSRF protection: X-Requested-With header required for state-changing requests.",
+        )
+
+
 @router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def register(
     payload: UserRegister,
@@ -75,6 +85,7 @@ async def register(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Register a new user account and set a session cookie."""
+    _enforce_csrf(request)
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = await auth_limiter.acquire(f"reg:{client_ip}", rate_per_minute=10, burst=5)
     if not allowed:
@@ -127,6 +138,7 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Authenticate with email and password and set a session cookie."""
+    _enforce_csrf(request)
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = await auth_limiter.acquire(f"login:{client_ip}", rate_per_minute=15, burst=5)
     if not allowed:
@@ -194,6 +206,7 @@ async def verify_2fa_challenge(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Verify a 2FA TOTP code or backup code during login."""
+    _enforce_csrf(request)
     pending_token = request.cookies.get("deadhook_2fa_pending")
     if not pending_token:
         raise HTTPException(
@@ -295,6 +308,7 @@ async def verify_2fa_challenge(
 
 @router.post("/api/auth/2fa/setup", response_model=TwoFactorSetupResponse)
 async def setup_two_factor(
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TwoFactorSetupResponse:
@@ -307,6 +321,9 @@ async def setup_two_factor(
     user.set_pending_backup_codes(hashed_codes)
     await db.commit()
 
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+
     return TwoFactorSetupResponse(
         secret=secret,
         otpauth_uri=uri,
@@ -318,6 +335,7 @@ async def setup_two_factor(
 async def enable_two_factor(
     payload: TwoFactorEnableRequest,
     request: Request = None,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -368,6 +386,9 @@ async def enable_two_factor(
         details={"method": "totp"},
     )
 
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+
     return {"message": "Two-factor authentication enabled successfully."}
 
 
@@ -390,11 +411,13 @@ async def disable_two_factor(
                 headers={"Retry-After": str(wait_sec)},
             )
 
-    if not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect password.",
-        )
+    # Password verification applies to password-based accounts. OAuth accounts verify via 2FA code.
+    if user.hashed_password:
+        if not verify_password(payload.password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect password.",
+            )
 
     is_valid = False
     if user.totp_secret:
@@ -442,6 +465,7 @@ async def request_email_otp(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Generate and dispatch a 6-digit login PIN to the specified email."""
+    _enforce_csrf(request)
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = await auth_limiter.acquire(f"otp_req:{client_ip}", rate_per_minute=5, burst=3)
     if not allowed:
@@ -453,6 +477,10 @@ async def request_email_otp(
         )
 
     clean_email = payload.email.lower().strip()
+    email_allowed, _ = await auth_limiter.acquire(f"otp_req_email:{clean_email}", rate_per_minute=3, burst=2)
+    if not email_allowed:
+        return {"message": "A 6-digit verification code has been dispatched to your email address."}
+
     u_query = select(User).where(User.email == clean_email, User.is_active.is_(True))
     u_res = await db.execute(u_query)
     user = u_res.scalar_one_or_none()
@@ -471,7 +499,8 @@ async def verify_email_otp_login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Verify a 6-digit login PIN and issue an authenticated session cookie."""
+    """Verify a 6-digit login PIN and issue an authenticated session cookie or 2FA challenge."""
+    _enforce_csrf(request)
     client_ip = request.client.host if request.client else "unknown"
     allowed, retry_after = await auth_limiter.acquire(f"otp_ver:{client_ip}", rate_per_minute=10, burst=5)
     if not allowed:
@@ -489,6 +518,24 @@ async def verify_email_otp_login(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=msg,
+        )
+
+    # Check if Two-Factor Authentication is enabled
+    if user.is_totp_enabled:
+        pending_token = create_2fa_pending_token(user.id)
+        response.set_cookie(
+            key="deadhook_2fa_pending",
+            value=pending_token,
+            max_age=300,
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+        return UserResponse(
+            id=user.id,
+            email=user.email,
+            is_totp_enabled=True,
+            requires_2fa=True,
         )
 
     # Issue session cookie with embedded session version
@@ -556,6 +603,7 @@ async def list_api_keys(
 @router.post("/api/keys", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_new_api_key(
     payload: ApiKeyCreate,
+    response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> ApiKeyCreatedResponse:
@@ -584,6 +632,9 @@ async def create_new_api_key(
         resource_name=api_key.name,
         details={"key_prefix": api_key.key_prefix},
     )
+
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
 
     return ApiKeyCreatedResponse(
         id=api_key.id,

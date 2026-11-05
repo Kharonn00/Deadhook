@@ -42,9 +42,17 @@
                 </div>
             </div>
 
-            <div>
-                <label for="ep-target" class="block text-xs font-medium text-slate-300 mb-1">Downstream Destination URL (Your App Server)</label>
-                <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="ep-target" class="block text-xs font-medium text-slate-300 mb-1">Downstream Destination URL (Your App Server)</label>
+                    <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
+                </div>
+                <div>
+                    <label for="ep-provider-secret" class="block text-xs font-medium text-slate-300 mb-1">
+                        Provider Signing Secret <span class="text-slate-400 font-normal">(optional, e.g. <code>whsec_...</code>, encrypted at rest)</span>
+                    </label>
+                    <input type="password" id="ep-provider-secret" placeholder="whsec_... (for Stripe/Shopify/GitHub/Twilio)" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
+                </div>
             </div>
 
             <!-- Collapsible Section 1: Delivery & Rate-Limit Policy -->
@@ -144,6 +152,13 @@
                         </label>
                         <textarea id="ep-transform-rules" rows="2" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
                         <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden text-xs text-rose-300"></p>
+                    </div>
+
+                    <div>
+                        <label for="ep-egress-proxy" class="block text-xs font-medium text-slate-300 mb-1">
+                            Static Egress Forward Proxy URL <span class="text-slate-400 font-normal">(optional, e.g. <code>http://user:password@proxy.corp:8080</code>, encrypted at rest)</span>
+                        </label>
+                        <input type="url" id="ep-egress-proxy" placeholder="http://proxy-user:password@egress-proxy.internal:8080" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
                     </div>
                 </div>
             </details>
@@ -688,6 +703,11 @@
                 document.getElementById('key-create-form-view').classList.add('hidden');
                 document.getElementById('revealed-secret-key').value = data.secret_key;
                 document.getElementById('key-revealed-view').classList.remove('hidden');
+                const revealedInput = document.getElementById('revealed-secret-key');
+                if (revealedInput) {
+                    revealedInput.focus();
+                    revealedInput.select();
+                }
                 loadApiKeys();
             } else {
                 const err = await res.json();
@@ -770,6 +790,16 @@
             retention_days_dead_letter: parseInt(document.getElementById('ep-retention-dead-letter').value) || null,
             archive_cold_storage: document.getElementById('ep-archive-storage').checked,
         };
+
+        const providerSecret = document.getElementById('ep-provider-secret')?.value.trim();
+        if (providerSecret) {
+            payload.provider_secret = providerSecret;
+        }
+
+        const egressProxy = document.getElementById('ep-egress-proxy')?.value.trim();
+        if (egressProxy) {
+            payload.egress_proxy_url = egressProxy;
+        }
 
         const customHeadersRaw = document.getElementById('ep-custom-headers').value.trim();
         if (customHeadersRaw) {

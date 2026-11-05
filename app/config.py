@@ -191,6 +191,11 @@ class Settings(BaseSettings):
             )
         if self.STATE_BACKEND.lower() not in ("memory", "redis"):
             raise ValueError("STATE_BACKEND must be either 'memory' or 'redis'.")
+        if self.ENVIRONMENT == "production" and self.DEBUG:
+            raise ValueError(
+                "Refusing to start in production environment with DEBUG=True. "
+                "DEBUG mode must be disabled in production."
+            )
         is_production = (self.ENVIRONMENT == "production") or (not self.DEBUG and self.ENVIRONMENT != "test")
         if is_production and "sqlite" in self.DATABASE_URL.lower():
             raise ValueError(
@@ -198,7 +203,12 @@ class Settings(BaseSettings):
                 "PostgreSQL is mandated for production deployments (Track 26). "
                 "Set DATABASE_URL='postgresql+asyncpg://...' or run with ENVIRONMENT='development' / DEBUG=True."
             )
-        if not self.DEBUG:
+        if is_production:
+            if self.ENVIRONMENT == "production" and self.ALLOWED_HOSTS == ["*"]:
+                raise ValueError(
+                    "Refusing to start in production environment with wildcard ALLOWED_HOSTS=['*']. "
+                    "Explicitly configure your production domain(s) in ALLOWED_HOSTS."
+                )
             if self.STATE_BACKEND.lower() == "redis" and not self.REDIS_URL:
                 raise ValueError(
                     "Refusing to start with DEBUG=False: REDIS_URL must be set when STATE_BACKEND='redis'."
@@ -214,10 +224,15 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Refusing to start with DEBUG=False: PAYLOAD_ENCRYPTION_KEY must be explicitly set when ENCRYPT_PAYLOADS_AT_REST=True."
                 )
-            if self.PROCESS_MODE in ("api", "worker") and self.QUEUE_BACKEND != "redis":
-                raise ValueError(
-                    f"Refusing to start with DEBUG=False: PROCESS_MODE='{self.PROCESS_MODE}' requires QUEUE_BACKEND='redis' for inter-process message distribution."
-                )
+            if self.PROCESS_MODE in ("api", "worker"):
+                if self.QUEUE_BACKEND != "redis":
+                    raise ValueError(
+                        f"Refusing to start with DEBUG=False: PROCESS_MODE='{self.PROCESS_MODE}' requires QUEUE_BACKEND='redis' for inter-process message distribution."
+                    )
+                if self.STATE_BACKEND != "redis":
+                    raise ValueError(
+                        f"Refusing to start with DEBUG=False: PROCESS_MODE='{self.PROCESS_MODE}' requires STATE_BACKEND='redis' for inter-process rate limiting and broadcaster state."
+                    )
             if self.ALLOW_PRIVATE_TARGETS:
                 raise ValueError(
                     "Refusing to start with DEBUG=False: ALLOW_PRIVATE_TARGETS must not be enabled outside debug mode."

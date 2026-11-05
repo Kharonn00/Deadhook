@@ -333,7 +333,7 @@ async def dispatch_event(
     target_domain = ""
     if not (has_forwarder or is_tunnel_target):
         target_domain = (urlsplit(target_url).hostname or "").lower()
-        if target_domain and getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True) and not is_manual_replay:
+        if target_domain and getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True):
             egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
             egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
             domain_allowed, domain_retry_after = await limiter.acquire(
@@ -515,16 +515,14 @@ async def dispatch_event(
             # Enforce overall cumulative deadline across redirect hops
             attempt_deadline = time.monotonic() + (timeout * (max_hops + 1))
 
-            if proxy_url:
-                await resolve_and_validate_proxy(proxy_url)
-
             client_kwargs: Dict[str, Any] = {
                 "timeout": timeout,
                 "follow_redirects": False,
                 "verify": client_verify,
             }
             if proxy_url:
-                client_kwargs["proxy"] = proxy_url
+                pinned_proxy_url = await resolve_and_validate_proxy(proxy_url)
+                client_kwargs["proxy"] = pinned_proxy_url
 
             guard_domain = target_domain if getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True) else ""
             guard_ctx = egress_guard.guard(guard_domain) if guard_domain else nullcontext(True)
@@ -591,11 +589,32 @@ async def dispatch_event(
                             location = response.headers["location"]
                             next_target = urljoin(current_target, location)
 
-                            # Credential Leakage Guardrail: Strip auth credentials on cross-origin redirects
+                            # Enforce domain rate limit on redirect target domain
+                            next_domain = (urlsplit(next_target).hostname or "").lower()
+                            if next_domain and getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True):
+                                egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
+                                egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
+                                domain_allowed, domain_retry_after = await limiter.acquire(
+                                    f"egress_domain_{next_domain}", egress_rpm, egress_burst
+                                )
+                                if not domain_allowed:
+                                    record_egress_domain_rate_limit(next_domain)
+                                    error_msg = f"Redirect target domain '{next_domain}' egress rate limit exceeded ({egress_rpm} req/min)"
+                                    break
+
+                            # Credential Leakage Guardrail: Strip auth and signature headers on cross-origin redirects
                             orig_host = urlsplit(current_target).netloc.lower()
                             next_host = urlsplit(next_target).netloc.lower()
                             if orig_host != next_host:
-                                sensitive_keys = {"authorization"}
+                                sensitive_keys = {
+                                    "authorization",
+                                    "x-deadhook-signature",
+                                    "stripe-signature",
+                                    "x-shopify-hmac-sha256",
+                                    "x-hub-signature-256",
+                                    "x-hub-signature",
+                                    "x-twilio-signature",
+                                }
                                 if merged_custom_headers:
                                     sensitive_keys.update(k.lower() for k in merged_custom_headers.keys())
                                 forward_headers = {

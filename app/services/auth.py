@@ -88,6 +88,15 @@ def verify_password(password: str, hashed_value: str) -> bool:
         return False
 
 
+def _derive_auth_key(purpose: str) -> bytes:
+    """Derive a domain-separated cryptographic subkey from SECRET_KEY."""
+    return hmac.new(
+        key=settings.SECRET_KEY.encode("utf-8"),
+        msg=f"deadhook:auth:{purpose}".encode("utf-8"),
+        digestmod=hashlib.sha256,
+    ).digest()
+
+
 def create_session_token(
     user_id: str,
     expiry_seconds: Optional[int] = None,
@@ -98,6 +107,7 @@ def create_session_token(
         expiry_seconds = settings.SESSION_EXPIRY_SECONDS
 
     payload = {
+        "type": "session",
         "sub": user_id,
         "exp": int(time.time()) + expiry_seconds,
         "ver": session_version,
@@ -106,7 +116,7 @@ def create_session_token(
     payload_b64 = base64.urlsafe_b64encode(payload_raw).decode("utf-8").rstrip("=")
 
     signature = hmac.new(
-        key=settings.SECRET_KEY.encode("utf-8"),
+        key=_derive_auth_key("session"),
         msg=payload_b64.encode("utf-8"),
         digestmod=hashlib.sha256,
     ).hexdigest()
@@ -123,18 +133,34 @@ def verify_session_token(token: str) -> Optional[dict]:
         payload_b64, signature = parts
 
         expected_sig = hmac.new(
-            key=settings.SECRET_KEY.encode("utf-8"),
+            key=_derive_auth_key("session"),
             msg=payload_b64.encode("utf-8"),
             digestmod=hashlib.sha256,
         ).hexdigest()
 
+        # Check with domain-separated key first; fall back to root key for migration
         if not secrets.compare_digest(signature, expected_sig):
-            return None
+            fallback_sig = hmac.new(
+                key=settings.SECRET_KEY.encode("utf-8"),
+                msg=payload_b64.encode("utf-8"),
+                digestmod=hashlib.sha256,
+            ).hexdigest()
+            if not secrets.compare_digest(signature, fallback_sig):
+                return None
 
         # Add base64 padding if missing
         padding = "=" * (-len(payload_b64) % 4)
         payload_json = base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8")
         payload = json.loads(payload_json)
+
+        # Enforce token type: reject any non-session tokens (e.g. 2fa_pending)
+        token_type = payload.get("type", "session")
+        if token_type != "session":
+            return None
+
+        # Enforce integer session version
+        if not isinstance(payload.get("ver"), int):
+            return None
 
         if payload.get("exp", 0) < int(time.time()):
             return None
@@ -158,6 +184,32 @@ def hash_api_key(secret_key: str) -> str:
     return hashlib.sha256(secret_key.strip().encode("utf-8")).hexdigest()
 
 
+def validate_csrf_request(request: Request) -> bool:
+    """Validate CSRF protection via X-Requested-With header or verified Origin."""
+    x_requested_with = request.headers.get("x-requested-with", "").lower()
+    if x_requested_with == "xmlhttprequest":
+        return True
+
+    origin = request.headers.get("origin")
+    if origin:
+        origin_clean = origin.rstrip("/").lower()
+        base_clean = settings.BASE_URL.rstrip("/").lower()
+        if origin_clean == base_clean:
+            return True
+        from urllib.parse import urlparse
+        parsed = urlparse(origin_clean)
+        host_header = request.headers.get("host")
+        if host_header:
+            req_host = host_header.split(":")[0].lower()
+            if is_allowed_host(req_host):
+                if parsed.hostname and parsed.hostname.lower() == req_host:
+                    return True
+        if settings.DEBUG and parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
+            return True
+
+    return False
+
+
 async def get_optional_user(
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -177,47 +229,25 @@ async def get_optional_user(
         payload = verify_session_token(session_cookie)
         if payload:
             user_id = payload.get("sub")
-            token_ver = payload.get("ver", 1)
-            result = await db.execute(
-                select(User).where(
-                    User.id == user_id,
-                    User.is_active.is_(True),
-                    User.session_version == token_ver,
+            token_ver = payload.get("ver")
+            if token_ver is not None and user_id:
+                result = await db.execute(
+                    select(User).where(
+                        User.id == user_id,
+                        User.is_active.is_(True),
+                        User.session_version == token_ver,
+                    )
                 )
-            )
-            user = result.scalar_one_or_none()
-            if user:
-                # CSRF validation for state-changing requests authenticated via session cookie
-                if request.method in ("POST", "PUT", "PATCH", "DELETE"):
-                    x_requested_with = request.headers.get("x-requested-with", "").lower()
-                    origin = request.headers.get("origin")
-                    is_valid_csrf = False
-                    if x_requested_with == "xmlhttprequest":
-                        is_valid_csrf = True
-                    elif origin:
-                        origin_clean = origin.rstrip("/").lower()
-                        base_clean = settings.BASE_URL.rstrip("/").lower()
-                        if origin_clean == base_clean:
-                            is_valid_csrf = True
-                        else:
-                            from urllib.parse import urlparse
-                            parsed = urlparse(origin_clean)
-                            host_header = request.headers.get("x-forwarded-host") or request.headers.get("host")
-                            if host_header:
-                                req_host = host_header.split(":")[0].lower()
-                                if is_allowed_host(req_host):
-                                    if parsed.hostname and parsed.hostname.lower() == req_host:
-                                        is_valid_csrf = True
-                            if not is_valid_csrf and settings.DEBUG:
-                                if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
-                                    is_valid_csrf = True
-
-                    if not is_valid_csrf:
-                        raise HTTPException(
-                            status_code=status.HTTP_403_FORBIDDEN,
-                            detail="CSRF protection: X-Requested-With header required for state-changing cookie requests.",
-                        )
-                return user
+                user = result.scalar_one_or_none()
+                if user:
+                    # CSRF validation for state-changing requests authenticated via session cookie
+                    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+                        if not validate_csrf_request(request):
+                            raise HTTPException(
+                                status_code=status.HTTP_403_FORBIDDEN,
+                                detail="CSRF protection: X-Requested-With header required for state-changing cookie requests.",
+                            )
+                    return user
 
     # 2. Check Authorization header or X-API-Key header
     api_key_header = request.headers.get("x-api-key")
@@ -276,7 +306,7 @@ def create_2fa_pending_token(user_id: str, expiry_seconds: int = 300) -> str:
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
     sig = hmac.new(
-        key=settings.SECRET_KEY.encode("utf-8"),
+        key=_derive_auth_key("2fa_pending"),
         msg=b64.encode("utf-8"),
         digestmod=hashlib.sha256,
     ).hexdigest()
@@ -291,12 +321,18 @@ def verify_2fa_pending_token(token: str) -> Optional[str]:
             return None
         b64, sig = parts
         expected_sig = hmac.new(
-            key=settings.SECRET_KEY.encode("utf-8"),
+            key=_derive_auth_key("2fa_pending"),
             msg=b64.encode("utf-8"),
             digestmod=hashlib.sha256,
         ).hexdigest()
         if not secrets.compare_digest(sig, expected_sig):
-            return None
+            fallback_sig = hmac.new(
+                key=settings.SECRET_KEY.encode("utf-8"),
+                msg=b64.encode("utf-8"),
+                digestmod=hashlib.sha256,
+            ).hexdigest()
+            if not secrets.compare_digest(sig, fallback_sig):
+                return None
         padding = "=" * (-len(b64) % 4)
         data = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
         if data.get("type") != "2fa_pending":
@@ -500,7 +536,22 @@ async def verify_email_otp(
         await session.commit()
         return False, None, uniform_error
 
-    otp_record.attempts_count += 1
+    # Atomic SQL increment to prevent race conditions on verification attempts
+    atomic_stmt = (
+        update(EmailOtp)
+        .where(
+            EmailOtp.id == otp_record.id,
+            EmailOtp.attempts_count < otp_record.max_attempts,
+            EmailOtp.is_used.is_(False),
+        )
+        .values(attempts_count=EmailOtp.attempts_count + 1)
+    )
+    upd_res = await session.execute(atomic_stmt)
+    if upd_res.rowcount == 0:
+        return False, None, uniform_error
+
+    await session.commit()
+    await session.refresh(otp_record)
 
     if secrets.compare_digest(otp_record.code_hash, input_hash):
         otp_record.is_used = True

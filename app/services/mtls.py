@@ -27,13 +27,15 @@ def validate_mtls_credentials(
     if "-----BEGIN CERTIFICATE-----" not in cert_pem:
         return False, "Certificate PEM must contain '-----BEGIN CERTIFICATE-----'"
 
+    if "-----BEGIN ENCRYPTED PRIVATE KEY-----" in key_pem:
+        return False, "Encrypted private keys are not supported. Provide an unencrypted PEM private key."
+
     has_valid_key_header = any(
         h in key_pem
         for h in [
             "-----BEGIN RSA PRIVATE KEY-----",
             "-----BEGIN PRIVATE KEY-----",
             "-----BEGIN EC PRIVATE KEY-----",
-            "-----BEGIN ENCRYPTED PRIVATE KEY-----",
         ]
     )
     if not has_valid_key_header:
@@ -86,7 +88,7 @@ def build_ssl_context(
             except OSError:
                 pass
 
-        ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+        ctx.load_cert_chain(certfile=cert_path, keyfile=key_path, password=lambda: b"")
     finally:
         if cert_path and os.path.exists(cert_path):
             try:

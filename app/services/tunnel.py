@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
@@ -143,10 +144,27 @@ class TunnelManager:
         try:
             await client.websocket.send_text(json.dumps(frame))
             result = await asyncio.wait_for(future, timeout=timeout_sec)
-            status_code = result.get("status_code", 200)
-            body = result.get("response_body")
-            error = result.get("error")
-            latency_ms = float(result.get("latency_ms", 0.0))
+            raw_code = result.get("status_code", 200)
+            try:
+                status_code = int(raw_code)
+                if not (100 <= status_code <= 599):
+                    status_code = 502
+            except (ValueError, TypeError):
+                status_code = 502
+
+            raw_body = result.get("response_body")
+            body = str(raw_body)[:4096] if raw_body is not None else None
+
+            raw_error = result.get("error")
+            error = str(raw_error)[:4096] if raw_error is not None else None
+
+            try:
+                latency_ms = float(result.get("latency_ms", 0.0))
+                if not math.isfinite(latency_ms) or latency_ms < 0:
+                    latency_ms = 0.0
+            except (ValueError, TypeError):
+                latency_ms = 0.0
+
             return status_code, body, error, latency_ms
         finally:
             self._pending_deliveries.pop(delivery_id, None)

@@ -305,9 +305,9 @@ def main(args: Optional[list[str]] = None):
         return
 
     if parsed_args.command == "worker":
-        from app.services.worker import run_worker_daemon
         os.environ["PROCESS_MODE"] = "worker"
         os.environ["DEADHOOK_PROCESS_MODE"] = "worker"
+        from app.services.worker import run_worker_daemon
 
         print(f"\n{CLR_BOLD}{CLR_CYAN}Starting DeadHook background worker daemon...{CLR_RESET}\n")
         try:

@@ -18,9 +18,38 @@ def _validate_email(value: str) -> str:
 EmailStr = Annotated[str, AfterValidator(_validate_email)]
 
 
+_HEADER_CONTROL_CHARS_REGEX = re.compile(r"[\r\n\x00-\x1f]")
+
+
+def _validate_custom_headers(v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    if not v:
+        return v
+    disallowed = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers"}
+    cleaned_headers: Dict[str, str] = {}
+    for key, value in v.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ValueError("Custom header keys and values must be strings")
+        k_clean = key.strip()
+        if not k_clean:
+            raise ValueError("Custom header key cannot be empty")
+        if _HEADER_CONTROL_CHARS_REGEX.search(k_clean):
+            raise ValueError(f"Custom header key '{k_clean}' contains invalid control characters")
+        if _HEADER_CONTROL_CHARS_REGEX.search(value):
+            raise ValueError(f"Custom header value for '{k_clean}' contains invalid control characters")
+        k_lower = k_clean.lower()
+        if k_lower in disallowed:
+            raise ValueError(f"Custom header '{k_clean}' is prohibited (hop-by-hop framing header)")
+        if k_lower.startswith("x-deadhook-"):
+            raise ValueError(f"Custom header prefix 'X-DeadHook-' is reserved for system tracing")
+        cleaned_headers[k_clean] = value
+    return cleaned_headers
+
+
 def _validate_transformation_rules(v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
     if not v:
         return v
+    if len(v) > 32:
+        raise ValueError(f"Transformation rules count ({len(v)}) exceeds maximum allowed limit of 32")
     valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
     for rule in v:
         if not isinstance(rule, dict):
@@ -95,16 +124,7 @@ class EndpointBase(BaseModel):
     @field_validator("custom_headers")
     @classmethod
     def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
-        if not v:
-            return v
-        disallowed = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers"}
-        for key in v.keys():
-            k_lower = key.lower()
-            if k_lower in disallowed:
-                raise ValueError(f"Custom header '{key}' is prohibited (hop-by-hop framing header)")
-            if k_lower.startswith("x-deadhook-"):
-                raise ValueError(f"Custom header prefix 'X-DeadHook-' is reserved for system tracing")
-        return v
+        return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
@@ -149,16 +169,7 @@ class EndpointUpdate(BaseModel):
     @field_validator("custom_headers")
     @classmethod
     def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
-        if not v:
-            return v
-        disallowed = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers"}
-        for key in v.keys():
-            k_lower = key.lower()
-            if k_lower in disallowed:
-                raise ValueError(f"Custom header '{key}' is prohibited (hop-by-hop framing header)")
-            if k_lower.startswith("x-deadhook-"):
-                raise ValueError(f"Custom header prefix 'X-DeadHook-' is reserved for system tracing")
-        return v
+        return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
@@ -205,16 +216,7 @@ class DestinationBase(BaseModel):
     @field_validator("custom_headers")
     @classmethod
     def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
-        if not v:
-            return v
-        disallowed = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers"}
-        for key in v.keys():
-            k_lower = key.lower()
-            if k_lower in disallowed:
-                raise ValueError(f"Custom header '{key}' is prohibited (hop-by-hop framing header)")
-            if k_lower.startswith("x-deadhook-"):
-                raise ValueError(f"Custom header prefix 'X-DeadHook-' is reserved for system tracing")
-        return v
+        return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
@@ -240,16 +242,7 @@ class DestinationUpdate(BaseModel):
     @field_validator("custom_headers")
     @classmethod
     def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
-        if not v:
-            return v
-        disallowed = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers"}
-        for key in v.keys():
-            k_lower = key.lower()
-            if k_lower in disallowed:
-                raise ValueError(f"Custom header '{key}' is prohibited (hop-by-hop framing header)")
-            if k_lower.startswith("x-deadhook-"):
-                raise ValueError(f"Custom header prefix 'X-DeadHook-' is reserved for system tracing")
-        return v
+        return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
