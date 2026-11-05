@@ -1,6 +1,6 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator, model_validator
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 INSECURE_DEFAULT_SECRET_KEY = "deadhook_insecure_default_secret_key_change_in_production"
 
@@ -89,24 +89,24 @@ class Settings(BaseSettings):
     COOKIE_SECURE: Optional[bool] = None  # None delegates to (not DEBUG)
 
     # Allowed hosts for Host/Origin header validation (F-10)
-    ALLOWED_HOSTS: list[str] = ["*"]
+    ALLOWED_HOSTS: Union[list[str], str] = ["*"]
 
     @field_validator("ALLOWED_HOSTS", mode="before")
     @classmethod
     def parse_allowed_hosts(cls, v: Any) -> list[str]:
         if isinstance(v, str):
-            v_stripped = v.strip()
+            v_stripped = v.strip().strip("'\"")
             if v_stripped.startswith("[") and v_stripped.endswith("]"):
                 import json
                 try:
                     parsed = json.loads(v_stripped)
                     if isinstance(parsed, list):
-                        return [str(h).strip().lower() for h in parsed if str(h).strip()]
+                        return [str(h).strip().strip("'\"").lower() for h in parsed if str(h).strip().strip("'\"")]
                 except Exception:
                     pass
-            return [h.strip().lower() for h in v.split(",") if h.strip()]
+            return [h.strip().strip("'\"").lower() for h in v_stripped.split(",") if h.strip().strip("'\"")]
         if isinstance(v, (list, tuple, set)):
-            return [str(h).strip().lower() for h in v if str(h).strip()]
+            return [str(h).strip().strip("'\"").lower() for h in v if str(h).strip().strip("'\"")]
         return ["*"]
 
     @property
