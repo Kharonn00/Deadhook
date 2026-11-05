@@ -5,7 +5,7 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-58%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-83%20passed-brightgreen.svg)]()
 [![Live Demo](https://img.shields.io/badge/demo-live%20on%20render-brightgreen)](https://deadhook.onrender.com/)
 [![License](https://img.shields.io/badge/license-MIT-purple.svg)]()
 
@@ -13,13 +13,14 @@
 
 ## 🌐 Live Demo & Cloud Service
 
-DeadHook is deployed and available live on Render:
+DeadHook is deployed and operational on Render:
 - **Live Application & Dashboard**: [https://deadhook.onrender.com/](https://deadhook.onrender.com/)
-- **Interactive API Documentation**: [https://deadhook.onrender.com/docs](https://deadhook.onrender.com/docs)
+- **Interactive Developer Guide**: [https://deadhook.onrender.com/guide](https://deadhook.onrender.com/guide)
+- **API Documentation**: [https://deadhook.onrender.com/docs](https://deadhook.onrender.com/docs)
 - **Health Latency Probe**: [https://deadhook.onrender.com/healthz](https://deadhook.onrender.com/healthz)
 
 > [!NOTE]
-> On the free tier, the server sleeps after 15 minutes of inactivity. Please allow 30 to 50 seconds for the initial wake-up on your first visit.
+> On the free tier, the instance sleeps after 15 minutes of inactivity. Please allow 30 to 50 seconds for initial startup on your first visit.
 
 ---
 
@@ -28,9 +29,9 @@ DeadHook is deployed and available live on Render:
 When a customer completes a checkout, Stripe sends an HTTP webhook:  
 `"Alex paid $50. Provision license now!"`
 
-If your backend is restarting during a deployment or your database is locked:
-1. Your server drops or times out the incoming HTTP request.
-2. The third-party provider flags the delivery as failed.
+If your backend restarts during deployment, or if your database is locked:
+1. Your server times out or drops the incoming HTTP request.
+2. The third-party provider flags delivery as failed.
 3. The customer paid, but the license was never provisioned.
 4. Customer support tickets pile up.
 
@@ -38,68 +39,55 @@ If your backend is restarting during a deployment or your database is locked:
 
 ## 🛡️ What DeadHook Does
 
-DeadHook acts as an ultra-fast, resilient intermediary between webhook emitters and your application infrastructure:
+DeadHook operates as an ultra-fast, resilient intermediary between webhook emitters and your downstream systems:
 
-1. **Lightning Ingress (`< 15ms`)**: DeadHook signs off immediately with `HTTP 202 Accepted` and durably commits raw payload bytes.
-2. **Cryptographic Raw Byte Passthrough**: Preserves exact byte streams (`LargeBinary`) so cryptographic HMAC signatures (`Stripe-Signature`, `X-Hub-Signature-256`, `X-Shopify-Hmac-SHA256`) remain 100% valid.
-3. **Multi-Destination Fan-Out**: Atomically duplicates events to secondary targets (e.g., analytics pipelines, staging environments, data warehouses) with isolated retry loops.
-4. **Declarative Payload Mutations**: Modifies outbound payloads on the fly (rename, remove, set, mask, extract root) while keeping raw bytes immutable in storage.
-5. **Auto-Retry with Full Jitter**: Retries transient downstream failures (`5xx`, `429`, timeouts) using exponential backoff with randomized jitter to avoid thundering herds.
-6. **Dead-Letter Queue (DLQ)**: Flags permanent downstream validation errors (`400`, `401`, `403`, `404`) and exhausted retries to the DLQ with Discord/Slack alert integration.
-7. **1-Click & Bulk Replay**: Fix your downstream bug, then replay single events or bulk-release thousands of dead letters via web UI or REST API.
-8. **Developer CLI & Tunneling**: Forward production webhooks directly to `localhost:3000` during local development using the built-in `deadhook` CLI.
+1. **Sub-15ms Ingress**: Acknowledges arrivals immediately with `HTTP 202 Accepted` and durably commits raw payload bytes.
+2. **Cryptographic Byte Passthrough**: Preserves raw byte streams (`LargeBinary`) so upstream HMAC signatures (`Stripe`, `Shopify`, `GitHub`, `Twilio`) remain valid.
+3. **Inbound Deduplication**: Deduplicates webhooks using provider headers or SHA-256 payload hashes (`X-DeadHook-Duplicate: true`).
+4. **Multi-Destination Fan-Out**: Dispatches events to multiple endpoints concurrently with independent retry loops.
+5. **Declarative Payload Mutations**: Modifies outbound payloads on the fly (rename, remove, set, mask, extract root) while keeping stored raw bytes immutable.
+6. **Downstream Circuit Breaker**: Halts dispatches to broken backends (`CLOSED` -> `OPEN` -> `HALF_OPEN`) to stop cascading downstream failure.
+7. **Auto-Retry with Full Jitter**: Retries transient downstream failures (`5xx`, `429`, timeouts) using exponential backoff with randomized jitter.
+8. **Dead-Letter Queue (DLQ)**: Routes non-transient failures (`4xx`) and exhausted retries to the DLQ with Discord and Slack notifications.
+9. **Enterprise Egress Security**: Supports mutual TLS (mTLS), static egress proxy routing, AES-256-GCM encryption at rest, and DNS pinning against SSRF attacks.
+10. **Developer CLI & Tunneling**: Streams webhooks directly to local development environments (`localhost:3000`) via the `deadhook` CLI.
 
 ---
 
 ## 🌟 Key Features
 
-### 🔀 Multi-Destination Fan-Out
-- **Atomic Secondary Routing**: Concurrently dispatches incoming webhooks to multiple targets without duplicating raw byte storage.
-- **Isolated Retry Schedules**: Failures on secondary analytics pipelines never block or affect primary application deliveries.
-- **Per-Destination Rate Limiting & Auth**: Independent token buckets and custom outbound authentication headers per destination.
+### 🔀 Multi-Destination Fan-Out & Routing
+- **Atomic Secondary Routing**: Concurrently dispatches incoming events to multiple targets without duplicating payload storage.
+- **Isolated Retry Schedules**: Failures on secondary analytics pipelines do not block primary application delivery.
+- **Per-Destination Rate Limiting & Auth**: Independent token buckets and custom outbound headers per destination.
 
-### 🔄 Payload Transformations & Field Mapping
-- **Declarative Mutation Engine**: Apply pre-dispatch rules (`extract_root`, `rename`, `remove`, `set`, `mask`).
-- **Deep Path Resolution**: Supports nested dot-syntax (`user.profile.email`) and bracket array indexing (`items[0].sku`).
-- **Durable Storage Immutability**: Transforms apply only at outbound dispatch; raw incoming bytes remain untampered in DB.
-- **Live Rule Runner & Test API**: Test rules against sample JSON payloads with real-time preview and latency metrics.
+### 🔄 Declarative Payload Transformations
+- **Mutation Engine**: Pre-dispatch rules (`extract_root`, `rename`, `remove`, `set`, `mask`).
+- **Path Resolution**: Supports nested dot-syntax (`user.profile.email`) and bracket array indexing (`items[0].sku`).
+- **Storage Immutability**: Transforms apply only at outbound dispatch; raw incoming bytes remain unmodified in the database.
+- **Live Preview API**: Validate rules against sample JSON payloads with real-time preview and latency metrics.
 
-### 💻 Developer CLI & Webhook Tunneling
-- **Standalone Package**: Distributed via standard PEP 517/621 console script (`deadhook`).
-- **Local Forwarding Tunnel**: Stream live production webhooks directly to local servers (`deadhook listen -e <slug> -f http://localhost:3000/webhook`).
-- **Passive Event Tail**: Stream and inspect webhook headers and bodies live from your terminal (`deadhook tail -e <slug>`).
-- **Server Runner & Latency Probe**: Run instances (`deadhook server`) or test latency (`deadhook ping`).
+### 🛡️ Downstream Protection & Reliability
+- **Circuit Breaker**: Stops requests after 5 consecutive failures, enters cooldown (30s), probes with canary traffic, and automatically resets.
+- **Egress Domain Throttling**: Restricts outbound delivery to 1200 requests/minute per destination domain (burst: 50, concurrency cap: 20).
+- **Worker Leases**: High-concurrency worker leases using `SELECT ... FOR UPDATE SKIP LOCKED` on PostgreSQL to prevent double-delivery.
 
-### 📡 Real-Time Live Console Stream
-- **WebSocket Event Gateway**: Broadcasts arrivals, attempts, and state transitions to active browser tabs in real time.
-- **Zero-Refresh DOM Updates**: Highlights newly ingested webhooks, dynamically updates KPI metrics, and maintains a bounded 50-row view.
-- **Resilient Fallback**: Automatically falls back to background polling during network interruptions.
+### 🔒 Enterprise Security & Network Boundaries
+- **Mutual TLS (mTLS)**: Authenticates downstream servers using client certificates and private keys encrypted at rest with AES-256-GCM.
+- **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
+- **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
+- **Multi-Factor & Passwordless Auth**: RFC 6238 TOTP authentication with backup codes, passwordless email OTP, GitHub/Google OAuth, and instant session version invalidation.
 
-### 🧹 Automated Data Retention & Cold Archiving
-- **Configurable Retention Policies**: Separate retention windows for delivered events (e.g. 7 days) and dead letters (e.g. 30 days).
-- **Cold Storage JSONL Export**: Automatically exports decrypted payloads and attempt histories before database deletion.
-- **Non-Blocking WAL Sweeps**: Bounded batch deletions that yield SQLite locks between batches and trigger passive WAL checkpoints.
+### ⚡ Distributed State & Process Decoupling
+- **Decoupled Roles**: Run dedicated processes for ingress (`deadhook api`), background retries (`deadhook worker`), or development (`deadhook server`).
+- **Redis State Plane**: Optional distributed Redis backend (`STATE_BACKEND=redis`) for distributed token buckets, circuit breaker states, and retry promotion.
+- **Ingress Burst Absorption**: In-memory 30-second TTL cache for endpoint lookups eliminates datastore load spikes during webhook floods.
 
-### 🔑 Outbound Authentication & Custom Headers
-- **Zero-Trust Encryption**: Configured headers (`Authorization: Bearer ...`, `X-Api-Key`) are encrypted at rest using AES-256-GCM.
-- **Framing Protection**: Prohibits overriding hop-by-hop framing headers (`Host`, `Content-Length`, `Connection`).
-- **Cross-Origin Redirect Security**: Strips sensitive outbound credentials if the target server redirects across domains.
-
-### 🎯 Webhook Event Filtering
-- **Glob Pattern Matching**: Include or exclude event types (e.g., `payment_intent.*`, `!customer.created`) before dispatch.
-- **Header Fast-Paths**: Fast-path inspection via `X-GitHub-Event` and `X-Shopify-Topic` headers without JSON parsing overhead.
-- **Manual Replay Bypass**: Operators can manually force delivery of filtered events.
-
-### ⚡ Distributed Queue Broker
-- **Pluggable Architecture**: Zero-dependency in-process queues (`builtin`) or distributed Redis queues (`redis`).
-- **Atomic Lua Retry Promotion**: Uses Redis sorted sets (`ZSET`) and Lua scripts to promote due retries atomically.
-- **Automatic Broker Failover**: Falls back to in-memory dispatch and database leases if Redis disconnects.
-
-### 🔒 Enterprise Security & Multi-Tenancy
-- **User Authentication**: Secure scrypt password hashing and HMAC-signed session cookies.
-- **Developer API Keys**: SHA-256 hashed API keys for programmatic integration.
-- **SSRF Protection**: Blocks loopback (`127.0.0.1`), link-local (`169.254.169.254`), and private RFC 1918 networks.
-- **Stripe Billing Integration**: Native checkout flows and customer portal ($0 Free vs $19/mo Pro).
+### 📊 Observability & Compliance
+- **W3C Distributed Tracing**: Propagates `traceparent` headers across all dispatches and exports spans via non-blocking OTLP JSON.
+- **Latency SLA Alerts**: Computes rolling p50/p95 latency and triggers alerts when downstream services breach response budgets.
+- **Immutable Audit Logging**: Records operational events (API key generation, replays, configuration updates) to an append-only JSON audit trail.
+- **Prometheus Metrics**: Detailed `/metrics` endpoint for delivery rates, retry counts, latency percentiles, and DLQ status.
 
 ---
 
@@ -107,34 +95,36 @@ DeadHook acts as an ultra-fast, resilient intermediary between webhook emitters 
 
 ```mermaid
 flowchart TD
-    Emitter["Webhook Emitters (Stripe, Shopify, GitHub)"] -->|POST /wh/:slug| Ingest["Ingest Gateway (<15ms)"]
-    Ingest -->|Raw Bytes & Nonce| DB[(Encrypted Database Storage)]
-    Ingest -->|Enqueue Event IDs| Queue["Pluggable Broker (Builtin / Redis)"]
-    
-    subgraph FanOut ["Multi-Destination Fan-Out Engine"]
-        Ingest -.->|Atomic Child Events| Child1["Primary Target"]
-        Ingest -.->|Atomic Child Events| Child2["Secondary Analytics Target"]
+    Emitter["Webhook Emitters (Stripe, Shopify, GitHub, Twilio)"] -->|POST/PUT/PATCH/DELETE| Ingest["Ingest Gateway (<15ms)"]
+    Ingest -->|Check Cache & Dedup| Dedup{"Duplicate Check"}
+    Dedup -->|Duplicate| FlagDedup["Tag Header (X-DeadHook-Duplicate: true)"]
+    Dedup -->|Unique| CommitDB
+    FlagDedup --> CommitDB["Commit Raw Bytes (LargeBinary, AES-256-GCM)"]
+    CommitDB --> QueueBroker["Pluggable Broker (Builtin / Redis)"]
+
+    subgraph DispatchPipeline ["Dispatch & Security Boundary"]
+        QueueBroker -->|Dequeue| Dispatcher["Dispatcher Engine"]
+        Dispatcher --> FilterCheck{"Event Filters"}
+        FilterCheck -->|Exclude| Filtered["FILTERED (0 Attempts)"]
+        FilterCheck -->|Include| TransformCheck{"Transforms?"}
+        TransformCheck -->|Yes| ApplyTransform["Apply Rules (app/services/transform.py)"]
+        TransformCheck -->|No| CircuitCheck
+        ApplyTransform --> CircuitCheck{"Circuit Breaker"}
+        CircuitCheck -->|OPEN| HoldRetry["Queue Backoff Retry"]
+        CircuitCheck -->|CLOSED / HALF-OPEN| EgressLimiter{"Domain Token Bucket"}
+        EgressLimiter --> SecurityCheck["DNS Pinning & SSRF Validation"]
+        SecurityCheck --> OutboundMode{"Delivery Path"}
+        OutboundMode -->|Tunnel| CLIListener["Developer CLI (deadhook listen)"]
+        OutboundMode -->|Proxy / mTLS| DownstreamTarget["Downstream Target Server"]
     end
-    
-    Queue -->|Consume Event| Dispatcher["Dispatcher Engine"]
-    Dispatcher --> FilterCheck{"Event Filter Rules"}
-    FilterCheck -->|Match Exclude| Filtered["FILTERED (0 Attempts)"]
-    FilterCheck -->|Allowed| TransformCheck{"Transform Rules?"}
-    
-    TransformCheck -->|Yes| Mutate["Apply JSON Mutations (app/services/transform.py)"]
-    TransformCheck -->|No| RateCheck{"Token Bucket Rate Limit"}
-    Mutate --> RateCheck
-    
-    RateCheck -->|Tunnel Forwarder| Tunnel["Developer CLI (deadhook listen)"]
-    RateCheck -->|Direct HTTP| AppServer["Downstream Target Server"]
-    
-    AppServer -->|2xx OK| Delivered["DELIVERED"]
-    AppServer -->|5xx / 429 / Timeout| RetrySchedule["Exponential Backoff + Full Jitter"]
-    RetrySchedule --> Sweeper["Retry Worker with Atomic Leases"]
+
+    DownstreamTarget -->|2xx Success| Delivered["DELIVERED"]
+    DownstreamTarget -->|5xx / 429 / Timeout| RetryEngine["Exponential Backoff + Full Jitter"]
+    RetryEngine --> Sweeper["Retry Worker (SKIP LOCKED Leases)"]
     Sweeper --> Dispatcher
-    
-    AppServer -->|4xx Client Error / Exhausted| DLQ["DEAD LETTER QUEUE (DLQ)"]
-    DLQ --> Alert["Discord / Slack Webhook Alerts"]
+
+    DownstreamTarget -->|Non-transient 4xx / Max Retries| DLQ["DEAD LETTER QUEUE (DLQ)"]
+    DLQ --> Alerts["Slack / Discord Webhook Alerts"]
     DLQ --> Replay["1-Click & Batch Replay Engine"]
     Replay --> Dispatcher
 ```
@@ -143,10 +133,7 @@ flowchart TD
 
 ## 🚀 Quickstart
 
-### 1. Prerequisites
-- Python 3.12 or newer.
-
-### 2. Installation
+### 1. Installation
 ```bash
 # Clone the repository
 git clone https://github.com/Kharonn00/Deadhook.git
@@ -161,24 +148,35 @@ python -m venv .venv
 pip install -e .
 ```
 
-### 3. Launch DeadHook
+### 2. Apply Database Migrations
 ```bash
-# Launch via standalone CLI
-deadhook server --port 8000 --reload
-
-# Or launch via Uvicorn directly
-uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+deadhook db upgrade
 ```
 
-- **Developer Dashboard**: [http://localhost:8000/](http://localhost:8000/)
+### 3. Launch DeadHook
+
+#### Development Mode (Unified Server)
+```bash
+deadhook server --port 8000 --reload
+```
+
+#### Production Mode (Decoupled Services)
+```bash
+# 1. Start stateless ingest and management API
+deadhook api --host 0.0.0.0 --port 8000 --workers 4
+
+# 2. Start autonomous retry worker daemon
+deadhook worker --batch-size 50 --poll-interval 1.0 --metrics-port 9100
+```
+
+- **Dashboard**: [http://localhost:8000/](http://localhost:8000/)
+- **Developer Guide**: [http://localhost:8000/guide](http://localhost:8000/guide)
 - **API Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
 - **Health Check**: [http://localhost:8000/healthz](http://localhost:8000/healthz)
 
 ---
 
-## 💻 DeadHook Developer CLI
-
-DeadHook includes a built-in command line interface for local forwarding, monitoring, and server lifecycle:
+## 💻 Developer CLI Reference
 
 ```bash
 # Verify CLI installation
@@ -187,91 +185,114 @@ deadhook --version
 # Ping DeadHook server latency
 deadhook ping --server http://localhost:8000
 
-# Stream production webhooks directly to local development port
-deadhook listen -e stripe-hoodies -f http://localhost:3000/webhook -k <your_api_key>
+# Stream production webhooks directly to a local development server
+deadhook listen -e <endpoint_slug> -f http://localhost:3000/webhook -k <your_api_key>
 
-# Passively tail and inspect incoming webhooks in real time
-deadhook tail -e stripe-hoodies -k <your_api_key>
+# Passively monitor incoming webhooks in real time
+deadhook tail -e <endpoint_slug> -k <your_api_key>
 
-# Launch the server in production mode
-deadhook server --host 0.0.0.0 --port 8000 --workers 4
+# Run database schema migrations
+deadhook db upgrade
+deadhook db current
 ```
 
 ---
 
 ## 🔌 API Reference
 
-| Method | Route | Description |
-|---|---|---|
-| `POST` | `/wh/{token_or_slug}` | High-speed webhook ingress gateway (`< 15ms` ACK) |
-| `GET` | `/api/stats` | Delivery rates, active retries, DLQ count, and latency |
-| `POST` | `/api/endpoints` | Register a new destination endpoint with filters, limits, and transforms |
-| `GET` | `/api/endpoints` | List registered endpoints and ingress URLs |
-| `PUT` | `/api/endpoints/{id}` | Update endpoint target, filters, headers, retention, and transform rules |
-| `DELETE` | `/api/endpoints/{id}` | Delete endpoint and buffered event logs |
-| `GET` | `/api/endpoints/{id}/destinations` | List secondary fan-out destinations |
-| `POST` | `/api/endpoints/{id}/destinations` | Add secondary fan-out destination with SSRF validation |
-| `PUT` | `/api/endpoints/{id}/destinations/{dst_id}` | Update secondary fan-out target URL, headers, or transforms |
-| `DELETE` | `/api/endpoints/{id}/destinations/{dst_id}` | Remove secondary fan-out destination |
-| `POST` | `/api/transform/test` | Dry-run testing of JSON transformation rules on sample payloads |
-| `POST` | `/api/retention/sweep` | Trigger data retention sweep and JSONL cold-storage archiving |
-| `GET` | `/api/events` | List captured webhooks with status and destination filters |
-| `GET` | `/api/events/{id}` | Inspect raw payload, transformed payload, headers, and attempt timeline |
-| `POST` | `/api/events/{id}/replay` | **1-Click Replay** single webhook event |
-| `POST` | `/api/events/batch-replay` | **Bulk Replay** all dead-letter webhooks |
-| `POST` | `/api/keys` | Generate a hashed developer API key |
-| `POST` | `/api/billing/checkout` | Create Stripe checkout session for Pro upgrade |
-| `GET` | `/metrics` | Prometheus metrics scrape endpoint (optional Bearer token) |
-| `WS` | `/api/ws/tunnel/{endpoint}` | Developer CLI WebSocket forwarding tunnel |
-| `WS` | `/api/ws/events` | Web console real-time live event streaming feed |
+| Category | Method | Route | Description |
+|---|---|---|---|
+| **Ingress** | `POST/PUT/PATCH/DELETE` | `/wh/{token_or_slug}` | Webhook ingress gateway (`< 15ms` ACK) |
+| **Endpoints** | `POST` | `/api/endpoints` | Register a new webhook endpoint |
+| | `GET` | `/api/endpoints` | List all registered endpoints |
+| | `GET` | `/api/endpoints/{id_or_slug}` | Get endpoint details and statistics |
+| | `PUT` | `/api/endpoints/{id_or_slug}` | Update targets, filters, headers, retention, and proxy rules |
+| | `DELETE` | `/api/endpoints/{id_or_slug}` | Delete endpoint and buffered event logs |
+| | `POST` | `/api/endpoints/{id_or_slug}/rotate-signing-secret` | Rotate inbound signing secret |
+| **Circuit & SLA** | `GET` | `/api/endpoints/{id_or_slug}/circuit` | Inspect downstream circuit breaker status |
+| | `POST` | `/api/endpoints/{id_or_slug}/circuit/reset` | Manually reset open circuit breaker |
+| | `GET` | `/api/endpoints/{id_or_slug}/latency` | Query rolling p50/p95 latency SLA metrics |
+| **Fan-Out** | `GET` | `/api/endpoints/{id}/destinations` | List secondary fan-out destinations |
+| | `POST` | `/api/endpoints/{id}/destinations` | Add secondary fan-out target with SSRF checks |
+| | `PUT` | `/api/endpoints/{id}/destinations/{dst_id}` | Update secondary target configuration |
+| | `DELETE` | `/api/endpoints/{id}/destinations/{dst_id}` | Remove secondary fan-out target |
+| **Events & DLQ** | `GET` | `/api/events` | List captured webhooks with filters |
+| | `GET` | `/api/events/{id}` | Inspect raw payload, headers, and attempts timeline |
+| | `POST` | `/api/events/{id}/replay` | **1-Click Replay** single webhook event |
+| | `POST` | `/api/events/batch-replay` | **Bulk Replay** all dead-letter webhooks |
+| **Testing & Rules** | `POST` | `/api/transform/test` | Test JSON transformation rules on sample payloads |
+| | `POST` | `/api/mtls/validate` | Test and validate client certificates and keys |
+| | `POST` | `/api/retention/sweep` | Trigger data retention sweep and JSONL export |
+| **Auth & Security** | `POST` | `/auth/register` | Register a new user account |
+| | `POST` | `/auth/login` | Authenticate with email and password |
+| | `POST` | `/auth/otp/request` | Send one-time login code to email |
+| | `POST` | `/auth/otp/verify` | Verify email OTP and establish session |
+| | `POST` | `/api/auth/2fa/setup` | Generate TOTP secret and recovery codes |
+| | `POST` | `/api/auth/2fa/enable` | Confirm and activate TOTP 2FA |
+| | `POST` | `/api/auth/2fa/disable` | Disable TOTP 2FA |
+| | `GET` | `/api/keys` | List active developer API keys |
+| | `POST` | `/api/keys` | Generate a new hashed API key |
+| | `DELETE` | `/api/keys/{key_id}` | Revoke an API key |
+| **Billing & Metrics** | `POST` | `/api/billing/checkout` | Create Stripe checkout session for Pro upgrade |
+| | `POST` | `/api/billing/portal` | Access Stripe customer billing portal |
+| | `GET` | `/metrics` | Prometheus metrics scrape endpoint |
+| **WebSockets** | `WS` | `/api/ws/tunnel/{endpoint}` | CLI developer forwarding tunnel |
+| | `WS` | `/api/ws/events` | Live console real-time event feed |
 
 ---
 
 ## 🧪 Simulation Harness
 
-DeadHook includes a complete simulation suite to test failure recovery and chaos states.
+Test failure recovery, backoff schedules, and chaos behaviors using the simulation scripts:
 
-### 1. Start Mock Store
 ```bash
+# 1. Start the chaos mock store
 python simulation/hoodie_store.py
-# Chaos console at: http://localhost:8001/
-```
+# Chaos control panel at: http://localhost:8001/
 
-### 2. Emit Realistic Webhook Traffic
-```bash
-# Emit Stripe charge webhooks
-python simulation/traffic_generator.py --provider stripe --url http://localhost:8000/wh/stripe-hoodies --count 5
-
-# Emit Shopify order webhooks
-python simulation/traffic_generator.py --provider shopify --url http://localhost:8000/wh/shopify-orders --count 3
-
-# Emit GitHub push webhooks
-python simulation/traffic_generator.py --provider github --url http://localhost:8000/wh/github-repos --count 3
+# 2. Emit realistic provider traffic
+python simulation/traffic_generator.py --provider stripe --url http://localhost:8000/wh/<slug> --count 5
+python simulation/traffic_generator.py --provider shopify --url http://localhost:8000/wh/<slug> --count 3
+python simulation/traffic_generator.py --provider github --url http://localhost:8000/wh/<slug> --count 3
 ```
 
 ---
 
-## 🧪 Testing Suite (58 Automated Tests)
+## 🧪 Automated Testing Suite (83 Tests)
 
-DeadHook maintains comprehensive automated test coverage across 10 specialized test modules:
+DeadHook maintains comprehensive automated test coverage across 32 specialized test modules:
 
 ```bash
 pytest -v
 ```
 
-```text
-tests/test_advanced.py          # Dashboard SSR, HMAC passthrough, 400 DLQ, batch replay, glob filtering (6 tests)
-tests/test_archival.py          # Data retention sweep, in-flight safety, dry-run, JSONL export (3 tests)
-tests/test_broadcaster.py       # Live WebSocket broadcaster, tenant isolation, dynamic DOM sync (4 tests)
-tests/test_cli.py              # CLI packaging, version flags, server runner, ping, listen/tail (10 tests)
-tests/test_core.py             # Ingestion <15ms, backoff jitter, retries, DLQ, 1-click replay (7 tests)
-tests/test_custom_headers.py    # Custom headers, AES-256-GCM encryption, redirect security (4 tests)
-tests/test_fanout.py            # Multi-destination fan-out, atomic child events, SSRF checks (6 tests)
-tests/test_queue.py             # Builtin broker, Redis list/zset, failover, worker consumer (5 tests)
-tests/test_transform.py         # Declarative mutations, path resolution, test runner, dispatcher (6 tests)
-tests/test_tunnel.py            # WebSocket tunnel manager, local routing, auth rejection (7 tests)
-============================== 58 passed in 12.4s ==============================
-```
+| Test Module | Coverage Scope |
+|---|---|
+| `test_core.py` | Ingestion latency, backoff jitter, retries, DLQ, replay |
+| `test_advanced.py` | Dashboard SSR, HMAC passthrough, 400 DLQ, batch replay, glob filtering |
+| `test_circuit_breaker.py` | Failure threshold tripping, cooldown periods, probe requests, manual resets |
+| `test_egress_proxy.py` | Static forward proxy routing, credential masking, proxy auth headers |
+| `test_egress_throttling.py` | Domain-level outbound token buckets and concurrency limits |
+| `test_mtls.py` | Mutual TLS client certificate context builder and encrypted key handling |
+| `test_deduplication.py` | Provider headers, SHA-256 fallback, and duplicate event flags |
+| `test_process_decoupling.py` | Standalone CLI process modes (`api`, `worker`, `server`) |
+| `test_worker_lease.py` | PostgreSQL `SKIP LOCKED` worker leases and lease expiration safety |
+| `test_datastore_mandate.py` | Production datastore validation (PostgreSQL requirement) |
+| `test_latency_sla.py` | Rolling latency metrics and SLA breach threshold alerts |
+| `test_tracing.py` | W3C `traceparent` context propagation and OTLP exporter payload formatting |
+| `test_audit_logging.py` | Append-only immutable JSON audit trails |
+| `test_audit_remediation.py` | Security audit remediation checks (F-01 through F-20, U-01 through U-05) |
+| `test_ssrf_resolution.py` | DNS pre-resolution and IP pinning (`resolve_and_validate`) |
+| `test_custom_headers.py` | AES-256-GCM encryption and cross-origin redirect stripping |
+| `test_fanout.py` | Multi-destination fan-out, atomic child event creation, SSRF checks |
+| `test_transform.py` | Declarative payload mutations and path indexing |
+| `test_tunnel.py` | WebSocket forwarding tunnel and authentication |
+| `test_broadcaster.py` | Live console WebSocket streaming and event filtering |
+| `test_queue.py` | In-memory and Redis broker failovers |
+| `test_archival.py` | Retention sweeps, cold storage JSONL export, WAL checkpoints |
+| `test_cli.py` | CLI commands (`server`, `api`, `worker`, `ping`, `listen`, `tail`, `db`) |
+| `test_guide.py` | Developer guide access and contextual anchor tooltips |
+| `test_phase1_security.py` to `test_phase5_hygiene.py` | Security boundaries, commercial billing, and code hygiene |
 
 ---
 
