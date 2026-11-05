@@ -12,21 +12,27 @@ This document details the performance profile, empirical benchmark measurements,
 
 | Parameter | Specification |
 |---|---|
-| **Operating System** | Microsoft Windows 11 Pro |
+| **Operating System** | Windows 11 Pro |
+| **CPU / RAM / Disk** | AMD Ryzen 5 3600 / 32 GB / 1 TB NVMe |
 | **Runtime** | Python 3.12.x (64-bit) |
-| **Web Framework** | FastAPI with Uvicorn ASGI Server |
+| **Web Framework** | FastAPI with Uvicorn ASGI Server, single process |
 | **Database** | SQLite 3 (`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`) |
 | **Queue Broker** | Built-in in-memory async broker |
 | **Payload Type** | Stripe `charge.succeeded` with authentic HMAC-SHA256 signatures |
 | **Test Client** | `simulation/benchmark.py` (Async HTTPX with connection pooling) |
+| **Ingress limits** | IP bucket 120/min (burst 30), endpoint bucket 60/min (burst 10) |
+| **Outbound limit** | Destination dispatch 1200/min (burst 50); the run log showed 60/min rescheduling |
+| **Run date** | 2026-11-05 |
 
 ---
 
 ## 3. Empirical Test Results
 
-We conducted an unthrottled burst benchmark of 500 signed Stripe webhook requests across 25 concurrent client workers against `POST /wh/stripe-hoodie`.
+### 3.1 Original run (undated)
 
-### 3.1 Metrics Summary
+The document did not record a date for this run. The endpoint it names (`stripe-hoodie`) was created on 2026-10-29. The numbers below were produced before the ingress IP limiter and the per-endpoint limiter existed.
+
+We conducted an unthrottled burst benchmark of 500 signed Stripe webhook requests across 25 concurrent client workers against `POST /wh/stripe-hoodie`.
 
 | Metric | Measured Value | Target SLO | Status |
 |---|---|---|---|
@@ -45,6 +51,45 @@ We conducted an unthrottled burst benchmark of 500 signed Stripe webhook request
 | **99th Percentile (p99)** | 6,214.18 ms | <= 15.0 ms | FAIL |
 | **Maximum Latency** | 7,706.32 ms | - | Spiked |
 | **Standard Deviation** | 1,261.55 ms | - | High Jitter |
+
+### 3.2 Re-run, 2026-11-05: unthrottled burst
+
+Two identical runs. The ingress IP bucket and the endpoint bucket were disabled in a test wrapper, and the run used a throwaway copy of the database. Without that change, production returns 429 after the first 30 requests from one IP and 10 requests per endpoint, so the storage path is never reached.
+
+| Metric | Run A | Run B (logged) | Target SLO |
+|---|---|---|---|
+| **Total Requests** | 500 | 500 | 500 |
+| **Concurrent Workers** | 25 | 25 | - |
+| **HTTP 202 Accepted** | 498 (99.6%) | 499 (99.8%) | >= 99.0% |
+| **HTTP 500 Errors** | 2 (0.4%) | 1 (0.2%) | 0.0% |
+| **Total Test Duration** | 15.30 s | 12.17 s | - |
+| **Achieved Throughput** | 32.68 req/s | 41.09 req/s | > 500 req/s |
+| **Minimum Latency** | 130.99 ms | 149.92 ms | <= 15.0 ms |
+| **Mean Latency** | 570.42 ms | 424.45 ms | <= 15.0 ms |
+| **Median (p50)** | 399.66 ms | 279.40 ms | <= 15.0 ms |
+| **p95** | 1,111.76 ms | 824.76 ms | <= 15.0 ms |
+| **p99** | 4,189.38 ms | 2,803.27 ms | <= 15.0 ms |
+| **Maximum** | 7,245.16 ms | 6,864.20 ms | - |
+
+### 3.3 Sequential warm path (20 requests, 1 worker)
+
+| Metric | Measured Value | Target SLO |
+|---|---|---|
+| **HTTP 202 Accepted** | 20 (100%) | 20 |
+| **Total Test Duration** | 1.36 s | - |
+| **Minimum Latency** | 12.43 ms | <= 15.0 ms |
+| **Median (p50)** | 17.02 ms | <= 15.0 ms |
+| **p90** | 97.82 ms | <= 15.0 ms |
+| **p95** | 128.32 ms | <= 15.0 ms |
+| **Maximum** | 306.02 ms | - |
+
+### 3.4 Reading the numbers
+
+- The burst p50 fell from 682.67 ms to 279.40-399.66 ms. It is still 18 to 27 times over the 15 ms target. The SLO does not hold under a 500-request burst on SQLite.
+- The sequential p50 is 17.02 ms. The fastest request (12.43 ms) beats 15 ms, but the median does not. Any 15 ms claim must state the condition.
+- One or two requests out of 500 returned 500. The application log had no traceback for them. The commit path re-raises the error, but nothing records it. This is an open diagnosability gap.
+- Outbound delivery is rate limited. The log shows `Rate limited (60 req/min). Rescheduled in 0.4s`. A 500-event burst takes more than 8 minutes to drain to one destination. This is queue behavior, not ingress loss.
+- No `database is locked` lines appeared in the re-run log, unlike the original run.
 
 ---
 
@@ -142,3 +187,14 @@ python simulation/benchmark.py --url http://localhost:8000/wh/shopify-orders --r
 # 4. Test GitHub signatures
 python simulation/benchmark.py --url http://localhost:8000/wh/github-repos --requests 200 --concurrency 10 --provider github
 ```
+
+### Re-run setup used on 2026-11-05
+
+The burst test needs the rate limiters out of the way, or the first 30 requests exhaust the IP bucket and the rest return 429.
+
+1. Copy `deadhook.db` to a throwaway file. Start the app with `DATABASE_URL` pointing at the copy.
+2. Start it through a small wrapper that replaces `app.routers.ingest.ingest_ip_limiter` and `app.routers.ingest.limiter` with an allow-all object. Keep the wrapper outside the repository. Never deploy it.
+3. Read the endpoint's provider secret from the copy and pass it to `--secret`. Do not print the secret.
+4. Delete the copy and the wrapper after the run.
+
+The URL uses the endpoint slug (`/wh/stripe-hoodie`), so the ingest token stays out of shell history. Signature verification still applies.
