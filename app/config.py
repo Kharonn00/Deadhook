@@ -26,6 +26,18 @@ class Settings(BaseSettings):
     DB_POOL_RECYCLE: int = 300
     DB_POOL_PRE_PING: bool = True
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            val = v.strip()
+            if val.startswith("postgres://"):
+                return "postgresql+asyncpg://" + val[len("postgres://"):]
+            if val.startswith("postgresql://") and not val.startswith("postgresql+"):
+                return "postgresql+asyncpg://" + val[len("postgresql://"):]
+            return val
+        return v
+
     # Delivery & Retry Defaults
     DEFAULT_MAX_RETRIES: int = 5
     DEFAULT_TIMEOUT_SEC: float = 10.0
@@ -196,7 +208,9 @@ class Settings(BaseSettings):
                 "Refusing to start in production environment with DEBUG=True. "
                 "DEBUG mode must be disabled in production."
             )
-        is_production = (self.ENVIRONMENT == "production") or (not self.DEBUG and self.ENVIRONMENT != "test")
+        is_production = (self.ENVIRONMENT == "production") or (
+            not self.DEBUG and self.ENVIRONMENT not in ("development", "test")
+        )
         if is_production and "sqlite" in self.DATABASE_URL.lower():
             raise ValueError(
                 "Refusing to start in production environment with SQLite database. "
