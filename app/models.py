@@ -493,7 +493,13 @@ class WebhookEvent(Base):
     source_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
 
     status: Mapped[EventStatus] = mapped_column(
-        SAEnum(EventStatus),
+        SAEnum(
+            EventStatus,
+            values_callable=lambda obj: [e.value for e in obj],
+            native_enum=True,
+            name="eventstatus",
+            validate_strings=True,
+        ),
         default=EventStatus.PENDING,
         index=True,
         nullable=False,

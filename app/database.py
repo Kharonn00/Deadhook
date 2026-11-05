@@ -115,6 +115,19 @@ def _migrate_sqlite_schema(sync_conn) -> None:
         cursor.close()
 
 
+def _normalize_sqlite_event_status(sync_conn) -> None:
+    """Normalizes legacy uppercase status values in SQLite to lowercase."""
+    raw_conn = sync_conn.connection
+    cursor = raw_conn.cursor()
+    try:
+        cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='webhook_events';")
+        if cursor.fetchone():
+            cursor.execute("UPDATE webhook_events SET status = lower(status) WHERE status != lower(status);")
+            raw_conn.commit()
+    finally:
+        cursor.close()
+
+
 def _run_alembic_upgrade(sync_conn) -> None:
     """Runs Alembic migrations programmatically on the active connection."""
     from alembic.config import Config
@@ -132,4 +145,6 @@ async def init_db() -> None:
         if "sqlite" in settings.DATABASE_URL:
             await conn.run_sync(_migrate_sqlite_schema)
         await conn.run_sync(_run_alembic_upgrade)
+        if "sqlite" in settings.DATABASE_URL:
+            await conn.run_sync(_normalize_sqlite_event_status)
     logger.info("Database tables and Alembic migrations initialized successfully.")
