@@ -39,7 +39,7 @@ async def robots_txt():
 async def sitemap_xml():
     """Return XML sitemap for indexing public routes."""
     base = settings.BASE_URL.rstrip("/")
-    routes = ["/", "/guide", "/privacy", "/register"]
+    routes = ["/", "/privacy", "/register"]
     urls = "".join(f"<url><loc>{base}{r}</loc></url>" for r in routes)
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -373,6 +373,9 @@ async def guide_page(
     user: Optional[User] = Depends(get_optional_user),
 ):
     """Interactive documentation and step-by-step developer guide."""
+    if user is None:
+        return RedirectResponse(url="/login?next=/guide")
+
     return templates.TemplateResponse(
         request=request,
         name="guide.html",

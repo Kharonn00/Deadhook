@@ -58,7 +58,6 @@
                         <button onclick="handleLogout()" class="dh-touch text-xs text-slate-300 hover:text-rose-300 transition font-medium">Log out</button>
                     </div>
                     {% else %}
-                    <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'guide' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Guide</a>
                     <a href="/#pricing" class="py-3 lg:py-0 text-slate-300 hover:text-white font-medium transition">Pricing</a>
                     <a href="/docs" target="_blank" rel="noopener" class="py-3 lg:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
                     <a href="/login" class="py-3 lg:py-0 text-slate-300 hover:text-white font-medium transition">Log In</a>
@@ -85,7 +84,9 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
             <span>DeadHook Webhook Proxy &amp; DLQ • The Tireless Webhook Doorman</span>
             <div class="flex items-center gap-4 text-slate-400">
+                {% if user %}
                 <a href="/guide" class="hover:text-slate-200 transition">Guide</a>
+                {% endif %}
                 <a href="/privacy" class="hover:text-slate-200 transition">Privacy Policy</a>
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-slate-200 transition">API Docs</a>
             </div>

@@ -23,15 +23,33 @@
         <form id="create-endpoint-form" onsubmit="handleCreateEndpoint(event)" class="space-y-4">
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
-                    <label for="ep-name" class="block text-xs font-medium text-slate-300 mb-1">Endpoint Name</label>
+                    <label for="ep-name" class="block text-xs font-medium text-slate-300 mb-1">
+                        Endpoint Name
+                        <span class="dh-help-btn ml-1">
+                            <a href="/guide#input-ep-name" target="_blank" rel="noopener" aria-label="Help: Endpoint Name">?</a>
+                            <span class="dh-help-tip">Friendly label for this webhook stream in alerts and dashboards. Click to open guide.</span>
+                        </span>
+                    </label>
                     <input type="text" id="ep-name" required placeholder="e.g. Stripe Hoodie Payments" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                 </div>
                 <div>
-                    <label for="ep-slug" class="block text-xs font-medium text-slate-300 mb-1">Slug (Identifier)</label>
+                    <label for="ep-slug" class="block text-xs font-medium text-slate-300 mb-1">
+                        Slug (Identifier)
+                        <span class="dh-help-btn ml-1">
+                            <a href="/guide#input-ep-slug" target="_blank" rel="noopener" aria-label="Help: Slug Identifier">?</a>
+                            <span class="dh-help-tip">Unique path for public URL /wh/{slug}. Alphanumeric, dash, underscore. Click to open guide.</span>
+                        </span>
+                    </label>
                     <input type="text" id="ep-slug" required placeholder="e.g. stripe-hoodies" pattern="^[a-zA-Z0-9_-]+$" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
                 </div>
                 <div>
-                    <label for="ep-provider" class="block text-xs font-medium text-slate-300 mb-1">Provider Preset</label>
+                    <label for="ep-provider" class="block text-xs font-medium text-slate-300 mb-1">
+                        Provider Preset
+                        <span class="dh-help-btn ml-1">
+                            <a href="/guide#input-ep-provider" target="_blank" rel="noopener" aria-label="Help: Provider Preset">?</a>
+                            <span class="dh-help-tip">Selects cryptographic signature verification rules and algorithms. Click to open guide.</span>
+                        </span>
+                    </label>
                     <select id="ep-provider" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                         <option value="generic">⚡ Generic Webhook</option>
                         <option value="stripe">💳 Stripe</option>
@@ -44,12 +62,22 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                    <label for="ep-target" class="block text-xs font-medium text-slate-300 mb-1">Downstream Destination URL (Your App Server)</label>
+                    <label for="ep-target" class="block text-xs font-medium text-slate-300 mb-1">
+                        Downstream Destination URL (Your App Server)
+                        <span class="dh-help-btn ml-1">
+                            <a href="/guide#input-ep-target" target="_blank" rel="noopener" aria-label="Help: Destination URL">?</a>
+                            <span class="dh-help-tip">Target URL where DeadHook forwards payloads. SSRF protection applies. Click to open guide.</span>
+                        </span>
+                    </label>
                     <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                 </div>
                 <div>
                     <label for="ep-provider-secret" class="block text-xs font-medium text-slate-300 mb-1">
                         Provider Signing Secret <span class="text-slate-400 font-normal">(optional, e.g. <code>whsec_...</code>, encrypted at rest)</span>
+                        <span class="dh-help-btn ml-1">
+                            <a href="/guide#input-ep-provider-secret" target="_blank" rel="noopener" aria-label="Help: Provider Secret">?</a>
+                            <span class="dh-help-tip">Shared secret for validating incoming HMAC digests. Encrypted with AES-256-GCM. Click to open guide.</span>
+                        </span>
                     </label>
                     <input type="password" id="ep-provider-secret" placeholder="whsec_... (for Stripe/Shopify/GitHub/Twilio)" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
                 </div>
@@ -63,19 +91,43 @@
                 </summary>
                 <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mt-4">
                     <div>
-                        <label for="ep-retries" class="block text-xs font-medium text-slate-300 mb-1">Max Retries</label>
+                        <label for="ep-retries" class="block text-xs font-medium text-slate-300 mb-1">
+                            Max Retries
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-retries" target="_blank" rel="noopener" aria-label="Help: Max Retries">?</a>
+                                <span class="dh-help-tip">Redelivery attempts (0-20) before routing to Dead-Letter Queue. Click to open guide.</span>
+                            </span>
+                        </label>
                         <input type="number" id="ep-retries" value="5" min="0" max="20" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                     </div>
                     <div>
-                        <label for="ep-timeout" class="block text-xs font-medium text-slate-300 mb-1">Timeout (seconds)</label>
+                        <label for="ep-timeout" class="block text-xs font-medium text-slate-300 mb-1">
+                            Timeout (seconds)
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-timeout" target="_blank" rel="noopener" aria-label="Help: Timeout">?</a>
+                                <span class="dh-help-tip">Max wait time (1-120s) for downstream target response. Click to open guide.</span>
+                            </span>
+                        </label>
                         <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                     </div>
                     <div>
-                        <label for="ep-rate-limit" class="block text-xs font-medium text-slate-300 mb-1">Rate Limit (req/min)</label>
+                        <label for="ep-rate-limit" class="block text-xs font-medium text-slate-300 mb-1">
+                            Rate Limit (req/min)
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-rate-limit" target="_blank" rel="noopener" aria-label="Help: Rate Limit">?</a>
+                                <span class="dh-help-tip">Token bucket delivery rate cap toward downstream target. Click to open guide.</span>
+                            </span>
+                        </label>
                         <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                     </div>
                     <div>
-                        <label for="ep-burst" class="block text-xs font-medium text-slate-300 mb-1">Burst Capacity</label>
+                        <label for="ep-burst" class="block text-xs font-medium text-slate-300 mb-1">
+                            Burst Capacity
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-burst" target="_blank" rel="noopener" aria-label="Help: Burst Capacity">?</a>
+                                <span class="dh-help-tip">Max instantaneous tokens allowed above steady rate limit. Click to open guide.</span>
+                            </span>
+                        </label>
                         <input type="number" id="ep-burst" value="10" min="1" max="1000" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                     </div>
                 </div>
@@ -92,12 +144,20 @@
                         <div>
                             <label for="ep-filter-include" class="block text-xs font-medium text-slate-300 mb-1">
                                 Include Event Patterns <span class="text-slate-400 font-normal">(optional, e.g. <code>payment_intent.*, push</code>)</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-filter-include" target="_blank" rel="noopener" aria-label="Help: Include Patterns">?</a>
+                                    <span class="dh-help-tip">Glob patterns to forward. Non-matching events are marked filtered. Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="text" id="ep-filter-include" placeholder="e.g. payment_intent.*, orders/create" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
                         <div>
                             <label for="ep-filter-exclude" class="block text-xs font-medium text-slate-300 mb-1">
                                 Exclude Event Patterns <span class="text-slate-400 font-normal">(optional, e.g. <code>charge.updated, ping</code>)</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-filter-exclude" target="_blank" rel="noopener" aria-label="Help: Exclude Patterns">?</a>
+                                    <span class="dh-help-tip">Glob patterns to drop without dispatching. Overrides include patterns. Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="text" id="ep-filter-exclude" placeholder="e.g. charge.updated, ping" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
@@ -107,12 +167,20 @@
                         <div>
                             <label for="ep-retention-delivered" class="block text-xs font-medium text-slate-300 mb-1">
                                 Delivered Retention (days) <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}max: 1 on Free{% else %}default: 7{% endif %})</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-retention-delivered" target="_blank" rel="noopener" aria-label="Help: Delivered Retention">?</a>
+                                    <span class="dh-help-tip">Days to store delivered events before automated purging. Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="number" id="ep-retention-delivered" value="{{ 1 if user.plan == 'free' else 7 }}" min="1" max="{{ 1 if user.plan == 'free' else 3650 }}" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
                         <div>
                             <label for="ep-retention-dead-letter" class="block text-xs font-medium text-slate-300 mb-1">
                                 Dead-Letter Retention (days) <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}max: 7 on Free{% else %}default: 30{% endif %})</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-retention-dead-letter" target="_blank" rel="noopener" aria-label="Help: Dead-Letter Retention">?</a>
+                                    <span class="dh-help-tip">Days to store failed/dead-lettered events before purging. Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="number" id="ep-retention-dead-letter" value="{{ 7 if user.plan == 'free' else 30 }}" min="1" max="{{ 7 if user.plan == 'free' else 3650 }}" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
@@ -120,6 +188,10 @@
                             <label for="ep-archive-storage" class="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
                                 <input type="checkbox" id="ep-archive-storage" checked class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-0">
                                 <span>Export to JSONL prior to deletion</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-archive-storage" target="_blank" rel="noopener" aria-label="Help: Archive Cold Storage">?</a>
+                                    <span class="dh-help-tip">Appends purged events to encrypted JSONL cold export files. Click to open guide.</span>
+                                </span>
                             </label>
                         </div>
                     </div>
@@ -141,6 +213,10 @@
                     <div>
                         <label for="ep-custom-headers" class="block text-xs font-medium text-slate-300 mb-1">
                             Outbound Authentication &amp; Custom Headers <span class="text-slate-400 font-normal">(optional JSON, e.g. <code>{"Authorization": "Bearer token123", "X-Api-Key": "secret"}</code>)</span>
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-custom-headers" target="_blank" rel="noopener" aria-label="Help: Custom Headers">?</a>
+                                <span class="dh-help-tip">Injected into outbound requests. Encrypted at rest. Hop-by-hop headers blocked. Click to open guide.</span>
+                            </span>
                         </label>
                         <textarea id="ep-custom-headers" rows="2" aria-describedby="ep-custom-headers-err" placeholder='{"Authorization": "Bearer your_secret_token"}' class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
                         <p id="ep-custom-headers-err" role="alert" class="mt-1 hidden text-xs text-rose-300"></p>
@@ -149,6 +225,10 @@
                     <div>
                         <label for="ep-transform-rules" class="block text-xs font-medium text-slate-300 mb-1">
                             Payload Transformation Rules <span class="text-slate-400 font-normal">(optional JSON array, e.g. <code>[{"action": "rename", "from_path": "id", "to_path": "order_id"}]</code>)</span>
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-transform-rules" target="_blank" rel="noopener" aria-label="Help: Transformation Rules">?</a>
+                                <span class="dh-help-tip">Declarative mutations: rename, remove, mask, set, or extract_root. Click to open guide.</span>
+                            </span>
                         </label>
                         <textarea id="ep-transform-rules" rows="2" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
                         <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden text-xs text-rose-300"></p>
@@ -157,6 +237,10 @@
                     <div>
                         <label for="ep-egress-proxy" class="block text-xs font-medium text-slate-300 mb-1">
                             Static Egress Forward Proxy URL <span class="text-slate-400 font-normal">(optional, e.g. <code>http://user:password@proxy.corp:8080</code>, encrypted at rest)</span>
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-egress-proxy" target="_blank" rel="noopener" aria-label="Help: Egress Proxy">?</a>
+                                <span class="dh-help-tip">Routes dispatches through a static proxy gateway. Encrypted at rest. Click to open guide.</span>
+                            </span>
                         </label>
                         <input type="url" id="ep-egress-proxy" placeholder="http://proxy-user:password@egress-proxy.internal:8080" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 font-mono focus:outline-none focus:border-indigo-500">
                     </div>
@@ -172,19 +256,33 @@
                 <div class="space-y-4 mt-4">
                     <div class="flex items-center gap-2">
                         <input type="checkbox" id="ep-mtls-enabled" class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-indigo-500">
-                        <label for="ep-mtls-enabled" class="text-xs font-medium text-slate-300">Enable Mutual TLS (mTLS) client certificate presentation for this target</label>
+                        <label for="ep-mtls-enabled" class="text-xs font-medium text-slate-300">
+                            Enable Mutual TLS (mTLS) client certificate presentation for this target
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-mtls" target="_blank" rel="noopener" aria-label="Help: Mutual TLS">?</a>
+                                <span class="dh-help-tip">Presents X.509 client certificate to destination during TLS handshake. Click to open guide.</span>
+                            </span>
+                        </label>
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label for="ep-mtls-cert" class="block text-xs font-medium text-slate-300 mb-1">
                                 Client Certificate (PEM format)
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-mtls" target="_blank" rel="noopener" aria-label="Help: Client Certificate">?</a>
+                                    <span class="dh-help-tip">Public X.509 client certificate in PEM format. Click to open guide.</span>
+                                </span>
                             </label>
                             <textarea id="ep-mtls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
                         </div>
                         <div>
                             <label for="ep-mtls-key" class="block text-xs font-medium text-slate-300 mb-1">
                                 Client Private Key (PEM format, encrypted at rest)
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-mtls" target="_blank" rel="noopener" aria-label="Help: Private Key">?</a>
+                                    <span class="dh-help-tip">Unencrypted RSA/ECDSA key PEM. Encrypted at rest with AES-256-GCM. Click to open guide.</span>
+                                </span>
                             </label>
                             <textarea id="ep-mtls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
                         </div>
@@ -193,6 +291,10 @@
                     <div>
                         <label for="ep-mtls-ca" class="block text-xs font-medium text-slate-300 mb-1">
                             Custom CA Certificate Bundle (optional PEM, for private internal enterprise CAs)
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-mtls" target="_blank" rel="noopener" aria-label="Help: CA Bundle">?</a>
+                                <span class="dh-help-tip">Optional private CA certificate bundle to trust private server certificates. Click to open guide.</span>
+                            </span>
                         </label>
                         <textarea id="ep-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----&#10;... (optional private CA bundle)&#10;-----END CERTIFICATE-----" class="w-full font-mono bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
                     </div>
@@ -208,25 +310,43 @@
                 <div class="space-y-4 mt-4">
                     <div class="flex items-center gap-2">
                         <input type="checkbox" id="ep-dedup-enabled" class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-indigo-500">
-                        <label for="ep-dedup-enabled" class="text-xs font-medium text-slate-300">Enable inbound webhook deduplication within sliding window</label>
+                        <label for="ep-dedup-enabled" class="text-xs font-medium text-slate-300">
+                            Enable inbound webhook deduplication within sliding window
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-dedup" target="_blank" rel="noopener" aria-label="Help: Webhook Deduplication">?</a>
+                                <span class="dh-help-tip">Rejects duplicate webhook deliveries inside a configured time window. Click to open guide.</span>
+                            </span>
+                        </label>
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div>
                             <label for="ep-dedup-window" class="block text-xs font-medium text-slate-300 mb-1">
                                 Sliding Window (seconds)
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-dedup" target="_blank" rel="noopener" aria-label="Help: Dedup Window">?</a>
+                                    <span class="dh-help-tip">Sliding time window (1-86400s) to keep event keys in memory/Redis. Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="number" id="ep-dedup-window" value="300" min="1" max="86400" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
                         <div>
                             <label for="ep-dedup-header" class="block text-xs font-medium text-slate-300 mb-1">
                                 Custom Idempotency Header <span class="text-slate-400 font-normal">(optional)</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-dedup" target="_blank" rel="noopener" aria-label="Help: Dedup Header">?</a>
+                                    <span class="dh-help-tip">Header containing unique event ID (e.g. Stripe-Event-Id). Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="text" id="ep-dedup-header" placeholder="e.g. Idempotency-Key" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
                         <div>
                             <label for="ep-dedup-json-path" class="block text-xs font-medium text-slate-300 mb-1">
                                 Custom JSON Key Path <span class="text-slate-400 font-normal">(optional)</span>
+                                <span class="dh-help-btn ml-1">
+                                    <a href="/guide#input-ep-dedup" target="_blank" rel="noopener" aria-label="Help: Dedup JSON Path">?</a>
+                                    <span class="dh-help-tip">Dot-path to extract ID from JSON body (e.g. data.object.id). Click to open guide.</span>
+                                </span>
                             </label>
                             <input type="text" id="ep-dedup-json-path" placeholder="e.g. data.object.id" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
                         </div>
@@ -234,7 +354,13 @@
 
                     <div class="flex items-center gap-2">
                         <input type="checkbox" id="ep-dedup-payload-hash" class="rounded bg-slate-950 border-slate-600 text-indigo-600 focus:ring-indigo-500">
-                        <label for="ep-dedup-payload-hash" class="text-xs text-slate-300">Fallback to SHA-256 payload digest when no header or JSON key is found</label>
+                        <label for="ep-dedup-payload-hash" class="text-xs text-slate-300">
+                            Fallback to SHA-256 payload digest when no header or JSON key is found
+                            <span class="dh-help-btn ml-1">
+                                <a href="/guide#input-ep-dedup" target="_blank" rel="noopener" aria-label="Help: Payload Hash Fallback">?</a>
+                                <span class="dh-help-tip">Uses SHA-256 hash of raw bytes if no header or JSON key matches. Click to open guide.</span>
+                            </span>
+                        </label>
                     </div>
                 </div>
             </details>
@@ -1204,11 +1330,23 @@
         <form onsubmit="submitAddDestination(event)" class="space-y-3">
             <input type="hidden" id="dest-ep-id">
             <div>
-                <label for="dest-name" class="block text-xs font-medium text-slate-300 mb-1">Target Name</label>
+                <label for="dest-name" class="block text-xs font-medium text-slate-300 mb-1">
+                    Target Name
+                    <span class="dh-help-btn ml-1">
+                        <a href="/guide#input-ep-name" target="_blank" rel="noopener" aria-label="Help: Target Name">?</a>
+                        <span class="dh-help-tip">Descriptive label for this fan-out downstream target. Click to open guide.</span>
+                    </span>
+                </label>
                 <input type="text" id="dest-name" required placeholder="e.g. Analytics Pipeline, Staging Environment" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
             </div>
             <div>
-                <label for="dest-target-url" class="block text-xs font-medium text-slate-300 mb-1">Target URL</label>
+                <label for="dest-target-url" class="block text-xs font-medium text-slate-300 mb-1">
+                    Target URL
+                    <span class="dh-help-btn ml-1">
+                        <a href="/guide#input-ep-target" target="_blank" rel="noopener" aria-label="Help: Target URL">?</a>
+                        <span class="dh-help-tip">Downstream server URL to receive fan-out webhook copies. Click to open guide.</span>
+                    </span>
+                </label>
                 <input type="url" id="dest-target-url" required placeholder="https://analytics.example.com/webhooks" class="w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500">
             </div>
             <div class="flex justify-end gap-2 pt-2">
