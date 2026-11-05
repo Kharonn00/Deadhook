@@ -154,6 +154,24 @@ main#main:focus-visible { outline: none !important; }
 }
 
 /* ---------- Hero animation: "The server takes a nap" ---------- */
+/* The hero scene is wider than the content column. Clip the overflow without
+   creating a scroll container, so sticky and fixed elements keep working. */
+html { overflow-x: clip; }
+
+/* Hero backdrop scene. It fades in only after WebGL2 is ready. */
+.dh-hero { position: relative; isolation: isolate; }
+.dh-scene {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 100vw; height: 100%;
+  transform: translateX(-50%);
+  z-index: -1; pointer-events: none; opacity: 0;
+  transition: opacity 1s ease;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 80%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 80%, transparent 100%);
+}
+.dh-scene.dh-scene-on { opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .dh-scene { display: none; } }
+@media (max-width: 1279px) { .dh-scene { display: none; } }
+
 .dh-flow { --loop: 10s; position: relative; max-width: 46rem; margin: 2.5rem auto 0; }
 .dh-flow-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; position: relative; }
 .dh-node {

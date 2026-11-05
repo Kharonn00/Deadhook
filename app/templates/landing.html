@@ -7,7 +7,8 @@
 <div class="space-y-24 py-6">
 
     <!-- Hero Section -->
-    <div class="text-center max-w-3xl mx-auto space-y-6 pt-8">
+    <div class="dh-hero text-center max-w-3xl mx-auto space-y-6 pt-8">
+        <canvas id="dh-scene" class="dh-scene" aria-hidden="true"></canvas>
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/80 border border-indigo-800/60 text-xs font-semibold text-indigo-300">
             <span>Resilient webhook buffer</span>
             <span class="text-indigo-600" aria-hidden="true">•</span>
@@ -246,6 +247,31 @@
         icon.textContent = isPaused ? '▶' : '⏸';
         label.textContent = isPaused ? 'Resume animation' : 'Pause animation';
     });
+})();
+</script>
+
+<script>
+// Load the hero scene late. If anything fails, the page keeps its current look.
+(function() {
+    const canvas = document.getElementById('dh-scene');
+    if (!canvas || !window.WebGL2RenderingContext) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (!window.matchMedia('(min-width: 1280px)').matches) return;
+    if (navigator.connection && navigator.connection.saveData) return;
+
+    const toggle = document.getElementById('hero-anim-toggle');
+    const start = () => {
+        import("{{ static_url('js/signal-scene.js') }}").then((mod) => {
+            const scene = mod.mount(canvas);
+            if (!scene || !toggle) return;
+            toggle.addEventListener('click', () => {
+                scene.setPaused(toggle.getAttribute('aria-pressed') === 'true');
+            });
+        }).catch(() => {});
+    };
+
+    if ('requestIdleCallback' in window) window.requestIdleCallback(start, { timeout: 2500 });
+    else window.setTimeout(start, 1500);
 })();
 </script>
 {% endblock %}
