@@ -1,12 +1,14 @@
-var L=`#version 300 es
+var C=`#version 300 es
 void main() {
   vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}`,T=`#version 300 es
+}`,O=`#version 300 es
 precision highp float;
 
 uniform vec2 u_res;
 uniform float u_time;
+uniform float u_scroll;
+uniform float u_fade;
 
 out vec4 outColor;
 
@@ -23,14 +25,16 @@ void main() {
   float focus = mix(0.28, 1.0, smoothstep(0.14, 0.32, abs(uv.x - 0.5)));
   float fade = smoothstep(0.04, 0.18, uv.y) * (1.0 - smoothstep(0.78, 0.98, uv.y));
   float edge = smoothstep(0.0, 0.05, uv.x) * (1.0 - smoothstep(0.95, 1.0, uv.x));
-  float band = focus * fade * edge;
+  // u_fade drops the scene as the page scrolls past the follow range.
+  float band = focus * fade * edge * u_fade;
 
   float hubX = 0.84;
   float rX = 0.045 / aspect;
 
   for (int i = 0; i < 5; i++) {
     float fi = float(i);
-    float y0 = 0.32 + fi * 0.09;
+    // u_scroll lifts the field as the page scrolls, so the motion follows.
+    float y0 = 0.32 + fi * 0.09 - u_scroll * 0.62;
     float y = y0 + 0.010 * sin(uv.x * 5.0 + fi * 1.9 + u_time * 0.20);
 
     // The lane.
@@ -78,4 +82,4 @@ void main() {
 
   float a = clamp(max(col.r, max(col.g, col.b)), 0.0, 1.0);
   outColor = vec4(col, a);
-}`;function y(t,e,i){let r=t.createShader(e);if(t.shaderSource(r,i),t.compileShader(r),!t.getShaderParameter(r,t.COMPILE_STATUS))throw new Error(t.getShaderInfoLog(r)||"shader compile failed");return r}function I(t){let e=t.getContext("webgl2",{alpha:!0,antialias:!1,depth:!1,stencil:!1,premultipliedAlpha:!1,powerPreference:"low-power"});if(!e)return null;let i=e.createProgram();if(e.attachShader(i,y(e,e.VERTEX_SHADER,L)),e.attachShader(i,y(e,e.FRAGMENT_SHADER,T)),e.linkProgram(i),!e.getProgramParameter(i,e.LINK_STATUS))throw new Error(e.getProgramInfoLog(i)||"program link failed");e.useProgram(i);let r=e.getUniformLocation(i,"u_res"),b=e.getUniformLocation(i,"u_time"),d=window.matchMedia("(prefers-reduced-motion: reduce)"),u=0,a=0,n=0,h=!1,m=!0,p=!1;function v(){let o=Math.min(window.devicePixelRatio||1,1.5),c=Math.max(1,Math.round(t.clientWidth*o)),l=Math.max(1,Math.round(t.clientHeight*o));(t.width!==c||t.height!==l)&&(t.width=c,t.height=l,e.viewport(0,0,c,l)),e.clearColor(0,0,0,0),e.clear(e.COLOR_BUFFER_BIT),e.uniform2f(r,c,l),e.uniform1f(b,u),e.drawArrays(e.TRIANGLES,0,3),p||(p=!0,t.classList.add("dh-scene-on"))}function g(o){a||(a=o),u+=Math.min(o-a,100)/1e3,a=o,v(),n=window.requestAnimationFrame(g)}function f(){n&&window.cancelAnimationFrame(n),n=0,a=0}function s(){let o=!h&&m&&!document.hidden&&!d.matches;o&&!n&&(n=window.requestAnimationFrame(g)),!o&&n&&f()}function _(o){h=!!o,s()}v();let w=()=>s(),E=()=>s();document.addEventListener("visibilitychange",w),d.addEventListener("change",E);let x=new IntersectionObserver(o=>{m=o[0].isIntersecting,s()});return x.observe(t),t.addEventListener("webglcontextlost",o=>{o.preventDefault(),f(),t.classList.remove("dh-scene-on")}),s(),{setPaused:_,destroy(){f(),x.disconnect(),document.removeEventListener("visibilitychange",w),d.removeEventListener("change",E),e.deleteProgram(i)}}}export{I as mount};
+}`;function b(o,e,i){let n=o.createShader(e);if(o.shaderSource(n,i),o.compileShader(n),!o.getShaderParameter(n,o.COMPILE_STATUS))throw new Error(o.getShaderInfoLog(n)||"shader compile failed");return n}function X(o){let e=o.getContext("webgl2",{alpha:!0,antialias:!1,depth:!1,stencil:!1,premultipliedAlpha:!1,powerPreference:"low-power"});if(!e)return null;let i=e.createProgram();if(e.attachShader(i,b(e,e.VERTEX_SHADER,C)),e.attachShader(i,b(e,e.FRAGMENT_SHADER,O)),e.linkProgram(i),!e.getProgramParameter(i,e.LINK_STATUS))throw new Error(e.getProgramInfoLog(i)||"program link failed");e.useProgram(i);let n=e.getUniformLocation(i,"u_res"),M=e.getUniformLocation(i,"u_time"),R=e.getUniformLocation(i,"u_scroll"),T=e.getUniformLocation(i,"u_fade"),f=window.matchMedia("(prefers-reduced-motion: reduce)"),p=0,c=0,r=0,v=!1,g=!1,d=0,w=1,A=1.8,I=.55;function P(t,s,l){let m=Math.min(1,Math.max(0,(l-t)/(s-t)));return m*m*(3-2*m)}function E(){let t=Math.max(1,window.innerHeight*A);d=Math.min(1,Math.max(0,window.scrollY/t)),w=1-P(I,1,d)}function u(){let t=Math.min(window.devicePixelRatio||1,1.25),s=Math.max(1,Math.round(o.clientWidth*t)),l=Math.max(1,Math.round(o.clientHeight*t));(o.width!==s||o.height!==l)&&(o.width=s,o.height=l,e.viewport(0,0,s,l)),e.clearColor(0,0,0,0),e.clear(e.COLOR_BUFFER_BIT),e.uniform2f(n,s,l),e.uniform1f(M,p),e.uniform1f(R,d),e.uniform1f(T,w),e.drawArrays(e.TRIANGLES,0,3),g||(g=!0,o.classList.add("dh-scene-on"))}function _(t){c||(c=t),p+=Math.min(t-c,100)/1e3,c=t,u(),r=window.requestAnimationFrame(_)}function h(){r&&window.cancelAnimationFrame(r),r=0,c=0}function a(){E();let t=!v&&!document.hidden&&!f.matches&&d<1;t&&!r&&(r=window.requestAnimationFrame(_)),!t&&r&&(h(),u())}function F(t){v=!!t,a()}E(),u();let x=()=>a(),L=()=>a(),y=()=>a(),S=()=>a();return document.addEventListener("visibilitychange",x),f.addEventListener("change",L),window.addEventListener("scroll",y,{passive:!0}),window.addEventListener("resize",S),o.addEventListener("webglcontextlost",t=>{t.preventDefault(),h(),o.classList.remove("dh-scene-on")}),a(),{setPaused:F,destroy(){h(),document.removeEventListener("visibilitychange",x),f.removeEventListener("change",L),window.removeEventListener("scroll",y),window.removeEventListener("resize",S),e.deleteProgram(i)}}}export{X as mount};

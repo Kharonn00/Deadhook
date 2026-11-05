@@ -161,14 +161,15 @@ html { overflow-x: clip; }
 /* Hero backdrop scene. It fades in only after WebGL2 is ready. */
 .dh-hero { position: relative; isolation: isolate; }
 .dh-scene {
-  position: absolute; top: 0; bottom: 0; left: 50%; width: 100vw; height: 100%;
-  transform: translateX(-50%);
-  z-index: -1; pointer-events: none; opacity: 0;
-  transition: opacity 1s ease;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 80%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12%, #000 80%, transparent 100%);
+  position: fixed; inset: 0; width: 100%; height: 100%;
+  z-index: 0; pointer-events: none; opacity: 0;
+  transition: opacity .9s ease;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 88%, transparent 100%);
 }
-.dh-scene.dh-scene-on { opacity: .7; }
+.dh-scene.dh-scene-on { opacity: .65; }
+/* The page sits above the fixed scene layer. */
+.dh-page { position: relative; z-index: 1; }
 @media (prefers-reduced-motion: reduce) { .dh-scene { display: none; } }
 @media (max-width: 1279px) { .dh-scene { display: none; } }
 

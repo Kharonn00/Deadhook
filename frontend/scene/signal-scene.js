@@ -13,6 +13,8 @@ precision highp float;
 
 uniform vec2 u_res;
 uniform float u_time;
+uniform float u_scroll;
+uniform float u_fade;
 
 out vec4 outColor;
 
@@ -29,14 +31,16 @@ void main() {
   float focus = mix(0.28, 1.0, smoothstep(0.14, 0.32, abs(uv.x - 0.5)));
   float fade = smoothstep(0.04, 0.18, uv.y) * (1.0 - smoothstep(0.78, 0.98, uv.y));
   float edge = smoothstep(0.0, 0.05, uv.x) * (1.0 - smoothstep(0.95, 1.0, uv.x));
-  float band = focus * fade * edge;
+  // u_fade drops the scene as the page scrolls past the follow range.
+  float band = focus * fade * edge * u_fade;
 
   float hubX = 0.84;
   float rX = 0.045 / aspect;
 
   for (int i = 0; i < 5; i++) {
     float fi = float(i);
-    float y0 = 0.32 + fi * 0.09;
+    // u_scroll lifts the field as the page scrolls, so the motion follows.
+    float y0 = 0.32 + fi * 0.09 - u_scroll * 0.62;
     float y = y0 + 0.010 * sin(uv.x * 5.0 + fi * 1.9 + u_time * 0.20);
 
     // The lane.
@@ -118,17 +122,36 @@ export function mount(canvas) {
 
   const uRes = gl.getUniformLocation(program, "u_res");
   const uTime = gl.getUniformLocation(program, "u_time");
+  const uScroll = gl.getUniformLocation(program, "u_scroll");
+  const uFade = gl.getUniformLocation(program, "u_fade");
 
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let elapsed = 0;
   let last = 0;
   let raf = 0;
   let userPaused = false;
-  let onScreen = true;
   let started = false;
+  let progress = 0;
+  let alpha = 1;
+
+  // Follow the page for 1.8 viewport heights. Hold full strength while the
+  // hero is on screen, then fade out across the next two sections.
+  const FOLLOW_SCREENS = 1.8;
+  const FADE_FROM = 0.55;
+
+  function smoothstep(a, b, x) {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  }
+
+  function readScroll() {
+    const range = Math.max(1, window.innerHeight * FOLLOW_SCREENS);
+    progress = Math.min(1, Math.max(0, window.scrollY / range));
+    alpha = 1 - smoothstep(FADE_FROM, 1, progress);
+  }
 
   function draw() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
     const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {
@@ -140,6 +163,8 @@ export function mount(canvas) {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform2f(uRes, w, h);
     gl.uniform1f(uTime, elapsed);
+    gl.uniform1f(uScroll, progress);
+    gl.uniform1f(uFade, alpha);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (!started) {
       started = true;
@@ -162,9 +187,14 @@ export function mount(canvas) {
   }
 
   function update() {
-    const shouldRun = !userPaused && onScreen && !document.hidden && !reduceMotion.matches;
+    readScroll();
+    const shouldRun = !userPaused && !document.hidden && !reduceMotion.matches && progress < 1;
     if (shouldRun && !raf) raf = window.requestAnimationFrame(frame);
-    if (!shouldRun && raf) stop();
+    if (!shouldRun && raf) {
+      stop();
+      // Draw one last frame so a jump past the end clears the canvas.
+      draw();
+    }
   }
 
   function setPaused(value) {
@@ -173,18 +203,17 @@ export function mount(canvas) {
   }
 
   // First paint. If motion is reduced, this is the only paint.
+  readScroll();
   draw();
 
   const onVisibility = () => update();
   const onMotionChange = () => update();
+  const onScroll = () => update();
+  const onResize = () => update();
   document.addEventListener("visibilitychange", onVisibility);
   reduceMotion.addEventListener("change", onMotionChange);
-
-  const observer = new IntersectionObserver((entries) => {
-    onScreen = entries[0].isIntersecting;
-    update();
-  });
-  observer.observe(canvas);
+  window.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("resize", onResize);
 
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
@@ -198,9 +227,10 @@ export function mount(canvas) {
     setPaused,
     destroy() {
       stop();
-      observer.disconnect();
       document.removeEventListener("visibilitychange", onVisibility);
       reduceMotion.removeEventListener("change", onMotionChange);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
       gl.deleteProgram(program);
     },
   };
