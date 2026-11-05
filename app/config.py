@@ -1,8 +1,18 @@
+import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import field_validator, model_validator
 from typing import Any, Optional, Union
 
 INSECURE_DEFAULT_SECRET_KEY = "deadhook_insecure_default_secret_key_change_in_production"
+
+# Render gives the public URL to a web service at runtime. Use it when BASE_URL
+# is not set, so canonical links, og:image, and the sitemap do not point at
+# localhost in production.
+_RENDER_ORIGIN = (
+    os.getenv("RENDER_EXTERNAL_URL", "").strip()
+    or (f"https://{os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()}"
+        if os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip() else "")
+)
 
 
 class Settings(BaseSettings):
@@ -16,7 +26,7 @@ class Settings(BaseSettings):
     # Server configuration
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 8000
-    BASE_URL: str = "http://localhost:8000"
+    BASE_URL: str = _RENDER_ORIGIN or "http://localhost:8000"
 
     # Database: Async SQLite for development/testing, or async PostgreSQL for production (Track 26)
     DATABASE_URL: str = "sqlite+aiosqlite:///./deadhook.db"
