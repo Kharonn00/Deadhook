@@ -5,6 +5,7 @@ Revises: 0011_add_totp_last_used_step
 Create Date: 2026-11-05 23:25:00.000000
 
 """
+from datetime import timezone
 from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
@@ -150,8 +151,39 @@ def upgrade() -> None:
             op.create_index("idx_worker_poll", "webhook_events", ["status", "next_retry_at"])
             op.create_index("idx_retention_sweep", "webhook_events", ["status", "created_at"])
 
-            # Create default partition for existing legacy events
-            op.execute("CREATE TABLE webhook_events_default PARTITION OF webhook_events DEFAULT;")
+            # Create one partition per month that the legacy data covers, and
+            # copy afterwards. A DEFAULT partition that already holds rows for
+            # the current month blocks CREATE TABLE ... PARTITION OF for that
+            # month: PostgreSQL raises "updated partition constraint for default
+            # partition would be violated by some row". Partition maintenance
+            # only logs that error, so the month would stay unpartitioned.
+            months = bind.execute(
+                sa.text(
+                    "SELECT DISTINCT date_trunc('month', created_at) AS m "
+                    "FROM webhook_events_legacy ORDER BY m"
+                )
+            ).fetchall()
+            for (month_start,) in months:
+                if month_start.tzinfo is None:
+                    month_start = month_start.replace(tzinfo=timezone.utc)
+                if month_start.month == 12:
+                    next_month = month_start.replace(
+                        year=month_start.year + 1, month=1
+                    )
+                else:
+                    next_month = month_start.replace(month=month_start.month + 1)
+                name = f"webhook_events_y{month_start.year}m{month_start.month:02d}"
+                op.execute(
+                    f"CREATE TABLE IF NOT EXISTS {name} PARTITION OF webhook_events "
+                    f"FOR VALUES FROM ('{month_start.isoformat()}') "
+                    f"TO ('{next_month.isoformat()}');"
+                )
+
+            # Safety net for a row outside the ranges above.
+            op.execute(
+                "CREATE TABLE IF NOT EXISTS webhook_events_default "
+                "PARTITION OF webhook_events DEFAULT;"
+            )
 
             # Copy data from legacy table into partitioned table
             op.execute("""
