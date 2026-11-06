@@ -1,10 +1,14 @@
+import asyncio
+import contextlib
 import json
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 from sqlalchemy import select
 
 from app.models import Endpoint, WebhookEvent, EventStatus, User, DeliveryAttempt, utcnow
+from app.services import archival as archival_module
 from app.services.archival import execute_retention_sweep
 from app.services.auth import hash_password, create_session_token
 from app.config import settings
@@ -212,3 +216,40 @@ async def test_retention_sweep_api_tenant_isolation(auth_client, auth_user):
     # Attempting to sweep another user's endpoint explicitly returns 404
     forbidden_resp = await auth_client.post(f"/api/retention/sweep?endpoint_id={ep_other.id}")
     assert forbidden_resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_sweeper_runs_maintenance_before_first_sleep(monkeypatch):
+    """The first sweep must run immediately, not one interval after start."""
+    order: list[str] = []
+
+    class _SessionCtx:
+        async def __aenter__(self):
+            return object()
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def fake_sweep(session, dry_run):
+        order.append("sweep")
+        return SimpleNamespace(total_deleted=0, total_archived=0, elapsed_ms=1)
+
+    monkeypatch.setattr(archival_module, "execute_retention_sweep", fake_sweep)
+    monkeypatch.setattr(archival_module.db_module, "AsyncSessionLocal", _SessionCtx)
+    monkeypatch.setattr(archival_module.settings, "PARTITION_MAINTENANCE_ENABLED", False)
+    monkeypatch.setattr(archival_module.settings, "RETENTION_SWEEPER_INTERVAL_SEC", 3600.0)
+
+    sweeper = archival_module.archival_sweeper
+    sweeper.is_running = True
+    task = asyncio.create_task(sweeper._run_loop())
+    try:
+        for _ in range(100):
+            if order:
+                break
+            await asyncio.sleep(0.01)
+        assert order == ["sweep"]
+    finally:
+        sweeper.is_running = False
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task

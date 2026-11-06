@@ -72,8 +72,12 @@ async def ensure_monthly_partitions(
         )
         try:
             await session.execute(text(ddl))
+            await session.commit()
             ensured.append(partition_name)
         except Exception as exc:
+            # A failed DDL statement aborts the PostgreSQL transaction, so
+            # roll back before the next partition is attempted.
+            await session.rollback()
             logger.error(f"Failed to create partition {partition_name}: {exc}")
 
         # Advance to next month
@@ -83,7 +87,6 @@ async def ensure_monthly_partitions(
         else:
             month += 1
 
-    await session.commit()
     return ensured
 
 

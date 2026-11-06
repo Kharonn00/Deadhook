@@ -11,7 +11,9 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
 
 from app.config import settings
+import app.database as db_module
 from app.database import init_db
+from app.services.partition import ensure_monthly_partitions
 from app.services.redis_client import init_redis_client, close_redis_client
 from app.services.worker import retry_worker
 from app.services.archival import archival_sweeper
@@ -26,6 +28,27 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("deadhook")
+
+
+async def ensure_partitions_on_startup() -> None:
+    """Creates the current and upcoming PostgreSQL partitions before traffic.
+
+    PostgreSQL routes rows to the DEFAULT partition when no month partition
+    covers them. Rows already in DEFAULT block CREATE TABLE ... PARTITION OF
+    for that month, so the month stays unpartitioned. Partitioning is an
+    optimisation: log the failure and keep serving.
+    """
+    try:
+        async with db_module.AsyncSessionLocal() as session:
+            ensured = await ensure_monthly_partitions(session)
+    except Exception as exc:
+        logger.error("Startup partition check failed: %s", exc, exc_info=True)
+        return
+
+    if ensured:
+        logger.info("Startup partition check ready: %s", ensured)
+    else:
+        logger.info("Startup partition check: no partitions required")
 
 
 @asynccontextmanager
@@ -48,6 +71,8 @@ async def lifespan(app: FastAPI):
 
     logger.info("Initializing DeadHook storage & database...")
     await init_db()
+
+    await ensure_partitions_on_startup()
 
     broker = get_queue_broker()
     await broker.start()

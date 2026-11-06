@@ -294,13 +294,14 @@ class ArchivalSweeper:
         logger.info("ArchivalSweeper stopped.")
 
     async def _run_loop(self) -> None:
-        """Continuous execution loop with error recovery."""
+        """Runs maintenance immediately, then repeats on every interval.
+
+        The first sweep must not wait one interval: until it runs, no month
+        partition exists, so events land in the DEFAULT partition and block
+        that month's partition from being created later.
+        """
         while self.is_running:
             try:
-                await asyncio.sleep(settings.RETENTION_SWEEPER_INTERVAL_SEC)
-                if not self.is_running:
-                    break
-
                 async with db_module.AsyncSessionLocal() as session:
                     summary = await execute_retention_sweep(session=session, dry_run=False)
                     if summary.total_deleted > 0:
@@ -318,6 +319,11 @@ class ArchivalSweeper:
                 break
             except Exception as exc:
                 logger.error(f"Error during ArchivalSweeper execution: {exc}", exc_info=True)
+
+            try:
+                await asyncio.sleep(settings.RETENTION_SWEEPER_INTERVAL_SEC)
+            except asyncio.CancelledError:
+                break
 
 
 archival_sweeper = ArchivalSweeper()

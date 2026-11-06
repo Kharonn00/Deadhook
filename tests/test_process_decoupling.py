@@ -168,3 +168,36 @@ async def test_broadcaster_pubsub_bridge():
         assert channel == "deadhook:broadcast:events"
         assert "usr_123" in message
         assert "delivery_success" in message
+
+
+@pytest.mark.asyncio
+async def test_lifespan_creates_partitions_before_serving(monkeypatch):
+    """Verify the lifespan pre-creates partitions before the app serves traffic."""
+    monkeypatch.setattr(settings, "PROCESS_MODE", "api")
+
+    mock_partitions = AsyncMock()
+    mock_broker = MagicMock()
+    mock_broker.start = AsyncMock()
+    mock_broker.stop = AsyncMock()
+
+    with patch("app.main.init_db", AsyncMock()), \
+         patch("app.main.ensure_partitions_on_startup", mock_partitions), \
+         patch("app.main.init_redis_client", AsyncMock()), \
+         patch("app.main.close_redis_client", AsyncMock()), \
+         patch("app.main.get_queue_broker", return_value=mock_broker):
+        async with lifespan(app):
+            mock_partitions.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_startup_partition_check_is_fail_open(monkeypatch):
+    """A database error in the startup check must not stop the service."""
+    import app.database as db_module
+    from app.main import ensure_partitions_on_startup
+
+    def _boom():
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(db_module, "AsyncSessionLocal", _boom)
+
+    await ensure_partitions_on_startup()

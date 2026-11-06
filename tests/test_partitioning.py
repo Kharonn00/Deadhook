@@ -1,5 +1,6 @@
 """Synchronous and unit tests for Track 32: Automated Retention and Table Partitioning."""
 from datetime import datetime, timezone
+from types import SimpleNamespace
 import pytest
 from sqlalchemy import create_engine, select, event
 from sqlalchemy.orm import Session
@@ -8,6 +9,7 @@ from app.config import settings
 from app.database import Base
 from app.models import Endpoint, WebhookEvent, EventStatus, DeliveryAttempt
 from app.services.partition import (
+    ensure_monthly_partitions,
     is_partitioning_supported,
     get_month_bounds,
     get_partition_name,
@@ -118,3 +120,44 @@ def test_composite_primary_key_and_cascade_delete(sync_session):
 def test_partition_service_dialect_check(sync_session):
     """Verifies that SQLite dialect is correctly reported as unsupported for PostgreSQL partitioning."""
     assert is_partitioning_supported(sync_session) is False
+
+
+class _FakePartitionSession:
+    """Async session double that records DDL and fails statements containing a marker."""
+
+    def __init__(self, fail_marker: str):
+        self.fail_marker = fail_marker
+        self.statements: list[str] = []
+        self.commits = 0
+        self.rollbacks = 0
+        self.bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
+
+    async def execute(self, statement):
+        sql = str(statement)
+        self.statements.append(sql)
+        if self.fail_marker in sql:
+            raise RuntimeError(
+                "updated partition constraint for default partition would be violated"
+            )
+        return None
+
+    async def commit(self) -> None:
+        self.commits += 1
+
+    async def rollback(self) -> None:
+        self.rollbacks += 1
+
+
+@pytest.mark.asyncio
+async def test_partition_creation_rolls_back_and_continues_after_failure():
+    """A failing CREATE must roll back and must not stop the later months."""
+    now = datetime.now(timezone.utc)
+    current_name = get_partition_name(now.year, now.month)
+    fake = _FakePartitionSession(fail_marker=current_name)
+
+    ensured = await ensure_monthly_partitions(fake, months_ahead=1)  # type: ignore[arg-type]
+
+    assert current_name not in ensured
+    assert len(ensured) == 1
+    assert fake.rollbacks == 1
+    assert fake.commits == 1
