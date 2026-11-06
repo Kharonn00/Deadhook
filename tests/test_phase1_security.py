@@ -1,3 +1,4 @@
+from typing import Any
 import pytest
 import pytest_asyncio
 import httpx
@@ -12,6 +13,14 @@ import app.database as db_module
 from tests.conftest import http_response as httpx_response
 
 
+# Production-grade datastore and host values. These tests assert on the secret
+# and payload guards, so the datastore and host guards must not fire first.
+PROD_KWARGS: dict[str, Any] = dict(
+    DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/deadhook",
+    ALLOWED_HOSTS=["api.deadhook.test"],
+)
+
+
 def test_production_secrets_validation():
     """F-01: Settings should refuse to start with DEBUG=False if SECRET_KEY is insecure or PAYLOAD_ENCRYPTION_KEY is unset."""
     # 1. Insecure default secret key
@@ -20,6 +29,7 @@ def test_production_secrets_validation():
             DEBUG=False,
             SECRET_KEY=INSECURE_DEFAULT_SECRET_KEY,
             PAYLOAD_ENCRYPTION_KEY="valid_32_byte_key_1234567890123",
+            **PROD_KWARGS,
         )
     assert "SECRET_KEY must be overridden" in str(exc1.value)
 
@@ -29,6 +39,7 @@ def test_production_secrets_validation():
             DEBUG=False,
             SECRET_KEY="short_key_123",
             PAYLOAD_ENCRYPTION_KEY="valid_32_byte_key_1234567890123",
+            **PROD_KWARGS,
         )
     assert "SECRET_KEY must be overridden" in str(exc2.value)
 
@@ -39,6 +50,7 @@ def test_production_secrets_validation():
             SECRET_KEY="a" * 32,
             ENCRYPT_PAYLOADS_AT_REST=True,
             PAYLOAD_ENCRYPTION_KEY=None,
+            **PROD_KWARGS,
         )
     assert "PAYLOAD_ENCRYPTION_KEY must be explicitly set" in str(exc3.value)
 
@@ -48,6 +60,7 @@ def test_production_secrets_validation():
         SECRET_KEY="a" * 32,
         ENCRYPT_PAYLOADS_AT_REST=True,
         PAYLOAD_ENCRYPTION_KEY="b" * 32,
+        **PROD_KWARGS,
     )
     assert valid_settings.DEBUG is False
     assert len(valid_settings.SECRET_KEY) == 32

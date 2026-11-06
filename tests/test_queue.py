@@ -31,7 +31,7 @@ async def test_builtin_queue_broker():
         assert enqueued is True
         # Allow event loop tick for background task
         await asyncio.sleep(0.01)
-        mock_dispatch.assert_called_once_with("evt_test_123")
+        mock_dispatch.assert_called_once_with("evt_test_123", is_manual_replay=False)
 
     # Retry relies on SQL next_retry_at
     retry_ok = await broker.enqueue_retry("evt_test_123", time.time() + 60)
@@ -116,7 +116,7 @@ async def test_redis_queue_broker_fallback_on_failure():
             ok = await broker.enqueue_dispatch("evt_fallback_1")
             assert ok is True
             await asyncio.sleep(0.01)
-            mock_dispatch.assert_called_once_with("evt_fallback_1")
+            mock_dispatch.assert_called_once_with("evt_fallback_1", is_manual_replay=False)
 
         # Enqueue retry should catch exception and return False (leaving retry to database)
         ret_ok = await broker.enqueue_retry("evt_retry_fail", time.time() + 10)

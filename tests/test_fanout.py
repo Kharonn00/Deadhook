@@ -6,7 +6,7 @@ from sqlalchemy.orm import selectinload
 from app.models import Endpoint, WebhookEvent, EndpointDestination, EventStatus, User
 from app.services.auth import hash_password, create_session_token
 from app.config import settings
-from tests.conftest import TestSessionLocal, http_response as httpx_response
+from tests.conftest import TestSessionLocal, get_event, http_response as httpx_response
 
 
 @pytest.mark.asyncio
@@ -293,9 +293,9 @@ async def test_fanout_dispatcher_independent_states():
 
     # Verify states in database
     async with TestSessionLocal() as session:
-        r_evt = await session.get(WebhookEvent, root_id)
-        c_analytics = await session.get(WebhookEvent, analytics_id)
-        c_staging = await session.get(WebhookEvent, staging_id)
+        r_evt = await get_event(session, root_id)
+        c_analytics = await get_event(session, analytics_id)
+        c_staging = await get_event(session, staging_id)
 
         assert r_evt.status == EventStatus.DELIVERED
         assert r_evt.last_status_code == 200
@@ -337,15 +337,17 @@ async def test_single_destination_manual_replay(auth_client, client):
         data = ingest_res.json()
         child_id = data["child_event_ids"][0]
 
-    # Replay only the child event
-    with patch("app.routers.api.dispatch_event", new_callable=AsyncMock) as mock_dispatch:
+    # Replay only the child event. The route now enqueues through the broker
+    # instead of calling dispatch_event in-process.
+    with patch("app.routers.api.get_queue_broker") as mock_broker_fn:
+        mock_broker = AsyncMock()
+        mock_broker_fn.return_value = mock_broker
         replay_res = await auth_client.post(f"/api/events/{child_id}/replay")
         assert replay_res.status_code == 200
         assert replay_res.json()["event_id"] == child_id
-        mock_dispatch.assert_called_once()
-        # Verify first call arg was the child_id
-        called_event_id = mock_dispatch.call_args[0][1]
-        assert called_event_id == child_id
+        mock_broker.enqueue_dispatch.assert_awaited_once_with(
+            child_id, is_manual_replay=True
+        )
 
 
 @pytest.mark.asyncio

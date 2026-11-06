@@ -73,6 +73,16 @@ EVENTS_DUPLICATE_TOTAL = Counter(
     ["provider"],
 )
 
+BATCH_REPLAY_EVENTS_TOTAL = Counter(
+    "deadhook_batch_replay_events_total",
+    "Total dead-letter events enqueued for batch replay.",
+)
+
+BATCH_REPLAY_OPERATIONS_TOTAL = Counter(
+    "deadhook_batch_replay_operations_total",
+    "Total batch replay operations executed.",
+)
+
 # --- Circuit Breaker Metrics (Track 18) ---
 
 CIRCUIT_BREAKER_TRIPS_TOTAL = Counter(
@@ -352,4 +362,16 @@ def record_dns_cache_miss() -> None:
         DNS_CACHE_MISSES_TOTAL.inc()
     except Exception as exc:
         logger.debug(f"Failed to record DNS cache miss metric: {exc}")
+
+
+def record_batch_replay(events_count: int) -> None:
+    """Record batch replay operation and number of queued events."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        BATCH_REPLAY_OPERATIONS_TOTAL.inc()
+        if events_count > 0:
+            BATCH_REPLAY_EVENTS_TOTAL.inc(events_count)
+    except Exception as exc:
+        logger.debug(f"Failed to record batch replay metrics: {exc}")
 

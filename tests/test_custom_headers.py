@@ -149,4 +149,10 @@ async def test_api_custom_headers_crud_and_secret_masking(auth_client):
     assert update_res.status_code == 200
     updated_data = update_res.json()
     assert "Authorization" not in updated_data["custom_headers"]
-    assert updated_data["custom_headers"]["X-New-Token"] == "new_secret_val"
+    # The update response masks sensitive header values. A user with endpoint
+    # edit rights can change an unrelated field and would otherwise read a
+    # secret that another user configured. Assert the value is masked, not the
+    # plaintext that the request sent.
+    masked_token = updated_data["custom_headers"]["X-New-Token"]
+    assert masked_token != "new_secret_val"
+    assert "..." in masked_token or masked_token == "********"

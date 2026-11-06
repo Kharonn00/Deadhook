@@ -7,11 +7,23 @@ Verifies:
 4. Worker batch retry leasing behavior across SQLite and PostgreSQL dialects.
 """
 
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.config import Settings
 from app.services.worker import RetryWorker
+
+# Production-grade overrides. A production Settings() call must satisfy every
+# fail-closed guard: non-default SECRET_KEY, explicit ALLOWED_HOSTS, and a
+# payload encryption key. Tests that assert production behaviour must pass
+# these values explicitly instead of relying on the developer's .env file.
+PROD_OVERRIDES: dict[str, Any] = dict(
+    DEBUG=False,
+    SECRET_KEY="a" * 40,
+    ALLOWED_HOSTS=["api.deadhook.test"],
+    PAYLOAD_ENCRYPTION_KEY="b" * 40,
+)
 
 
 def test_environment_validation():
@@ -19,7 +31,11 @@ def test_environment_validation():
     s_dev = Settings(ENVIRONMENT="development")
     assert s_dev.ENVIRONMENT == "development"
 
-    s_prod = Settings(ENVIRONMENT="production", DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/db")
+    s_prod = Settings(
+        ENVIRONMENT="production",
+        DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/db",
+        **PROD_OVERRIDES,
+    )
     assert s_prod.ENVIRONMENT == "production"
 
     s_test = Settings(ENVIRONMENT="test")
@@ -35,6 +51,7 @@ def test_production_rejects_sqlite():
         Settings(
             ENVIRONMENT="production",
             DATABASE_URL="sqlite+aiosqlite:///./deadhook.db",
+            **PROD_OVERRIDES,
         )
 
 
@@ -43,6 +60,7 @@ def test_production_allows_postgresql():
     s = Settings(
         ENVIRONMENT="production",
         DATABASE_URL="postgresql+asyncpg://postgres:secret@localhost:5432/deadhook",
+        **PROD_OVERRIDES,
     )
     assert "postgresql" in s.DATABASE_URL
 

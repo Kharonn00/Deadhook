@@ -138,15 +138,11 @@ def verify_session_token(token: str) -> Optional[dict]:
             digestmod=hashlib.sha256,
         ).hexdigest()
 
-        # Check with domain-separated key first; fall back to root key for migration
+        # Reject a signature that does not match the domain-separated key. The
+        # former root-key fallback accepted tokens signed with the raw secret,
+        # so a leaked SECRET_KEY could forge session tokens.
         if not secrets.compare_digest(signature, expected_sig):
-            fallback_sig = hmac.new(
-                key=settings.SECRET_KEY.encode("utf-8"),
-                msg=payload_b64.encode("utf-8"),
-                digestmod=hashlib.sha256,
-            ).hexdigest()
-            if not secrets.compare_digest(signature, fallback_sig):
-                return None
+            return None
 
         # Add base64 padding if missing
         padding = "=" * (-len(payload_b64) % 4)
@@ -325,14 +321,10 @@ def verify_2fa_pending_token(token: str) -> Optional[str]:
             msg=b64.encode("utf-8"),
             digestmod=hashlib.sha256,
         ).hexdigest()
+        # Reject a signature that does not match the domain-separated key. The
+        # former root-key fallback accepted tokens signed with the raw secret.
         if not secrets.compare_digest(sig, expected_sig):
-            fallback_sig = hmac.new(
-                key=settings.SECRET_KEY.encode("utf-8"),
-                msg=b64.encode("utf-8"),
-                digestmod=hashlib.sha256,
-            ).hexdigest()
-            if not secrets.compare_digest(sig, fallback_sig):
-                return None
+            return None
         padding = "=" * (-len(b64) % 4)
         data = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
         if data.get("type") != "2fa_pending":
@@ -403,9 +395,15 @@ def verify_totp_code(
 
 
 def _peppered_hash(secret_value: str) -> str:
-    """Compute keyed HMAC-SHA256 using SECRET_KEY so database dumps cannot be brute-forced offline."""
+    """Compute keyed HMAC-SHA256 so a database dump cannot be brute-forced offline.
+
+    Uses a domain-separated subkey, not the raw SECRET_KEY. The raw key also
+    signs session tokens, so one leak would break every purpose at once. This
+    changes the digest: existing OTP and backup-code hashes no longer verify,
+    and users must re-enrol.
+    """
     return hmac.new(
-        settings.SECRET_KEY.encode("utf-8"),
+        _derive_auth_key("otp_pepper"),
         secret_value.strip().encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()

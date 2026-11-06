@@ -78,6 +78,7 @@ async def test_retention_sweep_delivered_and_in_flight_safety(tmp_path):
         # Add an attempt record to evt_old_delivered
         att = DeliveryAttempt(
             event_id=evt_old_delivered.id,
+            event_created_at=evt_old_delivered.created_at,
             attempt_number=1,
             target_url="http://localhost:9999/webhook",
             is_success=True,

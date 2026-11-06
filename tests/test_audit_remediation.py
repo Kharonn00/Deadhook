@@ -10,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from app.main import app
 from app.models import Endpoint, WebhookEvent, EventStatus, ApiKey, User, EndpointDestination, utcnow
+from tests.conftest import get_event
 from app.services.tunnel import TunnelManager
 from app.services.crypto import encrypt_payload, decrypt_payload
 from app.services.transform import parse_path, set_path
@@ -184,15 +185,20 @@ async def test_replay_mutual_exclusion_lease(auth_client, auth_user):
         session.add(event)
         await session.commit()
 
+    # Patch the broker so the test controls the enqueue. A real enqueue starts a
+    # background dispatch task that can write after the fixture drops the table.
+    mock_broker = AsyncMock()
+    mock_broker.enqueue_dispatch = AsyncMock(return_value=True)
+
     # First claim succeeds and enters 'replaying' status with a future next_retry_at lease
-    with patch("app.routers.api.dispatch_event", new_callable=AsyncMock):
+    with patch("app.routers.api.get_queue_broker", return_value=mock_broker):
         res1 = await auth_client.post("/api/events/evt_lease_mutex_test/replay")
         assert res1.status_code == 200
         assert res1.json()["status"] == "replaying"
 
         # Verify next_retry_at was set into the future
         async with TestSessionLocal() as session:
-            ev = await session.get(WebhookEvent, "evt_lease_mutex_test")
+            ev = await get_event(session, "evt_lease_mutex_test")
             assert ev.next_retry_at is not None
             retry_at = ev.next_retry_at
             if retry_at.tzinfo is None:
@@ -204,6 +210,12 @@ async def test_replay_mutual_exclusion_lease(auth_client, auth_user):
         res2 = await auth_client.post("/api/events/evt_lease_mutex_test/replay")
         assert res2.status_code == 200
         assert res2.json()["status"] == "in_flight"
+
+    # Two clicks must produce exactly one enqueue. The second click is rejected
+    # before the enqueue call, so a duplicate delivery cannot start.
+    mock_broker.enqueue_dispatch.assert_awaited_once_with(
+        "evt_lease_mutex_test", is_manual_replay=True
+    )
 
 
 @pytest.mark.asyncio

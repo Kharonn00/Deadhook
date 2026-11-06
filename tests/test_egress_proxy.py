@@ -15,7 +15,7 @@ from app.services.ssrf import (
 )
 from app.services.dispatcher import dispatch_event
 from app.services.circuit_breaker import circuit_breaker
-from tests.conftest import http_response as httpx_response
+from tests.conftest import get_event, http_response as httpx_response
 import datetime
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -189,7 +189,10 @@ async def test_resolve_and_validate_proxy_async(monkeypatch):
     clear_resolution_cache()
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo("93.184.216.34"))
     res = await resolve_and_validate_proxy("http://public-proxy.example.com:8080")
-    assert res == "http://public-proxy.example.com:8080"
+    # The validator returns the URL rewritten with the resolved IP. The pinned
+    # IP is what the dispatcher connects to, so a second DNS answer cannot
+    # redirect the connection (DNS rebinding).
+    assert res == "http://93.184.216.34:8080"
 
 
 @pytest.mark.asyncio
@@ -350,7 +353,7 @@ async def test_dispatcher_egress_proxy_fail_closed_on_corrupted_key(setup_test_d
 
     # Event in database must be DEAD_LETTER
     async with database.AsyncSessionLocal() as session:
-        refreshed = await session.get(WebhookEvent, event_id)
+        refreshed = await get_event(session, event_id)
         assert refreshed.status == EventStatus.DEAD_LETTER
         assert "Egress proxy decryption failed" in refreshed.last_error
 

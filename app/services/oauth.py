@@ -11,6 +11,7 @@ from urllib.parse import quote
 import httpx
 
 from app.config import settings
+from app.services.auth import _derive_auth_key
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,7 @@ def create_oauth_state(
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
     sig = hmac.new(
-        key=settings.SECRET_KEY.encode("utf-8"),
+        key=_derive_auth_key("oauth_state"),
         msg=b64.encode("utf-8"),
         digestmod=hashlib.sha256,
     ).hexdigest()
@@ -67,7 +68,7 @@ def verify_oauth_state(state: str, expected_provider: str) -> Optional[Dict[str,
             return None
         b64, sig = parts
         expected_sig = hmac.new(
-            key=settings.SECRET_KEY.encode("utf-8"),
+            key=_derive_auth_key("oauth_state"),
             msg=b64.encode("utf-8"),
             digestmod=hashlib.sha256,
         ).hexdigest()

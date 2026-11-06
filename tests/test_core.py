@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.models import Endpoint, WebhookEvent, EventStatus, DeliveryAttempt
 from app.services.dispatcher import calculate_next_backoff, dispatch_event
+from tests.conftest import get_event
 
 
 @pytest.mark.asyncio
@@ -80,7 +81,7 @@ async def test_ingest_exact_raw_payload(client, setup_test_db):
 
     # 3. Verify database record has byte-for-byte fidelity
     async with database.AsyncSessionLocal() as session:
-        event = await session.get(WebhookEvent, event_id)
+        event = await get_event(session, event_id)
         assert event is not None
         assert event.raw_payload.startswith(b"DHG1")  # Verified encrypted at rest with AES-256-GCM
         assert event.decrypted_payload == raw_webhook_data  # Byte-for-byte exact upon decryption!
@@ -142,7 +143,7 @@ async def test_dispatcher_successful_delivery(setup_test_db):
 
     # Check event and attempts in DB
     async with database.AsyncSessionLocal() as session:
-        updated_event = await session.get(WebhookEvent, event_id)
+        updated_event = await get_event(session, event_id)
         assert updated_event.status == EventStatus.DELIVERED
         assert updated_event.attempts_count == 1
         assert updated_event.next_retry_at is None
@@ -187,7 +188,7 @@ async def test_dispatcher_retries_and_dlq(setup_test_db):
 
     # Check: should be in RETRYING state with next_retry_at scheduled
     async with database.AsyncSessionLocal() as session:
-        event_after_1 = await session.get(WebhookEvent, event_id)
+        event_after_1 = await get_event(session, event_id)
         assert event_after_1.status == EventStatus.RETRYING
         assert event_after_1.attempts_count == 1
         assert event_after_1.next_retry_at is not None
@@ -202,7 +203,7 @@ async def test_dispatcher_retries_and_dlq(setup_test_db):
 
     # Check: should now transition to DEAD_LETTER
     async with database.AsyncSessionLocal() as session:
-        event_after_2 = await session.get(WebhookEvent, event_id)
+        event_after_2 = await get_event(session, event_id)
         assert event_after_2.status == EventStatus.DEAD_LETTER
         assert event_after_2.attempts_count == 2
         assert event_after_2.next_retry_at is None
@@ -246,5 +247,5 @@ async def test_replay_dead_letter_event(auth_client, auth_user, setup_test_db):
 
     # Verify event status was reset and manual_replay_count incremented
     async with database.AsyncSessionLocal() as session:
-        replayed_event = await session.get(WebhookEvent, event_id)
+        replayed_event = await get_event(session, event_id)
         assert replayed_event.manual_replay_count >= 1

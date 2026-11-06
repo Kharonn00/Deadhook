@@ -6,6 +6,7 @@ import httpx
 
 from app.models import Endpoint, WebhookEvent, EventStatus
 from app.services.dispatcher import dispatch_event
+from tests.conftest import get_event
 
 
 @pytest.mark.asyncio
@@ -156,7 +157,7 @@ async def test_non_retryable_400_moves_straight_to_dlq(setup_test_db):
 
     # Should immediately move to DEAD_LETTER instead of waiting for 5 pointless retries
     async with database.AsyncSessionLocal() as session:
-        evt = await session.get(WebhookEvent, event_id)
+        evt = await get_event(session, event_id)
         assert evt.status == EventStatus.DEAD_LETTER
         assert evt.last_status_code == 400
         assert evt.attempts_count == 1
@@ -340,16 +341,16 @@ async def test_filter_dispatcher_integration(setup_test_db):
 
     # Verify event database states
     async with database.AsyncSessionLocal() as session:
-        db_a = await session.get(WebhookEvent, id_allowed)
+        db_a = await get_event(session, id_allowed)
         assert db_a.status == EventStatus.DELIVERED
         assert db_a.attempts_count == 1
 
-        db_b = await session.get(WebhookEvent, id_excluded)
+        db_b = await get_event(session, id_excluded)
         assert db_b.status == EventStatus.FILTERED
         assert db_b.attempts_count == 0
         assert db_b.next_retry_at is None
 
-        db_c = await session.get(WebhookEvent, id_not_included)
+        db_c = await get_event(session, id_not_included)
         assert db_c.status == EventStatus.DELIVERED
         assert db_c.attempts_count == 1
 

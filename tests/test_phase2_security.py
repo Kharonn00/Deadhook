@@ -109,7 +109,10 @@ async def test_generic_endpoint_rejects_unauthenticated_public_slug(client, auth
         # 1. Accessing via slug with no secret token is rejected
         res_unauth = await client.post("/wh/public-guessable-slug", content=b'{"data": "spoof"}')
         assert res_unauth.status_code == 401
-        assert "requires secret token" in res_unauth.json()["detail"]
+        # The rejection message is deliberately generic. It must not reveal
+        # whether a secret token exists for the slug.
+        assert "Authentication required" in res_unauth.json()["detail"]
+        assert "secret token" not in res_unauth.json()["detail"]
 
         # 2. Accessing via secret token URL path succeeds
         res_token_path = await client.post("/wh/sec_high_entropy_token_99", content=b'{"data": "legit"}')

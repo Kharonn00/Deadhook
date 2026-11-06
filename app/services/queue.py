@@ -28,8 +28,23 @@ async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False)
     """Fallback executor when running in-process or when Redis is unavailable."""
     from app.database import AsyncSessionLocal
     from app.services.dispatcher import dispatch_event
+    from app.services.worker import claim_event_lease
 
     try:
+        # Take the delivery lease before dispatch. Without a lease the database
+        # sweeper can claim the same PENDING row during the dispatch window and
+        # deliver the event a second time.
+        #
+        # A manual replay already holds a live lease: the replay route writes a
+        # future next_retry_at before it enqueues. Renew that lease instead of
+        # acquiring a due one. An acquire would fail on a live lease and drop
+        # every manual replay until the lease expires.
+        if not await claim_event_lease(event_id, renew=is_manual_replay):
+            logger.info(
+                "Skipping background dispatch for %s: lease already held by another dispatcher",
+                event_id,
+            )
+            return
         async with AsyncSessionLocal() as session:
             await dispatch_event(session, event_id, is_manual_replay=is_manual_replay)
     except Exception as exc:
@@ -66,6 +81,16 @@ class BaseQueueBroker(ABC):
     @abstractmethod
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
         """Enqueue an event for delayed retry."""
+        pass
+
+    @abstractmethod
+    async def enqueue_scheduled(
+        self,
+        event_id: str,
+        execute_at_timestamp: float,
+        is_manual_replay: bool = False,
+    ) -> bool:
+        """Enqueue an event for execution at a specific future timestamp with rate pacing."""
         pass
 
     @abstractmethod
@@ -126,6 +151,28 @@ class BuiltinQueueBroker(BaseQueueBroker):
 
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
         """Relies on next_retry_at in the SQL database for scheduled sweeps."""
+        return True
+
+    async def _delayed_dispatch(
+        self, event_id: str, delay: float, is_manual_replay: bool = False
+    ) -> None:
+        if delay > 0:
+            await asyncio.sleep(delay)
+        await self._guarded_dispatch(event_id, is_manual_replay=is_manual_replay)
+
+    async def enqueue_scheduled(
+        self,
+        event_id: str,
+        execute_at_timestamp: float,
+        is_manual_replay: bool = False,
+    ) -> bool:
+        """Schedule an in-process delivery at a specific timestamp with rate pacing."""
+        now_ts = time.time()
+        delay = max(0.0, execute_at_timestamp - now_ts)
+        asyncio.create_task(
+            self._delayed_dispatch(event_id, delay, is_manual_replay=is_manual_replay)
+        )
+        record_queue_enqueue("builtin", True)
         return True
 
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
@@ -254,6 +301,36 @@ class RedisQueueBroker(BaseQueueBroker):
                 record_queue_fallback("redis_retry_failed")
 
         return False
+
+    async def enqueue_scheduled(
+        self,
+        event_id: str,
+        execute_at_timestamp: float,
+        is_manual_replay: bool = False,
+    ) -> bool:
+        """Adds event_id to the Redis retry sorted set or falls back to in-memory delayed dispatch."""
+        if self._client:
+            try:
+                await self._client.zadd(self.retry_zset, {event_id: execute_at_timestamp})
+                record_queue_enqueue("redis", True)
+                return True
+            except (RedisError, OSError) as exc:
+                logger.warning(
+                    f"Redis enqueue_scheduled failed: {exc}. Falling back to in-memory dispatch."
+                )
+                record_queue_fallback("redis_scheduled_failed")
+                record_queue_enqueue("redis", False)
+
+        now_ts = time.time()
+        delay = max(0.0, execute_at_timestamp - now_ts)
+
+        async def _delayed_fallback():
+            if delay > 0:
+                await asyncio.sleep(delay)
+            await self._guarded_fallback_dispatch(event_id, is_manual_replay=is_manual_replay)
+
+        asyncio.create_task(_delayed_fallback())
+        return True
 
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
         """Pops up to batch_size event IDs from the dispatch queue."""

@@ -142,16 +142,24 @@ class Settings(BaseSettings):
     METRICS_ENABLED: bool = True
     METRICS_SECRET_TOKEN: Optional[str] = None
 
-    # Data Retention & Automated Archival Sweeper (Track 8)
+    # Data Retention & Automated Archival Sweeper (Track 8 & Track 32)
     RETENTION_SWEEPER_ENABLED: bool = True
     RETENTION_SWEEPER_INTERVAL_SEC: float = 3600.0
     RETENTION_SWEEPER_BATCH_SIZE: int = 500
-    RETENTION_DEFAULT_DELIVERED_DAYS: int = 7
-    RETENTION_DEFAULT_DEAD_LETTER_DAYS: int = 30
+    RETENTION_DEFAULT_DELIVERED_DAYS: int = 14
+    RETENTION_DEFAULT_DEAD_LETTER_DAYS: int = 90
     RETENTION_FREE_DELIVERED_DAYS: int = 1
     RETENTION_FREE_DEAD_LETTER_DAYS: int = 7
     RETENTION_ARCHIVE_COLD_STORAGE: bool = False
     RETENTION_ARCHIVE_DIR: str = "./archives"
+    PARTITION_MAINTENANCE_ENABLED: bool = True
+    PARTITION_PRECREATE_MONTHS: int = 2
+    PARTITION_RETENTION_MONTHS: int = 4
+
+    # Bulk DLQ Replay & Rate Throttling (Track 33)
+    BATCH_REPLAY_DEFAULT_RATE_PER_SEC: float = 5.0
+    BATCH_REPLAY_MAX_LIMIT: int = 1000
+    BATCH_REPLAY_MAX_RATE_PER_SEC: float = 50.0
 
     # Stripe Billing Configuration ($19/mo SaaS Pro Plan)
     STRIPE_SECRET_KEY: str = ""
@@ -218,14 +226,19 @@ class Settings(BaseSettings):
                 "Refusing to start in production environment with DEBUG=True. "
                 "DEBUG mode must be disabled in production."
             )
+        # DEBUG=False means "not a debug run". Only the explicit test harness is
+        # exempt. A development environment with DEBUG=False must still satisfy
+        # production-grade safety checks. This closes the fail-open path where
+        # ENVIRONMENT=development silently disabled every guard below.
         is_production = (self.ENVIRONMENT == "production") or (
-            not self.DEBUG and self.ENVIRONMENT not in ("development", "test")
+            not self.DEBUG and self.ENVIRONMENT != "test"
         )
         if is_production and "sqlite" in self.DATABASE_URL.lower():
             raise ValueError(
                 "Refusing to start in production environment with SQLite database. "
                 "PostgreSQL is mandated for production deployments (Track 26). "
-                "Set DATABASE_URL='postgresql+asyncpg://...' or run with ENVIRONMENT='development' / DEBUG=True."
+                "Set DATABASE_URL='postgresql+asyncpg://...' or run with DEBUG=True "
+                "(development mode) or ENVIRONMENT='test'."
             )
         if is_production:
             if self.ENVIRONMENT == "production" and self.ALLOWED_HOSTS == ["*"]:

@@ -87,35 +87,13 @@ class RetryWorker:
 
             await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
-    async def _claim_lease(self, event_id: str, allow_missing: bool = False) -> bool:
-        """Atomically claims a delivery lease on the event to prevent duplicate dispatch."""
-        async with AsyncSessionLocal() as lease_session:
-            lease_now = utcnow()
-            lease_duration = lease_duration_sec()
-            lease_expiry = lease_now + timedelta(seconds=lease_duration)
-            claim_stmt = (
-                update(WebhookEvent)
-                .where(
-                    WebhookEvent.id == event_id,
-                    WebhookEvent.status.in_([EventStatus.RETRYING, EventStatus.PENDING]),
-                    or_(
-                        WebhookEvent.next_retry_at.is_(None),
-                        WebhookEvent.next_retry_at <= lease_now,
-                    ),
-                )
-                .values(next_retry_at=lease_expiry)
-            )
-            claim_res = await lease_session.execute(claim_stmt)
-            await lease_session.commit()
-            if claim_res.rowcount > 0:
-                return True
-            if allow_missing:
-                exists = await lease_session.scalar(
-                    select(WebhookEvent.id).where(WebhookEvent.id == event_id)
-                )
-                if exists is None:
-                    return True
-            return False
+    async def _claim_lease(
+        self, event_id: str, allow_missing: bool = False, renew: bool = False
+    ) -> bool:
+        """Atomically claims or renews a delivery lease to prevent duplicate dispatch."""
+        return await claim_event_lease(
+            event_id, allow_missing=allow_missing, renew=renew
+        )
 
     async def _run_queue_consumer_loop(self):
         """Dedicated consumer task pulling events from Redis dispatch queue."""
@@ -135,7 +113,13 @@ class RetryWorker:
                         async with sem:
                             if not self.is_running:
                                 return
-                            if not await self._claim_lease(eid, allow_missing=True):
+                            # The dispatch queue carries replay and immediate
+                            # events only. A replay enqueue already holds a live
+                            # lease, so renew it; an immediate event has no lease
+                            # and is acquired here.
+                            if not await self._claim_lease(
+                                eid, allow_missing=True, renew=True
+                            ):
                                 return
                             try:
                                 async with AsyncSessionLocal() as session:
@@ -176,7 +160,10 @@ class RetryWorker:
             ),
             and_(
                 WebhookEvent.status == EventStatus.PENDING,
-                WebhookEvent.created_at <= stale_cutoff,
+                or_(
+                    WebhookEvent.manual_replay_count > 0,
+                    WebhookEvent.created_at <= stale_cutoff,
+                ),
                 or_(
                     WebhookEvent.next_retry_at.is_(None),
                     WebhookEvent.next_retry_at <= now,
@@ -256,6 +243,62 @@ class RetryWorker:
         await asyncio.gather(*[_dispatch_claimed_retry(eid) for eid in claimed_ids])
 
         record_worker_sweep(time.perf_counter() - start_time, len(claimed_ids))
+
+
+async def claim_event_lease(
+    event_id: str,
+    allow_missing: bool = False,
+    renew: bool = False,
+) -> bool:
+    """Atomically claims or renews a delivery lease for one event.
+
+    The caller owns the event only when this returns True. A False result means
+    another dispatcher already holds the lease, so the caller must not deliver.
+
+    renew=False acquires an unleased or expired lease: next_retry_at is null or
+    due. The sweeper uses this mode so it never steals a live lease.
+
+    renew=True also takes over a lease that is still live. Use it only on a
+    dispatch path whose enqueue already held the lease (manual replay), because
+    the replay route writes a future next_retry_at before it enqueues.
+
+    AsyncSessionLocal is imported lazily so a test harness that rebinds
+    app.database.AsyncSessionLocal is honoured.
+    """
+    from app.database import AsyncSessionLocal as _session_factory
+
+    async with _session_factory() as lease_session:
+        lease_now = utcnow()
+        lease_duration = lease_duration_sec()
+        lease_expiry = lease_now + timedelta(seconds=lease_duration)
+        lease_conditions = [
+            WebhookEvent.id == event_id,
+            WebhookEvent.status.in_([EventStatus.RETRYING, EventStatus.PENDING]),
+        ]
+        if not renew:
+            lease_conditions.append(
+                or_(
+                    WebhookEvent.next_retry_at.is_(None),
+                    WebhookEvent.next_retry_at <= lease_now,
+                )
+            )
+        claim_stmt = (
+            update(WebhookEvent)
+            .where(*lease_conditions)
+            .values(next_retry_at=lease_expiry)
+        )
+        claim_res = await lease_session.execute(claim_stmt)
+        await lease_session.commit()
+        rowcount = getattr(claim_res, "rowcount", 0)
+        if isinstance(rowcount, int) and rowcount > 0:
+            return True
+        if allow_missing:
+            exists = await lease_session.scalar(
+                select(WebhookEvent.id).where(WebhookEvent.id == event_id)
+            )
+            if exists is None:
+                return True
+        return False
 
 
 retry_worker = RetryWorker()

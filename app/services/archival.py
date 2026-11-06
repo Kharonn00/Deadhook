@@ -308,6 +308,12 @@ class ArchivalSweeper:
                             f"ArchivalSweeper finished: purged {summary.total_deleted} events, "
                             f"archived {summary.total_archived} in {summary.elapsed_ms}ms."
                         )
+
+                    if settings.PARTITION_MAINTENANCE_ENABLED:
+                        from app.services.partition import run_partition_maintenance
+                        part_res = await run_partition_maintenance(session=session)
+                        if part_res.get("dropped"):
+                            logger.info(f"Partition maintenance purged expired partitions: {part_res['dropped']}")
             except asyncio.CancelledError:
                 break
             except Exception as exc:

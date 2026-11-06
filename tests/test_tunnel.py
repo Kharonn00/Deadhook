@@ -11,7 +11,7 @@ from app.services.auth import generate_api_key, create_session_token
 from app.services.crypto import encrypt_payload
 from app.services.dispatcher import dispatch_event
 from app.services.tunnel import TunnelManager, tunnel_manager
-from tests.conftest import TestSessionLocal
+from tests.conftest import TestSessionLocal, get_event
 
 
 @pytest.mark.asyncio
@@ -269,7 +269,7 @@ async def test_dispatcher_tunnel_delivery_success(auth_user):
         assert received_frames[0]["headers"]["stripe-signature"] == "t=123,v1=abc"
 
         async with TestSessionLocal() as session:
-            ev = await session.get(WebhookEvent, "evt_dispatch_tun")
+            ev = await get_event(session, "evt_dispatch_tun")
             assert ev.status == EventStatus.DELIVERED
             assert ev.last_status_code == 200
             assert ev.attempts_count == 1
@@ -309,7 +309,7 @@ async def test_dispatcher_tunnel_missing_client_failover(auth_user):
         assert is_success is False
         assert "No active developer tunnel connected" in error
 
-        ev = await session.get(WebhookEvent, "evt_no_client")
+        ev = await get_event(session, "evt_no_client")
         assert ev.status == EventStatus.RETRYING
         assert ev.last_status_code == 503
         assert ev.attempts_count == 1

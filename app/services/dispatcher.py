@@ -141,6 +141,7 @@ async def dispatch_event(
     session: AsyncSession,
     event_id: str,
     is_manual_replay: bool = False,
+    force_probe: bool = False,
 ) -> Tuple[bool, Optional[str]]:
     """Executes a single delivery attempt for the given WebhookEvent.
     
@@ -168,6 +169,10 @@ async def dispatch_event(
         logger.error(f"Cannot dispatch event {event_id}: Endpoint not found")
         return False, "Endpoint not found"
 
+    effective_manual_replay = is_manual_replay or bool(
+        getattr(event, "manual_replay_count", 0) and event.manual_replay_count > 0
+    )
+
     if not endpoint.is_active:
         logger.warning(f"Endpoint {endpoint.slug} is inactive. Skipping dispatch for {event_id}")
         return False, "Endpoint inactive"
@@ -176,7 +181,7 @@ async def dispatch_event(
         logger.warning(f"Destination {event.destination.name} is inactive. Skipping dispatch for {event_id}")
         return False, "Destination inactive"
 
-    if not is_manual_replay and event.status in (
+    if not effective_manual_replay and event.status in (
         EventStatus.DELIVERED,
         EventStatus.DEAD_LETTER,
         EventStatus.FILTERED,
@@ -203,6 +208,7 @@ async def dispatch_event(
 
         attempt = DeliveryAttempt(
             event_id=event.id,
+            event_created_at=event.created_at,
             attempt_number=event.attempts_count + 1,
             target_url=endpoint.target_url,
             started_at=started_at,
@@ -213,14 +219,14 @@ async def dispatch_event(
             response_body=None,
             error_message=integrity_err,
             is_success=False,
-            is_manual_replay=is_manual_replay,
+            is_manual_replay=effective_manual_replay,
         )
         session.add(attempt)
         await session.commit()
         record_delivery_attempt(
             status_code_class="integrity_error",
             is_success=False,
-            is_manual_replay=is_manual_replay,
+            is_manual_replay=effective_manual_replay,
             latency_sec=latency_ms / 1000.0,
         )
         record_dead_letter(reason="integrity_error")
@@ -252,6 +258,7 @@ async def dispatch_event(
 
             attempt = DeliveryAttempt(
                 event_id=event.id,
+                event_created_at=event.created_at,
                 attempt_number=event.attempts_count + 1,
                 target_url=endpoint.target_url,
                 started_at=started_at,
@@ -262,14 +269,14 @@ async def dispatch_event(
                 response_body=None,
                 error_message=integrity_err,
                 is_success=False,
-                is_manual_replay=is_manual_replay,
+                is_manual_replay=effective_manual_replay,
             )
             session.add(attempt)
             await session.commit()
             record_delivery_attempt(
                 status_code_class="integrity_error",
                 is_success=False,
-                is_manual_replay=is_manual_replay,
+                is_manual_replay=effective_manual_replay,
                 latency_sec=latency_ms / 1000.0,
             )
             record_dead_letter(reason="proxy_integrity_error")
@@ -353,7 +360,7 @@ async def dispatch_event(
     # Downstream Circuit Breaker Check (Track 18)
     circuit_key = f"dst_{event.destination_id}" if event.destination_id else f"ep_{endpoint.id}"
     is_probe = False
-    if not (has_forwarder or is_tunnel_target) and not is_manual_replay:
+    if not (has_forwarder or is_tunnel_target) and not force_probe:
         can_dispatch, cooldown_sec, is_probe = await circuit_breaker.acquire_permit(circuit_key)
         if not can_dispatch:
             record_circuit_breaker_short_circuit()
@@ -426,7 +433,7 @@ async def dispatch_event(
         event.headers or {},
         event.id,
         attempt_num,
-        is_manual_replay,
+        effective_manual_replay,
         custom_headers=merged_custom_headers,
         trace_context=delivery_trace_ctx,
     )
@@ -667,6 +674,7 @@ async def dispatch_event(
     # Record delivery attempt
     attempt = DeliveryAttempt(
         event_id=event.id,
+        event_created_at=event.created_at,
         attempt_number=attempt_num,
         target_url=attempt_target_url,
         started_at=started_at,
@@ -677,7 +685,7 @@ async def dispatch_event(
         response_body=resp_body_snippet,
         error_message=error_msg,
         is_success=is_success,
-        is_manual_replay=is_manual_replay,
+        is_manual_replay=effective_manual_replay,
     )
     session.add(attempt)
 
@@ -705,7 +713,7 @@ async def dispatch_event(
     record_delivery_attempt(
         status_code_class=status_code_class,
         is_success=is_success,
-        is_manual_replay=is_manual_replay,
+        is_manual_replay=effective_manual_replay,
         latency_sec=latency_ms / 1000.0,
     )
 

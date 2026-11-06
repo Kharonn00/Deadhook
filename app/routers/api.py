@@ -46,6 +46,7 @@ from app.services.audit import record_audit_event, AuditEventType
 from app.services.tunnel import tunnel_manager
 from app.services.limiter import TokenBucketLimiter, limiter
 from app.services.queue import get_queue_broker
+from app.services.metrics import record_batch_replay
 from urllib.parse import urlparse, urlunparse
 from app.services.ssrf import (
     resolve_and_validate_proxy,
@@ -116,7 +117,11 @@ def _mask_proxy_url(proxy_url: Optional[str]) -> Optional[str]:
 
 
 # Helper to format endpoint response with full ingest URL
-def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointResponse:
+def _format_endpoint(
+    endpoint: Endpoint,
+    mask_secret: bool = False,
+    mask_signing_secret: bool = True,
+) -> EndpointResponse:
     if mask_secret and endpoint.secret_token:
         secret_display = f"{endpoint.secret_token[:6]}...{endpoint.secret_token[-4:]}"
         ingest_url = f"{settings.BASE_URL}/wh/{secret_display}"
@@ -146,7 +151,10 @@ def _format_endpoint(endpoint: Endpoint, mask_secret: bool = False) -> EndpointR
     else:
         provider_secret_display = endpoint.provider_secret
 
-    if mask_secret and getattr(endpoint, "signing_secret", None):
+    # Mask the signing secret together with the other secrets by default. A
+    # rotation response sets mask_signing_secret=False because the caller must
+    # read the new value one time.
+    if mask_secret and mask_signing_secret and getattr(endpoint, "signing_secret", None):
         ss = endpoint.signing_secret
         signing_secret_display = f"{ss[:6]}...{ss[-4:]}" if len(ss) > 10 else "********"
     else:
@@ -761,7 +769,9 @@ async def rotate_endpoint_signing_secret(
 
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
-    return _format_endpoint(endpoint)
+    # Return the new signing secret in plain text one time. Mask the ingest
+    # token and every other stored secret.
+    return _format_endpoint(endpoint, mask_secret=True, mask_signing_secret=False)
 
 
 # --- Endpoint Destinations (Multi-Destination Fan-Out) ---
@@ -1107,9 +1117,12 @@ async def replay_single_event(
             detail="Event has already been delivered successfully. To re-dispatch, provide ?force=true.",
         )
 
-    # Safe lease duration bound: (max_hops + 1) * max_timeout + margin = 4 * 120s + 30s = 510s
+    # Lease duration uses the shared safe-floor helper so the replay claim and
+    # the worker sweeper always agree on the lease length.
+    from app.services.worker import lease_duration_sec
+
     claim_now = utcnow()
-    lease_expiry = claim_now + timedelta(seconds=max(settings.WORKER_LEASE_DURATION_SEC, 510.0))
+    lease_expiry = claim_now + timedelta(seconds=lease_duration_sec())
 
     claimable_states = [
         EventStatus.DEAD_LETTER,
@@ -1119,9 +1132,11 @@ async def replay_single_event(
     if force:
         claimable_states.append(EventStatus.DELIVERED)
 
-    # Atomic claim: prevent duplicate delivery from rapid concurrent clicks
-    # Claim sets status=PENDING and next_retry_at=lease_expiry (> claim_now),
-    # so any concurrent replay click or active worker lease is rejected.
+    # Atomic claim: reject duplicate replay clicks. The claim sets status=PENDING
+    # and next_retry_at=lease_expiry. A second click sees a PENDING row whose
+    # next_retry_at is in the future, so the predicate does not match and the
+    # click is reported as in_flight. The future lease also keeps the database
+    # sweeper away from the row until the lease expires.
     claim_stmt = (
         update(WebhookEvent)
         .where(
@@ -1139,7 +1154,7 @@ async def replay_single_event(
         )
         .values(
             status=EventStatus.PENDING,
-            next_retry_at=claim_now,
+            next_retry_at=lease_expiry,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
         )
         .execution_options(synchronize_session=False)
@@ -1171,7 +1186,7 @@ async def batch_replay_events(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Replays dead-lettered webhooks with tenant scoping and batch bounding."""
+    """Replays dead-lettered webhooks with tenant scoping, time window filtering, and rate pacing."""
     allowed, retry_after = await replay_limiter.acquire(f"user_batch_replay:{user.id}", rate_per_minute=10, burst=2)
     if not allowed:
         wait_sec = int(retry_after) + 1
@@ -1187,54 +1202,111 @@ async def batch_replay_events(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Batch replay is restricted strictly to events in 'dead_letter' status.",
         )
+
+    target_endpoint: Optional[Endpoint] = None
+    if payload.endpoint_id:
+        ep_stmt = select(Endpoint).where(
+            Endpoint.id == payload.endpoint_id,
+            Endpoint.user_id == user.id,
+        )
+        ep_res = await db.execute(ep_stmt)
+        target_endpoint = ep_res.scalar_one_or_none()
+        if not target_endpoint:
+            raise HTTPException(status_code=404, detail="Endpoint not found")
+
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
     stmt = (
-        select(WebhookEvent.id)
+        select(WebhookEvent.id, WebhookEvent.created_at)
         .where(
             WebhookEvent.status == target_status,
             WebhookEvent.endpoint_id.in_(user_ep_subquery),
         )
-        .limit(500)
     )
 
     if payload.endpoint_id:
         stmt = stmt.where(WebhookEvent.endpoint_id == payload.endpoint_id)
 
-    res = await db.execute(stmt)
-    event_ids = res.scalars().all()
+    if payload.destination_id:
+        stmt = stmt.where(WebhookEvent.destination_id == payload.destination_id)
 
-    if not event_ids:
+    if payload.from_date:
+        from_val = payload.from_date.replace(tzinfo=None) if payload.from_date.tzinfo else payload.from_date
+        stmt = stmt.where(WebhookEvent.created_at >= from_val)
+
+    if payload.to_date:
+        to_val = payload.to_date.replace(tzinfo=None) if payload.to_date.tzinfo else payload.to_date
+        stmt = stmt.where(WebhookEvent.created_at <= to_val)
+
+    safe_limit = min(payload.limit, getattr(settings, "BATCH_REPLAY_MAX_LIMIT", 1000))
+    stmt = stmt.order_by(WebhookEvent.created_at.asc()).limit(safe_limit)
+
+    res = await db.execute(stmt)
+    candidates = list(res.all())
+
+    if not candidates:
         return BatchReplayResponse(
             replayed_count=0,
-            message=f"No events with status '{target_status.value}' found for replay",
+            message=f"No events with status '{target_status.value}' found matching criteria",
+            scheduled_window_sec=0.0,
+            rate_per_sec=0.0,
         )
 
+    # Compute effective dispatch rate
+    max_rate = getattr(settings, "BATCH_REPLAY_MAX_RATE_PER_SEC", 50.0)
+    default_rate = getattr(settings, "BATCH_REPLAY_DEFAULT_RATE_PER_SEC", 5.0)
+
+    if payload.rate_limit_per_second is not None:
+        effective_rate = min(max(payload.rate_limit_per_second, 0.1), max_rate)
+    elif target_endpoint is not None:
+        ep_rpm = getattr(target_endpoint, "rate_limit_per_minute", 60) or 60
+        effective_rate = min(ep_rpm / 60.0, default_rate)
+    else:
+        effective_rate = default_rate
+
+    effective_rate = max(effective_rate, 0.1)
+    interval_sec = 1.0 / effective_rate
     claim_now = utcnow()
-    claim_stmt = (
-        update(WebhookEvent)
-        .where(
-            WebhookEvent.id.in_(event_ids),
-            WebhookEvent.status == EventStatus.DEAD_LETTER,
+
+    claimed_events: List[tuple[str, float]] = []
+
+    for i, candidate in enumerate(candidates):
+        eid = candidate[0]
+        delay_sec = i * interval_sec
+        scheduled_at = claim_now + timedelta(seconds=delay_sec)
+
+        claim_stmt = (
+            update(WebhookEvent)
+            .where(
+                WebhookEvent.id == eid,
+                WebhookEvent.status == EventStatus.DEAD_LETTER,
+            )
+            .values(
+                status=EventStatus.PENDING,
+                next_retry_at=scheduled_at,
+                manual_replay_count=WebhookEvent.manual_replay_count + 1,
+            )
         )
-        .values(
-            status=EventStatus.PENDING,
-            next_retry_at=claim_now,
-            manual_replay_count=WebhookEvent.manual_replay_count + 1,
-        )
-        .returning(WebhookEvent.id)
-    )
-    claim_res = await db.execute(claim_stmt)
-    claimed_ids = list(claim_res.scalars().all())
+        claim_res = await db.execute(claim_stmt)
+        if claim_res.rowcount > 0:
+            claimed_events.append((eid, scheduled_at.timestamp()))
+
     await db.commit()
 
-    # Trigger async replay only for events actually claimed by this update
+    # Enqueue scheduled events to queue broker with rate pacing
     broker = get_queue_broker()
-    for eid in claimed_ids:
-        await broker.enqueue_dispatch(eid, is_manual_replay=True)
+    for eid, exec_ts in claimed_events:
+        await broker.enqueue_scheduled(eid, execute_at_timestamp=exec_ts, is_manual_replay=True)
+
+    replayed_count = len(claimed_events)
+    scheduled_window_sec = round((replayed_count - 1) * interval_sec, 2) if replayed_count > 1 else 0.0
+
+    record_batch_replay(replayed_count)
 
     return BatchReplayResponse(
-        replayed_count=len(claimed_ids),
-        message=f"Queued {len(claimed_ids)} events with status '{target_status.value}' for immediate replay",
+        replayed_count=replayed_count,
+        message=f"Queued {replayed_count} dead-letter events for paced replay at {effective_rate:.1f} req/s",
+        scheduled_window_sec=scheduled_window_sec,
+        rate_per_sec=round(effective_rate, 2),
     )
 
 

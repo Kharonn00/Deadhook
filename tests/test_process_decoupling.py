@@ -34,6 +34,7 @@ def test_production_mode_requires_redis_for_decoupled_modes():
             DEBUG=False,
             SECRET_KEY="a" * 32,
             PAYLOAD_ENCRYPTION_KEY="b" * 32,
+            DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/deadhook",
             PROCESS_MODE="api",
             QUEUE_BACKEND="builtin",
         )
@@ -43,6 +44,7 @@ def test_production_mode_requires_redis_for_decoupled_modes():
             DEBUG=False,
             SECRET_KEY="a" * 32,
             PAYLOAD_ENCRYPTION_KEY="b" * 32,
+            DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/deadhook",
             PROCESS_MODE="worker",
             QUEUE_BACKEND="builtin",
         )

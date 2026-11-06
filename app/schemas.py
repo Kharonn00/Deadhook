@@ -1,7 +1,7 @@
 import re
-from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_validator
+from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_validator, model_validator
 from typing import Annotated, Dict, Any, List, Optional, Literal
-from datetime import datetime
+from datetime import datetime, timezone
 from app.models import EventStatus
 from app.services.transform import parse_path
 
@@ -327,7 +327,12 @@ class ReplayResponse(BaseModel):
 
 class BatchReplayRequest(BaseModel):
     endpoint_id: Optional[str] = None
+    destination_id: Optional[str] = None
     status: Optional[EventStatus] = EventStatus.DEAD_LETTER
+    from_date: Optional[datetime] = None
+    to_date: Optional[datetime] = None
+    limit: int = Field(default=100, ge=1, le=1000)
+    rate_limit_per_second: Optional[float] = Field(default=None, ge=0.1, le=50.0)
 
     @field_validator("status")
     @classmethod
@@ -336,10 +341,27 @@ class BatchReplayRequest(BaseModel):
             raise ValueError("Batch replay is strictly restricted to dead_letter events")
         return EventStatus.DEAD_LETTER
 
+    @field_validator("from_date", "to_date", mode="after")
+    @classmethod
+    def ensure_utc_timezone(cls, v: Optional[datetime]) -> Optional[datetime]:
+        if v is not None:
+            if v.tzinfo is None:
+                return v.replace(tzinfo=timezone.utc)
+            return v.astimezone(timezone.utc)
+        return v
+
+    @model_validator(mode="after")
+    def validate_time_window(self) -> "BatchReplayRequest":
+        if self.from_date and self.to_date and self.from_date > self.to_date:
+            raise ValueError("from_date must not be greater than to_date")
+        return self
+
 
 class BatchReplayResponse(BaseModel):
     replayed_count: int
     message: str
+    scheduled_window_sec: float = 0.0
+    rate_per_sec: float = 0.0
 
 
 # --- Stats Schema ---

@@ -32,11 +32,17 @@ logger = logging.getLogger("deadhook")
 async def lifespan(app: FastAPI):
     web_concurrency = int(os.environ.get("WEB_CONCURRENCY", "1"))
     if web_concurrency > 1 and (settings.QUEUE_BACKEND == "builtin" or settings.STATE_BACKEND == "memory"):
-        logger.warning(
-            f"WEB_CONCURRENCY={web_concurrency} detected with process-local memory settings. "
-            "Rate limiters, circuit breakers, and deduplication state will not be shared across processes. "
-            "Set QUEUE_BACKEND='redis' and STATE_BACKEND='redis' for multi-process deployments."
+        message = (
+            f"WEB_CONCURRENCY={web_concurrency} with process-local memory settings. "
+            "Rate limiters, circuit breakers, and deduplication state are not shared "
+            "across processes. Set QUEUE_BACKEND='redis' and STATE_BACKEND='redis' "
+            "for multi-process deployments."
         )
+        if settings.DEBUG:
+            logger.warning(message)
+        else:
+            logger.critical(message)
+            raise RuntimeError(message)
 
     await init_redis_client()
 

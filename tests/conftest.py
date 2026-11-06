@@ -1,14 +1,22 @@
 import asyncio
 import os
+
+# Tests run in development mode by default. Set this BEFORE importing any app
+# module: app.config builds a module-level Settings() at import time and would
+# otherwise inherit DEBUG from the developer's .env file. Explicit kwarg values
+# in individual tests still take precedence over this environment variable.
+os.environ["DEBUG"] = "true"
+
 import pytest
 import pytest_asyncio
 import httpx
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 
 from app.database import Base, get_db
 import app.database as db_module
 from app.main import app
-from app.models import User
+from app.models import User, WebhookEvent
 from app.services.auth import hash_password, create_session_token
 from app.config import settings
 
@@ -27,6 +35,16 @@ def http_response(status_code: int = 200, content: bytes = b"", headers: dict | 
     httpx.AsyncClient.send with this factory.
     """
     return httpx.Response(status_code, content=content, headers=headers or {})
+
+
+async def get_event(session: AsyncSession, event_id: str):
+    """Fetch a WebhookEvent by id.
+
+    webhook_events uses a composite primary key (id, created_at) because the
+    table is partitioned by created_at. Session.get() needs both key values, so
+    use an explicit filtered select when only the id is known.
+    """
+    return await session.scalar(select(WebhookEvent).where(WebhookEvent.id == event_id))
 
 
 async def override_get_db():

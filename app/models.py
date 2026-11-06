@@ -11,12 +11,13 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     LargeBinary,
     JSON,
     Enum as SAEnum,
     Index,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, foreign
 
 from app.database import Base
 
@@ -481,7 +482,6 @@ class WebhookEvent(Base):
     destination_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     parent_event_id: Mapped[Optional[str]] = mapped_column(
         String(36),
-        ForeignKey("webhook_events.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
@@ -512,8 +512,13 @@ class WebhookEvent(Base):
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
     is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    def __init__(self, **kwargs):
+        if "created_at" not in kwargs or kwargs["created_at"] is None:
+            kwargs["created_at"] = utcnow()
+        super().__init__(**kwargs)
 
     # Relationships
     endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="events")
@@ -525,10 +530,12 @@ class WebhookEvent(Base):
     parent_event: Mapped[Optional["WebhookEvent"]] = relationship(
         "WebhookEvent",
         remote_side="WebhookEvent.id",
+        primaryjoin="foreign(WebhookEvent.parent_event_id) == WebhookEvent.id",
         back_populates="child_events",
     )
     child_events: Mapped[List["WebhookEvent"]] = relationship(
         "WebhookEvent",
+        primaryjoin="WebhookEvent.id == foreign(WebhookEvent.parent_event_id)",
         back_populates="parent_event",
         cascade="all, delete-orphan",
         lazy="selectin",
@@ -584,7 +591,12 @@ class DeliveryAttempt(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("att"))
     event_id: Mapped[str] = mapped_column(
         String(36),
-        ForeignKey("webhook_events.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    event_created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
         index=True,
         nullable=False,
     )
@@ -601,8 +613,22 @@ class DeliveryAttempt(Base):
     is_success: Mapped[bool] = mapped_column(Boolean, default=False)
     is_manual_replay: Mapped[bool] = mapped_column(Boolean, default=False)
 
+    def __init__(self, **kwargs):
+        if "event_created_at" not in kwargs or kwargs["event_created_at"] is None:
+            kwargs["event_created_at"] = utcnow()
+        super().__init__(**kwargs)
+
     # Relationships
     event: Mapped["WebhookEvent"] = relationship("WebhookEvent", back_populates="attempts")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["event_id", "event_created_at"],
+            ["webhook_events.id", "webhook_events.created_at"],
+            ondelete="CASCADE",
+        ),
+        Index("idx_delivery_attempts_event", "event_id", "event_created_at"),
+    )
 
 
 class EmailOtp(Base):
