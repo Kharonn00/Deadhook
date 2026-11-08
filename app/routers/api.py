@@ -10,7 +10,7 @@ from sqlalchemy import select, func, or_, and_, desc, delete, update
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db, AsyncSessionLocal
-from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, EndpointDestination, utcnow
+from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, EndpointDestination, PayloadSchemaField, PayloadSchemaDrift, utcnow
 from app.schemas import (
     EndpointCreate,
     EndpointUpdate,
@@ -35,6 +35,10 @@ from app.schemas import (
     LatencySlaStatus,
     MTLSValidateRequest,
     MTLSValidateResponse,
+    PayloadSchemaFieldResponse,
+    EndpointSchemaResponse,
+    PayloadSchemaDriftResponse,
+    SchemaResetResponse,
 )
 from app.services.dispatcher import dispatch_event
 from app.services.circuit_breaker import circuit_breaker, CircuitState
@@ -574,6 +578,14 @@ async def delete_endpoint(
     await db.execute(
         delete(WebhookEvent).where(WebhookEvent.endpoint_id == ep_id)
     )
+    # Schema metadata has no ORM relationship and the test engine does not
+    # enable SQLite foreign keys. Delete both tables explicitly.
+    await db.execute(
+        delete(PayloadSchemaField).where(PayloadSchemaField.endpoint_id == ep_id)
+    )
+    await db.execute(
+        delete(PayloadSchemaDrift).where(PayloadSchemaDrift.endpoint_id == ep_id)
+    )
     await db.delete(endpoint)
     await db.commit()
 
@@ -591,6 +603,160 @@ async def delete_endpoint(
     mtls_manager.invalidate(f"ep_{ep_id}")
 
     return None
+
+
+async def _get_owned_endpoint(
+    db: AsyncSession,
+    user: User,
+    id_or_slug: str,
+) -> Endpoint:
+    """Returns an endpoint owned by the current user or raises 404."""
+    stmt = select(Endpoint).where(
+        or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
+        Endpoint.user_id == user.id,
+    )
+    endpoint = await db.scalar(stmt)
+    if endpoint is None:
+        raise HTTPException(status_code=404, detail="Endpoint not found")
+    return endpoint
+
+
+def _split_type_names(raw: Optional[str]) -> List[str]:
+    """Splits a stored comma-separated type set into a list."""
+    if not raw:
+        return []
+    return [part.strip() for part in raw.split(",") if part.strip()]
+
+
+_SCHEMA_CHANGE_TYPES = {
+    "field_added",
+    "field_removed",
+    "field_readded",
+    "type_changed",
+}
+
+
+@router.get("/endpoints/{id_or_slug}/schema", response_model=EndpointSchemaResponse)
+async def get_endpoint_schema(
+    id_or_slug: str,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns the stored payload schema baseline for one endpoint."""
+    endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    result = await db.execute(
+        select(PayloadSchemaField)
+        .where(PayloadSchemaField.endpoint_id == endpoint.id)
+        .order_by(
+            PayloadSchemaField.is_active.desc(),
+            PayloadSchemaField.field_path.asc(),
+        )
+    )
+    fields = list(result.scalars().all())
+    last_observed = max((field.last_seen for field in fields), default=None)
+    response.headers["Cache-Control"] = "no-store"
+    return EndpointSchemaResponse(
+        endpoint_id=endpoint.id,
+        field_count=len(fields),
+        active_field_count=sum(1 for field in fields if field.is_active),
+        last_observed_at=last_observed,
+        fields=[
+            PayloadSchemaFieldResponse(
+                path=field.field_path,
+                types=_split_type_names(field.types),
+                is_baseline=field.is_baseline,
+                first_seen=field.first_seen,
+                last_seen=field.last_seen,
+                seen_count=field.seen_count,
+                missing_streak=field.missing_streak,
+                is_active=field.is_active,
+            )
+            for field in fields
+        ],
+    )
+
+
+@router.get(
+    "/endpoints/{id_or_slug}/schema/drifts",
+    response_model=List[PayloadSchemaDriftResponse],
+)
+async def list_endpoint_schema_drifts(
+    id_or_slug: str,
+    response: Response,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    change_type: Optional[str] = Query(None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Returns recent schema drift rows for one endpoint, newest first."""
+    endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    if change_type is not None and change_type not in _SCHEMA_CHANGE_TYPES:
+        raise HTTPException(status_code=400, detail="Unknown change_type")
+    stmt = select(PayloadSchemaDrift).where(
+        PayloadSchemaDrift.endpoint_id == endpoint.id
+    )
+    if change_type is not None:
+        stmt = stmt.where(PayloadSchemaDrift.change_type == change_type)
+    stmt = (
+        stmt.order_by(
+            desc(PayloadSchemaDrift.detected_at),
+            desc(PayloadSchemaDrift.id),
+        )
+        .offset(offset)
+        .limit(limit)
+    )
+    result = await db.execute(stmt)
+    drifts = list(result.scalars().all())
+    response.headers["Cache-Control"] = "no-store"
+    return [
+        PayloadSchemaDriftResponse(
+            id=drift.id,
+            endpoint_id=drift.endpoint_id,
+            event_id=drift.event_id,
+            change_type=drift.change_type,
+            field_path=drift.field_path,
+            previous_types=_split_type_names(drift.previous_types),
+            current_types=_split_type_names(drift.current_types),
+            detected_at=drift.detected_at,
+            notified_at=drift.notified_at,
+        )
+        for drift in drifts
+    ]
+
+
+@router.post(
+    "/endpoints/{id_or_slug}/schema/reset",
+    response_model=SchemaResetResponse,
+)
+async def reset_endpoint_schema(
+    id_or_slug: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Deletes the schema baseline and keeps the drift history."""
+    endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    result = await db.execute(
+        delete(PayloadSchemaField).where(
+            PayloadSchemaField.endpoint_id == endpoint.id
+        )
+    )
+    await db.commit()
+    deleted = max(0, getattr(result, "rowcount", 0) or 0)
+    record_audit_event(
+        event_type=AuditEventType.SCHEMA_BASELINE_RESET,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        resource_type="endpoint",
+        resource_id=endpoint.id,
+        resource_name=endpoint.name,
+        details={"deleted_fields": deleted},
+    )
+    return SchemaResetResponse(
+        deleted_fields=deleted,
+        message="Schema baseline reset. The next event starts a new baseline.",
+    )
 
 
 @router.get("/endpoints/{id_or_slug}/circuit", response_model=EndpointCircuitResponse)

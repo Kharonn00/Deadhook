@@ -1,4 +1,5 @@
 import hashlib
+from datetime import timedelta
 from functools import lru_cache
 from typing import Optional
 from fastapi import APIRouter, Request, Depends, HTTPException
@@ -10,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from pathlib import Path
 
 from app.database import get_db
-from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User
+from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, PayloadSchemaDrift, utcnow
 from app.services.auth import get_optional_user
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
@@ -350,6 +351,20 @@ async def endpoints_page(
         counts_res = await db.execute(counts_stmt)
         endpoint_event_counts = dict(counts_res.all())
 
+    schema_drift_counts: dict[str, int] = {}
+    if endpoints:
+        drift_cutoff = utcnow() - timedelta(days=7)
+        drift_stmt = (
+            select(PayloadSchemaDrift.endpoint_id, func.count(PayloadSchemaDrift.id))
+            .where(
+                PayloadSchemaDrift.endpoint_id.in_([ep.id for ep in endpoints]),
+                PayloadSchemaDrift.detected_at >= drift_cutoff,
+            )
+            .group_by(PayloadSchemaDrift.endpoint_id)
+        )
+        drift_res = await db.execute(drift_stmt)
+        schema_drift_counts = dict(drift_res.all())
+
     endpoint_circuit_status: dict[str, dict] = {}
     for ep in endpoints:
         endpoint_circuit_status[ep.id] = await circuit_breaker.get_status(f"ep_{ep.id}")
@@ -364,6 +379,7 @@ async def endpoints_page(
             "endpoints": endpoints,
             "endpoint_event_counts": endpoint_event_counts,
             "endpoint_circuit_status": endpoint_circuit_status,
+            "schema_drift_counts": schema_drift_counts,
             "tunnel_manager": tunnel_manager,
             "nav_active": "endpoints",
         },

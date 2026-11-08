@@ -67,6 +67,13 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Storage Immutability**: Transforms apply only at outbound dispatch; raw incoming bytes remain unmodified in the database.
 - **Live Preview API**: Validate rules against sample JSON payloads with real-time preview and latency metrics.
 
+### △ Payload Schema Drift
+- **Root-Event Analysis**: The worker reads a bounded batch of root events, so fan-out child copies do not inflate the counts.
+- **Structure Only**: Stores field paths and JSON/form type names. It never stores field values.
+- **Change Types**: `field_added`, `field_removed`, `field_readded`, and `type_changed`.
+- **Tenant View**: The endpoints page shows a seven-day change badge and a schema modal with fields and recent changes.
+- **Limits**: JSON and form-encoded payloads; 256 KB cap, 500 fields, depth 8; 7-day lookback and 90-day drift retention.
+
 ### 🛡️ Downstream Protection & Reliability
 - **Circuit Breaker**: Stops requests after 5 consecutive failures, enters cooldown (30s), probes with canary traffic, and automatically resets.
 - **Egress Domain Throttling**: Restricts outbound delivery to 1200 requests/minute per destination domain (burst: 50, concurrency cap: 20).
@@ -209,6 +216,9 @@ deadhook db current
 | | `PUT` | `/api/endpoints/{id_or_slug}` | Update targets, filters, headers, retention, and proxy rules |
 | | `DELETE` | `/api/endpoints/{id_or_slug}` | Delete endpoint and buffered event logs |
 | | `POST` | `/api/endpoints/{id_or_slug}/rotate-signing-secret` | Rotate inbound signing secret |
+| **Payload Schema** | `GET` | `/api/endpoints/{id_or_slug}/schema` | Read the payload schema baseline |
+| | `GET` | `/api/endpoints/{id_or_slug}/schema/drifts` | List recent schema changes |
+| | `POST` | `/api/endpoints/{id_or_slug}/schema/reset` | Reset the baseline and keep drift history |
 | **Circuit & SLA** | `GET` | `/api/endpoints/{id_or_slug}/circuit` | Inspect downstream circuit breaker status |
 | | `POST` | `/api/endpoints/{id_or_slug}/circuit/reset` | Manually reset open circuit breaker |
 | | `GET` | `/api/endpoints/{id_or_slug}/latency` | Query rolling p50/p95 latency SLA metrics |

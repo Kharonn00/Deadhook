@@ -511,6 +511,7 @@ class WebhookEvent(Base):
     manual_replay_count: Mapped[int] = mapped_column(Integer, default=0)
     idempotency_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
     is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    schema_analyzed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
@@ -582,6 +583,7 @@ class WebhookEvent(Base):
     __table_args__ = (
         Index("idx_worker_poll", "status", "next_retry_at"),
         Index("idx_retention_sweep", "status", "created_at"),
+        Index("idx_schema_pending", "schema_analyzed_at", "created_at"),
     )
 
 
@@ -674,4 +676,36 @@ class OAuthAccount(Base):
 
     __table_args__ = (
         Index("idx_provider_user_id", "provider", "provider_user_id", unique=True),
+    )
+
+
+class PayloadSchemaField(Base):
+    __tablename__ = "payload_schema_fields"
+
+    endpoint_id: Mapped[str] = mapped_column(String(36), ForeignKey("endpoints.id", ondelete="CASCADE"), primary_key=True)
+    field_path: Mapped[str] = mapped_column(String(512), primary_key=True)
+    types: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    is_baseline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    seen_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    missing_streak: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class PayloadSchemaDrift(Base):
+    __tablename__ = "payload_schema_drifts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("drf"))
+    endpoint_id: Mapped[str] = mapped_column(String(36), ForeignKey("endpoints.id", ondelete="CASCADE"), nullable=False, index=True)
+    event_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    change_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    field_path: Mapped[str] = mapped_column(String(512), nullable=False)
+    previous_types: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    current_types: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("idx_payload_schema_drifts_cooldown", "endpoint_id", "field_path", "change_type", "detected_at"),
     )

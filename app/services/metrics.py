@@ -20,7 +20,7 @@ INGEST_REQUESTS_TOTAL = Counter(
     ["provider", "status_code"],
 )
 
-# Buckets focused around the 15ms (< 0.015s) SLO target
+# Buckets cover sub-10ms through 1s
 INGEST_DURATION_SECONDS = Histogram(
     "deadhook_ingest_duration_seconds",
     "Time taken to process and persist an incoming webhook request.",
@@ -374,4 +374,39 @@ def record_batch_replay(events_count: int) -> None:
             BATCH_REPLAY_EVENTS_TOTAL.inc(events_count)
     except Exception as exc:
         logger.debug(f"Failed to record batch replay metrics: {exc}")
+
+
+# --- Payload Schema Drift Metrics (Track 31) ---
+
+PAYLOAD_SCHEMA_ANALYSIS_TOTAL = Counter(
+    "deadhook_payload_schema_analysis_total",
+    "Total number of webhook events processed by the payload schema analyzer.",
+    ["status"],
+)
+
+PAYLOAD_SCHEMA_DRIFTS_TOTAL = Counter(
+    "deadhook_payload_schema_drifts_total",
+    "Total number of payload schema drift changes detected.",
+    ["change_type"],
+)
+
+
+def record_payload_schema_analysis(status: str) -> None:
+    """Record a payload schema analysis event status ('analyzed', 'skipped', 'error')."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        PAYLOAD_SCHEMA_ANALYSIS_TOTAL.labels(status=status).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record payload schema analysis metric: {exc}")
+
+
+def record_payload_schema_drift(change_type: str) -> None:
+    """Record a payload schema drift detection by change_type."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        PAYLOAD_SCHEMA_DRIFTS_TOTAL.labels(change_type=change_type).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record payload schema drift metric: {exc}")
 

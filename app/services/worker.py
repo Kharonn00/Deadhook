@@ -9,10 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import AsyncSessionLocal
-from app.models import WebhookEvent, EventStatus, utcnow
+from app.models import WebhookEvent, EventStatus, Endpoint, PayloadSchemaDrift, utcnow
 from app.services.dispatcher import dispatch_event
 from app.services.queue import get_queue_broker
-from app.services.metrics import record_worker_sweep
+from app.services.metrics import (
+    record_worker_sweep,
+    record_payload_schema_analysis,
+    record_payload_schema_drift,
+)
+from app.services.schema_drift import analyze_event_schema
+from app.services.alert import send_schema_drift_alert
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +57,7 @@ class RetryWorker:
         self.is_running = False
         self._task: Optional[asyncio.Task] = None
         self._queue_task: Optional[asyncio.Task] = None
+        self._schema_task: Optional[asyncio.Task] = None
 
     async def start(self):
         """Starts the background retry worker loop and queue consumer."""
@@ -59,12 +66,16 @@ class RetryWorker:
         broker = get_queue_broker()
         if broker.backend_name == "redis":
             self._queue_task = asyncio.create_task(self._run_queue_consumer_loop())
+        if settings.SCHEMA_DRIFT_ENABLED:
+            self._schema_task = asyncio.create_task(self._run_schema_loop())
         logger.info(f"DeadHook RetryWorker started (Queue backend: {broker.backend_name}).")
 
     async def stop(self):
         """Stops the background retry worker and consumer cleanly."""
         self.is_running = False
-        tasks = [t for t in (self._task, self._queue_task) if t is not None]
+        tasks = [
+            t for t in (self._task, self._queue_task, self._schema_task) if t is not None
+        ]
         for t in tasks:
             t.cancel()
         for t in tasks:
@@ -74,6 +85,7 @@ class RetryWorker:
                 pass
         self._task = None
         self._queue_task = None
+        self._schema_task = None
         logger.info("DeadHook RetryWorker stopped.")
 
     async def _run_loop(self):
@@ -86,6 +98,130 @@ class RetryWorker:
                 logger.error(f"Unexpected error in RetryWorker loop: {e}", exc_info=True)
 
             await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
+
+    async def _run_schema_loop(self):
+        """Runs payload schema analysis on a fixed interval."""
+        while self.is_running:
+            try:
+                await self._process_schema_batch()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.error(
+                    f"Unexpected error in schema drift loop: {exc}", exc_info=True
+                )
+
+            await asyncio.sleep(settings.SCHEMA_DRIFT_INTERVAL_SEC)
+
+    async def _process_schema_batch(self) -> None:
+        """Analyzes one bounded batch of root events that have no schema mark."""
+        if not settings.SCHEMA_DRIFT_ENABLED:
+            return
+
+        cutoff = utcnow() - timedelta(days=settings.SCHEMA_DRIFT_LOOKBACK_DAYS)
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(WebhookEvent.id, WebhookEvent.created_at)
+                .where(
+                    WebhookEvent.schema_analyzed_at.is_(None),
+                    WebhookEvent.parent_event_id.is_(None),
+                    WebhookEvent.is_duplicate.is_(False),
+                    WebhookEvent.created_at >= cutoff,
+                )
+                .order_by(WebhookEvent.created_at.asc())
+                .limit(settings.SCHEMA_DRIFT_BATCH_SIZE)
+            )
+            candidates = result.all()
+
+        for event_id, created_at in candidates:
+            await self._process_schema_event(event_id, created_at)
+
+    async def _process_schema_event(self, event_id: str, created_at) -> None:
+        """Claims one event and analyzes its payload in one transaction.
+
+        The claim update and the analysis share one transaction. A failure
+        rolls back the claim, so the event stays eligible for a retry. The
+        endpoint row lock serialises baseline updates per endpoint on
+        PostgreSQL. SQLite ignores FOR UPDATE; it runs one worker in practice.
+        """
+        drift_payloads: list[dict] = []
+        drift_ids: list[str] = []
+        endpoint_name = ""
+        endpoint_id = ""
+
+        try:
+            async with AsyncSessionLocal() as session:
+                async with session.begin():
+                    claim = await session.execute(
+                        update(WebhookEvent)
+                        .where(
+                            WebhookEvent.id == event_id,
+                            WebhookEvent.created_at == created_at,
+                            WebhookEvent.schema_analyzed_at.is_(None),
+                        )
+                        .values(schema_analyzed_at=utcnow())
+                    )
+                    if getattr(claim, "rowcount", 0) != 1:
+                        record_payload_schema_analysis("skipped")
+                        return
+
+                    event = await session.scalar(
+                        select(WebhookEvent).where(
+                            WebhookEvent.id == event_id,
+                            WebhookEvent.created_at == created_at,
+                        )
+                    )
+                    if event is None:
+                        record_payload_schema_analysis("skipped")
+                        return
+
+                    endpoint = await session.scalar(
+                        select(Endpoint)
+                        .where(Endpoint.id == event.endpoint_id)
+                        .with_for_update()
+                    )
+                    if endpoint is None:
+                        record_payload_schema_analysis("skipped")
+                        return
+
+                    endpoint_id = endpoint.id
+                    endpoint_name = endpoint.name
+                    drifts = await analyze_event_schema(session, event)
+                    if drifts:
+                        await session.flush()
+                        for drift in drifts:
+                            drift_ids.append(drift.id)
+                            drift_payloads.append(
+                                {
+                                    "change_type": drift.change_type,
+                                    "field_path": drift.field_path,
+                                    "previous_types": drift.previous_types,
+                                    "current_types": drift.current_types,
+                                }
+                            )
+
+            record_payload_schema_analysis("analyzed")
+            for drift in drift_payloads:
+                record_payload_schema_drift(drift["change_type"])
+
+            if drift_payloads:
+                sent = await send_schema_drift_alert(
+                    endpoint_name, endpoint_id, drift_payloads
+                )
+                if sent:
+                    async with AsyncSessionLocal() as notify_session:
+                        await notify_session.execute(
+                            update(PayloadSchemaDrift)
+                            .where(PayloadSchemaDrift.id.in_(drift_ids))
+                            .values(notified_at=utcnow())
+                        )
+                        await notify_session.commit()
+        except Exception as exc:
+            record_payload_schema_analysis("error")
+            logger.error(
+                f"Payload schema analysis failed for event {event_id}: {exc}",
+                exc_info=True,
+            )
 
     async def _claim_lease(
         self, event_id: str, allow_missing: bool = False

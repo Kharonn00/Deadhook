@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 import app.database as db_module
-from app.models import Endpoint, WebhookEvent, EventStatus, utcnow
+from app.models import Endpoint, WebhookEvent, EventStatus, utcnow, PayloadSchemaField, PayloadSchemaDrift
 from app.services.redaction import redact_query_params
 
 logger = logging.getLogger(__name__)
@@ -262,6 +262,32 @@ async def execute_retention_sweep(
     return summary
 
 
+async def prune_payload_schema(
+    session: AsyncSession,
+    now: datetime | None = None,
+) -> tuple[int, int]:
+    """Deletes old schema drifts and stale inactive fields.
+
+    Active fields are never deleted: they are the current baseline. Only an
+    inactive field whose last sighting is older than the retention window is
+    removed. Returns (drifts_deleted, fields_deleted).
+    """
+    cutoff = (now or utcnow()) - timedelta(days=settings.SCHEMA_DRIFT_RETENTION_DAYS)
+    drift_result = await session.execute(
+        delete(PayloadSchemaDrift).where(PayloadSchemaDrift.detected_at < cutoff)
+    )
+    field_result = await session.execute(
+        delete(PayloadSchemaField).where(
+            PayloadSchemaField.is_active.is_(False),
+            PayloadSchemaField.last_seen < cutoff,
+        )
+    )
+    await session.commit()
+    drifts_deleted = max(0, getattr(drift_result, "rowcount", 0) or 0)
+    fields_deleted = max(0, getattr(field_result, "rowcount", 0) or 0)
+    return drifts_deleted, fields_deleted
+
+
 class ArchivalSweeper:
     """Background service running periodic data retention and cleanup sweeps."""
 
@@ -316,6 +342,13 @@ class ArchivalSweeper:
                         part_res = await run_partition_maintenance(session=session)
                         if part_res.get("dropped"):
                             logger.info(f"Partition maintenance purged expired partitions: {part_res['dropped']}")
+
+                    pruned_drifts, pruned_fields = await prune_payload_schema(session)
+                    if pruned_drifts or pruned_fields:
+                        logger.info(
+                            "ArchivalSweeper pruned schema metadata: "
+                            f"{pruned_drifts} drifts, {pruned_fields} inactive fields."
+                        )
             except asyncio.CancelledError:
                 break
             except Exception as exc:

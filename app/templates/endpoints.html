@@ -442,6 +442,11 @@
                                 <span>🛡️</span> DEDUP ({{ ep.deduplication_window_sec }}s)
                             </span>
                             {% endif %}
+                            {% if schema_drift_counts is defined and schema_drift_counts.get(ep.id) %}
+                            <span class="px-2 py-0.5 rounded text-xs font-semibold bg-amber-950 text-amber-300 border border-amber-700/60 flex items-center gap-1" title="Payload schema changes in the last 7 days">
+                                <span>△</span> SCHEMA: {{ schema_drift_counts[ep.id] }}
+                            </span>
+                            {% endif %}
                         </div>
                         <div class="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-3">
                             <span>Destination: <span class="font-mono text-indigo-400">{{ ep.target_url }}</span></span>
@@ -524,6 +529,13 @@
                             onclick="openTransformModal(this.dataset.epId, this.dataset.epName, this.dataset.epSlug, JSON.parse(this.dataset.epRules || 'null'))"
                             class="px-3 py-1.5 text-xs text-sky-300 hover:bg-sky-950/40 border border-sky-800/50 rounded-lg transition flex items-center gap-1">
                             <span>🔄</span> Transform
+                        </button>
+                        <button type="button"
+                            data-ep-id="{{ ep.id }}"
+                            data-ep-name="{{ ep.name }}"
+                            onclick="openSchemaModal(this.dataset.epId, this.dataset.epName)"
+                            class="px-3 py-1.5 text-xs text-amber-300 hover:bg-amber-950/40 border border-amber-800/50 rounded-lg transition flex items-center gap-1">
+                            <span>△</span> Schema
                         </button>
                         <button type="button"
                             data-ep-id="{{ ep.id }}"
@@ -1311,6 +1323,153 @@
             showToast("Network error saving rules", "error");
         }
     }
+
+    let currentSchemaEndpoint = null;
+
+    function openSchemaModal(epId, epName) {
+        currentSchemaEndpoint = epId;
+        document.getElementById('schema-modal-name').textContent = `Payload Schema: ${epName}`;
+        document.getElementById('schema-field-count').textContent = '-';
+        document.getElementById('schema-active-count').textContent = '-';
+        document.getElementById('schema-last-observed').textContent = '-';
+        document.getElementById('schema-fields-list').replaceChildren();
+        document.getElementById('schema-drifts-list').replaceChildren();
+        const status = document.getElementById('schema-status');
+        status.textContent = 'Loading...';
+        status.className = 'text-xs text-slate-400';
+        openDialogEl(document.getElementById('schema-modal'));
+        loadSchemaData(epId);
+    }
+
+    function closeSchemaModal() {
+        currentSchemaEndpoint = null;
+        closeDialogEl(document.getElementById('schema-modal'));
+    }
+
+    async function loadSchemaData(epId) {
+        const status = document.getElementById('schema-status');
+        try {
+            const [schemaRes, driftRes] = await Promise.all([
+                fetch(`/api/endpoints/${encodeURIComponent(epId)}/schema`),
+                fetch(`/api/endpoints/${encodeURIComponent(epId)}/schema/drifts?limit=50`)
+            ]);
+            if (!schemaRes.ok || !driftRes.ok) {
+                status.textContent = 'Unable to load schema data.';
+                status.className = 'text-xs text-rose-400';
+                return;
+            }
+            const schema = await schemaRes.json();
+            const drifts = await driftRes.json();
+            renderSchemaFields(schema);
+            renderSchemaDrifts(drifts);
+            status.textContent = schema.field_count
+                ? 'Baseline loaded.'
+                : 'No payload observed yet. The first event starts the baseline.';
+            status.className = 'text-xs text-slate-400';
+        } catch (err) {
+            status.textContent = 'Network error loading schema data.';
+            status.className = 'text-xs text-rose-400';
+        }
+    }
+
+    function schemaTypeList(types) {
+        return Array.isArray(types) && types.length ? types.join(', ') : '-';
+    }
+
+    function renderSchemaFields(schema) {
+        document.getElementById('schema-field-count').textContent = String(schema.field_count || 0);
+        document.getElementById('schema-active-count').textContent = String(schema.active_field_count || 0);
+        document.getElementById('schema-last-observed').textContent = schema.last_observed_at
+            ? new Date(schema.last_observed_at).toLocaleString()
+            : '-';
+
+        const list = document.getElementById('schema-fields-list');
+        list.replaceChildren();
+        if (!schema.fields || schema.fields.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'text-xs text-slate-500';
+            empty.textContent = 'No fields recorded.';
+            list.appendChild(empty);
+            return;
+        }
+        for (const field of schema.fields) {
+            const row = document.createElement('div');
+            row.className = 'px-2.5 py-2 rounded bg-slate-950 border border-slate-800';
+            const name = document.createElement('div');
+            name.className = 'font-mono text-xs text-slate-200 break-all';
+            name.textContent = field.path;
+            const meta = document.createElement('div');
+            meta.className = 'text-xs text-slate-400 mt-0.5';
+            const tags = [schemaTypeList(field.types)];
+            if (field.is_baseline) tags.push('baseline');
+            if (!field.is_active) tags.push('inactive');
+            tags.push(`seen ${field.seen_count}x`);
+            meta.textContent = tags.join(' · ');
+            row.appendChild(name);
+            row.appendChild(meta);
+            list.appendChild(row);
+        }
+    }
+
+    function renderSchemaDrifts(drifts) {
+        const list = document.getElementById('schema-drifts-list');
+        list.replaceChildren();
+        if (!drifts || drifts.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'text-xs text-slate-500';
+            empty.textContent = 'No changes recorded.';
+            list.appendChild(empty);
+            return;
+        }
+        const colors = {
+            field_added: 'text-amber-300',
+            field_removed: 'text-rose-300',
+            field_readded: 'text-emerald-300',
+            type_changed: 'text-sky-300'
+        };
+        for (const drift of drifts) {
+            const row = document.createElement('div');
+            row.className = 'px-2.5 py-2 rounded bg-slate-950 border border-slate-800';
+            const head = document.createElement('div');
+            head.className = 'text-xs font-semibold ' + (colors[drift.change_type] || 'text-slate-300');
+            head.textContent = String(drift.change_type || '').replace(/_/g, ' ');
+            const path = document.createElement('div');
+            path.className = 'font-mono text-xs text-slate-200 break-all mt-0.5';
+            path.textContent = drift.field_path;
+            const time = document.createElement('div');
+            time.className = 'text-xs text-slate-500 mt-0.5';
+            time.textContent = drift.detected_at
+                ? new Date(drift.detected_at).toLocaleString()
+                : '-';
+            row.appendChild(head);
+            row.appendChild(path);
+            row.appendChild(time);
+            list.appendChild(row);
+        }
+    }
+
+    async function resetSchemaBaseline() {
+        if (!currentSchemaEndpoint) return;
+        if (!window.confirm('Reset the schema baseline? The next event starts a new baseline. Drift history is kept.')) return;
+        try {
+            const res = await fetch(
+                `/api/endpoints/${encodeURIComponent(currentSchemaEndpoint)}/schema/reset`,
+                {
+                    method: 'POST',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                }
+            );
+            if (res.ok) {
+                showToast('Schema baseline reset');
+                await loadSchemaData(currentSchemaEndpoint);
+            } else {
+                const err = await res.json().catch(() => ({}));
+                showToast(err.detail || 'Failed to reset schema baseline', 'error');
+            }
+        } catch (err) {
+            showToast('Network error resetting schema baseline', 'error');
+        }
+    }
 </script>
 
 <!-- Dialog for Adding Fan-Out Destination -->
@@ -1415,6 +1574,56 @@
                 <button type="button" onclick="closeTransformModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Cancel</button>
                 <button type="button" onclick="saveTransformRules()" class="px-4 py-2 text-xs font-semibold bg-sky-700 hover:bg-sky-600 text-white rounded-lg transition shadow-lg shadow-sky-600/30">Save Transformation Rules</button>
             </div>
+        </div>
+    </div>
+</dialog>
+
+<!-- Dialog for Payload Schema Drift -->
+<dialog id="schema-modal" aria-labelledby="schema-modal-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full p-0 text-slate-100 shadow-2xl">
+    <div class="p-6 space-y-4">
+        <div class="flex items-center justify-between">
+            <h3 id="schema-modal-title" class="text-base font-bold text-white flex items-center gap-2">
+                <span>△</span> <span id="schema-modal-name">Payload Schema</span>
+            </h3>
+            <button type="button" onclick="closeSchemaModal()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
+                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+        </div>
+        <p class="text-xs text-slate-400">
+            Observed field paths and types. DeadHook stores structure only, never field values.
+        </p>
+
+        <div class="grid grid-cols-3 gap-3 text-xs">
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-slate-400">Fields</div>
+                <div id="schema-field-count" class="text-lg font-bold text-white">-</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-slate-400">Active</div>
+                <div id="schema-active-count" class="text-lg font-bold text-white">-</div>
+            </div>
+            <div class="bg-slate-950 border border-slate-800 rounded-lg p-3">
+                <div class="text-slate-400">Last observed</div>
+                <div id="schema-last-observed" class="text-xs font-semibold text-slate-200 mt-1">-</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+                <div class="text-xs font-semibold uppercase text-slate-400 mb-2">Fields</div>
+                <div id="schema-fields-list" class="space-y-1 max-h-[50vh] overflow-y-auto pr-1"></div>
+            </div>
+            <div>
+                <div class="text-xs font-semibold uppercase text-slate-400 mb-2">Recent changes</div>
+                <div id="schema-drifts-list" class="space-y-1 max-h-[50vh] overflow-y-auto pr-1"></div>
+            </div>
+        </div>
+
+        <div id="schema-status" class="text-xs text-slate-400">Loading...</div>
+
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="resetSchemaBaseline()" class="px-4 py-2 text-xs font-semibold bg-rose-900/60 hover:bg-rose-800 text-rose-200 border border-rose-700 rounded-lg">Reset baseline</button>
+            <button type="button" onclick="closeSchemaModal()" class="px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 rounded-lg">Close</button>
         </div>
     </div>
 </dialog>

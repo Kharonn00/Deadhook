@@ -97,3 +97,63 @@ async def send_latency_sla_alert(
                 logger.warning(f"Failed to send latency SLA alert: HTTP {resp.status_code}")
     except Exception as e:
         logger.error(f"Error sending latency SLA alert: {e}", exc_info=True)
+
+
+async def send_schema_drift_alert(
+    endpoint_name: str,
+    endpoint_id: str,
+    drifts: list[dict],
+) -> bool:
+    """Dispatches a notification when payload schema drift changes are detected.
+
+    Returns True only when the webhook accepts the message. A missing webhook,
+    an HTTP error, or a transport error returns False. The caller must not mark
+    the drift as notified when this returns False.
+    """
+    if not settings.ALERT_WEBHOOK_URL or not drifts:
+        return False
+
+    total_changes = len(drifts)
+    lines = []
+    for d in drifts[:10]:
+        change_type = d.get("change_type", "unknown")
+        field_path = d.get("field_path", "")
+        prev = d.get("previous_types") or "none"
+        curr = d.get("current_types") or "none"
+        lines.append(f"• {change_type}: {field_path} ({prev} -> {curr})")
+
+    if total_changes > 10:
+        lines.append(f"• +{total_changes - 10} more")
+
+    changes_summary = "\n".join(lines)
+    endpoint_link = f"{settings.BASE_URL}/endpoints-ui"
+
+    payload = {
+        "text": f"⚠️ [DeadHook Alert] Schema drift detected on {endpoint_name} ({total_changes} change{'s' if total_changes != 1 else ''})\n"
+                f"• Endpoint ID: `{endpoint_id}`\n"
+                f"{changes_summary}\n"
+                f"• View Endpoints: {endpoint_link}",
+        "attachments": [
+            {
+                "color": "#f59e0b",
+                "title": f"DeadHook Schema Drift: {endpoint_name}",
+                "fields": [
+                    {"title": "Endpoint", "value": endpoint_name, "short": True},
+                    {"title": "Endpoint ID", "value": endpoint_id, "short": True},
+                    {"title": "Changes Detected", "value": str(total_changes), "short": True},
+                    {"title": "Summary", "value": changes_summary, "short": False},
+                ],
+            }
+        ],
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.post(settings.ALERT_WEBHOOK_URL, json=payload)
+            if resp.status_code >= 400:
+                logger.warning(f"Failed to send schema drift alert: HTTP {resp.status_code}")
+                return False
+            return True
+    except Exception as e:
+        logger.error(f"Error sending schema drift alert: {e}", exc_info=True)
+        return False

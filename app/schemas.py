@@ -562,3 +562,41 @@ class MTLSValidateResponse(BaseModel):
     error: Optional[str] = None
     message: str
 
+
+# --- Payload Schema Drift Schemas (Track 31) ---
+
+class PayloadSchemaFieldResponse(BaseModel):
+    path: str
+    types: List[str]
+    is_baseline: bool
+    first_seen: datetime
+    last_seen: datetime
+    seen_count: int
+    missing_streak: int
+    is_active: bool
+
+
+class EndpointSchemaResponse(BaseModel):
+    endpoint_id: str
+    field_count: int
+    active_field_count: int
+    last_observed_at: Optional[datetime] = None
+    fields: List[PayloadSchemaFieldResponse]
+
+
+class PayloadSchemaDriftResponse(BaseModel):
+    id: str
+    endpoint_id: str
+    event_id: str
+    change_type: str
+    field_path: str
+    previous_types: List[str]
+    current_types: List[str]
+    detected_at: datetime
+    notified_at: Optional[datetime] = None
+
+
+class SchemaResetResponse(BaseModel):
+    deleted_fields: int
+    message: str
+
