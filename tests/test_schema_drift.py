@@ -11,6 +11,7 @@ result to the current model metadata. A model column with no matching
 migration fails the test.
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -80,6 +81,31 @@ def test_migration_chain_reaches_head(migrated_db) -> None:
     assert current == head, (
         f"Database is at revision {current!r}, but the newest migration is "
         f"{head!r}. Run 'alembic upgrade head'."
+    )
+
+
+def test_revision_ids_fit_alembic_version_column() -> None:
+    """Alembic stores revision IDs in VARCHAR(32). PostgreSQL enforces the limit.
+
+    SQLite ignores VARCHAR length, so a long revision passes the SQLite chain
+    and fails only on the production database. Keep every revision ID short.
+    """
+    too_long: list[tuple[str, str, int]] = []
+    for path in sorted((ROOT / "alembic" / "versions").glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        match = re.search(
+            r"^revision(?:\s*:\s*str)?\s*=\s*[\"']([^\"']+)[\"']",
+            text,
+            re.MULTILINE,
+        )
+        assert match, f"No revision ID in {path.name}"
+        revision = match.group(1)
+        if len(revision) > 32:
+            too_long.append((path.name, revision, len(revision)))
+
+    assert not too_long, (
+        "Revision IDs exceed alembic_version.version_num VARCHAR(32); "
+        f"PostgreSQL rejects them: {too_long}"
     )
 
 

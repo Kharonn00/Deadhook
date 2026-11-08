@@ -6,7 +6,7 @@ is not a delivery-signing secret. This revision gives each such endpoint a
 fresh 32-byte secret. Tenants must read the new value from the endpoint view
 before their consumer verifies the next delivery.
 
-Revision ID: 0013_rotate_legacy_signing_secrets
+Revision ID: 0013_rotate_legacy_secrets
 Revises: 0012_partition_webhook_events
 """
 
@@ -16,7 +16,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0013_rotate_legacy_signing_secrets"
+revision: str = "0013_rotate_legacy_secrets"
 down_revision: Union[str, None] = "0012_partition_webhook_events"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

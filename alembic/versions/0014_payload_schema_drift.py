@@ -1,7 +1,7 @@
 """Add payload schema drift detection tables and columns.
 
 Revision ID: 0014_payload_schema_drift
-Revises: 0013_rotate_legacy_signing_secrets
+Revises: 0013_rotate_legacy_secrets
 Create Date: 2026-11-07 23:00:00.000000
 
 """
@@ -10,7 +10,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision: str = "0014_payload_schema_drift"
-down_revision: Union[str, None] = "0013_rotate_legacy_signing_secrets"
+down_revision: Union[str, None] = "0013_rotate_legacy_secrets"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
