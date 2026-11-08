@@ -1,0 +1,57 @@
+"""Resolve the client IP address with opt-in proxy header trust.
+
+The socket peer is the only address a client cannot forge. Behind a proxy, the
+peer is the proxy, so every tenant shares one rate-limit bucket. Enable
+TRUST_PROXY_HEADERS only when a trusted proxy sits in front of the app, and
+list the proxy addresses or CIDRs in TRUSTED_PROXY_CIDRS.
+
+The resolver walks X-Forwarded-For from the right and returns the first address
+that is not a trusted proxy. A client can prepend arbitrary entries, so the
+right side is the part written by the trusted proxy.
+"""
+
+import ipaddress
+from typing import Optional
+
+from fastapi import Request
+
+from app.config import settings
+
+
+def _parse_ip(value: str) -> Optional[ipaddress._BaseAddress]:
+    try:
+        return ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+
+
+def _is_trusted_proxy(value: str) -> bool:
+    address = _parse_ip(value)
+    if address is None:
+        return False
+    for entry in settings.trusted_proxy_cidrs:
+        try:
+            if address in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def get_client_ip(request: Request) -> str:
+    """Return the client IP. Trust X-Forwarded-For only from a trusted peer."""
+    peer = request.client.host if request.client else "unknown"
+    if not settings.TRUST_PROXY_HEADERS:
+        return peer
+    if not _is_trusted_proxy(peer):
+        return peer
+
+    forwarded = request.headers.get("x-forwarded-for", "")
+    hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+    for hop in reversed(hops):
+        address = _parse_ip(hop)
+        if address is None:
+            continue
+        if not _is_trusted_proxy(str(address)):
+            return str(address)
+    return peer

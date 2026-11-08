@@ -1,8 +1,9 @@
 import re
-from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_serializer, field_validator, model_validator
 from typing import Annotated, Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone
 from app.models import EventStatus
+from app.services.redaction import redact_query_params
 from app.services.transform import parse_path
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -315,6 +316,11 @@ class EventDetailResponse(EventResponse):
     query_params: Dict[str, Any]
     payload_preview: str
     attempts: List[DeliveryAttemptResponse] = []
+
+    @field_serializer("query_params")
+    def serialize_query_params(self, value: Dict[str, Any]) -> Dict[str, Any]:
+        """Mask credential-bearing query parameters in every API response."""
+        return redact_query_params(value)
 
 
 # --- Replay Schemas ---

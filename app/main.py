@@ -15,6 +15,7 @@ import app.database as db_module
 from app.database import init_db
 from app.services.partition import ensure_monthly_partitions
 from app.services.redis_client import init_redis_client, close_redis_client
+from app.services.auth import is_allowed_host
 from app.services.worker import retry_worker
 from app.services.archival import archival_sweeper
 from app.services.queue import get_queue_broker
@@ -199,6 +200,41 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class HostHeaderValidationMiddleware:
+    """Rejects requests whose Host header is not an allowed domain (F-10).
+
+    /healthz is exempt. A platform health probe can use an internal host name
+    that is not in ALLOWED_HOSTS. The health response carries no tenant data.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http" or scope.get("path") == "/healthz":
+            await self.app(scope, receive, send)
+            return
+
+        host = None
+        for key, value in scope.get("headers", []):
+            if key.lower() == b"host":
+                host = value.decode("latin-1")
+                break
+
+        if not is_allowed_host(host):
+            response = JSONResponse(
+                status_code=400,
+                content={"detail": "Invalid Host header"},
+            )
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(HostHeaderValidationMiddleware)
 
 
 @app.middleware("http")

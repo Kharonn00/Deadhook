@@ -190,23 +190,26 @@ async def test_replay_mutual_exclusion_lease(auth_client, auth_user):
     mock_broker = AsyncMock()
     mock_broker.enqueue_dispatch = AsyncMock(return_value=True)
 
-    # First claim succeeds and enters 'replaying' status with a future next_retry_at lease
+    # First claim succeeds and marks the event due. The route does not write a
+    # lease; the queue consumer and the sweeper race on one due-lease claim.
     with patch("app.routers.api.get_queue_broker", return_value=mock_broker):
         res1 = await auth_client.post("/api/events/evt_lease_mutex_test/replay")
         assert res1.status_code == 200
         assert res1.json()["status"] == "replaying"
 
-        # Verify next_retry_at was set into the future
+        # Verify the event is PENDING with a short enqueue guard.
         async with TestSessionLocal() as session:
             ev = await get_event(session, "evt_lease_mutex_test")
+            assert ev.status == EventStatus.PENDING
             assert ev.next_retry_at is not None
             retry_at = ev.next_retry_at
             if retry_at.tzinfo is None:
                 from datetime import timezone
                 retry_at = retry_at.replace(tzinfo=timezone.utc)
             assert retry_at > utcnow()
+            assert ev.manual_replay_count == 1
 
-        # Second claim while lease is active is rejected as in_flight
+        # Second claim while the event is PENDING is rejected as in_flight.
         res2 = await auth_client.post("/api/events/evt_lease_mutex_test/replay")
         assert res2.status_code == 200
         assert res2.json()["status"] == "in_flight"

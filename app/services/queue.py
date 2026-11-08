@@ -31,15 +31,13 @@ async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False)
     from app.services.worker import claim_event_lease
 
     try:
-        # Take the delivery lease before dispatch. Without a lease the database
-        # sweeper can claim the same PENDING row during the dispatch window and
-        # deliver the event a second time.
-        #
-        # A manual replay already holds a live lease: the replay route writes a
-        # future next_retry_at before it enqueues. Renew that lease instead of
-        # acquiring a due one. An acquire would fail on a live lease and drop
-        # every manual replay until the lease expires.
-        if not await claim_event_lease(event_id, renew=is_manual_replay):
+        # Take the delivery lease before dispatch. The replay route writes a
+        # short enqueue guard, so the consumer may claim within the guard. The
+        # database sweeper uses the strict due time. Only one claim can win.
+        if not await claim_event_lease(
+            event_id,
+            short_lease_tolerance_sec=settings.REPLAY_ENQUEUE_GUARD_SEC,
+        ):
             logger.info(
                 "Skipping background dispatch for %s: lease already held by another dispatcher",
                 event_id,

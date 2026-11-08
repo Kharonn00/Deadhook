@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
+from app.services.client_ip import get_client_ip
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.limiter import limiter, TokenBucketLimiter
@@ -146,14 +147,16 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     3. Verifies cryptographic signature if endpoint has provider_secret configured.
     4. Persists to durable storage immediately.
     5. Triggers immediate background dispatch to downstream destination.
-    6. Responds HTTP 202 Accepted in < 15ms.
+    6. Responds HTTP 202 Accepted after a durable write and a queue enqueue.
+       Latency depends on the storage and queue backends. No fixed bound is
+       claimed.
     """
     start_time = time.perf_counter()
     provider_name = "generic"
     payload_size = 0
 
     # Pre-authentication client IP rate limiter to protect against flood attacks
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     ip_allowed, ip_retry_after = await ingest_ip_limiter.acquire(
         f"ingest_ip:{client_ip}",
         rate_per_minute=120,
@@ -195,7 +198,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     payload_size = len(raw_payload)
     headers_dict = dict(request.headers)
     query_params_dict = dict(request.query_params)
-    source_ip = request.client.host if request.client else None
+    source_ip = get_client_ip(request)
     content_type = request.headers.get("content-type")
 
     # Find endpoint via in-memory TTL cache, falling back to database query
@@ -211,14 +214,25 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             )
             .options(selectinload(Endpoint.destinations))
         )
-        res = await db.execute(stmt)
-        db_endpoint = res.scalar_one_or_none()
+        res = await db.execute(
+            stmt.order_by(Endpoint.created_at.asc(), Endpoint.id.asc()).limit(2)
+        )
+        matches = res.scalars().all()
 
-        if not db_endpoint:
+        if not matches:
             record_ingest(provider_name, status.HTTP_404_NOT_FOUND, time.perf_counter() - start_time, payload_size)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Webhook endpoint not found",
+            )
+        db_endpoint = matches[0]
+        if len(matches) > 1:
+            # Legacy data can contain a slug equal to another endpoint's token.
+            # Serve the oldest match instead of raising MultipleResultsFound.
+            logger.critical(
+                "Ambiguous ingest identifier matches more than one endpoint. "
+                "Serving endpoint '%s'. Rename the colliding slug.",
+                db_endpoint.slug,
             )
         endpoint = set_cached_endpoint(db_endpoint)
 

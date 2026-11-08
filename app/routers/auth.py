@@ -13,6 +13,7 @@ from sqlalchemy.orm import selectinload
 from app.config import settings
 from app.database import get_db
 from app.models import ApiKey, User, OAuthAccount
+from app.services.client_ip import get_client_ip
 from app.schemas import (
     ApiKeyCreate,
     ApiKeyCreatedResponse,
@@ -37,7 +38,6 @@ from app.services.auth import (
     verify_totp_code,
     generate_backup_codes,
     verify_and_consume_backup_code,
-    create_email_otp,
     verify_email_otp,
     generate_api_key,
     get_current_user,
@@ -86,7 +86,7 @@ async def register(
 ) -> User:
     """Register a new user account and set a session cookie."""
     _enforce_csrf(request)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     allowed, retry_after = await auth_limiter.acquire(f"reg:{client_ip}", rate_per_minute=10, burst=5)
     if not allowed:
         wait_sec = int(retry_after) + 1
@@ -139,7 +139,7 @@ async def login(
 ) -> User:
     """Authenticate with email and password and set a session cookie."""
     _enforce_csrf(request)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     allowed, retry_after = await auth_limiter.acquire(f"login:{client_ip}", rate_per_minute=15, burst=5)
     if not allowed:
         wait_sec = int(retry_after) + 1
@@ -221,7 +221,7 @@ async def verify_2fa_challenge(
             detail="Two-factor authentication challenge has expired. Please log in again.",
         )
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     for limiter_key in (f"2fa_chal:{user_id}", f"2fa_ip:{client_ip}"):
         allowed, retry_after = await auth_limiter.acquire(limiter_key, rate_per_minute=10, burst=5)
         if not allowed:
@@ -380,7 +380,7 @@ async def enable_two_factor(
         event_type=AuditEventType.TWO_FACTOR_ENABLED,
         actor_user_id=user.id,
         actor_email=user.email,
-        actor_ip=request.client.host if request and request.client else None,
+        actor_ip=get_client_ip(request) if request else None,
         resource_type="user",
         resource_id=user.id,
         details={"method": "totp"},
@@ -400,7 +400,7 @@ async def disable_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Disable 2FA after verifying the account password and 2FA code."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     for limiter_key in (f"2fa_dis:{user.id}", f"2fa_ip:{client_ip}"):
         allowed, retry_after = await auth_limiter.acquire(limiter_key, rate_per_minute=10, burst=5)
         if not allowed:
@@ -464,32 +464,16 @@ async def request_email_otp(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Generate and dispatch a 6-digit login PIN to the specified email."""
+    """Fail closed until an outbound email transport is configured.
+
+    No transport exists in this repository, so no code can be delivered. A 503
+    is honest. The previous 200 response claimed a dispatch that never happened.
+    """
     _enforce_csrf(request)
-    client_ip = request.client.host if request.client else "unknown"
-    allowed, retry_after = await auth_limiter.acquire(f"otp_req:{client_ip}", rate_per_minute=5, burst=3)
-    if not allowed:
-        wait_sec = int(retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Too many OTP requests. Please try again in {wait_sec} seconds.",
-            headers={"Retry-After": str(wait_sec)},
-        )
-
-    clean_email = payload.email.lower().strip()
-    email_allowed, _ = await auth_limiter.acquire(f"otp_req_email:{clean_email}", rate_per_minute=3, burst=2)
-    if not email_allowed:
-        return {"message": "A 6-digit verification code has been dispatched to your email address."}
-
-    u_query = select(User).where(User.email == clean_email, User.is_active.is_(True))
-    u_res = await db.execute(u_query)
-    user = u_res.scalar_one_or_none()
-
-    if user:
-        await create_email_otp(db, email=clean_email, user_id=user.id, purpose="login")
-
-    # Generic response to prevent user account enumeration
-    return {"message": "A 6-digit verification code has been dispatched to your email address."}
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Email OTP delivery is not configured.",
+    )
 
 
 @router.post("/auth/otp/verify", response_model=UserResponse)
@@ -501,7 +485,7 @@ async def verify_email_otp_login(
 ) -> User:
     """Verify a 6-digit login PIN and issue an authenticated session cookie or 2FA challenge."""
     _enforce_csrf(request)
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     allowed, retry_after = await auth_limiter.acquire(f"otp_ver:{client_ip}", rate_per_minute=10, burst=5)
     if not allowed:
         wait_sec = int(retry_after) + 1

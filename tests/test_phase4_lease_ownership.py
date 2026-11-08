@@ -1,0 +1,178 @@
+"""Phase 4 tests: one owner per delivery lease.
+
+The replay route marks an event due instead of writing a future lease. The
+queue consumer and the database sweeper then race on one atomic due-lease
+claim. These tests prove that a live lease cannot be stolen, that the sweeper
+skips a live lease, and that a manual replay delivers exactly once.
+"""
+
+import asyncio
+from datetime import timedelta, timezone
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+from sqlalchemy import select, update
+
+from app import database
+from app.models import Endpoint, WebhookEvent, EventStatus, utcnow
+from app.services.dispatcher import dispatch_event
+from app.services.queue import _dispatch_in_background
+from app.services.worker import RetryWorker, claim_event_lease
+from tests.conftest import TestSessionLocal
+
+
+async def _seed_event(
+    auth_user,
+    *,
+    status: EventStatus,
+    next_retry_at=None,
+    manual_replay_count: int = 0,
+) -> str:
+    async with database.AsyncSessionLocal() as session:
+        endpoint = Endpoint(
+            user_id=auth_user.id,
+            name="Lease Store",
+            slug=f"lease-{utcnow().timestamp()}",
+            target_url="http://mock-destination.local/webhook",
+            secret_token=f"lease_token_{utcnow().timestamp()}",
+        )
+        session.add(endpoint)
+        await session.commit()
+        await session.refresh(endpoint)
+
+        event = WebhookEvent(
+            endpoint_id=endpoint.id,
+            http_method="POST",
+            headers={"content-type": "application/json"},
+            raw_payload=b'{"lease": true}',
+            status=status,
+            next_retry_at=next_retry_at,
+            manual_replay_count=manual_replay_count,
+        )
+        session.add(event)
+        await session.commit()
+        await session.refresh(event)
+        return event.id
+
+
+@pytest.mark.asyncio
+async def test_live_lease_is_not_claimable(setup_test_db, auth_user):
+    event_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=utcnow() + timedelta(seconds=600),
+        manual_replay_count=1,
+    )
+    assert await claim_event_lease(event_id) is False
+
+    async with database.AsyncSessionLocal() as session:
+        await session.execute(
+            update(WebhookEvent)
+            .where(WebhookEvent.id == event_id)
+            .values(next_retry_at=utcnow() - timedelta(seconds=1))
+        )
+        await session.commit()
+
+    assert await claim_event_lease(event_id) is True
+
+
+@pytest.mark.asyncio
+async def test_short_enqueue_guard_needs_the_tolerance(setup_test_db, auth_user):
+    event_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=utcnow() + timedelta(seconds=0.5),
+        manual_replay_count=1,
+    )
+    # The strict claim refuses a live guard.
+    assert await claim_event_lease(event_id) is False
+    # The queue consumer may claim inside the enqueue guard.
+    assert await claim_event_lease(event_id, short_lease_tolerance_sec=2.0) is True
+
+
+@pytest.mark.asyncio
+async def test_sweeper_skips_a_live_lease(setup_test_db, auth_user, monkeypatch):
+    monkeypatch.setattr("app.services.worker.AsyncSessionLocal", TestSessionLocal)
+    event_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=utcnow() + timedelta(seconds=600),
+        manual_replay_count=1,
+    )
+    worker = RetryWorker()
+    worker.is_running = True
+    assert await worker._fetch_and_claim_due_retries(10) == []
+
+    async with database.AsyncSessionLocal() as session:
+        await session.execute(
+            update(WebhookEvent)
+            .where(WebhookEvent.id == event_id)
+            .values(next_retry_at=utcnow() - timedelta(seconds=1))
+        )
+        await session.commit()
+
+    assert event_id in await worker._fetch_and_claim_due_retries(10)
+
+
+@pytest.mark.asyncio
+async def test_replay_of_in_flight_event_reports_in_flight(auth_client, auth_user):
+    event_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=utcnow() + timedelta(seconds=600),
+    )
+    response = await auth_client.post(f"/api/events/{event_id}/replay")
+    assert response.status_code == 200
+    assert response.json()["status"] == "in_flight"
+
+
+@pytest.mark.asyncio
+async def test_replay_route_writes_short_guard_and_enqueues(auth_client, auth_user):
+    event_id = await _seed_event(auth_user, status=EventStatus.DEAD_LETTER)
+    broker = AsyncMock()
+    broker.enqueue_dispatch = AsyncMock(return_value=True)
+
+    with patch("app.routers.api.get_queue_broker", return_value=broker):
+        response = await auth_client.post(f"/api/events/{event_id}/replay")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "replaying"
+    broker.enqueue_dispatch.assert_awaited_once_with(event_id, is_manual_replay=True)
+
+    async with TestSessionLocal() as session:
+        row = await session.scalar(
+            select(WebhookEvent).where(WebhookEvent.id == event_id)
+        )
+    assert row.status == EventStatus.PENDING
+    assert row.next_retry_at is not None
+    retry_at = row.next_retry_at
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    assert retry_at > utcnow()
+    assert row.manual_replay_count == 1
+
+
+@pytest.mark.asyncio
+async def test_only_the_lease_winner_can_dispatch(setup_test_db, auth_user, monkeypatch):
+    monkeypatch.setattr("app.services.worker.AsyncSessionLocal", TestSessionLocal)
+    event_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=None,
+        manual_replay_count=1,
+    )
+    worker = RetryWorker()
+    worker.is_running = True
+    assert await worker._fetch_and_claim_due_retries(10) == [event_id]
+
+    mock_send = AsyncMock(return_value=httpx.Response(200, json={"ok": True}))
+    with patch.object(httpx.AsyncClient, "send", mock_send):
+        # The broker consumer loses the race and must not dispatch.
+        await _dispatch_in_background(event_id, is_manual_replay=True)
+        assert mock_send.call_count == 0
+
+        # The lease owner dispatches once.
+        async with database.AsyncSessionLocal() as session:
+            await dispatch_event(session, event_id, is_manual_replay=True)
+        assert mock_send.call_count == 1

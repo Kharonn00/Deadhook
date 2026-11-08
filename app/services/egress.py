@@ -21,6 +21,7 @@ class EgressDomainGuard:
     def __init__(self):
         self._semaphores: Dict[str, asyncio.Semaphore] = {}
         self._active_counts: Dict[str, int] = {}
+        self._waiting_counts: Dict[str, int] = {}
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _get_semaphore(self, domain: str, max_concurrent: int) -> asyncio.Semaphore:
@@ -29,6 +30,7 @@ class EgressDomainGuard:
         if self._loop != current_loop:
             self._semaphores.clear()
             self._active_counts.clear()
+            self._waiting_counts.clear()
             self._loop = current_loop
 
         if domain not in self._semaphores:
@@ -47,10 +49,9 @@ class EgressDomainGuard:
         timeout = timeout_sec or getattr(settings, "EGRESS_DOMAIN_ACQUIRE_TIMEOUT_SEC", 2.0)
 
         sem = self._get_semaphore(domain, limit)
+        self._waiting_counts[domain] = self._waiting_counts.get(domain, 0) + 1
         try:
             await asyncio.wait_for(sem.acquire(), timeout=timeout)
-            self._active_counts[domain] = self._active_counts.get(domain, 0) + 1
-            return True
         except asyncio.TimeoutError:
             record_egress_domain_concurrency_limit(domain)
             logger.warning(
@@ -58,14 +59,31 @@ class EgressDomainGuard:
                 f"Timed out after {timeout:.1f}s waiting for available slot."
             )
             return False
+        finally:
+            waiting = self._waiting_counts.get(domain, 1) - 1
+            if waiting > 0:
+                self._waiting_counts[domain] = waiting
+            else:
+                self._waiting_counts.pop(domain, None)
+
+        self._active_counts[domain] = self._active_counts.get(domain, 0) + 1
+        return True
 
     def release(self, domain: str) -> None:
-        """Releases an active connection slot for the destination domain."""
+        """Releases a connection slot and evicts an idle domain entry."""
         sem = self._semaphores.get(domain)
-        if sem is not None:
-            sem.release()
-            current = self._active_counts.get(domain, 1)
-            self._active_counts[domain] = max(0, current - 1)
+        if sem is None:
+            return
+        sem.release()
+        current = self._active_counts.get(domain, 1)
+        remaining = max(0, current - 1)
+        self._active_counts[domain] = remaining
+        # Evict a domain only when no connection is active and no caller is
+        # waiting. A bounded map stops attacker-chosen domains from growing
+        # process memory without limit.
+        if remaining == 0 and self._waiting_counts.get(domain, 0) == 0:
+            self._semaphores.pop(domain, None)
+            self._active_counts.pop(domain, None)
 
     @asynccontextmanager
     async def guard(

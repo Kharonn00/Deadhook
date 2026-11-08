@@ -88,11 +88,13 @@ class RetryWorker:
             await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
     async def _claim_lease(
-        self, event_id: str, allow_missing: bool = False, renew: bool = False
+        self, event_id: str, allow_missing: bool = False
     ) -> bool:
-        """Atomically claims or renews a delivery lease to prevent duplicate dispatch."""
+        """Atomically claims a due delivery lease to prevent duplicate dispatch."""
         return await claim_event_lease(
-            event_id, allow_missing=allow_missing, renew=renew
+            event_id,
+            allow_missing=allow_missing,
+            short_lease_tolerance_sec=settings.REPLAY_ENQUEUE_GUARD_SEC,
         )
 
     async def _run_queue_consumer_loop(self):
@@ -113,12 +115,12 @@ class RetryWorker:
                         async with sem:
                             if not self.is_running:
                                 return
-                            # The dispatch queue carries replay and immediate
-                            # events only. A replay enqueue already holds a live
-                            # lease, so renew it; an immediate event has no lease
-                            # and is acquired here.
+                            # The replay route marks the event due instead of
+                            # writing a lease. Claim the due lease here; the
+                            # sweeper may race for the same row, and only one
+                            # claim wins.
                             if not await self._claim_lease(
-                                eid, allow_missing=True, renew=True
+                                eid, allow_missing=True
                             ):
                                 return
                             try:
@@ -248,19 +250,19 @@ class RetryWorker:
 async def claim_event_lease(
     event_id: str,
     allow_missing: bool = False,
-    renew: bool = False,
+    short_lease_tolerance_sec: float = 0.0,
 ) -> bool:
-    """Atomically claims or renews a delivery lease for one event.
+    """Atomically claim a due delivery lease for one event.
 
     The caller owns the event only when this returns True. A False result means
-    another dispatcher already holds the lease, so the caller must not deliver.
+    another dispatcher already holds a live lease, so the caller must not
+    deliver.
 
-    renew=False acquires an unleased or expired lease: next_retry_at is null or
-    due. The sweeper uses this mode so it never steals a live lease.
-
-    renew=True also takes over a lease that is still live. Use it only on a
-    dispatch path whose enqueue already held the lease (manual replay), because
-    the replay route writes a future next_retry_at before it enqueues.
+    A lease is claimable when the row is PENDING or RETRYING and next_retry_at
+    is null or due. ``short_lease_tolerance_sec`` also accepts a lease that
+    expires within that window. Use it only for the replay enqueue guard (a
+    value near one second). A live delivery lease is hundreds of seconds long,
+    so the tolerance cannot steal it.
 
     AsyncSessionLocal is imported lazily so a test harness that rebinds
     app.database.AsyncSessionLocal is honoured.
@@ -271,17 +273,15 @@ async def claim_event_lease(
         lease_now = utcnow()
         lease_duration = lease_duration_sec()
         lease_expiry = lease_now + timedelta(seconds=lease_duration)
+        claimable_until = lease_now + timedelta(seconds=max(0.0, short_lease_tolerance_sec))
         lease_conditions = [
             WebhookEvent.id == event_id,
             WebhookEvent.status.in_([EventStatus.RETRYING, EventStatus.PENDING]),
+            or_(
+                WebhookEvent.next_retry_at.is_(None),
+                WebhookEvent.next_retry_at <= claimable_until,
+            ),
         ]
-        if not renew:
-            lease_conditions.append(
-                or_(
-                    WebhookEvent.next_retry_at.is_(None),
-                    WebhookEvent.next_retry_at <= lease_now,
-                )
-            )
         claim_stmt = (
             update(WebhookEvent)
             .where(*lease_conditions)

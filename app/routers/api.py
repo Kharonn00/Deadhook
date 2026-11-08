@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, and_, desc, update
+from sqlalchemy import select, func, or_, and_, desc, delete, update
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db, AsyncSessionLocal
@@ -305,6 +305,15 @@ async def create_endpoint(
     if res.scalar_one_or_none():
         raise HTTPException(status_code=400, detail=f"Endpoint with slug '{payload.slug}' already exists")
 
+    # The ingest path accepts a token or a slug in the same segment. A slug
+    # equal to any ingest token would match two rows. Reject the overlap.
+    overlap_stmt = select(Endpoint.id).where(Endpoint.secret_token == payload.slug).limit(1)
+    if (await db.execute(overlap_stmt)).scalar_one_or_none():
+        raise HTTPException(
+            status_code=400,
+            detail="Endpoint slug must not match any existing ingest token",
+        )
+
     # Free tier limit: max 10 total endpoints, max 3 active endpoints (F-13)
     if getattr(user, "plan", "free") == "free":
         total_count_stmt = select(func.count(Endpoint.id)).where(Endpoint.user_id == user.id)
@@ -558,6 +567,13 @@ async def delete_endpoint(
     secret = endpoint.secret_token
     ep_id = endpoint.id
 
+    # Delete child events with one statement. The ORM cascade would load every
+    # event and its stored payload into memory before deleting the endpoint.
+    # The bulk delete keeps memory bounded for a large history. Delivery
+    # attempts cascade from the event foreign key.
+    await db.execute(
+        delete(WebhookEvent).where(WebhookEvent.endpoint_id == ep_id)
+    )
     await db.delete(endpoint)
     await db.commit()
 
@@ -1117,13 +1133,11 @@ async def replay_single_event(
             detail="Event has already been delivered successfully. To re-dispatch, provide ?force=true.",
         )
 
-    # Lease duration uses the shared safe-floor helper so the replay claim and
-    # the worker sweeper always agree on the lease length.
-    from app.services.worker import lease_duration_sec
-
+    # The event gets a short enqueue guard. The queue consumer may claim within
+    # the guard; the sweeper waits for the strict due time. A duplicate click
+    # inside the guard sees a future next_retry_at and reports in_flight.
     claim_now = utcnow()
-    lease_expiry = claim_now + timedelta(seconds=lease_duration_sec())
-
+    enqueue_lease = claim_now + timedelta(seconds=settings.REPLAY_ENQUEUE_GUARD_SEC)
     claimable_states = [
         EventStatus.DEAD_LETTER,
         EventStatus.MANUALLY_RESOLVED,
@@ -1132,11 +1146,6 @@ async def replay_single_event(
     if force:
         claimable_states.append(EventStatus.DELIVERED)
 
-    # Atomic claim: reject duplicate replay clicks. The claim sets status=PENDING
-    # and next_retry_at=lease_expiry. A second click sees a PENDING row whose
-    # next_retry_at is in the future, so the predicate does not match and the
-    # click is reported as in_flight. The future lease also keeps the database
-    # sweeper away from the row until the lease expires.
     claim_stmt = (
         update(WebhookEvent)
         .where(
@@ -1154,7 +1163,7 @@ async def replay_single_event(
         )
         .values(
             status=EventStatus.PENDING,
-            next_retry_at=lease_expiry,
+            next_retry_at=enqueue_lease,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
         )
         .execution_options(synchronize_session=False)

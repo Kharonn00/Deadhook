@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 import app.database as db_module
 from app.models import Endpoint, WebhookEvent, EventStatus, utcnow
+from app.services.redaction import redact_query_params
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,7 @@ async def export_events_to_jsonl(
             "endpoint_slug": clean_slug,
             "http_method": event.http_method,
             "headers": event.headers,
-            "query_params": event.query_params,
+            "query_params": redact_query_params(event.query_params),
             "source_ip": event.source_ip,
             "status": event.status.value if hasattr(event.status, "value") else str(event.status),
             "attempts_count": event.attempts_count,

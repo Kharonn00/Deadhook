@@ -119,8 +119,50 @@ class Settings(BaseSettings):
             return [str(h).strip().strip("'\"").lower() for h in v if str(h).strip().strip("'\"")]
         return ["*"]
 
+    # Client IP resolution behind a reverse proxy. The socket peer is the only
+    # address a client cannot forge. Enable header trust only when a trusted
+    # proxy sits in front of the app.
+    TRUST_PROXY_HEADERS: bool = False
+    TRUSTED_PROXY_CIDRS: Union[list[str], str] = [
+        "127.0.0.1/32",
+        "10.0.0.0/8",
+        "172.16.0.0/12",
+        "192.168.0.0/16",
+    ]
+
+    @field_validator("TRUSTED_PROXY_CIDRS", mode="before")
+    @classmethod
+    def parse_trusted_proxy_cidrs(cls, v: Any) -> list[str]:
+        if isinstance(v, str):
+            v_stripped = v.strip().strip("'\"")
+            if v_stripped.startswith("[") and v_stripped.endswith("]"):
+                import json
+                try:
+                    parsed = json.loads(v_stripped)
+                    if isinstance(parsed, list):
+                        return [str(c).strip() for c in parsed if str(c).strip()]
+                except Exception:
+                    pass
+            return [c.strip() for c in v_stripped.split(",") if c.strip()]
+        if isinstance(v, (list, tuple, set)):
+            return [str(c).strip() for c in v if str(c).strip()]
+        return []
+
+    @property
+    def trusted_proxy_cidrs(self) -> list[str]:
+        """Return the trusted proxy CIDRs as a list."""
+        value = self.TRUSTED_PROXY_CIDRS
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return list(value)
+
     @property
     def cookie_secure(self) -> bool:
+        """Return the Secure flag for session cookies.
+
+        An explicit COOKIE_SECURE value wins. Otherwise the flag is true unless
+        DEBUG is true. The production validator rejects an explicit false value.
+        """
         if self.COOKIE_SECURE is not None:
             return self.COOKIE_SECURE
         return not self.DEBUG
@@ -160,6 +202,11 @@ class Settings(BaseSettings):
     BATCH_REPLAY_DEFAULT_RATE_PER_SEC: float = 5.0
     BATCH_REPLAY_MAX_LIMIT: int = 1000
     BATCH_REPLAY_MAX_RATE_PER_SEC: float = 50.0
+
+    # A manual replay writes a short enqueue guard instead of a delivery lease.
+    # The queue consumer may claim within this window. A live delivery lease is
+    # far longer and cannot be stolen.
+    REPLAY_ENQUEUE_GUARD_SEC: float = 1.0
 
     # Stripe Billing Configuration ($19/mo SaaS Pro Plan)
     STRIPE_SECRET_KEY: str = ""
@@ -241,6 +288,11 @@ class Settings(BaseSettings):
                 "(development mode) or ENVIRONMENT='test'."
             )
         if is_production:
+            if self.COOKIE_SECURE is False:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: COOKIE_SECURE=false removes the "
+                    "Secure flag from session cookies. Unset COOKIE_SECURE to default to Secure."
+                )
             if self.ENVIRONMENT == "production" and self.ALLOWED_HOSTS == ["*"]:
                 raise ValueError(
                     "Refusing to start in production environment with wildcard ALLOWED_HOSTS=['*']. "

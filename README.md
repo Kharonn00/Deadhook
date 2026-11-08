@@ -41,7 +41,7 @@ If your backend restarts during deployment, or if your database is locked:
 
 DeadHook operates as an ultra-fast, resilient intermediary between webhook emitters and your downstream systems:
 
-1. **Sub-15ms Ingress**: Acknowledges arrivals immediately with `HTTP 202 Accepted` and durably commits raw payload bytes.
+1. **Durable Ingress**: Acknowledges arrivals with `HTTP 202 Accepted` after a durable write and a queue enqueue. No fixed latency bound is claimed.
 2. **Cryptographic Byte Passthrough**: Preserves raw byte streams (`LargeBinary`) so upstream HMAC signatures (`Stripe`, `Shopify`, `GitHub`, `Twilio`) remain valid.
 3. **Inbound Deduplication**: Deduplicates webhooks using provider headers or SHA-256 payload hashes (`X-DeadHook-Duplicate: true`).
 4. **Multi-Destination Fan-Out**: Dispatches events to multiple endpoints concurrently with independent retry loops.
@@ -76,7 +76,7 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Mutual TLS (mTLS)**: Authenticates downstream servers using client certificates and private keys encrypted at rest with AES-256-GCM.
 - **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
 - **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
-- **Multi-Factor & Passwordless Auth**: RFC 6238 TOTP authentication with backup codes, passwordless email OTP, GitHub/Google OAuth, and instant session version invalidation.
+- **Multi-Factor & Passwordless Auth**: RFC 6238 TOTP authentication with backup codes, email OTP (request route fails closed until a mail transport is configured), GitHub/Google OAuth, and instant session version invalidation.
 
 ### ⚡ Distributed State & Process Decoupling
 - **Decoupled Roles**: Run dedicated processes for ingress (`deadhook api`), background retries (`deadhook worker`), or development (`deadhook server`).
@@ -95,7 +95,7 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 
 ```mermaid
 flowchart TD
-    Emitter["Webhook Emitters (Stripe, Shopify, GitHub, Twilio)"] -->|POST/PUT/PATCH/DELETE| Ingest["Ingest Gateway (<15ms)"]
+    Emitter["Webhook Emitters (Stripe, Shopify, GitHub, Twilio)"] -->|POST/PUT/PATCH/DELETE| Ingest["Ingest Gateway"]
     Ingest -->|Check Cache & Dedup| Dedup{"Duplicate Check"}
     Dedup -->|Duplicate| FlagDedup["Tag Header (X-DeadHook-Duplicate: true)"]
     Dedup -->|Unique| CommitDB
@@ -202,7 +202,7 @@ deadhook db current
 
 | Category | Method | Route | Description |
 |---|---|---|---|
-| **Ingress** | `POST/PUT/PATCH/DELETE` | `/wh/{token_or_slug}` | Webhook ingress gateway (`< 15ms` ACK) |
+| **Ingress** | `POST/PUT/PATCH/DELETE` | `/wh/{token_or_slug}` | Webhook ingress gateway (durable ACK) |
 | **Endpoints** | `POST` | `/api/endpoints` | Register a new webhook endpoint |
 | | `GET` | `/api/endpoints` | List all registered endpoints |
 | | `GET` | `/api/endpoints/{id_or_slug}` | Get endpoint details and statistics |

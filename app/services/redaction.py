@@ -1,0 +1,56 @@
+"""Redaction helpers for stored request metadata.
+
+DeadHook forwards stored query parameters to the destination. Redaction is a
+read-time operation, so delivery keeps the original values.
+
+Redaction is deny-by-key-pattern, not a two-entry denylist. A new credential
+parameter name must not leak because someone forgot to add it to a list.
+"""
+
+from typing import Any, Mapping
+
+REDACTED = "[redacted]"
+
+# A key is sensitive when it equals one of these names.
+_SENSITIVE_KEYS = {
+    "auth",
+    "authorization",
+    "bearer",
+    "cookie",
+    "key",
+    "sig",
+}
+
+# A key is sensitive when it contains one of these parts.
+_SENSITIVE_PARTS = (
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "credential",
+    "signature",
+    "private_key",
+    "access_key",
+)
+
+
+def is_sensitive_key(key: str) -> bool:
+    """Return True when a query parameter name can carry a credential."""
+    normalized = key.strip().lower().replace("-", "_")
+    if not normalized:
+        return False
+    if normalized in _SENSITIVE_KEYS:
+        return True
+    return any(part in normalized for part in _SENSITIVE_PARTS)
+
+
+def redact_query_params(params: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a copy of query parameters with sensitive values masked."""
+    if not params:
+        return {}
+    return {
+        str(key): (REDACTED if is_sensitive_key(str(key)) else value)
+        for key, value in params.items()
+    }
