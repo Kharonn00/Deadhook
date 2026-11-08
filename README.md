@@ -225,7 +225,7 @@ deadhook db current
 | | `POST` | `/api/retention/sweep` | Trigger data retention sweep and JSONL export |
 | **Auth & Security** | `POST` | `/auth/register` | Register a new user account |
 | | `POST` | `/auth/login` | Authenticate with email and password |
-| | `POST` | `/auth/otp/request` | Send one-time login code to email |
+| | `POST` | `/auth/otp/request` | Request email OTP (503 until a mail transport is configured) |
 | | `POST` | `/auth/otp/verify` | Verify email OTP and establish session |
 | | `POST` | `/api/auth/2fa/setup` | Generate TOTP secret and recovery codes |
 | | `POST` | `/api/auth/2fa/enable` | Confirm and activate TOTP 2FA |
