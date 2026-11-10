@@ -3,6 +3,7 @@ from unittest.mock import patch, AsyncMock
 import httpx
 from sqlalchemy import select
 
+import app.database as db_module
 from app.models import Endpoint, WebhookEvent, EventStatus, DeliveryAttempt
 from app.services.dispatcher import calculate_next_backoff, dispatch_event
 from tests.conftest import get_event
@@ -15,6 +16,33 @@ async def test_health_check(client):
     data = response.json()
     assert data["status"] == "healthy"
     assert data["service"] == "DeadHook"
+
+
+@pytest.mark.asyncio
+async def test_readyz_reports_ready_when_db_reachable(client):
+    response = await client.get("/readyz")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "ready"
+    assert data["db"] == "reachable"
+    assert "worker_running" in data
+
+
+class _UnreachableEngine:
+    """Engine stub whose connect() always fails, simulating a dead database."""
+
+    def connect(self):
+        raise RuntimeError("simulated database outage")
+
+
+@pytest.mark.asyncio
+async def test_readyz_reports_unavailable_when_db_down(client, monkeypatch):
+    monkeypatch.setattr(db_module, "engine", _UnreachableEngine())
+    response = await client.get("/readyz")
+    assert response.status_code == 503
+    data = response.json()
+    assert data["status"] == "unavailable"
+    assert data["db"] == "unreachable"
 
 
 @pytest.mark.asyncio

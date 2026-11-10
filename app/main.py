@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import mimetypes
 import os
@@ -9,6 +10,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
+
+from sqlalchemy import text
 
 from app.config import settings
 import app.database as db_module
@@ -205,15 +208,16 @@ app.add_middleware(
 class HostHeaderValidationMiddleware:
     """Rejects requests whose Host header is not an allowed domain (F-10).
 
-    /healthz is exempt. A platform health probe can use an internal host name
-    that is not in ALLOWED_HOSTS. The health response carries no tenant data.
+    /healthz and /readyz are exempt. A platform health probe can use an
+    internal host name that is not in ALLOWED_HOSTS. Neither response
+    carries tenant data.
     """
 
     def __init__(self, app: ASGIApp):
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
-        if scope["type"] != "http" or scope.get("path") == "/healthz":
+        if scope["type"] != "http" or scope.get("path") in ("/healthz", "/readyz"):
             await self.app(scope, receive, send)
             return
 
@@ -313,6 +317,36 @@ async def health_check():
         "status": "healthy",
         "service": settings.APP_NAME,
         "version": settings.APP_VERSION,
+        "worker_running": retry_worker.is_running,
+    }
+
+
+@app.get("/readyz", tags=["System"])
+async def readiness_check():
+    """Readiness probe: verifies the database accepts queries.
+
+    /healthz stays a cheap liveness signal for the platform. Monitors that
+    need to know the service can serve traffic point at /readyz: a database
+    outage answers 503 instead of a stale 200.
+    """
+
+    async def _probe() -> None:
+        async with db_module.engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+
+    try:
+        await asyncio.wait_for(_probe(), timeout=3.0)
+    except Exception as exc:  # noqa: BLE001 - any failure means not ready
+        logger.warning(
+            "Readiness probe failed: database unreachable (%s)", type(exc).__name__
+        )
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unavailable", "db": "unreachable"},
+        )
+    return {
+        "status": "ready",
+        "db": "reachable",
         "worker_running": retry_worker.is_running,
     }
 

@@ -4,7 +4,8 @@ These tests prove two controls:
 
 1. An explicit COOKIE_SECURE=false is rejected outside debug mode.
 2. A request whose Host header is not an allowed domain returns 400.
-   /healthz stays reachable for platform health probes.
+   /healthz and /readyz stay reachable for platform health probes and
+   external monitors.
 """
 
 import httpx
@@ -62,6 +63,9 @@ async def test_host_header_rejects_unknown_domain(monkeypatch):
 
     health = await _get("/healthz", "http://evil.example")
     assert health.status_code == 200
+
+    ready = await _get("/readyz", "http://evil.example")
+    assert ready.status_code == 200
 
 
 @pytest.mark.asyncio
