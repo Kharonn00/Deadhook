@@ -1,8 +1,9 @@
 import enum
+import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, Any, List, Optional
+from typing import TYPE_CHECKING, Dict, Any, List, Optional
 from sqlalchemy import (
     String,
     Text,
@@ -31,6 +32,141 @@ logger = logging.getLogger(__name__)
 
 def generate_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
+
+
+def _encrypt_utf8(value: str) -> bytes:
+    """Encrypts a UTF-8 string value for storage in a binary column."""
+    from app.services.crypto import encrypt_payload
+
+    return encrypt_payload(value.encode("utf-8"))
+
+
+def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
+    """Decrypts and decodes a stored value. Returns None on failure, with a log.
+
+    PayloadIntegrityError means the ciphertext failed authentication (a key
+    change or tampering) and is logged critical. UnicodeDecodeError means the
+    plaintext is not valid UTF-8 and is logged warning.
+    """
+    if not blob:
+        return None
+    from app.services.crypto import PayloadIntegrityError, decrypt_payload
+
+    try:
+        return decrypt_payload(blob).decode("utf-8")
+    except PayloadIntegrityError:
+        logger.critical(
+            f"{what} failed authentication. "
+            f"The stored value is corrupted, or the encryption key changed."
+        )
+        return None
+    except UnicodeDecodeError:
+        logger.warning(f"{what} is not valid UTF-8. The value cannot be used.")
+        return None
+
+
+def _encrypt_json(value: Any) -> bytes:
+    """Serializes a value to JSON and encrypts it for storage in a binary column."""
+    from app.services.crypto import encrypt_payload
+
+    return encrypt_payload(json.dumps(value).encode("utf-8"))
+
+
+def _decrypt_json(blob: Optional[bytes], *, what: str) -> Any:
+    """Decrypts and parses a stored JSON value. Returns None on failure, with a log.
+
+    PayloadIntegrityError is logged critical. Unicode and JSON decode errors
+    are logged warning.
+    """
+    if not blob:
+        return None
+    from app.services.crypto import PayloadIntegrityError, decrypt_payload
+
+    try:
+        return json.loads(decrypt_payload(blob).decode("utf-8"))
+    except PayloadIntegrityError:
+        logger.critical(
+            f"{what} failed authentication. "
+            f"The stored value is corrupted, or the encryption key changed."
+        )
+        return None
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.warning(f"{what} could not be parsed: {exc}")
+        return None
+
+
+class _OutboundTargetMixin:
+    """Shared accessors for outbound targets (Endpoint, EndpointDestination).
+
+    Carries only the duplicated property and setter code. The encrypted
+    columns stay declared on each mapped class so CREATE TABLE column order
+    is unchanged.
+    """
+
+    if TYPE_CHECKING:
+        # Column attributes each concrete mapped class declares. Annotations
+        # under TYPE_CHECKING never reach SQLAlchemy declarative, so they add
+        # no columns; they only satisfy the type checker. The annotations use
+        # the same Mapped[...] types as the mapped classes so variable
+        # override invariance holds.
+        id: Mapped[str]
+        custom_headers_encrypted: Mapped[Optional[bytes]]
+        transformation_rules: Mapped[Optional[str]]
+        mtls_private_key_encrypted: Mapped[Optional[bytes]]
+
+    @property
+    def custom_headers(self) -> Dict[str, str]:
+        """Returns the decrypted custom outbound headers dictionary."""
+        data = _decrypt_json(
+            self.custom_headers_encrypted,
+            what=f"Custom headers for {type(self).__name__} {self.id}",
+        )
+        return data if data is not None else {}
+
+    def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
+        """Encrypts and stores custom headers dictionary."""
+        if not headers:
+            self.custom_headers_encrypted = None
+            return
+        self.custom_headers_encrypted = _encrypt_json(headers)
+
+    @property
+    def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
+        """Returns the parsed transformation rules list."""
+        if not self.transformation_rules:
+            return None
+        try:
+            val = json.loads(self.transformation_rules)
+            return val if isinstance(val, list) else None
+        except Exception as exc:
+            logger.warning(
+                f"Transformation rules for {type(self).__name__} {self.id} "
+                f"could not be parsed: {exc}"
+            )
+            return None
+
+    def set_transformation_rules(self, rules: Optional[List[Dict[str, Any]]]) -> None:
+        """Serializes and sets transformation rules."""
+        if not rules:
+            self.transformation_rules = None
+            return
+        self.transformation_rules = json.dumps(rules)
+
+    @property
+    def mtls_private_key(self) -> Optional[str]:
+        """Decrypts and returns the mTLS client private key PEM."""
+        return _decrypt_utf8(
+            self.mtls_private_key_encrypted,
+            what=f"mTLS private key for {type(self).__name__} {self.id}",
+        )
+
+    @mtls_private_key.setter
+    def mtls_private_key(self, val: Optional[str]) -> None:
+        """Encrypts and stores the mTLS client private key PEM."""
+        if not val or not val.strip():
+            self.mtls_private_key_encrypted = None
+            return
+        self.mtls_private_key_encrypted = _encrypt_utf8(val)
 
 
 class EventStatus(str, enum.Enum):
@@ -85,13 +221,7 @@ class User(Base):
     @property
     def totp_secret(self) -> Optional[str]:
         """Decrypts and returns the TOTP base32 secret."""
-        if not self.totp_secret_encrypted:
-            return None
-        from app.services.crypto import decrypt_payload
-        try:
-            return decrypt_payload(self.totp_secret_encrypted).decode("utf-8")
-        except Exception:
-            return None
+        return _decrypt_utf8(self.totp_secret_encrypted, what=f"TOTP secret for user {self.id}")
 
     @totp_secret.setter
     def totp_secret(self, val: Optional[str]) -> None:
@@ -99,42 +229,27 @@ class User(Base):
         if not val:
             self.totp_secret_encrypted = None
             return
-        from app.services.crypto import encrypt_payload
-        self.totp_secret_encrypted = encrypt_payload(val.strip().encode("utf-8"))
+        self.totp_secret_encrypted = _encrypt_utf8(val.strip())
 
     @property
     def backup_codes(self) -> List[str]:
         """Decrypts and returns the list of hashed backup codes."""
-        if not self.backup_codes_encrypted:
-            return []
-        from app.services.crypto import decrypt_payload
-        import json
-        try:
-            decrypted = decrypt_payload(self.backup_codes_encrypted)
-            return json.loads(decrypted.decode("utf-8"))
-        except Exception:
-            return []
+        codes = _decrypt_json(self.backup_codes_encrypted, what=f"Backup codes for user {self.id}")
+        return codes if codes is not None else []
 
     def set_backup_codes(self, codes: Optional[List[str]]) -> None:
         """Encrypts and stores the list of hashed backup codes."""
         if not codes:
             self.backup_codes_encrypted = None
             return
-        from app.services.crypto import encrypt_payload
-        import json
-        payload_bytes = json.dumps(codes).encode("utf-8")
-        self.backup_codes_encrypted = encrypt_payload(payload_bytes)
+        self.backup_codes_encrypted = _encrypt_json(codes)
 
     @property
     def totp_secret_pending(self) -> Optional[str]:
         """Decrypts and returns the pending TOTP secret generated during setup."""
-        if not self.totp_secret_pending_encrypted:
-            return None
-        from app.services.crypto import decrypt_payload
-        try:
-            return decrypt_payload(self.totp_secret_pending_encrypted).decode("utf-8")
-        except Exception:
-            return None
+        return _decrypt_utf8(
+            self.totp_secret_pending_encrypted, what=f"Pending TOTP secret for user {self.id}"
+        )
 
     @totp_secret_pending.setter
     def totp_secret_pending(self, val: Optional[str]) -> None:
@@ -142,31 +257,22 @@ class User(Base):
         if not val:
             self.totp_secret_pending_encrypted = None
             return
-        from app.services.crypto import encrypt_payload
-        self.totp_secret_pending_encrypted = encrypt_payload(val.strip().encode("utf-8"))
+        self.totp_secret_pending_encrypted = _encrypt_utf8(val.strip())
 
     @property
     def pending_backup_codes(self) -> List[str]:
         """Decrypts and returns the pending hashed backup codes generated during setup."""
-        if not self.backup_codes_pending_encrypted:
-            return []
-        from app.services.crypto import decrypt_payload
-        import json
-        try:
-            decrypted = decrypt_payload(self.backup_codes_pending_encrypted)
-            return json.loads(decrypted.decode("utf-8"))
-        except Exception:
-            return []
+        codes = _decrypt_json(
+            self.backup_codes_pending_encrypted, what=f"Pending backup codes for user {self.id}"
+        )
+        return codes if codes is not None else []
 
     def set_pending_backup_codes(self, codes: Optional[List[str]]) -> None:
         """Encrypts and stores the pending hashed backup codes."""
         if not codes:
             self.backup_codes_pending_encrypted = None
             return
-        from app.services.crypto import encrypt_payload
-        import json
-        payload_bytes = json.dumps(codes).encode("utf-8")
-        self.backup_codes_pending_encrypted = encrypt_payload(payload_bytes)
+        self.backup_codes_pending_encrypted = _encrypt_json(codes)
 
 
 class ApiKey(Base):
@@ -190,7 +296,7 @@ class ApiKey(Base):
     user: Mapped["User"] = relationship("User", back_populates="api_keys")
 
 
-class Endpoint(Base):
+class Endpoint(_OutboundTargetMixin, Base):
     __tablename__ = "endpoints"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("ep"))
@@ -262,23 +368,10 @@ class Endpoint(Base):
         authentication returns None and logs a critical error. The raw
         ciphertext is never returned as a secret.
         """
-        if not self.provider_secret_encrypted:
-            return None
-        from app.services.crypto import PayloadIntegrityError, decrypt_payload
-        try:
-            return decrypt_payload(self.provider_secret_encrypted).decode("utf-8")
-        except PayloadIntegrityError:
-            logger.critical(
-                f"Provider secret for endpoint {self.id} failed authentication. "
-                f"The stored value is corrupted, or the encryption key changed."
-            )
-            return None
-        except UnicodeDecodeError:
-            logger.warning(
-                f"Provider secret for endpoint {self.id} is not valid UTF-8. "
-                f"The value cannot be used as a signing secret."
-            )
-            return None
+        return _decrypt_utf8(
+            self.provider_secret_encrypted,
+            what=f"Provider secret for endpoint {self.id}",
+        )
 
     @provider_secret.setter
     def provider_secret(self, val: Optional[str]) -> None:
@@ -288,69 +381,6 @@ class Endpoint(Base):
             return
         from app.services.crypto import encrypt_payload
         self.provider_secret_encrypted = encrypt_payload(val.encode("utf-8"))
-
-    @property
-    def custom_headers(self) -> Dict[str, str]:
-        """Returns the decrypted custom outbound headers dictionary."""
-        if not self.custom_headers_encrypted:
-            return {}
-        from app.services.crypto import decrypt_payload
-        import json
-        try:
-            decrypted = decrypt_payload(self.custom_headers_encrypted)
-            return json.loads(decrypted.decode("utf-8"))
-        except Exception:
-            return {}
-
-    def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
-        """Encrypts and stores custom headers dictionary."""
-        if not headers:
-            self.custom_headers_encrypted = None
-            return
-        from app.services.crypto import encrypt_payload
-        import json
-        payload_bytes = json.dumps(headers).encode("utf-8")
-        self.custom_headers_encrypted = encrypt_payload(payload_bytes)
-
-    @property
-    def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
-        """Returns the parsed transformation rules list."""
-        if not self.transformation_rules:
-            return None
-        import json
-        try:
-            val = json.loads(self.transformation_rules)
-            return val if isinstance(val, list) else None
-        except Exception:
-            return None
-
-    def set_transformation_rules(self, rules: Optional[List[Dict[str, Any]]]) -> None:
-        """Serializes and sets transformation rules."""
-        if not rules:
-            self.transformation_rules = None
-            return
-        import json
-        self.transformation_rules = json.dumps(rules)
-
-    @property
-    def mtls_private_key(self) -> Optional[str]:
-        """Decrypts and returns the mTLS client private key PEM."""
-        if not self.mtls_private_key_encrypted:
-            return None
-        from app.services.crypto import decrypt_payload
-        try:
-            return decrypt_payload(self.mtls_private_key_encrypted).decode("utf-8")
-        except Exception:
-            return None
-
-    @mtls_private_key.setter
-    def mtls_private_key(self, val: Optional[str]) -> None:
-        """Encrypts and stores the mTLS client private key PEM."""
-        if not val or not val.strip():
-            self.mtls_private_key_encrypted = None
-            return
-        from app.services.crypto import encrypt_payload
-        self.mtls_private_key_encrypted = encrypt_payload(val.encode("utf-8"))
 
     @property
     def egress_proxy_url(self) -> Optional[str]:
@@ -370,7 +400,7 @@ class Endpoint(Base):
         self.egress_proxy_url_encrypted = encrypt_value(val.strip())
 
 
-class EndpointDestination(Base):
+class EndpointDestination(_OutboundTargetMixin, Base):
     __tablename__ = "endpoint_destinations"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("dst"))
@@ -398,69 +428,6 @@ class EndpointDestination(Base):
         "WebhookEvent",
         back_populates="destination",
     )
-
-    @property
-    def custom_headers(self) -> Dict[str, str]:
-        """Returns the decrypted custom outbound headers dictionary."""
-        if not self.custom_headers_encrypted:
-            return {}
-        from app.services.crypto import decrypt_payload
-        import json
-        try:
-            decrypted = decrypt_payload(self.custom_headers_encrypted)
-            return json.loads(decrypted.decode("utf-8"))
-        except Exception:
-            return {}
-
-    def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
-        """Encrypts and stores custom headers dictionary."""
-        if not headers:
-            self.custom_headers_encrypted = None
-            return
-        from app.services.crypto import encrypt_payload
-        import json
-        payload_bytes = json.dumps(headers).encode("utf-8")
-        self.custom_headers_encrypted = encrypt_payload(payload_bytes)
-
-    @property
-    def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
-        """Returns the parsed transformation rules list."""
-        if not self.transformation_rules:
-            return None
-        import json
-        try:
-            val = json.loads(self.transformation_rules)
-            return val if isinstance(val, list) else None
-        except Exception:
-            return None
-
-    def set_transformation_rules(self, rules: Optional[List[Dict[str, Any]]]) -> None:
-        """Serializes and sets transformation rules."""
-        if not rules:
-            self.transformation_rules = None
-            return
-        import json
-        self.transformation_rules = json.dumps(rules)
-
-    @property
-    def mtls_private_key(self) -> Optional[str]:
-        """Decrypts and returns the destination mTLS client private key PEM."""
-        if not self.mtls_private_key_encrypted:
-            return None
-        from app.services.crypto import decrypt_payload
-        try:
-            return decrypt_payload(self.mtls_private_key_encrypted).decode("utf-8")
-        except Exception:
-            return None
-
-    @mtls_private_key.setter
-    def mtls_private_key(self, val: Optional[str]) -> None:
-        """Encrypts and stores the destination mTLS client private key PEM."""
-        if not val or not val.strip():
-            self.mtls_private_key_encrypted = None
-            return
-        from app.services.crypto import encrypt_payload
-        self.mtls_private_key_encrypted = encrypt_payload(val.encode("utf-8"))
 
 
 class WebhookEvent(Base):
