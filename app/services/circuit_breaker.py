@@ -17,6 +17,31 @@ class CircuitState(str, enum.Enum):
     HALF_OPEN = "half_open"
 
 
+def _flap_escalated_cooldown(
+    now: float,
+    closed_at: float,
+    flap_count: int,
+    *,
+    recovery_sec: float,
+    window_sec: float,
+    max_cooldown_sec: float,
+) -> Tuple[int, float]:
+    """Compute the flap count and cooldown for a trip to OPEN (Track 34).
+
+    A re-trip within `window_sec` of the last CLOSED transition is part of a
+    flap cycle and doubles the recovery cooldown per cycle (2^flap_count),
+    capped at `max_cooldown_sec`, which acts as the freeze ceiling. A CLOSED
+    period longer than the window resets the cycle. This formula is mirrored
+    by the Lua scripts in this module; change both together.
+    """
+    if closed_at > 0.0 and (now - closed_at) < window_sec:
+        new_flap_count = flap_count + 1
+    else:
+        new_flap_count = 0
+    cooldown = min(recovery_sec * (2.0 ** new_flap_count), max_cooldown_sec)
+    return new_flap_count, cooldown
+
+
 class _CircuitEntry:
     __slots__ = (
         "state",
@@ -27,6 +52,8 @@ class _CircuitEntry:
         "probe_in_flight",
         "probe_started_at",
         "last_activity",
+        "closed_at",
+        "flap_count",
     )
 
     def __init__(self, now: float):
@@ -38,6 +65,8 @@ class _CircuitEntry:
         self.probe_in_flight: bool = False
         self.probe_started_at: float = 0.0
         self.last_activity: float = now
+        self.closed_at: float = 0.0
+        self.flap_count: int = 0
 
 
 # Atomic Lua script for acquiring a permit from Redis
@@ -117,6 +146,8 @@ local failure_threshold = tonumber(ARGV[4])
 local recovery_time_sec = tonumber(ARGV[5])
 local half_open_success_threshold = tonumber(ARGV[6])
 local ttl_sec = tonumber(ARGV[7])
+local flap_window_sec = tonumber(ARGV[8])
+local flap_max_cooldown_sec = tonumber(ARGV[9])
 
 local state = redis.call("HGET", key, "state") or "closed"
 
@@ -129,6 +160,7 @@ if is_success then
                 "failure_count", "0",
                 "success_count", "0",
                 "cooldown_until", "0.0",
+                "closed_at", tostring(now),
                 "probe_in_flight", "0",
                 "probe_started_at", "0.0",
                 "last_activity", tostring(now)
@@ -150,11 +182,22 @@ if is_success then
     end
 elseif is_circuit_error then
     if state == "half_open" then
-        local cooldown = now + recovery_time_sec
+        -- Flap escalation (Track 34): mirror of _flap_escalated_cooldown.
+        local closed_at = tonumber(redis.call("HGET", key, "closed_at") or "0")
+        local flap_count = tonumber(redis.call("HGET", key, "flap_count") or "0")
+        local new_flap = 0
+        if closed_at > 0 and (now - closed_at) < flap_window_sec then
+            new_flap = flap_count + 1
+        end
+        local cooldown = recovery_time_sec * (2 ^ new_flap)
+        if cooldown > flap_max_cooldown_sec then
+            cooldown = flap_max_cooldown_sec
+        end
         redis.call("HMSET", key,
             "state", "open",
             "success_count", "0",
             "cooldown_until", string.format("%.3f", cooldown),
+            "flap_count", tostring(new_flap),
             "probe_in_flight", "0",
             "probe_started_at", "0.0",
             "last_activity", tostring(now)
@@ -162,11 +205,22 @@ elseif is_circuit_error then
     elseif state == "closed" then
         local failure_count = tonumber(redis.call("HGET", key, "failure_count") or "0") + 1
         if failure_count >= failure_threshold then
-            local cooldown = now + recovery_time_sec
+            -- Flap escalation (Track 34): mirror of _flap_escalated_cooldown.
+            local closed_at = tonumber(redis.call("HGET", key, "closed_at") or "0")
+            local flap_count = tonumber(redis.call("HGET", key, "flap_count") or "0")
+            local new_flap = 0
+            if closed_at > 0 and (now - closed_at) < flap_window_sec then
+                new_flap = flap_count + 1
+            end
+            local cooldown = recovery_time_sec * (2 ^ new_flap)
+            if cooldown > flap_max_cooldown_sec then
+                cooldown = flap_max_cooldown_sec
+            end
             redis.call("HMSET", key,
                 "state", "open",
                 "failure_count", tostring(failure_count),
                 "cooldown_until", string.format("%.3f", cooldown),
+                "flap_count", tostring(new_flap),
                 "last_activity", tostring(now)
             )
         else
@@ -201,6 +255,8 @@ redis.call("HMSET", key,
     "failure_count", "0",
     "success_count", "0",
     "cooldown_until", "0.0",
+    "closed_at", "0.0",
+    "flap_count", "0",
     "probe_in_flight", "0",
     "probe_started_at", "0.0",
     "last_activity", now
@@ -361,6 +417,8 @@ class CircuitBreaker:
                         str(settings.CIRCUIT_RECOVERY_TIME_SEC),
                         str(settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD),
                         str(int(self._idle_ttl)),
+                        str(settings.CIRCUIT_FLAP_WINDOW_SEC),
+                        str(settings.CIRCUIT_FLAP_MAX_COOLDOWN_SEC),
                     )
                     return
             except Exception as e:
@@ -384,11 +442,13 @@ class CircuitBreaker:
                     entry.probe_started_at = 0.0
                     entry.success_count += 1
                     if entry.success_count >= settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD:
+                        closed_after = entry.success_count
                         entry.state = CircuitState.CLOSED
                         entry.failure_count = 0
                         entry.success_count = 0
                         entry.cooldown_until = 0.0
-                        logger.info(f"Circuit Breaker for {key} closed after {entry.success_count} successful probes.")
+                        entry.closed_at = now
+                        logger.info(f"Circuit Breaker for {key} closed after {closed_after} successful probes.")
                 elif entry.state == CircuitState.CLOSED:
                     entry.failure_count = 0
                     entry.probe_in_flight = False
@@ -398,20 +458,52 @@ class CircuitBreaker:
                     entry.probe_started_at = 0.0
                     entry.state = CircuitState.OPEN
                     entry.success_count = 0
-                    entry.cooldown_until = now + settings.CIRCUIT_RECOVERY_TIME_SEC
-                    logger.warning(
-                        f"Trial probe failed for {key}. Circuit Breaker tripped to OPEN for {settings.CIRCUIT_RECOVERY_TIME_SEC}s."
+                    new_flap_count, cooldown_sec = _flap_escalated_cooldown(
+                        now,
+                        entry.closed_at,
+                        entry.flap_count,
+                        recovery_sec=settings.CIRCUIT_RECOVERY_TIME_SEC,
+                        window_sec=settings.CIRCUIT_FLAP_WINDOW_SEC,
+                        max_cooldown_sec=settings.CIRCUIT_FLAP_MAX_COOLDOWN_SEC,
                     )
+                    entry.flap_count = new_flap_count
+                    entry.cooldown_until = now + cooldown_sec
+                    if new_flap_count > 0:
+                        logger.warning(
+                            f"Trial probe failed for {key}. Circuit Breaker tripped to OPEN for "
+                            f"{cooldown_sec:.1f}s (flap cycle {new_flap_count} within the "
+                            f"{settings.CIRCUIT_FLAP_WINDOW_SEC:.0f}s window)."
+                        )
+                    else:
+                        logger.warning(
+                            f"Trial probe failed for {key}. Circuit Breaker tripped to OPEN for {cooldown_sec:.1f}s."
+                        )
                 elif entry.state == CircuitState.CLOSED:
                     entry.failure_count += 1
                     entry.last_failure_time = now
                     if entry.failure_count >= settings.CIRCUIT_FAILURE_THRESHOLD:
                         entry.state = CircuitState.OPEN
-                        entry.cooldown_until = now + settings.CIRCUIT_RECOVERY_TIME_SEC
-                        logger.warning(
-                            f"Circuit Breaker tripped to OPEN for {key} after {entry.failure_count} consecutive failures. "
-                            f"Cooldown: {settings.CIRCUIT_RECOVERY_TIME_SEC}s."
+                        new_flap_count, cooldown_sec = _flap_escalated_cooldown(
+                            now,
+                            entry.closed_at,
+                            entry.flap_count,
+                            recovery_sec=settings.CIRCUIT_RECOVERY_TIME_SEC,
+                            window_sec=settings.CIRCUIT_FLAP_WINDOW_SEC,
+                            max_cooldown_sec=settings.CIRCUIT_FLAP_MAX_COOLDOWN_SEC,
                         )
+                        entry.flap_count = new_flap_count
+                        entry.cooldown_until = now + cooldown_sec
+                        if new_flap_count > 0:
+                            logger.warning(
+                                f"Circuit Breaker tripped to OPEN for {key} after {entry.failure_count} consecutive "
+                                f"failures. Cooldown: {cooldown_sec:.1f}s (flap cycle {new_flap_count} within the "
+                                f"{settings.CIRCUIT_FLAP_WINDOW_SEC:.0f}s window)."
+                            )
+                        else:
+                            logger.warning(
+                                f"Circuit Breaker tripped to OPEN for {key} after {entry.failure_count} consecutive "
+                                f"failures. Cooldown: {cooldown_sec:.1f}s."
+                            )
             else:
                 if entry.state == CircuitState.HALF_OPEN:
                     entry.probe_in_flight = False
@@ -469,6 +561,8 @@ class CircuitBreaker:
             entry.cooldown_until = 0.0
             entry.probe_in_flight = False
             entry.probe_started_at = 0.0
+            entry.closed_at = 0.0
+            entry.flap_count = 0
             entry.last_activity = now
             logger.info(f"Circuit Breaker for {key} manually reset to CLOSED.")
 
@@ -490,12 +584,21 @@ class CircuitBreaker:
                             "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
                             "cooldown_remaining_sec": 0.0,
                             "is_active": True,
+                            "flap_count": 0,
+                            "is_flapping": False,
                         }
 
                     state_str = raw.get("state", CircuitState.CLOSED.value)
                     failure_count = int(raw.get("failure_count", 0))
                     success_count = int(raw.get("success_count", 0))
                     cooldown_until = float(raw.get("cooldown_until", 0.0))
+                    closed_at = float(raw.get("closed_at", 0.0) or 0.0)
+                    flap_count = int(raw.get("flap_count", 0) or 0)
+                    is_flapping = (
+                        flap_count > 0
+                        and closed_at > 0.0
+                        and (now - closed_at) < settings.CIRCUIT_FLAP_WINDOW_SEC
+                    )
 
                     remaining = 0.0
                     if state_str == CircuitState.OPEN.value:
@@ -514,6 +617,8 @@ class CircuitBreaker:
                         "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
                         "cooldown_remaining_sec": max(0.0, remaining),
                         "is_active": True,
+                        "flap_count": flap_count,
+                        "is_flapping": is_flapping,
                     }
             except Exception as e:
                 logger.error("Redis error in circuit_breaker.get_status for %s: %s", key, e)
@@ -527,6 +632,8 @@ class CircuitBreaker:
                         "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
                         "cooldown_remaining_sec": 5.0,
                         "is_active": False,
+                        "flap_count": 0,
+                        "is_flapping": False,
                     }
 
         async with self._lock:
@@ -542,6 +649,8 @@ class CircuitBreaker:
                     "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
                     "cooldown_remaining_sec": 0.0,
                     "is_active": True,
+                    "flap_count": 0,
+                    "is_flapping": False,
                 }
 
             remaining = 0.0
@@ -563,6 +672,12 @@ class CircuitBreaker:
                 "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
                 "cooldown_remaining_sec": max(0.0, remaining),
                 "is_active": True,
+                "flap_count": entry.flap_count,
+                "is_flapping": (
+                    entry.flap_count > 0
+                    and entry.closed_at > 0.0
+                    and (now - entry.closed_at) < settings.CIRCUIT_FLAP_WINDOW_SEC
+                ),
             }
 
     def _evict_stale_entries(self, now: float) -> None:

@@ -242,6 +242,14 @@ class Settings(BaseSettings):
     # After this period the probe is treated as abandoned and reclaimed.
     # Bound: (max_hops + 1) x max_timeout + 20s margin = 60s at defaults.
     CIRCUIT_PROBE_TIMEOUT_SEC: float = 60.0
+    # Flapping protection (Track 34): rapid OPEN<->HALF_OPEN<->CLOSED
+    # oscillation escalates the cooldown. A re-trip within this window after
+    # the last CLOSED transition doubles the cooldown per cycle (2^flap_count),
+    # capped at CIRCUIT_FLAP_MAX_COOLDOWN_SEC (the freeze ceiling). A CLOSED
+    # period longer than the window resets the cycle; manual reset always
+    # clears it.
+    CIRCUIT_FLAP_WINDOW_SEC: float = 300.0
+    CIRCUIT_FLAP_MAX_COOLDOWN_SEC: float = 1800.0
 
     # Dispatch bounds. These values also define the worker lease floor.
     MAX_REDIRECT_HOPS: int = 3

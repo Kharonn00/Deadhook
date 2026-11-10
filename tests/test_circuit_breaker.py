@@ -324,3 +324,134 @@ async def test_fanout_destination_circuit_isolation():
     assert dst2_status["state"] == CircuitState.CLOSED.value
 
     await circuit_breaker.reset(dst1_key)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_flap_escalates_cooldown():
+    """Track 34: a quick close->re-trip cycle doubles the cooldown."""
+    key = "test_flap_escalation"
+    await circuit_breaker.reset(key)
+
+    # Trip 1 from a pristine entry: closed_at unset -> base cooldown.
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.OPEN.value
+    assert status["flap_count"] == 0
+    assert status["is_flapping"] is False
+    assert status["cooldown_remaining_sec"] == pytest.approx(
+        settings.CIRCUIT_RECOVERY_TIME_SEC, abs=2.0
+    )
+
+    # Expire the cooldown and close through the probe threshold.
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+    allowed, _, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True and is_probe is True
+    await circuit_breaker.record_result(key, is_success=True)
+    allowed, _, is_probe = await circuit_breaker.acquire_permit(key)
+    assert allowed is True and is_probe is True
+    await circuit_breaker.record_result(key, is_success=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+
+    # Re-trip within the flap window: flap cycle 1, doubled cooldown.
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.OPEN.value
+    assert status["flap_count"] == 1
+    assert status["is_flapping"] is True
+    assert status["cooldown_remaining_sec"] == pytest.approx(
+        2 * settings.CIRCUIT_RECOVERY_TIME_SEC, abs=2.0
+    )
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_flap_cooldown_is_capped(monkeypatch):
+    """Track 34: the escalated cooldown never exceeds the configured cap."""
+    key = "test_flap_cap"
+    await circuit_breaker.reset(key)
+    monkeypatch.setattr(settings, "CIRCUIT_FLAP_MAX_COOLDOWN_SEC", 45.0)
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+    await circuit_breaker.acquire_permit(key)
+    await circuit_breaker.record_result(key, is_success=True)
+    await circuit_breaker.acquire_permit(key)
+    await circuit_breaker.record_result(key, is_success=True)
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.OPEN.value
+    assert status["flap_count"] == 1
+    # min(30 * 2, 45) -> the cap wins.
+    assert status["cooldown_remaining_sec"] == pytest.approx(45.0, abs=2.0)
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_flap_resets_after_stable_closed_period():
+    """Track 34: a CLOSED period beyond the window resets the flap cycle."""
+    key = "test_flap_stable"
+    await circuit_breaker.reset(key)
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+    await circuit_breaker.acquire_permit(key)
+    await circuit_breaker.record_result(key, is_success=True)
+    await circuit_breaker.acquire_permit(key)
+    await circuit_breaker.record_result(key, is_success=True)
+
+    # Simulate a CLOSED period longer than the 300s default window.
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].closed_at = time.monotonic() - 400.0
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.OPEN.value
+    assert status["flap_count"] == 0
+    assert status["is_flapping"] is False
+    assert status["cooldown_remaining_sec"] == pytest.approx(
+        settings.CIRCUIT_RECOVERY_TIME_SEC, abs=2.0
+    )
+
+    await circuit_breaker.reset(key)
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_manual_reset_clears_flap_state():
+    """Track 34: the manual reset route clears closed_at and flap_count."""
+    key = "test_flap_manual_reset"
+    await circuit_breaker.reset(key)
+
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+    async with circuit_breaker._lock:
+        circuit_breaker._entries[key].cooldown_until = time.monotonic() - 1.0
+    await circuit_breaker.acquire_permit(key)
+    await circuit_breaker.record_result(key, is_success=True)
+    await circuit_breaker.acquire_permit(key)
+    await circuit_breaker.record_result(key, is_success=True)
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    status = await circuit_breaker.get_status(key)
+    assert status["flap_count"] == 1
+
+    await circuit_breaker.reset(key)
+    status = await circuit_breaker.get_status(key)
+    assert status["state"] == CircuitState.CLOSED.value
+    assert status["flap_count"] == 0
+    assert status["is_flapping"] is False

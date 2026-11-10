@@ -65,8 +65,17 @@ async def test_dispatcher_signs_with_dedicated_secret_not_ingest_token(setup_tes
 
     request = mock_send.call_args.args[0]
     header = request.headers.get("X-DeadHook-Signature")
-    assert header == generate_deadhook_signature(payload, "dedicated_signing_key")
-    assert header != generate_deadhook_signature(payload, "ingest_token_abc")
+
+    # Recompute the expected signature with the timestamp the dispatcher
+    # actually used (parsed from the header). Recomputing with a fresh wall
+    # clock races the dispatch whenever it crosses a second boundary.
+    header_timestamp = int(header.split(",")[0].split("=")[1])
+    assert header == generate_deadhook_signature(
+        payload, "dedicated_signing_key", timestamp=header_timestamp
+    )
+    assert header != generate_deadhook_signature(
+        payload, "ingest_token_abc", timestamp=header_timestamp
+    )
 
 
 @pytest.mark.asyncio

@@ -509,6 +509,8 @@ class CircuitBreakerStatus(BaseModel):
     success_threshold: int
     cooldown_remaining_sec: float
     is_active: bool
+    flap_count: int = 0
+    is_flapping: bool = False
 
 
 class EndpointCircuitResponse(BaseModel):
