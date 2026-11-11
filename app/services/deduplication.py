@@ -274,7 +274,12 @@ class DeduplicationStore:
                 # Expired entry: remove it
                 self._entries.pop(composite_key, None)
 
-            # Enforce hard capacity limit (FIFO eviction)
+            # Enforce hard capacity limit. Audit RES-3: sweep expired entries
+            # first so a live reservation survives whenever possible. FIFO
+            # eviction of a live reservation stays the last resort; its
+            # residual replay gap equals the entry's remaining TTL.
+            if len(self._entries) >= self._max_entries:
+                self._evict_expired(now)
             while len(self._entries) >= self._max_entries:
                 self._entries.popitem(last=False)
 

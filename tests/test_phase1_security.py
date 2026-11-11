@@ -16,6 +16,7 @@ from tests.conftest import http_response as httpx_response
 # Production-grade datastore and host values. These tests assert on the secret
 # and payload guards, so the datastore and host guards must not fire first.
 PROD_KWARGS: dict[str, Any] = dict(
+    METRICS_SECRET_TOKEN="metrics-token",
     DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/deadhook",
     ALLOWED_HOSTS=["api.deadhook.test"],
 )
@@ -64,6 +65,20 @@ def test_production_secrets_validation():
     )
     assert valid_settings.DEBUG is False
     assert len(valid_settings.SECRET_KEY) == 32
+
+
+def test_metrics_token_required_when_not_debug():
+    """NET-1: /metrics must never run unauthenticated outside DEBUG. The
+    production validator refuses to boot without METRICS_SECRET_TOKEN."""
+    with pytest.raises(ValidationError) as exc:
+        Settings(
+            DEBUG=False,
+            SECRET_KEY="a" * 32,
+            ENCRYPT_PAYLOADS_AT_REST=True,
+            PAYLOAD_ENCRYPTION_KEY="b" * 32,
+            **{**PROD_KWARGS, "METRICS_SECRET_TOKEN": None},
+        )
+    assert "METRICS_SECRET_TOKEN must be set" in str(exc.value)
 
 
 def test_ssrf_ipv6_and_unspecified_blocking():

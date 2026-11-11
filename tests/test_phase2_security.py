@@ -6,7 +6,13 @@ from starlette.testclient import TestClient
 from app.main import app
 from app.models import Endpoint, WebhookEvent, EventStatus
 from app.routers.auth import auth_limiter
-from app.services.auth import create_session_token, generate_api_key, hash_password
+from app.services.auth import (
+    create_session_token,
+    create_2fa_pending_token,
+    generate_api_key,
+    hash_password,
+    verify_2fa_pending_token,
+)
 from app.services.limiter import limiter
 from tests.conftest import TestSessionLocal
 
@@ -33,16 +39,18 @@ async def test_auth_rate_limiting_registration_and_login(client):
     assert "Too many registration attempts" in burst_res.json()["detail"]
     assert "Retry-After" in burst_res.headers
 
-    # 2. Login rate limiting (burst=5)
+    # 2. Login rate limiting (per-IP 15/min burst 5, per-account 5/min burst 3;
+    # for a single source the tighter per-account budget trips first — audit AUTH-1)
     await auth_limiter.clear()
-    for _ in range(5):
+    for _ in range(3):
         res = await client.post(
             "/auth/login",
             json={"email": "burst_0@example.com", "password": "WrongPassword!"},
         )
         assert res.status_code == 401
 
-    # 6th failed login attempt should be rate limited
+    # 4th failed login attempt for the SAME account is rate limited even
+    # though the per-IP budget is far from exhausted.
     locked_res = await client.post(
         "/auth/login",
         json={"email": "burst_0@example.com", "password": "WrongPassword!"},
@@ -305,3 +313,88 @@ async def test_batch_replay_strictly_dead_letter_only(auth_client):
     )
     assert ok_res.status_code == 200
     assert "replayed_count" in ok_res.json()
+
+
+# --- Audit AUTH-1: per-account login budget is independent of source IP ---
+
+@pytest.mark.asyncio
+async def test_login_account_budget_trips_regardless_of_source_ip(client):
+    """Spraying one account from rotating source IPs still trips the
+    per-account bucket (5/min, burst 3) after 4 attempts."""
+    await auth_limiter.clear()
+    with patch(
+        "app.routers.auth.get_client_ip",
+        side_effect=[f"198.51.100.{i}" for i in range(4)],
+    ):
+        for _ in range(3):
+            res = await client.post(
+                "/auth/login",
+                json={"email": "spray_target@example.com", "password": "WrongPassword!"},
+            )
+            assert res.status_code == 401
+
+        locked_res = await client.post(
+            "/auth/login",
+            json={"email": "spray_target@example.com", "password": "WrongPassword!"},
+        )
+    assert locked_res.status_code == 429
+    assert "Too many login attempts" in locked_res.json()["detail"]
+
+
+# --- Audit AUTH-5: pending 2FA challenges die with the session ---
+
+def test_2fa_pending_token_round_trips_session_version():
+    token = create_2fa_pending_token("user-123", session_version=4)
+    assert verify_2fa_pending_token(token) == ("user-123", 4)
+
+
+def test_2fa_pending_token_without_version_claim_is_rejected():
+    """A pre-upgrade pending token (no sv claim) must not authenticate the
+    2FA step: its possession is not proof the account still trusts it."""
+    import base64
+    import hashlib
+    import hmac as hmac_mod
+    import json
+    import time as time_mod
+
+    from app.services.auth import _derive_auth_key
+
+    payload = {
+        "sub": "user-123",
+        "type": "2fa_pending",
+        "exp": int(time_mod.time()) + 300,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+    sig = hmac_mod.new(
+        key=_derive_auth_key("2fa_pending"), msg=b64.encode("utf-8"),
+        digestmod=hashlib.sha256,
+    ).hexdigest()
+    legacy_token = f"{b64}.{sig}"
+    assert verify_2fa_pending_token(legacy_token) is None
+
+
+@pytest.mark.asyncio
+async def test_logout_emits_pending_2fa_cookie_deletion(client):
+    """Logout must clear the pending 2FA challenge cookie (audit AUTH-5)."""
+    await auth_limiter.clear()
+    reg_res = await client.post(
+        "/auth/register",
+        json={"email": "logout_2fa_cookie@example.com", "password": "Password123!"},
+    )
+    assert reg_res.status_code == 201
+    cookie_val = reg_res.cookies.get("deadhook_session")
+    assert cookie_val is not None
+
+    logout_res = await client.post(
+        "/auth/logout",
+        cookies={"deadhook_session": cookie_val},
+        headers={"X-Requested-With": "XMLHttpRequest"},
+    )
+    assert logout_res.status_code == 200
+    set_cookie_headers = logout_res.headers.get_list("set-cookie")
+    pending_deletions = [
+        h for h in set_cookie_headers if h.startswith("deadhook_2fa_pending=")
+    ]
+    assert pending_deletions, "logout did not emit a deadhook_2fa_pending deletion"
+    assert "max-age=0" in pending_deletions[0].lower() or "expires=thu, 01 jan 1970" in pending_deletions[0].lower()

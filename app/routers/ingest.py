@@ -362,7 +362,6 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     event_id = generate_id("evt")
     endpoint_slug = endpoint.slug
-    encrypted_payload = encrypt_payload(raw_payload)
 
     # Inbound deduplication & idempotency check (Track 20)
     idempotency_key: Optional[str] = None
@@ -384,6 +383,10 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             )
             if is_dup:
                 record_event_duplicate(provider_name)
+                # Audit RES-2: the duplicate row is a stub. It stores no
+                # payload, so a duplicate storm cannot amplify storage. The
+                # idempotency key links the stub to the original event, whose
+                # payload remains intact.
                 dup_event = WebhookEvent(
                     id=event_id,
                     endpoint_id=endpoint.id,
@@ -392,7 +395,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     parent_event_id=None,
                     http_method=request.method,
                     headers=stored_headers,
-                    raw_payload=encrypted_payload,
+                    raw_payload=b"",
                     content_type=content_type,
                     query_params=stored_query_params,
                     source_ip=source_ip,
@@ -452,7 +455,9 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     },
                 )
 
-    # Primary target webhook event
+    # Primary target webhook event. Encryption happens here, after the dedup
+    # gate, so rejected duplicates pay no encryption cost (audit RES-2).
+    encrypted_payload = encrypt_payload(raw_payload)
     event = WebhookEvent(
         id=event_id,
         endpoint_id=endpoint.id,

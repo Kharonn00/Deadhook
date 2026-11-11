@@ -5,7 +5,7 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-83%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)]()
 [![Live Demo](https://img.shields.io/badge/demo-live%20on%20render-brightgreen)](https://deadhook.onrender.com/)
 [![License](https://img.shields.io/badge/license-MIT-purple.svg)]()
 
@@ -16,7 +16,7 @@
 DeadHook is deployed and operational on Render:
 - **Live Application & Dashboard**: [https://deadhook.onrender.com/](https://deadhook.onrender.com/)
 - **Interactive Developer Guide**: [https://deadhook.onrender.com/guide](https://deadhook.onrender.com/guide)
-- **API Documentation**: [https://deadhook.onrender.com/docs](https://deadhook.onrender.com/docs)
+- **API Documentation**: [https://deadhook.onrender.com/docs](https://deadhook.onrender.com/docs) (served only when the deployment runs with `DEBUG=True`; hardened production builds disable it)
 - **Health Latency Probe**: [https://deadhook.onrender.com/healthz](https://deadhook.onrender.com/healthz)
 
 > [!NOTE]
@@ -43,7 +43,7 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 
 1. **Durable Ingress**: Acknowledges arrivals with `HTTP 202 Accepted` after a durable write and a queue enqueue. No fixed latency bound is claimed.
 2. **Cryptographic Byte Passthrough**: Preserves raw byte streams (`LargeBinary`) so upstream HMAC signatures (`Stripe`, `Shopify`, `GitHub`, `Twilio`) remain valid.
-3. **Inbound Deduplication**: Deduplicates webhooks using provider headers or SHA-256 payload hashes (`X-DeadHook-Duplicate: true`).
+3. **Inbound Deduplication**: Deduplicates webhooks using provider headers or SHA-256 payload hashes (`X-DeadHook-Duplicate: true`). Duplicate arrivals are logged as payload-free stub rows (the original keeps its payload), so a duplicate storm cannot amplify storage; stub rows cannot be replayed.
 4. **Multi-Destination Fan-Out**: Dispatches events to multiple endpoints concurrently with independent retry loops.
 5. **Declarative Payload Mutations**: Modifies outbound payloads on the fly (rename, remove, set, mask, extract root) while keeping stored raw bytes immutable.
 6. **Downstream Circuit Breaker**: Halts dispatches to broken backends (`CLOSED` -> `OPEN` -> `HALF_OPEN`) to stop cascading downstream failure.
@@ -75,15 +75,18 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Limits**: JSON and form-encoded payloads; 256 KB cap, 500 fields, depth 8; 7-day lookback and 90-day drift retention.
 
 ### 🛡️ Downstream Protection & Reliability
-- **Circuit Breaker**: Stops requests after 5 consecutive failures, enters cooldown (30s), probes with canary traffic, and automatically resets.
+- **Circuit Breaker**: Stops requests after 5 consecutive failures, enters cooldown (30s), probes with canary traffic, and automatically resets. Repeat flapping within the stability window escalates the cooldown per cycle, up to a 30-minute freeze; a manual reset clears it.
 - **Egress Domain Throttling**: Restricts outbound delivery to 1200 requests/minute per destination domain (burst: 50, concurrency cap: 20).
 - **Worker Leases**: High-concurrency worker leases using `SELECT ... FOR UPDATE SKIP LOCKED` on PostgreSQL to prevent double-delivery.
+- **Bounded Dispatch Backlog**: Pending in-process dispatch tasks are capped (`BUILTIN_MAX_PENDING_TASKS`, default 5000). At the ceiling the broker refuses new tasks; refused events stay due in the database and the retry worker sweeps them.
+- **Retry Window Ceiling**: Events older than `MAX_EVENT_RETRY_AGE_SEC` (default 24h) are dead-lettered with an explicit reason instead of retrying forever when delivery gates (open circuit, throttling) keep rescheduling them.
 
 ### 🔒 Enterprise Security & Network Boundaries
 - **Mutual TLS (mTLS)**: Authenticates downstream servers using client certificates and private keys encrypted at rest with AES-256-GCM.
 - **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
 - **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
-- **Multi-Factor & Passwordless Auth**: RFC 6238 TOTP authentication with backup codes, email OTP (request route fails closed until a mail transport is configured), GitHub/Google OAuth, and instant session version invalidation.
+- **Multi-Factor & Passwordless Auth**: RFC 6238 TOTP authentication with backup codes, email OTP (request route fails closed until a mail transport is configured), GitHub/Google OAuth, and instant session version invalidation. Pending 2FA challenges are bound to the session version.
+- **Login Throttling**: Per-IP and per-account token buckets on `/auth/login` resist both single-source and distributed password spraying.
 
 ### ⚡ Distributed State & Process Decoupling
 - **Decoupled Roles**: Run dedicated processes for ingress (`deadhook api`), background retries (`deadhook worker`), or development (`deadhook server`).
@@ -268,41 +271,54 @@ python simulation/traffic_generator.py --provider github --url http://localhost:
 
 ---
 
-## 🧪 Automated Testing Suite (83 Tests)
+## 🧪 Automated Testing Suite (325 Tests)
 
-DeadHook maintains comprehensive automated test coverage across 32 specialized test modules:
+DeadHook maintains comprehensive automated test coverage across 46 specialized test modules:
 
 ```bash
 pytest -v
 ```
 
+Current baseline: **325 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
+
 | Test Module | Coverage Scope |
 |---|---|
 | `test_core.py` | Ingestion latency, backoff jitter, retries, DLQ, replay |
 | `test_advanced.py` | Dashboard SSR, HMAC passthrough, 400 DLQ, batch replay, glob filtering |
-| `test_circuit_breaker.py` | Failure threshold tripping, cooldown periods, probe requests, manual resets |
+| `test_circuit_breaker.py` | Failure threshold tripping, cooldown periods, probe requests, manual resets, cooldown-unit contract tests |
+| `test_circuit_breaker_redis.py` | Redis Lua circuit-breaker scripts (env-gated: `DEADHOOK_REDIS_TEST_URL`) |
 | `test_egress_proxy.py` | Static forward proxy routing, credential masking, proxy auth headers |
 | `test_egress_throttling.py` | Domain-level outbound token buckets and concurrency limits |
 | `test_mtls.py` | Mutual TLS client certificate context builder and encrypted key handling |
-| `test_deduplication.py` | Provider headers, SHA-256 fallback, and duplicate event flags |
+| `test_deduplication.py` | Provider headers, SHA-256 fallback, duplicate event flags, stub rows, capacity eviction |
 | `test_process_decoupling.py` | Standalone CLI process modes (`api`, `worker`, `server`) |
 | `test_worker_lease.py` | PostgreSQL `SKIP LOCKED` worker leases and lease expiration safety |
+| `test_phase4_lease_ownership.py` | Single-owner dispatch leases, sweeper force-rejection of stale events |
+| `test_batch_replay.py` | Rate-paced bulk replay of dead-lettered events |
 | `test_datastore_mandate.py` | Production datastore validation (PostgreSQL requirement) |
 | `test_latency_sla.py` | Rolling latency metrics and SLA breach threshold alerts |
 | `test_tracing.py` | W3C `traceparent` context propagation and OTLP exporter payload formatting |
 | `test_audit_logging.py` | Append-only immutable JSON audit trails |
 | `test_audit_remediation.py` | Security audit remediation checks (F-01 through F-20, U-01 through U-05) |
+| `test_secret_handling.py` | Secret generation, masking, and rotation handling |
 | `test_ssrf_resolution.py` | DNS pre-resolution and IP pinning (`resolve_and_validate`) |
 | `test_custom_headers.py` | AES-256-GCM encryption and cross-origin redirect stripping |
 | `test_fanout.py` | Multi-destination fan-out, atomic child event creation, SSRF checks |
 | `test_transform.py` | Declarative payload mutations and path indexing |
+| `test_payload_schema_drift.py` | Root-event schema extraction, drift classification, lookback windows |
+| `test_schema_extractor.py` | JSON/form schema field-path extraction rules |
+| `test_schema_drift.py` | Alembic migration parity against ORM models (throwaway-DB replay) |
+| `test_partitioning.py` | Monthly PostgreSQL partition creation and constraints |
 | `test_tunnel.py` | WebSocket forwarding tunnel and authentication |
 | `test_broadcaster.py` | Live console WebSocket streaming and event filtering |
-| `test_queue.py` | In-memory and Redis broker failovers |
+| `test_queue.py` | In-memory and Redis broker failovers, bounded pending-task backlog |
 | `test_archival.py` | Retention sweeps, cold storage JSONL export, WAL checkpoints |
 | `test_cli.py` | CLI commands (`server`, `api`, `worker`, `ping`, `listen`, `tail`, `db`) |
 | `test_guide.py` | Developer guide access and contextual anchor tooltips |
-| `test_phase1_security.py` to `test_phase5_hygiene.py` | Security boundaries, commercial billing, and code hygiene |
+| `test_tailwind_build.py` | Compiled Tailwind CSS covers every template utility class |
+| `test_status_normalization.py` | Legacy status value normalization |
+| `test_backup_prod_db.py` | Production backup script behavior |
+| `test_phase1_security.py` to `test_phase7_hygiene.py` | Security boundaries, ingest hardening, signing, lease ownership, commercial billing, client IP resolution, and code hygiene |
 
 ---
 

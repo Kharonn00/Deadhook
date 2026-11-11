@@ -59,10 +59,20 @@ class Settings(BaseSettings):
     WORKER_POLL_INTERVAL_SEC: float = 1.0
     WORKER_BATCH_SIZE: int = 50
     WORKER_LEASE_DURATION_SEC: float = 510.0
+    # Audit CHN-1: gate rejections (circuit open, limiter fail-closed, domain
+    # cap) reschedule without a delivery attempt. Without an age ceiling such
+    # rows retry forever and never dead-letter. The sweeper force-rejects
+    # rows older than this ceiling.
+    MAX_EVENT_RETRY_AGE_SEC: int = 86400
 
     # Pluggable Queue Broker Configuration
     QUEUE_BACKEND: str = "builtin"  # "builtin" or "redis"
     BUILTIN_MAX_DISPATCH_CONCURRENCY: int = 10
+    # Audit RES-4: the dispatch semaphore bounds concurrency, not the number
+    # of pending tasks. A burst can otherwise create unbounded task objects.
+    # When the broker is at this ceiling it refuses new dispatch tasks; the
+    # refused events stay due in the database and the RetryWorker sweeps them.
+    BUILTIN_MAX_PENDING_TASKS: int = 5000
     REDIS_URL: Optional[str] = None  # e.g., "redis://localhost:6379/0"
     REDIS_DISPATCH_QUEUE: str = "deadhook:queue:dispatch"
     REDIS_RETRY_ZSET: str = "deadhook:queue:retries"
@@ -347,6 +357,12 @@ class Settings(BaseSettings):
             if self.ALLOW_PRIVATE_TARGETS:
                 raise ValueError(
                     "Refusing to start with DEBUG=False: ALLOW_PRIVATE_TARGETS must not be enabled outside debug mode."
+                )
+            # Last guard: an unauthenticated /metrics endpoint is an
+            # operational-data leak in any non-debug deployment (audit NET-1).
+            if not self.METRICS_SECRET_TOKEN:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: METRICS_SECRET_TOKEN must be set to protect the /metrics endpoint (audit NET-1)."
                 )
         return self
 

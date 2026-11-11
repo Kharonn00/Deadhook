@@ -41,6 +41,14 @@ async def init_redis_client() -> None:
             settings.REDIS_URL,
             max_connections=settings.REDIS_MAX_CONNECTIONS,
             decode_responses=True,
+            # Audit RES-1: bound every blocking Redis operation so a
+            # blackholed Redis cannot hang limiter, dedup, circuit-breaker,
+            # or broadcast awaits. No blocking commands (BLPOP etc.) are
+            # used anywhere in the codebase, so a 3s socket timeout is safe.
+            socket_connect_timeout=3.0,
+            socket_timeout=3.0,
+            retry_on_timeout=True,
+            health_check_interval=30,
         )
         await _redis_client.ping()
         logger.info(f"Connected to shared Redis state plane at {settings.REDIS_URL}.")

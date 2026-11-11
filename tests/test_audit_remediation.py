@@ -391,3 +391,74 @@ async def test_tunnel_delivery_result_client_ownership_check():
     res = fut.result()
     assert res["body"] == "ok"
 
+
+# --- Audit VAL-2 / REP-1: signing-secret PUT hardening ---
+
+@pytest.mark.asyncio
+async def test_endpoint_update_rejects_short_signing_secret(auth_client, auth_user):
+    """VAL-2: PUT must not set a weak (short) outbound signing key. The
+    rotation endpoint generates uuid4().hex (32 chars); PUT enforces the
+    same minimum."""
+    create_res = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Signing Length Ep",
+            "slug": "signing-length-ep",
+            "target_url": "http://localhost:9999/wh/signing-length",
+        },
+    )
+    assert create_res.status_code == 201
+    ep_id = create_res.json()["id"]
+
+    short_res = await auth_client.put(
+        f"/api/endpoints/{ep_id}",
+        json={"signing_secret": "short"},
+    )
+    assert short_res.status_code in (400, 422)
+
+    ok_res = await auth_client.put(
+        f"/api/endpoints/{ep_id}",
+        json={"signing_secret": "a" * 32},
+    )
+    assert ok_res.status_code == 200
+
+    # Cleanup keeps the free-tier endpoint budget available for other tests.
+    await auth_client.delete(f"/api/endpoints/{ep_id}")
+
+
+@pytest.mark.asyncio
+async def test_endpoint_secret_update_writes_distinct_audit_record(auth_client, auth_user):
+    """REP-1: a PUT that mutates secret-bearing fields writes a distinct
+    audit record with field NAMES only, never values."""
+    create_res = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Secret Audit Ep",
+            "slug": "secret-audit-ep",
+            "target_url": "http://localhost:9999/wh/secret-audit",
+        },
+    )
+    assert create_res.status_code == 201
+    ep_id = create_res.json()["id"]
+
+    with patch("app.routers.api.record_audit_event") as mock_audit:
+        put_res = await auth_client.put(
+            f"/api/endpoints/{ep_id}",
+            json={"signing_secret": "b" * 32, "name": "Secret Audit Ep Renamed"},
+        )
+        assert put_res.status_code == 200
+
+    from app.services.audit import AuditEventType
+
+    secret_calls = [
+        c for c in mock_audit.call_args_list
+        if c.kwargs.get("event_type") == AuditEventType.ENDPOINT_SECRETS_UPDATED
+    ]
+    assert len(secret_calls) == 1
+    details = secret_calls[0].kwargs["details"]
+    assert details["changed_fields"] == ["signing_secret"]
+    # The new secret value must never appear anywhere in the audit record.
+    assert ("b" * 32) not in json.dumps(details)
+
+    await auth_client.delete(f"/api/endpoints/{ep_id}")
+

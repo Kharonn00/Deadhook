@@ -121,6 +121,11 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description="DeadHook: The Smart Mailbox, Webhook Buffer, and Dead-Letter Queue.",
     lifespan=lifespan,
+    # Audit NET-1: the interactive API docs expose the full route surface and
+    # pull Swagger assets from a third-party CDN. Serve them in DEBUG only.
+    docs_url="/docs" if settings.DEBUG else None,
+    redoc_url="/redoc" if settings.DEBUG else None,
+    openapi_url="/openapi.json" if settings.DEBUG else None,
 )
 
 # CORS: Explicit origin allowlist (disallows wildcard with credentials)

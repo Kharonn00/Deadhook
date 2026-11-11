@@ -22,6 +22,7 @@ def _production_settings(**overrides):
         DATABASE_URL="postgresql+asyncpg://user:pass@localhost:5432/deadhook",
         SECRET_KEY="s" * 64,
         PAYLOAD_ENCRYPTION_KEY="k" * 64,
+        METRICS_SECRET_TOKEN="metrics-token",
         ALLOWED_HOSTS=["deadhook.test"],
     )
     values.update(overrides)

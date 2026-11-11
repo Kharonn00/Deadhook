@@ -148,7 +148,7 @@ class EndpointUpdate(BaseModel):
     rate_limit_burst: Optional[int] = Field(None, ge=1, le=1000)
     provider: Optional[ProviderPreset] = Field(None, description="Webhook provider preset (generic, stripe, shopify, github, twilio)")
     provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
-    signing_secret: Optional[str] = Field(None, max_length=64, description="Outbound signature signing secret")
+    signing_secret: Optional[str] = Field(None, min_length=32, max_length=64, description="Outbound signature signing secret")
     filter_events_include: Optional[str] = Field(None, max_length=500)
     filter_events_exclude: Optional[str] = Field(None, max_length=500)
     retention_days_delivered: Optional[int] = Field(None, ge=1, le=3650)

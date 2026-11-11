@@ -313,6 +313,36 @@ class RetryWorker:
             bind = session.bind or getattr(session, "_bind", None)
             dialect_name = bind.dialect.name if bind and hasattr(bind, "dialect") else ""
 
+            # Audit CHN-1: force-reject rows the sweeper would otherwise pick
+            # up again forever. Mirrors the normal dead-letter transition
+            # (status + next_retry_at=None) with an explicit age reason.
+            age_cutoff = now - timedelta(seconds=settings.MAX_EVENT_RETRY_AGE_SEC)
+            aging_clause = and_(
+                WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
+                WebhookEvent.created_at <= age_cutoff,
+                or_(
+                    WebhookEvent.next_retry_at.is_(None),
+                    WebhookEvent.next_retry_at <= now,
+                ),
+            )
+            aging_stmt = (
+                update(WebhookEvent)
+                .where(aging_clause)
+                .values(
+                    status=EventStatus.DEAD_LETTER,
+                    next_retry_at=None,
+                    last_error=f"Delivery window exceeded MAX_EVENT_RETRY_AGE_SEC ({settings.MAX_EVENT_RETRY_AGE_SEC}s); forced to dead letter.",
+                )
+            )
+            aging_result = await session.execute(aging_stmt)
+            aging_rowcount = getattr(aging_result, "rowcount", 0)
+            if aging_rowcount:
+                logger.warning(
+                    "Sweeper force-rejected %d event(s) older than MAX_EVENT_RETRY_AGE_SEC.",
+                    aging_rowcount,
+                )
+                await session.commit()
+
             if dialect_name == "postgresql":
                 stmt = (
                     select(WebhookEvent.id)

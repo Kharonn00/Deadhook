@@ -292,11 +292,18 @@ async def get_current_user(
 
 # --- Two-Factor Authentication (RFC 6238 TOTP) & Recovery Codes ---
 
-def create_2fa_pending_token(user_id: str, expiry_seconds: int = 300) -> str:
-    """Create a short-lived HMAC token for the intermediate 2FA challenge state."""
+def create_2fa_pending_token(
+    user_id: str, session_version: int, expiry_seconds: int = 300
+) -> str:
+    """Create a short-lived HMAC token for the intermediate 2FA challenge state.
+
+    session_version is embedded so a pending challenge is refused after the
+    account's sessions were revoked (logout, 2FA enable/disable).
+    """
     payload = {
         "sub": user_id,
         "type": "2fa_pending",
+        "sv": int(session_version or 1),
         "exp": int(time.time()) + expiry_seconds,
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -309,8 +316,13 @@ def create_2fa_pending_token(user_id: str, expiry_seconds: int = 300) -> str:
     return f"{b64}.{sig}"
 
 
-def verify_2fa_pending_token(token: str) -> Optional[str]:
-    """Verify an intermediate 2FA challenge token and return user_id if valid."""
+def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
+    """Verify a 2FA challenge token and return (user_id, session_version).
+
+    Returns None when the token is invalid, expired, or missing the
+    session-version binding. Pre-upgrade tokens carry no version; their
+    5-minute TTL makes refusing them acceptable.
+    """
     try:
         parts = token.split(".")
         if len(parts) != 2:
@@ -331,7 +343,12 @@ def verify_2fa_pending_token(token: str) -> Optional[str]:
             return None
         if data.get("exp", 0) < int(time.time()):
             return None
-        return data.get("sub")
+        sv = data.get("sv")
+        if sv is None:
+            # Refuse tokens without the session-version binding outright, so
+            # no caller can authenticate a pre-binding legacy token.
+            return None
+        return data.get("sub"), int(sv)
     except Exception:
         return None
 

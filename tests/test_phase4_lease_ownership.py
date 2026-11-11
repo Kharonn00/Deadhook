@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app import database
+from app.config import settings
 from app.models import Endpoint, WebhookEvent, EventStatus, utcnow
 from app.services.dispatcher import dispatch_event
 from app.services.queue import _dispatch_in_background
@@ -176,3 +177,53 @@ async def test_only_the_lease_winner_can_dispatch(setup_test_db, auth_user, monk
         async with database.AsyncSessionLocal() as session:
             await dispatch_event(session, event_id, is_manual_replay=True)
         assert mock_send.call_count == 1
+
+
+# --- Audit CHN-1: the sweeper must not retry a stale event forever ---
+
+@pytest.mark.asyncio
+async def test_sweeper_force_rejects_events_older_than_max_retry_age(
+    setup_test_db, auth_user, monkeypatch
+):
+    """Gate rejections (circuit open, limiter fail-closed, domain cap)
+    reschedule without a delivery attempt. An event that waits past
+    MAX_EVENT_RETRY_AGE_SEC must dead-letter instead of retrying forever."""
+    monkeypatch.setattr("app.services.worker.AsyncSessionLocal", TestSessionLocal)
+    worker = RetryWorker()
+    worker.is_running = True
+
+    aged_id = await _seed_event(
+        auth_user,
+        status=EventStatus.RETRYING,
+        next_retry_at=utcnow() - timedelta(seconds=1),
+    )
+    fresh_id = await _seed_event(
+        auth_user,
+        status=EventStatus.RETRYING,
+        next_retry_at=utcnow() - timedelta(seconds=1),
+    )
+
+    async with TestSessionLocal() as session:
+        await session.execute(
+            update(WebhookEvent)
+            .where(WebhookEvent.id == aged_id)
+            .values(
+                created_at=utcnow()
+                - timedelta(seconds=settings.MAX_EVENT_RETRY_AGE_SEC + 60)
+            )
+        )
+        await session.commit()
+
+    claimed = await worker._fetch_and_claim_due_retries(10)
+
+    # The aged row is rejected, not claimed; the fresh due row is claimed.
+    assert aged_id not in claimed
+    assert fresh_id in claimed
+
+    async with TestSessionLocal() as session:
+        aged = await session.scalar(
+            select(WebhookEvent).where(WebhookEvent.id == aged_id)
+        )
+    assert aged.status == EventStatus.DEAD_LETTER
+    assert aged.next_retry_at is None
+    assert "MAX_EVENT_RETRY_AGE_SEC" in (aged.last_error or "")

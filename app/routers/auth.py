@@ -149,6 +149,19 @@ async def login(
             headers={"Retry-After": str(wait_sec)},
         )
 
+    # Audit AUTH-1: per-account budget. The per-IP bucket alone permits
+    # distributed password spraying; this bucket makes every spray attempt
+    # pay one shared budget per victim account, regardless of source IP.
+    account_key = f"login_acct:{payload.email.lower().strip()}"
+    allowed, retry_after = await auth_limiter.acquire(account_key, rate_per_minute=5, burst=3)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many login attempts. Please try again in {wait_sec} seconds.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     result = await db.execute(
         select(User).where(User.email == payload.email.lower().strip(), User.is_active.is_(True))
     )
@@ -160,7 +173,9 @@ async def login(
         verify_password(payload.password, DUMMY_PASSWORD_HASH)
         is_valid = False
 
-    if not is_valid:
+    # user is None implies is_valid is False, so this branch also narrows
+    # user to a loaded row for the code below it.
+    if user is None or not is_valid:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password.",
@@ -168,7 +183,7 @@ async def login(
 
     # Check if Two-Factor Authentication is enabled
     if user.is_totp_enabled:
-        pending_token = create_2fa_pending_token(user.id)
+        pending_token = create_2fa_pending_token(user.id, session_version=user.session_version or 1)
         response.set_cookie(
             key="deadhook_2fa_pending",
             value=pending_token,
@@ -214,12 +229,13 @@ async def verify_2fa_challenge(
             detail="No pending two-factor authentication challenge found. Please log in again.",
         )
 
-    user_id = verify_2fa_pending_token(pending_token)
-    if not user_id:
+    pending = verify_2fa_pending_token(pending_token)
+    if not pending:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Two-factor authentication challenge has expired. Please log in again.",
         )
+    user_id, pending_session_version = pending
 
     client_ip = get_client_ip(request)
     for limiter_key in (f"2fa_chal:{user_id}", f"2fa_ip:{client_ip}"):
@@ -237,6 +253,15 @@ async def verify_2fa_challenge(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account is inactive or not found.",
+        )
+
+    # Audit AUTH-5: refuse a pending challenge minted before the account's
+    # sessions were revoked (logout, 2FA enable/disable). A stolen pending
+    # cookie cannot mint a session after revocation.
+    if (user.session_version or 1) != pending_session_version:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Two-factor authentication challenge has expired. Please log in again.",
         )
 
     # 1. Try TOTP code verification
@@ -506,7 +531,7 @@ async def verify_email_otp_login(
 
     # Check if Two-Factor Authentication is enabled
     if user.is_totp_enabled:
-        pending_token = create_2fa_pending_token(user.id)
+        pending_token = create_2fa_pending_token(user.id, session_version=user.session_version or 1)
         response.set_cookie(
             key="deadhook_2fa_pending",
             value=pending_token,
@@ -550,6 +575,16 @@ async def logout(
 
     response.delete_cookie(
         key=settings.SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+    # Audit AUTH-5: a pending 2FA challenge must not survive logout. It is
+    # otherwise usable for its 5-minute TTL to mint a fresh session after
+    # the session that requested it was revoked.
+    response.delete_cookie(
+        key="deadhook_2fa_pending",
         path="/",
         httponly=True,
         samesite="lax",
@@ -815,7 +850,7 @@ async def oauth_callback(
 
     # 4. Enforce 2FA if active on the account
     if user.is_totp_enabled:
-        pending_token = create_2fa_pending_token(user.id)
+        pending_token = create_2fa_pending_token(user.id, session_version=user.session_version or 1)
         redir_res = RedirectResponse(url="/auth/2fa", status_code=status.HTTP_302_FOUND)
         redir_res.delete_cookie(key="deadhook_oauth_nonce")
         redir_res.set_cookie(

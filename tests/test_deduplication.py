@@ -302,3 +302,117 @@ async def test_ingest_deduplication_end_to_end(auth_client, setup_test_db):
     assert detail_data["is_duplicate"] is True
     assert detail_data["idempotency_key"] == "order-5001-v1"
     assert detail_data["attempts_count"] == 0
+
+
+# --- Audit RES-2 / RES-3: duplicate stubs and capacity eviction ---
+
+@pytest.mark.asyncio
+async def test_duplicate_stub_row_stores_no_payload_and_rejects_replay(auth_client, setup_test_db):
+    """Audit RES-2: a duplicate row is a stub without a payload, so a
+    duplicate storm cannot amplify storage. The original keeps its payload.
+    The replay route refuses the stub: replaying it would dispatch an empty
+    body."""
+    await deduplication_store.clear()
+
+    create_res = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Stub Dup Endpoint",
+            "slug": "stub-dup-ep",
+            "target_url": "https://example.com/webhook",
+            "provider": "generic",
+            "deduplication_enabled": True,
+            "deduplication_window_sec": 300,
+            "deduplication_header": "X-Idempotency-Key",
+        },
+    )
+    assert create_res.status_code == 201
+    secret_token = create_res.json()["secret_token"]
+
+    body = b'{"order_id": 6001}'
+    first_res = await auth_client.post(
+        f"/wh/{secret_token}",
+        content=body,
+        headers={"Content-Type": "application/json", "X-Idempotency-Key": "order-6001-v1"},
+    )
+    assert first_res.status_code == 202
+    original_id = first_res.json()["event_id"]
+
+    dup_res = await auth_client.post(
+        f"/wh/{secret_token}",
+        content=body,
+        headers={"Content-Type": "application/json", "X-Idempotency-Key": "order-6001-v1"},
+    )
+    assert dup_res.status_code == 202
+    dup_id = dup_res.json()["event_id"]
+    assert dup_id != original_id
+
+    from sqlalchemy import select
+
+    from app import database
+    from app.models import EventStatus, WebhookEvent
+
+    async with database.AsyncSessionLocal() as session:
+        original = await session.scalar(
+            select(WebhookEvent).where(WebhookEvent.id == original_id)
+        )
+        dup = await session.scalar(select(WebhookEvent).where(WebhookEvent.id == dup_id))
+    assert original is not None and dup is not None
+    assert original.payload_text == '{"order_id": 6001}'
+    assert dup.raw_payload == b""
+    assert dup.is_duplicate is True
+    assert dup.idempotency_key == "order-6001-v1"
+
+    replay_res = await auth_client.post(f"/api/events/{dup_id}/replay")
+    assert replay_res.status_code == 409
+
+    async with database.AsyncSessionLocal() as session:
+        still_dup = await session.scalar(
+            select(WebhookEvent).where(WebhookEvent.id == dup_id)
+        )
+    assert still_dup is not None
+    assert still_dup.status == EventStatus.FILTERED
+
+
+@pytest.mark.asyncio
+async def test_dedup_capacity_evicts_expired_before_live():
+    """Audit RES-3: at capacity, expired entries are swept before any live
+    reservation is touched. (The store clamps max_entries to a floor of 100,
+    so the test runs at that real capacity.)"""
+    # Capacity 100: 99 live entries + 1 aged entry. The 100th insert must
+    # sweep the aged entry instead of evicting a live one.
+    store = DeduplicationStore(max_entries=100)
+    for i in range(1, 100):
+        await store.check_and_record("ep", f"k{i}", 300, f"evt_{i}")
+
+    # Age k0 past its window (inserted first so it is also the FIFO head).
+    await store.check_and_record("ep", "k0", 300, "evt_0")
+    import time as time_mod
+
+    store._entries["ep:k0"] = (time_mod.monotonic() - 1.0, "evt_0")
+
+    is_dup, _ = await store.check_and_record("ep", "k_new", 300, "evt_new")
+    assert is_dup is False
+    assert "ep:k0" not in store._entries
+    # Every live reservation survived.
+    for i in range(1, 100):
+        assert f"ep:k{i}" in store._entries
+    assert "ep:k_new" in store._entries
+    assert len(store._entries) == 100
+
+
+@pytest.mark.asyncio
+async def test_dedup_capacity_falls_back_to_fifo_when_all_live():
+    """Audit RES-3, last resort: with every entry live, the oldest reservation
+    is evicted. The residual replay gap equals the evicted entry's remaining
+    TTL; the hard cap keeps memory bounded."""
+    store = DeduplicationStore(max_entries=100)
+    for i in range(100):
+        await store.check_and_record("ep", f"k{i}", 300, f"evt_{i}")
+
+    is_dup, _ = await store.check_and_record("ep", "k_new", 300, "evt_new")
+    assert is_dup is False
+    assert "ep:k0" not in store._entries
+    assert "ep:k1" in store._entries
+    assert "ep:k_new" in store._entries
+    assert len(store._entries) == 100

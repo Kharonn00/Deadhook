@@ -23,6 +23,7 @@ PROD_OVERRIDES: dict[str, Any] = dict(
     SECRET_KEY="a" * 40,
     ALLOWED_HOSTS=["api.deadhook.test"],
     PAYLOAD_ENCRYPTION_KEY="b" * 40,
+    METRICS_SECRET_TOKEN="metrics-token",
 )
 
 
@@ -112,10 +113,16 @@ async def test_worker_fetch_and_claim_postgresql_skip_locked():
     # Mock dialect name as postgresql
     mock_session.bind.dialect.name = "postgresql"
 
-    # Mock select result returning 2 event IDs
+    # Mock select result returning 2 event IDs. The first execute call is the
+    # pre-claim aging pass (audit CHN-1): give it rowcount 0 so no extra
+    # commit happens; the third call is the lease UPDATE.
     mock_result = MagicMock()
     mock_result.scalars.return_value.all.return_value = ["evt_001", "evt_002"]
-    mock_session.execute.return_value = mock_result
+    aging_result = MagicMock()
+    aging_result.rowcount = 0
+    update_result = MagicMock()
+    update_result.rowcount = 2
+    mock_session.execute = AsyncMock(side_effect=[aging_result, mock_result, update_result])
 
     mock_cm = AsyncMock()
     mock_cm.__aenter__.return_value = mock_session
@@ -125,8 +132,9 @@ async def test_worker_fetch_and_claim_postgresql_skip_locked():
         claimed_ids = await worker._fetch_and_claim_due_retries(batch_size=50)
 
     assert claimed_ids == ["evt_001", "evt_002"]
-    # Verify execute was called twice: once for SELECT FOR UPDATE, once for UPDATE
-    assert mock_session.execute.await_count == 2
+    # Verify execute was called three times: aging pass, SELECT FOR UPDATE,
+    # then the lease UPDATE (audit CHN-1 added the pre-claim aging pass).
+    assert mock_session.execute.await_count == 3
     mock_session.commit.assert_awaited_once()
 
 

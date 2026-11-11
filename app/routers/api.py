@@ -541,6 +541,33 @@ async def update_endpoint(
         },
     )
 
+    # Audit REP-1: secret-mutating PUT changes get a distinct audit record.
+    # Field NAMES only; values are never logged.
+    secret_fields_changed = [
+        field
+        for field in (
+            "signing_secret",
+            "provider_secret",
+            "custom_headers",
+            "mtls_private_key",
+            "egress_proxy_url",
+        )
+        if field in update_data
+    ]
+    if secret_fields_changed:
+        record_audit_event(
+            event_type=AuditEventType.ENDPOINT_SECRETS_UPDATED,
+            actor_user_id=user.id,
+            actor_email=user.email,
+            resource_type="endpoint",
+            resource_id=endpoint.id,
+            resource_name=endpoint.name,
+            details={
+                "slug": endpoint.slug,
+                "changed_fields": secret_fields_changed,
+            },
+        )
+
     invalidate_endpoint_cache(slug=old_slug, secret_token=old_secret)
     invalidate_endpoint_cache(slug=endpoint.slug, secret_token=endpoint.secret_token)
     mtls_manager.invalidate(f"ep_{endpoint.id}")
@@ -1292,6 +1319,18 @@ async def replay_single_event(
     event = res.scalar_one_or_none()
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
+
+    # Audit RES-2: duplicate rows are stubs without a payload. Replaying one
+    # would dispatch an empty body, so the route refuses and points at the
+    # original event, which the idempotency key identifies.
+    if getattr(event, "is_duplicate", False):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Duplicate events store no payload and cannot be replayed. "
+                "Replay the original event instead."
+            ),
+        )
 
     if event.status == EventStatus.DELIVERED and not force:
         raise HTTPException(

@@ -53,6 +53,7 @@ class AuditEventType(str, Enum):
     ENDPOINT_UPDATED = "endpoint.updated"
     ENDPOINT_DELETED = "endpoint.deleted"
     SIGNING_SECRET_ROTATED = "endpoint.signing_secret_rotated"
+    ENDPOINT_SECRETS_UPDATED = "endpoint.secrets_updated"
     SCHEMA_BASELINE_RESET = "endpoint.schema_baseline_reset"
     TWO_FACTOR_ENABLED = "auth.2fa_enabled"
     TWO_FACTOR_DISABLED = "auth.2fa_disabled"

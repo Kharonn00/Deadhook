@@ -7,6 +7,7 @@ Provides an abstract BaseQueueBroker with:
 
 from abc import ABC, abstractmethod
 import asyncio
+from collections.abc import Coroutine
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -50,6 +51,58 @@ async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False)
             f"Error in background dispatch for event {event_id}: {exc}",
             exc_info=True,
         )
+
+
+class _BoundedTaskSpawner:
+    """Tracks in-process dispatch tasks and refuses beyond a ceiling.
+
+    Audit RES-4: the dispatch semaphore bounds concurrent deliveries, not the
+    number of pending task objects. A burst can create an unbounded backlog of
+    tasks. The spawner refuses new tasks at the ceiling; a refused event stays
+    due in the database and the RetryWorker sweeps it. The task set also keeps
+    strong references, so tasks cannot be garbage-collected mid-flight.
+    """
+
+    def __init__(self, ceiling: int, backend: str):
+        self._ceiling = max(1, int(ceiling))
+        self._backend = backend
+        self._pending = 0
+        self._tasks: set = set()
+        self._refusal_logged = False
+
+    @property
+    def pending(self) -> int:
+        return self._pending
+
+    def spawn(self, coro: Coroutine[Any, Any, None]) -> bool:
+        """Spawns one dispatch task under the ceiling. Returns False on refusal."""
+        if self._pending >= self._ceiling:
+            coro.close()
+            record_queue_enqueue(self._backend, False)
+            if not self._refusal_logged:
+                logger.warning(
+                    "%s broker at pending-task ceiling (%d); refusing new dispatch tasks. The database sweeper will pick them up.",
+                    self._backend,
+                    self._ceiling,
+                )
+                self._refusal_logged = True
+            return False
+        task = asyncio.get_running_loop().create_task(coro)
+        self._pending += 1
+        self._tasks.add(task)
+        task.add_done_callback(self._on_done)
+        record_queue_enqueue(self._backend, True)
+        return True
+
+    def _on_done(self, task: asyncio.Task) -> None:
+        self._tasks.discard(task)
+        if self._pending > 0:
+            self._pending -= 1
+
+    async def wait_idle(self) -> None:
+        """Waits until every spawned task completes (tests and shutdown)."""
+        if self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
 
 class BaseQueueBroker(ABC):
@@ -114,8 +167,15 @@ class BuiltinQueueBroker(BaseQueueBroker):
     Uses a bounded concurrency semaphore to prevent database lock stampedes during bursts.
     """
 
-    def __init__(self, max_concurrency: Optional[int] = None):
+    def __init__(
+        self,
+        max_concurrency: Optional[int] = None,
+        max_pending_tasks: Optional[int] = None,
+    ):
         self.max_concurrency = max_concurrency or settings.BUILTIN_MAX_DISPATCH_CONCURRENCY
+        self._spawner = _BoundedTaskSpawner(
+            max_pending_tasks or settings.BUILTIN_MAX_PENDING_TASKS, "builtin"
+        )
         self._semaphore: Optional[asyncio.Semaphore] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -142,10 +202,14 @@ class BuiltinQueueBroker(BaseQueueBroker):
             await _dispatch_in_background(event_id, is_manual_replay=is_manual_replay)
 
     async def enqueue_dispatch(self, event_id: str, is_manual_replay: bool = False) -> bool:
-        """Spawns an async in-process task with bounded concurrency for delivery."""
-        asyncio.create_task(self._guarded_dispatch(event_id, is_manual_replay=is_manual_replay))
-        record_queue_enqueue("builtin", True)
-        return True
+        """Spawns an async in-process task with bounded concurrency for delivery.
+
+        Returns False at the pending-task ceiling (audit RES-4). The event
+        stays due in the database and the RetryWorker sweeps it later.
+        """
+        return self._spawner.spawn(
+            self._guarded_dispatch(event_id, is_manual_replay=is_manual_replay)
+        )
 
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
         """Relies on next_retry_at in the SQL database for scheduled sweeps."""
@@ -167,11 +231,9 @@ class BuiltinQueueBroker(BaseQueueBroker):
         """Schedule an in-process delivery at a specific timestamp with rate pacing."""
         now_ts = time.time()
         delay = max(0.0, execute_at_timestamp - now_ts)
-        asyncio.create_task(
+        return self._spawner.spawn(
             self._delayed_dispatch(event_id, delay, is_manual_replay=is_manual_replay)
         )
-        record_queue_enqueue("builtin", True)
-        return True
 
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
         """Builtin broker executes directly; dequeue returns empty list."""
@@ -182,7 +244,12 @@ class BuiltinQueueBroker(BaseQueueBroker):
         return []
 
     async def get_queue_depth(self) -> Dict[str, int]:
-        return {"dispatch_queue": 0, "retry_queue": 0}
+        """Reports the real pending-task count (audit RES-4).
+
+        The builtin retry queue lives in the database (RetryWorker sweep), so
+        its depth is not part of this count.
+        """
+        return {"dispatch_queue": self._spawner.pending, "retry_queue": 0}
 
 
 LUA_PROMOTE_DUE_RETRIES = """
@@ -224,6 +291,11 @@ class RedisQueueBroker(BaseQueueBroker):
         self._promote_script: Optional[Any] = None
         self._fallback_sem: Optional[asyncio.Semaphore] = None
         self._fallback_loop: Optional[asyncio.AbstractEventLoop] = None
+        # Audit RES-4: the Redis fallback spawns in-process tasks too. The
+        # same ceiling applies while the broker runs degraded.
+        self._fallback_spawner = _BoundedTaskSpawner(
+            settings.BUILTIN_MAX_PENDING_TASKS, "redis-fallback"
+        )
 
     def _get_fallback_semaphore(self) -> asyncio.Semaphore:
         current_loop = asyncio.get_running_loop()
@@ -248,6 +320,12 @@ class RedisQueueBroker(BaseQueueBroker):
                 self.redis_url,
                 max_connections=self.max_connections,
                 decode_responses=True,
+                # Audit RES-1: bounded socket timeouts (same rationale as
+                # redis_client.init_redis_client).
+                socket_connect_timeout=3.0,
+                socket_timeout=3.0,
+                retry_on_timeout=True,
+                health_check_interval=30,
             )
             await self._client.ping()
             self._promote_script = self._client.register_script(LUA_PROMOTE_DUE_RETRIES)
@@ -284,9 +362,11 @@ class RedisQueueBroker(BaseQueueBroker):
                 record_queue_fallback("redis_dispatch_failed")
                 record_queue_enqueue("redis", False)
 
-        # Fallback to in-memory execution with bounded concurrency
-        asyncio.create_task(self._guarded_fallback_dispatch(event_id, is_manual_replay=is_manual_replay))
-        return True
+        # Fallback to in-memory execution with bounded concurrency. A refusal
+        # (ceiling reached) leaves the event due in the database for the sweeper.
+        return self._fallback_spawner.spawn(
+            self._guarded_fallback_dispatch(event_id, is_manual_replay=is_manual_replay)
+        )
 
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
         """Adds event_id to the Redis retry sorted set with execution timestamp score."""
@@ -327,8 +407,7 @@ class RedisQueueBroker(BaseQueueBroker):
                 await asyncio.sleep(delay)
             await self._guarded_fallback_dispatch(event_id, is_manual_replay=is_manual_replay)
 
-        asyncio.create_task(_delayed_fallback())
-        return True
+        return self._fallback_spawner.spawn(_delayed_fallback())
 
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
         """Pops up to batch_size event IDs from the dispatch queue."""

@@ -196,7 +196,7 @@ elseif is_circuit_error then
         redis.call("HMSET", key,
             "state", "open",
             "success_count", "0",
-            "cooldown_until", string.format("%.3f", cooldown),
+            "cooldown_until", string.format("%.3f", now + cooldown),
             "flap_count", tostring(new_flap),
             "probe_in_flight", "0",
             "probe_started_at", "0.0",
@@ -219,7 +219,7 @@ elseif is_circuit_error then
             redis.call("HMSET", key,
                 "state", "open",
                 "failure_count", tostring(failure_count),
-                "cooldown_until", string.format("%.3f", cooldown),
+                "cooldown_until", string.format("%.3f", now + cooldown),
                 "flap_count", tostring(new_flap),
                 "last_activity", tostring(now)
             )

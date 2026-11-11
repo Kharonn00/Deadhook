@@ -5,7 +5,13 @@ import httpx
 from sqlalchemy import select
 
 from app.models import Endpoint, WebhookEvent, EventStatus, EndpointDestination
-from app.services.circuit_breaker import circuit_breaker, CircuitState
+from app.services.circuit_breaker import (
+    circuit_breaker,
+    CircuitState,
+    _LUA_ACQUIRE_PERMIT,
+    _LUA_RECORD_RESULT,
+    _LUA_RESET,
+)
 from app.services.dispatcher import dispatch_event
 from app.config import settings
 
@@ -455,3 +461,49 @@ async def test_circuit_breaker_manual_reset_clears_flap_state():
     assert status["state"] == CircuitState.CLOSED.value
     assert status["flap_count"] == 0
     assert status["is_flapping"] is False
+
+
+# --- Audit CB-01: cooldown unit contract between the two Lua scripts ---
+# _LUA_ACQUIRE_PERMIT compares epoch now >= cooldown_until. _LUA_RECORD_RESULT
+# must therefore store cooldown_until as an ABSOLUTE epoch instant
+# (now + cooldown). Storing the bare duration makes the comparison always
+# true: the OPEN cooldown and Track 34 flap escalation become no-ops in Redis
+# mode, and the acquire script's remaining-window math clamps to 0.5s.
+
+
+def test_lua_record_result_stores_absolute_expiry_at_both_trip_sites():
+    script = _LUA_RECORD_RESULT
+    fixed = '"cooldown_until", string.format("%.3f", now + cooldown)'
+    assert script.count(fixed) == 2  # half_open trip + closed-state trip
+    assert '"cooldown_until", string.format("%.3f", cooldown)' not in script
+
+
+def test_lua_acquire_permit_compares_absolute_epoch():
+    assert "if now >= cooldown_until then" in _LUA_ACQUIRE_PERMIT
+
+
+def test_lua_success_paths_reset_expiry_to_zero():
+    # Half-open success-close resets the expiry inside record_result;
+    # the manual reset script also clears it to an absolute 0.
+    assert _LUA_RECORD_RESULT.count('"cooldown_until", "0.0"') == 1
+    assert _LUA_RESET.count('"cooldown_until", "0.0"') == 1
+
+
+@pytest.mark.asyncio
+async def test_inmemory_trip_deadline_is_absolute_monotonic_value():
+    """Mirror contract for the in-memory backend: cooldown_until is a
+    future deadline (monotonic now + cooldown), not a duration."""
+    key = "test_cb_inmemory_abs_expiry"
+    await circuit_breaker.reset(key)
+
+    start = time.monotonic()
+    for _ in range(settings.CIRCUIT_FAILURE_THRESHOLD):
+        await circuit_breaker.record_result(key, is_success=False, is_circuit_error=True)
+
+    async with circuit_breaker._lock:
+        entry = circuit_breaker._entries[key]
+        assert entry.state == CircuitState.OPEN
+        assert entry.cooldown_until > start
+        assert entry.cooldown_until - start >= settings.CIRCUIT_RECOVERY_TIME_SEC - 0.1
+
+    await circuit_breaker.reset(key)

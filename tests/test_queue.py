@@ -185,3 +185,68 @@ async def test_worker_queue_consumer_loop(setup_test_db):
         assert args[1] == "evt_queue_1"
 
     set_queue_broker(None)
+
+
+# --- Audit RES-4: bounded pending-task backlog ---
+
+@pytest.mark.asyncio
+async def test_builtin_broker_refuses_at_pending_ceiling():
+    """Audit RES-4: at the pending-task ceiling the broker refuses new
+    dispatch tasks instead of growing the backlog. A refused event stays due
+    in the database and the RetryWorker sweeps it."""
+    broker = BuiltinQueueBroker(max_pending_tasks=1)
+    release = asyncio.Event()
+
+    async def held_dispatch(event_id, is_manual_replay=False):
+        await release.wait()
+
+    with patch("app.services.queue._dispatch_in_background", held_dispatch):
+        assert await broker.enqueue_dispatch("evt_1") is True
+        assert broker._spawner.pending == 1
+
+        # At the ceiling: refusal, no new task.
+        assert await broker.enqueue_dispatch("evt_2") is False
+        assert broker._spawner.pending == 1
+        depth = await broker.get_queue_depth()
+        assert depth == {"dispatch_queue": 1, "retry_queue": 0}
+
+        release.set()
+        await broker._spawner.wait_idle()
+        assert broker._spawner.pending == 0
+        depth = await broker.get_queue_depth()
+        assert depth == {"dispatch_queue": 0, "retry_queue": 0}
+
+    await broker.stop()
+
+
+@pytest.mark.asyncio
+async def test_redis_fallback_respects_pending_ceiling(monkeypatch):
+    """Audit RES-4: the Redis broker's degraded in-process fallback obeys the
+    same pending-task ceiling."""
+    from app.config import settings as cfg
+
+    monkeypatch.setattr(cfg, "BUILTIN_MAX_PENDING_TASKS", 1)
+    mock_redis = AsyncMock()
+    mock_redis.ping = AsyncMock(return_value=True)
+    mock_redis.register_script = MagicMock()
+    mock_redis.lpush = AsyncMock(side_effect=RedisConnectionError("Connection refused"))
+
+    broker = RedisQueueBroker(redis_url="redis://localhost:6379/0")
+    release = asyncio.Event()
+
+    async def held_dispatch(event_id, is_manual_replay=False):
+        await release.wait()
+
+    with patch("redis.asyncio.from_url", return_value=mock_redis):
+        await broker.start()
+        with patch("app.services.queue._dispatch_in_background", held_dispatch):
+            assert await broker.enqueue_dispatch("evt_fb_1") is True
+            assert await broker.enqueue_dispatch("evt_fb_2") is False
+            assert broker._fallback_spawner.pending == 1
+
+            release.set()
+            await broker._fallback_spawner.wait_idle()
+            assert broker._fallback_spawner.pending == 0
+
+        await broker.stop()
+        mock_redis.aclose = AsyncMock()
