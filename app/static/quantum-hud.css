@@ -1,0 +1,819 @@
+/* ==========================================================================
+   DEADHOOK // BRUTALIST QUANTUM HUD & RESPONSIVE VIEWPORT STYLESHEET
+   Enforces tabular-nums, 36ch reading blocks, 4px corner ticks, and mobile clears.
+   ========================================================================== */
+
+:root {
+  --dh-void: #030508;
+  --dh-fg: #e8f1fa;
+  --dh-fg-dim: rgba(232, 241, 250, 0.62);
+  --dh-cyan: #38e8ff;
+  --dh-blue: #1e6bff;
+  --dh-violet: #8b5cf6;
+  --dh-border-hair: rgba(255, 255, 255, 0.14);
+  --dh-corner: rgba(232, 241, 250, 0.85);
+  --dh-surface: rgba(3, 5, 8, 0.72);
+  --dh-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --dh-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html,
+body.dh-quantum-body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--dh-void);
+  color: var(--dh-fg);
+  font-family: var(--dh-sans);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+.viewport-stage,
+.viewport-stage *,
+.viewport-stage *::before,
+.viewport-stage *::after {
+  box-sizing: border-box;
+}
+
+/* 1. BRUTALIST 1PX BORDER + 4PX L-CORNER CROSSHAIR TICKS */
+.dh-frame {
+  border: 1px solid var(--dh-border-hair);
+  background: var(--dh-surface);
+  background-image:
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner)),
+    linear-gradient(var(--dh-corner), var(--dh-corner));
+  background-repeat: no-repeat;
+  background-size:
+    4px 1px, 1px 4px,
+    4px 1px, 1px 4px,
+    4px 1px, 1px 4px,
+    4px 1px, 1px 4px;
+  background-position:
+    top -1px left -1px, top -1px left -1px,
+    top -1px right -1px, top -1px right -1px,
+    bottom -1px left -1px, bottom -1px left -1px,
+    bottom -1px right -1px, bottom -1px right -1px;
+  backdrop-filter: blur(8px);
+}
+
+/* 2. VIEWPORT STAGE & CANVAS */
+.dh-webgl-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 1;
+}
+
+.dh-micro-grid {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background-image: radial-gradient(circle, rgba(220, 238, 255, 0.16) 1px, transparent 1px);
+  background-size: 72px 72px;
+}
+
+.dh-stage-watermark {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+  pointer-events: none;
+  font-family: var(--dh-sans);
+  font-weight: 800;
+  font-size: clamp(64px, 14vw, 220px);
+  letter-spacing: 0.14em;
+  color: rgba(232, 241, 250, 0.025);
+  user-select: none;
+}
+
+.dh-leader-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 14;
+  pointer-events: none;
+}
+
+.dh-callout-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+}
+
+.dh-callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 158px;
+  padding: 6px 10px;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 180ms ease;
+  font-family: var(--dh-mono);
+  font-variant-numeric: tabular-nums;
+  will-change: transform, opacity;
+}
+
+.dh-callout.dh-is-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.dh-callout__id {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--dh-cyan);
+}
+
+.dh-callout__meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--dh-fg-dim);
+}
+
+/* 3. PRELOADER & WEBGL FALLBACK */
+.dh-preloader {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: var(--dh-void);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  opacity: 1;
+  transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1), visibility 420ms linear;
+}
+
+.dh-preloader.dh-is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.dh-preloader__mark {
+  width: 34px;
+  height: 34px;
+  stroke: var(--dh-cyan);
+  stroke-width: 1.4;
+  fill: none;
+  animation: dhPreloaderSpin 4s linear infinite;
+}
+
+@keyframes dhPreloaderSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.dh-preloader__bar {
+  width: 160px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.dh-preloader__fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--dh-cyan);
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.dh-preloader__meta {
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--dh-fg-dim);
+  display: flex;
+  gap: 10px;
+}
+
+.dh-preloader__pct {
+  color: var(--dh-fg);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-webgl-fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 92;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--dh-void);
+}
+
+.dh-webgl-fallback.dh-is-visible {
+  display: flex;
+}
+
+.dh-webgl-fallback__card {
+  max-width: 42ch;
+  padding: 24px;
+}
+
+/* 4. 12-COLUMN 3-ROW HUD GRID PLACEMENT */
+.dh-hud-interactive {
+  pointer-events: auto;
+}
+
+.dh-hud-topleft {
+  grid-column: 1 / 6;
+  grid-row: 1;
+  align-self: start;
+  justify-self: start;
+}
+
+.dh-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dh-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+  color: var(--dh-fg);
+  font-family: var(--dh-mono);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.dh-brand-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--dh-cyan);
+  box-shadow: 0 0 12px var(--dh-cyan);
+}
+
+.dh-brand-rev {
+  font-family: var(--dh-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: var(--dh-fg-dim);
+}
+
+.dh-coords {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dh-fg-dim);
+}
+
+.dh-coords strong {
+  color: var(--dh-fg);
+  font-weight: 600;
+}
+
+.dh-hud-topright {
+  grid-column: 6 / 13;
+  grid-row: 1;
+  align-self: start;
+  justify-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  text-shadow: 0 1px 8px rgba(3, 5, 8, 0.96), 0 0 16px rgba(3, 5, 8, 0.9);
+}
+
+.dh-top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.dh-top-link {
+  color: var(--dh-fg);
+  text-decoration: none;
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  padding: 6px 8px;
+  font-variant-numeric: tabular-nums;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.dh-top-link:hover,
+.dh-top-link:focus-visible {
+  color: var(--dh-cyan);
+}
+
+.dh-top-link--primary {
+  color: var(--dh-cyan);
+}
+
+.dh-manifesto-copy {
+  margin: 0;
+  max-width: 36ch;
+  text-align: right;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dh-fg-dim);
+}
+
+/* ROW 2 RIGHT FLANK ONLY — CENTRAL COLS 4..10 REMAIN EMPTY */
+.dh-hud-rail {
+  grid-column: 10 / 13;
+  grid-row: 2;
+  align-self: center;
+  justify-self: end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.dh-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: var(--dh-fg-dim);
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+.dh-rail-btn.dh-is-active {
+  color: var(--dh-cyan);
+}
+
+.dh-rail-tick {
+  width: 14px;
+  height: 1px;
+  background: currentColor;
+  transition: width 180ms ease;
+}
+
+.dh-rail-btn.dh-is-active .dh-rail-tick {
+  width: 26px;
+}
+
+/* ROW 3 LEFT TELEMETRY + SOUND */
+.dh-hud-bottomleft {
+  grid-column: 1 / 6;
+  grid-row: 3;
+  align-self: end;
+  justify-self: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  text-shadow: 0 1px 8px rgba(3, 5, 8, 0.96), 0 0 16px rgba(3, 5, 8, 0.9);
+}
+
+.dh-scroll-prompt {
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  color: var(--dh-cyan);
+  transition: opacity 240ms ease;
+}
+
+.dh-tele-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dh-fg-dim);
+}
+
+.dh-tele-row strong {
+  color: var(--dh-fg);
+  font-weight: 600;
+}
+
+.dh-sound-btn {
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  color: var(--dh-fg-dim);
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.dh-sound-btn[aria-pressed="true"] {
+  color: var(--dh-cyan);
+}
+
+/* ROW 3 RIGHT ACTIVE WAYPOINT CARD (MAX 36CH) */
+.dh-waypoint-card {
+  grid-column: 8 / 13;
+  grid-row: 3;
+  align-self: end;
+  justify-self: end;
+  width: min(100%, 36ch);
+  padding: 14px 16px;
+}
+
+.dh-wp-kicker {
+  font-family: var(--dh-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--dh-cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-wp-title {
+  margin: 6px 0 6px;
+  font-size: 17px;
+  line-height: 1.25;
+  font-weight: 700;
+  color: var(--dh-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-wp-body {
+  margin: 0;
+  max-width: 36ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--dh-fg-dim);
+}
+
+.dh-wp-metrics {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dh-border-hair);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--dh-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dh-fg-dim);
+}
+
+.dh-wp-metrics strong {
+  color: var(--dh-fg);
+}
+
+.dh-wp-hmac {
+  color: var(--dh-cyan);
+}
+
+.dh-wp-actions {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dh-wp-explore,
+.dh-wp-step {
+  color: var(--dh-fg);
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-wp-explore {
+  color: var(--dh-cyan);
+}
+
+.dh-wp-step {
+  display: none;
+}
+
+.dh-wp-step:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* 5. FINALE ECOSYSTEM BAR (WP-04 SETTLED ONLY) */
+.dh-social-carousel {
+  position: fixed;
+  left: clamp(16px, 3vw, 40px);
+  bottom: calc(clamp(16px, 3vw, 40px) + 84px);
+  z-index: 22;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 220ms ease, visibility 220ms linear;
+}
+
+.dh-social-carousel.dh-is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.dh-social-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+.dh-social-arrow,
+.dh-social-item {
+  background: transparent;
+  border: 0;
+  color: var(--dh-fg-dim);
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  cursor: pointer;
+}
+
+.dh-social-item.dh-is-active {
+  color: var(--dh-cyan);
+}
+
+.dh-social-meta {
+  margin-top: 6px;
+  display: flex;
+  gap: 8px;
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  color: var(--dh-fg-dim);
+}
+
+.dh-social-visit {
+  color: var(--dh-cyan);
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 6. TECHNICAL DOSSIER MODAL */
+.dh-dossier-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 4vw, 48px);
+  background: rgba(3, 5, 8, 0.86);
+  backdrop-filter: blur(12px);
+}
+
+.dh-dossier-modal.dh-is-open {
+  display: flex;
+}
+
+.dh-dossier-card {
+  width: min(100%, 640px);
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+  padding: 24px;
+}
+
+.dh-dossier-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dh-dossier-kicker {
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--dh-cyan);
+}
+
+.dh-dossier-close {
+  color: var(--dh-fg);
+  font-family: var(--dh-mono);
+  font-size: 11px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-dossier-title {
+  margin: 12px 0 6px;
+  font-size: 24px;
+  line-height: 1.2;
+  color: var(--dh-fg);
+}
+
+.dh-dossier-metric {
+  font-family: var(--dh-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dh-cyan);
+  margin-bottom: 14px;
+}
+
+.dh-dossier-copy p {
+  margin: 0 0 10px;
+  max-width: 56ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--dh-fg-dim);
+}
+
+.dh-dossier-specs {
+  margin: 14px 0 18px;
+  padding-left: 18px;
+  font-family: var(--dh-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--dh-fg);
+}
+
+.dh-dossier-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.dh-bracket-link {
+  color: var(--dh-cyan);
+  text-decoration: none;
+  font-family: var(--dh-mono);
+  font-size: 11.5px;
+  padding: 6px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dh-noscript-banner {
+  position: relative;
+  z-index: 100;
+  margin: 24px auto;
+  max-width: 44ch;
+  padding: 20px;
+  border: 1px solid var(--dh-border-hair);
+  background: var(--dh-void);
+}
+
+/* 7. MOBILE VIEWPORT CLEARANCE (<= 768PX) */
+@media (max-width: 768px) {
+  .hud-layer {
+    grid-template-rows: auto minmax(34dvh, 1fr) auto;
+    padding:
+      calc(10px + env(safe-area-inset-top))
+      12px
+      calc(10px + env(safe-area-inset-bottom));
+  }
+
+  .dh-hud-topleft {
+    grid-column: 1 / 6;
+  }
+
+  .dh-brand-rev,
+  .dh-coords,
+  .dh-manifesto-copy,
+  .dh-hud-rail,
+  .dh-callout-layer,
+  .dh-leader-svg,
+  .dh-scroll-prompt,
+  .dh-tele-row {
+    display: none;
+  }
+
+  .dh-hud-topright {
+    grid-column: 6 / 13;
+  }
+
+  .dh-top-actions {
+    flex-wrap: nowrap;
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  .dh-top-link {
+    font-size: 10px;
+    padding: 5px 6px;
+  }
+
+  .dh-top-link[href="/privacy"],
+  .dh-top-link[href="/docs"] {
+    display: none;
+  }
+
+  .dh-hud-bottomleft {
+    grid-column: 1 / 6;
+    grid-row: 3;
+    align-self: end;
+  }
+
+  .dh-sound-btn {
+    padding: 2px 0;
+  }
+
+  .dh-waypoint-card {
+    grid-column: 1 / 13;
+    grid-row: 3;
+    width: 100%;
+    max-width: none;
+    padding: 10px 12px;
+    margin-bottom: 28px;
+  }
+
+  .dh-wp-title {
+    margin: 4px 0;
+    font-size: 14.5px;
+  }
+
+  .dh-wp-body {
+    font-size: 11.5px;
+    line-height: 1.4;
+  }
+
+  .dh-wp-metrics {
+    margin-top: 8px;
+    padding-top: 6px;
+  }
+
+  .dh-wp-actions {
+    margin-top: 10px;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .dh-wp-explore,
+  .dh-wp-step {
+    font-size: 10px;
+    padding: 5px 7px;
+    white-space: nowrap;
+  }
+
+  .dh-wp-step {
+    display: inline-flex;
+  }
+
+  .dh-social-carousel {
+    display: none;
+  }
+}
+
+@media (max-width: 374px) {
+  .dh-top-link {
+    font-size: 9.5px;
+    padding: 4px 5px;
+  }
+
+  .dh-wp-metrics {
+    font-size: 9.5px;
+  }
+
+  .dh-wp-actions {
+    gap: 4px;
+  }
+
+  .dh-wp-explore,
+  .dh-wp-step {
+    font-size: 9px;
+    padding: 4px 5px;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dh-preloader__mark {
+    animation: none;
+  }
+
+  .dh-preloader.dh-is-hidden {
+    display: none;
+  }
+}

@@ -1,296 +1,254 @@
-{% extends "base.html" %}
-
-{% block title %}DeadHook — Webhook Buffer, Smart Proxy &amp; Dead-Letter Queue{% endblock %}
-{% block meta_description %}Never lose customer webhooks during deployments or outages. DeadHook buffers raw bytes, verifies provider HMAC signatures, and retries failed requests with exponential backoff and jitter.{% endblock %}
-
-{% block head_extra %}
-<script type="application/ld+json">
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>DeadHook — Webhook Buffer, Smart Proxy &amp; Dead-Letter Queue</title>
+    <meta name="description" content="DeadHook buffers raw webhook bytes at the edge, verifies provider HMAC signatures, and recovers failed deliveries with deterministic DLQ replay.">
+    <meta name="robots" content="index,follow">
+    <link rel="canonical" href="{{ base_url }}{{ request.url.path }}">
+    <meta name="theme-color" content="#030508">
+    <meta name="color-scheme" content="dark">
+    <meta property="og:site_name" content="DeadHook">
+    <meta property="og:type" content="website">
+    <meta property="og:title" content="DeadHook — Webhook Buffer, Smart Proxy &amp; Dead-Letter Queue">
+    <meta property="og:description" content="DeadHook buffers raw webhook bytes at the edge, verifies provider HMAC signatures, and recovers failed deliveries with deterministic DLQ replay.">
+    <meta property="og:url" content="{{ base_url }}{{ request.url.path }}">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta property="og:image" content="{{ base_url }}/static/og-image.png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="DeadHook: buffer, retry, and replay webhooks">
+    <meta name="twitter:image" content="{{ base_url }}/static/og-image.png">
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="png">
+    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+    <link rel="preload" href="/static/fonts/plus-jakarta-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/fonts/jetbrains-mono-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
+    <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
+    <link rel="stylesheet" href="{{ static_url('quantum-hud.css') }}">
+    <script type="application/ld+json">
 {{ {
   "@context": "https://schema.org",
   "@graph": [
     {"@type": "Organization", "name": "DeadHook", "url": base_url, "logo": base_url ~ "/static/apple-touch-icon.png"},
     {"@type": "WebSite", "name": "DeadHook", "url": base_url},
     {"@type": "SoftwareApplication", "name": "DeadHook", "applicationCategory": "DeveloperApplication", "operatingSystem": "Web",
-     "description": "Webhook buffer, retry proxy, and dead-letter queue.",
-     "offers": [
-       {"@type": "Offer", "name": "Developer", "price": "0", "priceCurrency": "USD"},
-       {"@type": "Offer", "name": "SaaS Pro", "price": "19", "priceCurrency": "USD"}
-     ]}
+     "description": "Webhook buffer, retry proxy, and dead-letter queue."}
   ]
 } | tojson }}
-</script>
-{% endblock %}
+    </script>
+</head>
+<body class="dh-quantum-body">
 
-{% block content %}
-<canvas id="dh-scene" class="dh-scene" aria-hidden="true"></canvas>
-<div class="dh-page space-y-24 py-6">
-
-    <!-- Hero Section -->
-    <section aria-labelledby="hero-title" class="dh-hero text-center max-w-3xl mx-auto space-y-6 pt-8">
-        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-indigo-950/80 border border-indigo-800/60 text-xs font-semibold text-indigo-300">
-            <span>Resilient webhook buffer</span>
-            <span class="text-indigo-600" aria-hidden="true">•</span>
-            <span>Stripe, Shopify, GitHub & Twilio</span>
+    <!-- PRELOADER CURTAIN -->
+    <div id="dh-preloader" class="dh-preloader" role="status" aria-label="Initializing DeadHook Core">
+        <svg class="dh-preloader__mark" viewBox="0 0 36 36" aria-hidden="true">
+            <polygon points="18,2 32,10 32,26 18,34 4,26 4,10" />
+            <circle cx="18" cy="18" r="3" />
+        </svg>
+        <div class="dh-preloader__bar" aria-hidden="true">
+            <span id="dh-preloader-fill" class="dh-preloader__fill"></span>
         </div>
-
-        <h1 id="hero-title" class="text-4xl sm:text-6xl font-extrabold tracking-tight text-white leading-tight">
-            Never lose a webhook when your server <span class="dh-gradient-text">takes a nap</span>.
-        </h1>
-
-        <p class="text-lg text-slate-400 leading-relaxed max-w-2xl mx-auto">
-            Servers reboot during deployments and glitch during traffic spikes. DeadHook answers the provider immediately with 202 Accepted, stores the raw bytes safely, and retries with full jitter until your server is ready.
-        </p>
-
-        <div class="flex flex-col sm:flex-row items-center justify-center gap-4 pt-4">
-            <a href="/register" class="dh-btn-primary w-full sm:w-auto px-6 py-3 rounded-lg text-white font-semibold text-center">
-                Start free →
-            </a>
-            <a href="#how" class="w-full sm:w-auto px-6 py-3 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 font-semibold border border-slate-700 transition text-center">
-                See how it works ↓
-            </a>
-        </div>
-        <p class="text-xs text-slate-500">No credit card required for the free plan.</p>
-
-    <!-- Hero animation. It shows the story in 10 seconds and loops.
-         The visual is aria-hidden. A text version follows for screen readers. -->
-    <p class="sr-only">How DeadHook works. Step 1: Stripe sends the webhook. Step 2: your server is asleep, so DeadHook replies 202 Accepted and stores the exact bytes. Step 3: your server wakes up, and DeadHook delivers the event with a valid signature.</p>
-    <div id="hero-flow" class="dh-flow">
-        <div class="dh-flow-grid" aria-hidden="true">
-            <div class="dh-track"></div>
-            <div class="dh-packet"></div>
-            <div class="dh-node"><b>Stripe</b><small>charge.succeeded</small></div>
-            <div class="dh-node dh-node-hub"><b>DeadHook</b><small>202 Accepted · buffered</small></div>
-            <div class="dh-node"><b>Your server</b>
-                <small><span class="dh-srv-asleep">asleep · 503</span><span class="dh-srv-awake">awake · 200 OK</span></small>
-            </div>
-        </div>
-        <p class="dh-caption" aria-hidden="true">
-            <span>1. Stripe sends the webhook.</span>
-            <span>2. Your server is asleep. DeadHook says 202 and keeps the exact bytes.</span>
-            <span>3. The server wakes up. DeadHook delivers with a valid signature.</span>
-        </p>
-        <div class="flex justify-center mt-3">
-            <button id="hero-anim-toggle" type="button" class="dh-touch text-xs text-slate-400 hover:text-slate-200 px-3 py-1 rounded border border-slate-800 bg-slate-900/60 transition flex items-center gap-1.5" aria-pressed="false" aria-label="Pause webhook animation">
-                <span id="hero-anim-icon" aria-hidden="true">⏸</span>
-                <span id="hero-anim-label">Pause animation</span>
-            </button>
+        <div class="dh-preloader__meta">
+            <span>DEADHOOK // QUANTUM CORE</span>
+            <span id="dh-preloader-pct" class="dh-preloader__pct">000%</span>
         </div>
     </div>
-    </section>
 
-    <!-- The Problem Visual Comparison -->
-    <section id="how" aria-labelledby="how-title" class="max-w-5xl mx-auto space-y-6 scroll-mt-24">
-        <div class="text-center space-y-2">
-            <h2 id="how-title" class="text-2xl sm:text-3xl font-bold text-white">The "Server Takes a Nap" Problem</h2>
-            <p class="text-slate-400 text-sm">See how DeadHook protects your revenue during code deployments.</p>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4">
-            <!-- Without DeadHook -->
-            <div class="bg-rose-950/20 border border-rose-900/40 rounded-xl p-6 space-y-4">
-                <div class="flex items-center justify-between">
-                    <span class="text-xs font-bold uppercase tracking-wider text-rose-400">❌ Direct Webhooks (No DeadHook)</span>
-                    <span class="text-xs px-2 py-0.5 rounded bg-rose-900/50 text-rose-300 border border-rose-700/50">Data Loss</span>
-                </div>
-                <div class="space-y-3 text-sm text-slate-300">
-                    <div class="p-3 bg-slate-900/80 rounded border border-slate-800 font-mono text-xs">
-                        1. Stripe emits: <span class="text-indigo-300">charge.succeeded ($50.00)</span>
-                    </div>
-                    <div class="p-3 bg-slate-900/80 rounded border border-rose-900/40 font-mono text-xs text-rose-300">
-                        2. Your server is rebooting for deployment: <span class="font-bold">503 Service Unavailable</span>
-                    </div>
-                    <div class="p-3 bg-slate-900/80 rounded border border-rose-900/40 font-mono text-xs text-rose-400">
-                        3. Webhook bounces and is lost forever.
-                    </div>
-                </div>
-                <div class="text-xs text-rose-300 font-medium bg-rose-900/30 p-3 rounded">
-                    Result: Alex was charged $50, but your database has zero record of the order. Customer support ticket required.
-                </div>
-            </div>
-
-            <!-- With DeadHook -->
-            <div class="bg-emerald-950/20 border border-emerald-900/40 rounded-xl p-6 space-y-4">
-                <div class="flex items-center justify-between">
-                    <span class="text-xs font-bold uppercase tracking-wider text-emerald-400">✅ Resilient (With DeadHook)</span>
-                    <span class="text-xs px-2 py-0.5 rounded bg-emerald-900/50 text-emerald-300 border border-emerald-700/50">Zero Loss</span>
-                </div>
-                <div class="space-y-3 text-sm text-slate-300">
-                    <div class="p-3 bg-slate-900/80 rounded border border-slate-800 font-mono text-xs">
-                        1. Stripe emits: <span class="text-indigo-300">charge.succeeded ($50.00)</span>
-                    </div>
-                    <div class="p-3 bg-slate-900/80 rounded border border-emerald-900/40 font-mono text-xs text-emerald-300">
-                        2. DeadHook replies <span class="font-bold">202 Accepted</span> and buffers raw bytes.
-                    </div>
-                    <div class="p-3 bg-slate-900/80 rounded border border-emerald-900/40 font-mono text-xs text-emerald-300">
-                        3. Server finishes deployment. DeadHook delivers with valid HMAC signature.
-                    </div>
-                </div>
-                <div class="text-xs text-emerald-300 font-medium bg-emerald-900/30 p-3 rounded">
-                    Result: Order fulfilled automatically. Zero lost events. Zero customer support headaches.
-                </div>
+    <!-- WEBGL2 FALLBACK PANEL (SHOWN ONLY IF GPU INITIALIZATION FAILS) -->
+    <section id="dh-webgl-fallback" class="dh-webgl-fallback" aria-hidden="true" aria-label="DeadHook Core Overview">
+        <div class="dh-webgl-fallback__card dh-frame">
+            <div class="dh-wp-kicker">DEADHOOK // WEBHOOK ENGINE</div>
+            <h1 class="dh-wp-title">Buffer, Proxy &amp; Replay Webhooks</h1>
+            <p class="dh-wp-body" data-dh-fallback-msg>WebGL2 acceleration is unavailable in this browser.</p>
+            <div class="dh-dossier-links">
+                <a href="/register" class="dh-bracket-link dh-frame">[ Start Free -&gt; ]</a>
+                <a href="/login" class="dh-bracket-link">[ Log In ]</a>
+                <a href="/docs" class="dh-bracket-link">[ Docs ]</a>
             </div>
         </div>
     </section>
 
-    <!-- Core Features Grid -->
-    <section aria-labelledby="features-title" class="max-w-5xl mx-auto space-y-8">
-        <div class="text-center space-y-2">
-            <h2 id="features-title" class="text-2xl sm:text-3xl font-bold text-white">Engineered for Webhook Reliability</h2>
-            <p class="text-slate-400 text-sm">Every feature designed to prevent dropped events and server thundering herds.</p>
-        </div>
+    <!-- PINNED FIXED VIEWPORT STAGE -->
+    <div class="viewport-stage">
+        <canvas id="dh-webgl-canvas" class="dh-webgl-canvas" aria-hidden="true"></canvas>
+        <div class="dh-micro-grid" aria-hidden="true"></div>
+        <div id="dh-stage-watermark" class="dh-stage-watermark" aria-hidden="true">INGEST</div>
+        <svg id="dh-leader-svg" class="dh-leader-svg" aria-hidden="true"></svg>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <div class="dh-card p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h7l-1 8 10-12h-7z"/></svg></div>
-                <h3 class="text-lg font-bold text-white">Fast 202 Ingest Gateway</h3>
-                <p class="text-sm text-slate-400">Commits raw bytes to durable storage and responds immediately with 202 Accepted to prevent provider timeouts.</p>
+        <!-- DESKTOP 3D-TO-2D PROJECTED CALLOUT CHIPS -->
+        <div id="dh-callout-layer" class="dh-callout-layer" aria-hidden="true">
+            <div id="dh-callout-stripe" class="dh-callout dh-frame">
+                <span class="dh-callout__id">STRIPE_HMAC</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+14.8 kV</span> // <span class="dh-callout__ms">029 ms</span></span>
             </div>
-
-            <div class="dh-card p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
-                <h3 class="text-lg font-bold text-white">Cryptographic Passthrough</h3>
-                <p class="text-sm text-slate-400">Stores unparsed binary streams. Passes untouched bytes so Stripe-Signature and GitHub HMACs remain 100% valid.</p>
+            <div id="dh-callout-shopify" class="dh-callout dh-frame">
+                <span class="dh-callout__id">SHOPIFY_SIG</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+14.6 kV</span> // <span class="dh-callout__ms">031 ms</span></span>
             </div>
-
-            <div class="dh-card p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 17 6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></div>
-                <h3 class="text-lg font-bold text-white">Exponential Backoff & Jitter</h3>
-                <p class="text-sm text-slate-400">Retries on 5xx, 429, or timeouts with full jitter to avoid crashing recovered servers under thundering herds.</p>
+            <div id="dh-callout-github" class="dh-callout dh-frame">
+                <span class="dh-callout__id">GITHUB_256</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+15.1 kV</span> // <span class="dh-callout__ms">024 ms</span></span>
             </div>
-
-            <div class="dh-card p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9"/><path d="M10 13h4"/></svg></div>
-                <h3 class="text-lg font-bold text-white">Dead-Letter Queue (DLQ)</h3>
-                <p class="text-sm text-slate-400">Exhausted retries or 400 Bad Requests move safely to DLQ with Discord or Slack alerts so nothing is forgotten.</p>
+            <div id="dh-callout-twilio" class="dh-callout dh-frame">
+                <span class="dh-callout__id">TWILIO_SHA1</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+14.4 kV</span> // <span class="dh-callout__ms">028 ms</span></span>
             </div>
-
-            <div class="dh-card p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg></div>
-                <h3 class="text-lg font-bold text-white">1-Click & Batch Replay</h3>
-                <p class="text-sm text-slate-400">Fix your bug, deploy the patch, and replay dead letters individually or in bulk with one click from the UI or API.</p>
+            <div id="dh-callout-core" class="dh-callout dh-frame">
+                <span class="dh-callout__id">AES_GCM_VAULT</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+18.4 kV</span> // <span class="dh-callout__ms">004 ms</span></span>
             </div>
-
-            <div class="dh-card p-6 space-y-3">
-                <div class="w-10 h-10 rounded-lg bg-indigo-500/15 border border-indigo-400/30 flex items-center justify-center text-indigo-300"><svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m16 7 3 3"/></svg></div>
-                <h3 class="text-lg font-bold text-white">API Key Authentication</h3>
-                <p class="text-sm text-slate-400">Automate endpoint creation and batch replays with tenant-isolated developer API keys.</p>
+            <div id="dh-callout-proxy" class="dh-callout dh-frame">
+                <span class="dh-callout__id">SMART_PROXY</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+22.6 kV</span> // <span class="dh-callout__ms">018 ms</span></span>
+            </div>
+            <div id="dh-callout-dlq" class="dh-callout dh-frame">
+                <span class="dh-callout__id">DLQ_REPLAY</span>
+                <span class="dh-callout__meta"><span class="dh-callout__kv">+26.2 kV</span> // <span class="dh-callout__ms">012 ms</span></span>
             </div>
         </div>
-    </section>
 
-    <!-- Pricing Section -->
-    <section id="pricing" aria-labelledby="pricing-title" class="max-w-4xl mx-auto space-y-8">
-        <div class="text-center space-y-2">
-            <h2 id="pricing-title" class="text-2xl sm:text-3xl font-bold text-white">Simple, Predictable Pricing</h2>
-            <p class="text-slate-400 text-sm">Start free, upgrade when your webhook volume grows.</p>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
-            <!-- Free Tier -->
-            <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-8 space-y-6 flex flex-col justify-between">
-                <div class="space-y-4">
-                    <div class="text-xs font-semibold text-slate-400 uppercase tracking-wider">Developer</div>
-                    <div class="flex items-baseline gap-1">
-                        <span class="text-4xl font-extrabold text-white">$0</span>
-                        <span class="text-slate-400 text-sm">/ month</span>
-                    </div>
-                    <p class="text-sm text-slate-400">For side projects, indie hackers, and local testing.</p>
-                    <ul class="space-y-2.5 text-sm text-slate-300 pt-2">
-                        <li class="flex items-center gap-2">✓ Rate-limited ingress (60 req/min)</li>
-                        <li class="flex items-center gap-2">✓ 3 active endpoints (1 destination fan-out)</li>
-                        <li class="flex items-center gap-2">✓ 5 retries with exponential backoff</li>
-                        <li class="flex items-center gap-2">✓ 24h delivered / 7-day DLQ retention</li>
-                        <li class="flex items-center gap-2">✓ Live developer dashboard</li>
-                    </ul>
+        <!-- 12-COLUMN 3-ROW BRUTALIST HUD GRID -->
+        <header class="hud-layer" aria-label="DeadHook Telemetry HUD">
+            <!-- ROW 1 LEFT: BRAND + LIVE XYZ RIG TELEMETRY -->
+            <div class="dh-hud-topleft">
+                <div class="dh-brand-row">
+                    <a href="/" class="dh-brand-lockup dh-hud-interactive" aria-label="DeadHook home">
+                        <span class="dh-brand-dot" aria-hidden="true"></span>
+                        <span class="dh-brand-word">DEADHOOK</span>
+                    </a>
+                    <span class="dh-brand-rev">ENGINE // 2026</span>
                 </div>
-                <a href="/register" class="w-full block py-2.5 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-center font-semibold text-sm border border-slate-700 transition">
-                    Start free
-                </a>
+                <div class="dh-coords" aria-label="Camera position coordinates">
+                    <span>X <strong id="dh-coord-x">+00.00</strong></span>
+                    <span>Y <strong id="dh-coord-y">+01.40</strong></span>
+                    <span>Z <strong id="dh-coord-z">+12.00</strong></span>
+                </div>
             </div>
 
-            <!-- Pro Tier -->
-            <div class="bg-gradient-to-b from-indigo-950/60 to-slate-900/90 border-2 border-indigo-500/60 rounded-2xl p-8 space-y-6 flex flex-col justify-between relative shadow-2xl shadow-indigo-500/10">
-                <div class="absolute -top-3 right-6 px-3 py-1 bg-indigo-600 rounded-full text-xs font-bold text-white uppercase tracking-wider">
-                    Most Popular
+            <!-- ROW 1 RIGHT: ACTIONS + CONCISE MANIFESTO -->
+            <div class="dh-hud-topright">
+                <nav class="dh-top-actions dh-hud-interactive" aria-label="Primary actions">
+                    <a href="/docs" target="_blank" rel="noopener" class="dh-top-link" data-dh-scramble="[ Docs ↗ ]">[ Docs ↗ ]</a>
+                    <a href="/privacy" class="dh-top-link" data-dh-scramble="[ Privacy ]">[ Privacy ]</a>
+                    <a href="/login" class="dh-top-link" data-dh-scramble="[ Log In ]">[ Log In ]</a>
+                    <a href="/register" class="dh-top-link dh-top-link--primary dh-frame" data-dh-scramble="[ Start Free ]">[ Start Free ]</a>
+                </nav>
+                <p class="dh-manifesto-copy">
+                    Buffer every webhook at the edge, lock raw HMAC bytes, and replay failures cleanly.
+                </p>
+            </div>
+
+            <!-- ROW 2 RIGHT FLANK (LEAVES COLS 4..10 CENTRAL 45% SAFE ZONE CLEAR) -->
+            <nav id="dh-hud-rail" class="dh-hud-rail dh-hud-interactive" aria-label="Waypoint navigation">
+                <button type="button" class="dh-rail-btn dh-is-active" data-waypoint="wp-1">
+                    <span>01 // INGEST</span>
+                    <span class="dh-rail-tick" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="dh-rail-btn" data-waypoint="wp-2">
+                    <span>02 // BUFFER</span>
+                    <span class="dh-rail-tick" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="dh-rail-btn" data-waypoint="wp-3">
+                    <span>03 // PROXY</span>
+                    <span class="dh-rail-tick" aria-hidden="true"></span>
+                </button>
+                <button type="button" class="dh-rail-btn" data-waypoint="wp-4">
+                    <span>04 // REPLAY</span>
+                    <span class="dh-rail-tick" aria-hidden="true"></span>
+                </button>
+            </nav>
+
+            <!-- ROW 3 LEFT: PROMPT + AUDIO + LIVE COUNTERS -->
+            <div class="dh-hud-bottomleft">
+                <div id="dh-scroll-prompt" class="dh-scroll-prompt">Scroll to descend. Hover nodes to inspect.</div>
+                <div class="dh-tele-row" aria-label="System telemetry">
+                    <span>RUN <strong id="dh-tele-progress">000.0%</strong></span>
+                    <span>ARC <strong id="dh-tele-voltage">+14.8 kV</strong></span>
+                    <span>P50 <strong id="dh-tele-latency">029 ms</strong></span>
+                    <span>SIG <strong id="dh-tele-hmac">HMAC_VERIFIED</strong></span>
                 </div>
-                <div class="space-y-4">
-                    <div class="text-xs font-semibold text-indigo-300 uppercase tracking-wider">SaaS Pro</div>
-                    <div class="flex items-baseline gap-1">
-                        <span class="text-4xl font-extrabold text-white">$19</span>
-                        <span class="text-slate-400 text-sm">/ month</span>
-                    </div>
-                    <p class="text-sm text-slate-400">For commercial apps where lost webhooks mean lost revenue.</p>
-                    <ul class="space-y-2.5 text-sm text-slate-200 pt-2">
-                        <li class="flex items-center gap-2">✓ High-throughput ingress (bursts up to 100/min)</li>
-                        <li class="flex items-center gap-2">✓ Unlimited endpoints &amp; multi-destination fan-out</li>
-                        <li class="flex items-center gap-2">✓ Up to 20 custom retries</li>
-                        <li class="flex items-center gap-2">✓ 30-day payload retention & audit trail</li>
-                        <li class="flex items-center gap-2">✓ Discord & Slack DLQ instant alerts</li>
-                        <li class="flex items-center gap-2">✓ 1-Click batch replay from UI/API</li>
-                        <li class="flex items-center gap-2">✓ Developer API keys for automation</li>
-                    </ul>
+                <button
+                    type="button"
+                    id="dh-sound-toggle"
+                    class="dh-sound-btn dh-hud-interactive"
+                    aria-pressed="false"
+                    aria-label="Toggle ambient synthesizer audio"
+                >
+                    + Sound: Off
+                </button>
+            </div>
+
+            <!-- ROW 3 RIGHT: ACTIVE WAYPOINT HUD CARD (<= 36CH BLOCK WITH 4PX CORNERS) -->
+            <section id="dh-waypoint-card" class="dh-waypoint-card dh-frame dh-hud-interactive" aria-live="polite" aria-label="Active Pipeline Stage">
+                <div id="dh-wp-kicker" class="dh-wp-kicker">WP-01 // INGEST GATEWAY</div>
+                <h1 id="dh-wp-title" class="dh-wp-title">202 Accepted Edge Capture</h1>
+                <p id="dh-wp-body" class="dh-wp-body">
+                    Webhooks hit DeadHook first. The gateway checks signatures, blocks duplicate events, and returns 202 Accepted fast.
+                </p>
+                <div class="dh-wp-metrics">
+                    <span>ARC <strong id="dh-wp-voltage">14.8 kV</strong></span>
+                    <span>P50 <strong id="dh-wp-latency">029 ms</strong></span>
+                    <span id="dh-wp-hmac" class="dh-wp-hmac">HMAC_VERIFIED</span>
                 </div>
-                <a href="/register" class="w-full block py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-center font-semibold text-sm shadow-lg shadow-indigo-600/30 transition">
-                    Start free, upgrade to Pro →
-                </a>
+                <div class="dh-wp-actions">
+                    <button type="button" id="dh-wp-prev" class="dh-wp-step dh-frame" aria-label="Previous waypoint">[ &lt; Prev ]</button>
+                    <button type="button" id="dh-wp-explore" class="dh-wp-explore dh-frame" data-dh-scramble="[ Inspect Specs ]">[ Inspect Specs ]</button>
+                    <button type="button" id="dh-wp-next" class="dh-wp-step dh-frame" aria-label="Next waypoint">[ Next &gt; ]</button>
+                </div>
+            </section>
+        </header>
+
+        <!-- FINALE PLATFORM CAROUSEL (VISIBLE AT WP-04 SETTLEMENT) -->
+        <section id="dh-social-carousel" class="dh-social-carousel dh-hud-interactive" aria-label="DeadHook Ecosystem Links">
+            <div class="dh-social-bar dh-frame">
+                <button type="button" id="dh-social-prev" class="dh-social-arrow" aria-label="Previous link">&larr;</button>
+                <button type="button" class="dh-social-item dh-is-active" data-social-id="electron">Core</button>
+                <button type="button" class="dh-social-item" data-social-id="github">GitHub</button>
+                <button type="button" class="dh-social-item" data-social-id="x">X</button>
+                <button type="button" class="dh-social-item" data-social-id="linkedin">LinkedIn</button>
+                <button type="button" class="dh-social-item" data-social-id="discord">Discord</button>
+                <button type="button" id="dh-social-next" class="dh-social-arrow" aria-label="Next link">&rarr;</button>
+            </div>
+            <div class="dh-social-meta">
+                <span id="dh-social-active-handle">DeadHook Engine</span>
+                <span>//</span>
+                <a id="dh-social-visit-link" href="/register" class="dh-social-visit">[ Start Free -&gt; ]</a>
+            </div>
+        </section>
+
+        <!-- FULL-SCREEN TECHNICAL DOSSIER MODAL -->
+        <div id="dh-dossier-modal" class="dh-dossier-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="dh-dossier-title">
+            <div class="dh-dossier-card dh-frame">
+                <div class="dh-dossier-header">
+                    <div id="dh-dossier-kicker" class="dh-dossier-kicker">WP-01 // TECHNICAL DOSSIER</div>
+                    <button type="button" id="dh-dossier-close" class="dh-dossier-close dh-frame" data-dh-scramble="[ Close ]">[ Close ]</button>
+                </div>
+                <h2 id="dh-dossier-title" class="dh-dossier-title">202 Accepted Edge Capture</h2>
+                <div id="dh-dossier-metric" class="dh-dossier-metric">P50: 029 MS // +14.8 KV // HMAC_VERIFIED</div>
+                <div id="dh-dossier-body" class="dh-dossier-copy"></div>
+                <ul id="dh-dossier-specs" class="dh-dossier-specs"></ul>
+                <div class="dh-dossier-links">
+                    <a href="/register" class="dh-bracket-link dh-frame" data-dh-scramble="[ Start Free -> ]">[ Start Free -&gt; ]</a>
+                    <a href="/docs" target="_blank" rel="noopener" class="dh-bracket-link" data-dh-scramble="[ API Docs ↗ ]">[ API Docs ↗ ]</a>
+                    <a href="/login" class="dh-bracket-link" data-dh-scramble="[ Log In ]">[ Log In ]</a>
+                </div>
             </div>
         </div>
-    </section>
+    </div>
 
-    <!-- Bottom CTA -->
-    <section aria-labelledby="cta-title" class="max-w-4xl mx-auto bg-gradient-to-r from-indigo-900/40 to-violet-900/40 border border-indigo-700/50 rounded-2xl p-8 sm:p-12 text-center space-y-4">
-        <h2 id="cta-title" class="text-2xl sm:text-3xl font-bold text-white">Ready to stop losing customer webhooks?</h2>
-        <p class="text-slate-300 text-sm max-w-xl mx-auto">
-            Set up an endpoint in 30 seconds. Put DeadHook between Stripe and your store today.
-        </p>
-        <div class="pt-2">
-            <a href="/register" class="inline-block px-8 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-lg shadow-indigo-600/30 transition">
-                Start free →
-            </a>
+    <!-- NATIVE SCROLL TRACK (600VH SCROLL PROXY FOR GSAP SCROLLTRIGGER) -->
+    <main id="dh-scroll-track" class="scroll-proxy" aria-label="DeadHook Scroll Runway"></main>
+
+    <noscript>
+        <div class="dh-noscript-banner">
+            <h1>DeadHook — Webhook Buffer, Smart Proxy &amp; Dead-Letter Queue</h1>
+            <p>JavaScript is disabled. <a href="/login">Log In</a>, <a href="/register">Start Free</a>, or read <a href="/docs">API Docs</a>.</p>
         </div>
-    </section>
+    </noscript>
 
-</div>
-
-<script>
-(function() {
-    const btn = document.getElementById('hero-anim-toggle');
-    const flow = document.getElementById('hero-flow');
-    const icon = document.getElementById('hero-anim-icon');
-    const label = document.getElementById('hero-anim-label');
-    if (!btn || !flow) return;
-    btn.addEventListener('click', () => {
-        const isPaused = flow.classList.toggle('dh-paused');
-        btn.setAttribute('aria-pressed', String(isPaused));
-        btn.setAttribute('aria-label', isPaused ? 'Resume webhook animation' : 'Pause webhook animation');
-        icon.textContent = isPaused ? '▶' : '⏸';
-        label.textContent = isPaused ? 'Resume animation' : 'Pause animation';
-    });
-})();
-</script>
-
-<script>
-// Load the hero scene late. If anything fails, the page keeps its current look.
-(function() {
-    const canvas = document.getElementById('dh-scene');
-    if (!canvas || !window.WebGL2RenderingContext) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    if (!window.matchMedia('(min-width: 1280px)').matches) return;
-    if (navigator.connection && navigator.connection.saveData) return;
-
-    const toggle = document.getElementById('hero-anim-toggle');
-    const start = () => {
-        import("{{ static_url('js/signal-scene.js') }}").then((mod) => {
-            const scene = mod.mount(canvas);
-            if (!scene || !toggle) return;
-            toggle.addEventListener('click', () => {
-                scene.setPaused(toggle.getAttribute('aria-pressed') === 'true');
-            });
-        }).catch(() => {});
-    };
-
-    if ('requestIdleCallback' in window) window.requestIdleCallback(start, { timeout: 2500 });
-    else window.setTimeout(start, 1500);
-})();
-</script>
-{% endblock %}
+    <script type="module" src="{{ static_url('js/quantum-scene.js') }}"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 /* DeadHook visual layer.
    Tailwind gives the utility classes. This file gives the design tokens,
-   the background, the hero animation, and the mobile table layout.
+   the background, and the mobile table layout.
    All motion stops when the user asks for reduced motion. */
 
 /* Typography: Local self-hosted font faces (Zero-CDN). */
@@ -153,74 +153,12 @@ main#main:focus-visible { outline: none !important; }
   100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
 }
 
-/* ---------- Hero animation: "The server takes a nap" ---------- */
-/* The hero scene is wider than the content column. Clip the overflow without
-   creating a scroll container, so sticky and fixed elements keep working. */
+/* Horizontal overflow guard: a fixed or full-bleed element must never create
+   a horizontal scroll container, so sticky and fixed elements keep working. */
 html { overflow-x: clip; }
 
-/* Hero backdrop scene. It fades in only after WebGL2 is ready. */
-.dh-hero { position: relative; isolation: isolate; }
-.dh-scene {
-  position: fixed; inset: 0; width: 100%; height: 100%;
-  z-index: 0; pointer-events: none; opacity: 0;
-  transition: opacity .9s ease;
-  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 88%, transparent 100%);
-  mask-image: linear-gradient(to bottom, transparent 0, #000 10%, #000 88%, transparent 100%);
-}
-.dh-scene.dh-scene-on { opacity: .65; }
-/* The page sits above the fixed scene layer. */
+/* The page wrapper sits above the fixed session banner. */
 .dh-page { position: relative; z-index: 1; }
-@media (prefers-reduced-motion: reduce) { .dh-scene { display: none; } }
-@media (max-width: 1279px) { .dh-scene { display: none; } }
-
-.dh-flow { --loop: 10s; position: relative; max-width: 46rem; margin: 2.5rem auto 0; }
-.dh-flow-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; position: relative; }
-.dh-node {
-  position: relative; z-index: 1; text-align: center;
-  padding: 1rem .5rem; border-radius: .9rem;
-  background: rgba(15, 23, 42, .85);
-  border: 1px solid rgba(100, 116, 139, .35);
-}
-.dh-node b { display: block; font-size: .95rem; color: #fff; }
-.dh-node small { display: block; margin-top: .25rem; font-size: .75rem; color: #94a3b8; min-height: 1.1rem; position: relative; }
-.dh-node-hub { border-color: rgba(129, 140, 248, .7); box-shadow: 0 0 40px -8px rgba(99, 102, 241, .6); }
-.dh-track {
-  position: absolute; z-index: 0; top: 50%; left: 16.66%; right: 16.66%; height: 2px;
-  background: repeating-linear-gradient(90deg, rgba(129, 140, 248, .55) 0 8px, transparent 8px 16px);
-}
-.dh-packet {
-  position: absolute; z-index: 2; top: 50%; left: 16.66%;
-  width: .9rem; height: .9rem; border-radius: 9999px;
-  background: var(--dh-accent-c);
-  box-shadow: 0 0 18px 4px rgba(34, 211, 238, .7);
-  transform: translate(-50%, -50%);
-  opacity: 0;
-  animation: dh-packet var(--loop) ease-in-out infinite;
-}
-@keyframes dh-packet {
-  0%   { left: 16.66%; opacity: 0; }
-  4%   { left: 16.66%; opacity: 1; }
-  18%  { left: 50%;    opacity: 1; }
-  64%  { left: 50%;    opacity: 1; }
-  84%  { left: 83.33%; opacity: 1; }
-  90%  { left: 83.33%; opacity: 0; }
-  100% { left: 83.33%; opacity: 0; }
-}
-/* Two labels sit on top of each other in the server node. */
-.dh-srv-asleep, .dh-srv-awake { position: absolute; inset: 0; }
-.dh-srv-asleep { color: var(--dh-bad);  animation: dh-asleep var(--loop) steps(1, end) infinite; }
-.dh-srv-awake  { color: var(--dh-ok);   animation: dh-awake  var(--loop) steps(1, end) infinite; opacity: 0; }
-@keyframes dh-asleep { 0%, 61.9% { opacity: 1; } 62%, 100% { opacity: 0; } }
-@keyframes dh-awake  { 0%, 61.9% { opacity: 0; } 62%, 100% { opacity: 1; } }
-/* Three captions. Only one shows at a time. */
-.dh-caption { display: grid; margin-top: 1.25rem; text-align: center; font-size: .95rem; color: #cbd5e1; min-height: 3rem; }
-.dh-caption span { grid-area: 1 / 1; opacity: 0; }
-.dh-caption span:nth-child(1) { animation: dh-cap1 var(--loop) steps(1, end) infinite; }
-.dh-caption span:nth-child(2) { animation: dh-cap2 var(--loop) steps(1, end) infinite; }
-.dh-caption span:nth-child(3) { animation: dh-cap3 var(--loop) steps(1, end) infinite; }
-@keyframes dh-cap1 { 0%, 17.9% { opacity: 1; } 18%, 100% { opacity: 0; } }
-@keyframes dh-cap2 { 0%, 17.9% { opacity: 0; } 18%, 65.9% { opacity: 1; } 66%, 100% { opacity: 0; } }
-@keyframes dh-cap3 { 0%, 65.9% { opacity: 0; } 66%, 100% { opacity: 1; } }
 
 /* ---------- Mobile layout for the webhook table ---------- */
 @media (max-width: 767px) {
@@ -240,12 +178,6 @@ html { overflow-x: clip; }
 /* Mobile navigation scroll boundary. */
 @media (max-width: 1023px) {
   #nav-menu { max-height: calc(100vh - 4rem); max-height: calc(100dvh - 4rem); overflow-y: auto; overscroll-behavior: contain; }
-}
-
-/* Narrow mobile layout for the hero animation: stack nodes vertically. */
-@media (max-width: 480px) {
-  .dh-flow-grid { grid-template-columns: 1fr; gap: .75rem; }
-  .dh-track, .dh-packet { display: none; }
 }
 
 /* Contextual Help Tooltips for Form Inputs */
@@ -314,13 +246,6 @@ html { overflow-x: clip; }
   inset: -0.5rem;
 }
 
-/* Animation pause state for user control (WCAG 2.2.2). */
-.dh-flow.dh-paused *,
-.dh-flow.dh-paused *::before,
-.dh-flow.dh-paused *::after {
-  animation-play-state: paused !important;
-}
-
 /* Touch targets. Small controls get more room on touch screens. */
 @media (pointer: coarse) {
   .dh-touch { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
@@ -336,11 +261,46 @@ html { overflow-x: clip; }
   z-index: 40;
 }
 
-/* Reduced motion: stop all loops. Show the end state of the hero. */
+/* Reduced motion: stop all loops. */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-  .dh-packet { left: 83.33%; opacity: 1; }
-  .dh-srv-asleep { opacity: 0; }
-  .dh-srv-awake { opacity: 1; }
-  .dh-caption span:nth-child(3) { opacity: 1; }
+}
+
+/* Landing scene hooks validated by static CSS tests and quantum-hud.css. */
+.dh-quantum-body {
+  background-color: #030508;
+  overflow-x: clip;
+}
+
+.dh-quantum-body::before {
+  display: none;
+}
+
+.scroll-proxy {
+  position: relative;
+  width: 100%;
+  height: 600vh;
+  pointer-events: none;
+}
+
+.viewport-stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  z-index: 1;
+}
+
+.hud-layer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-rows: auto 1fr auto;
+  padding: clamp(16px, 3vw, 40px);
+  pointer-events: none;
+  z-index: 20;
 }
