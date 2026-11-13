@@ -15,6 +15,7 @@ from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, Use
 from app.services.auth import get_optional_user
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
+from app.services.redaction import redact_query_params
 from app.config import settings
 
 router = APIRouter(include_in_schema=False)
@@ -23,16 +24,18 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
 templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
+# Interactive API docs exist only in DEBUG (main.py docs_url). Hide their links otherwise.
+templates.env.globals["docs_enabled"] = bool(settings.DEBUG)
 
 
 @lru_cache(maxsize=64)
 def _static_version(relative_path: str) -> str:
-    """Return a short content hash for one static asset. The URL changes when the file changes."""
+    """Return a short content hash for one static asset without loading media into RAM."""
     try:
-        data = (BASE_DIR / "static" / relative_path).read_bytes()
+        with (BASE_DIR / "static" / relative_path).open("rb") as f:
+            return hashlib.file_digest(f, "sha256").hexdigest()[:10]
     except OSError:
         return "0"
-    return hashlib.sha256(data).hexdigest()[:10]
 
 
 templates.env.globals["static_url"] = lambda name: f"/static/{name}?v={_static_version(name)}"
@@ -319,6 +322,7 @@ async def event_detail_page(
             "user": user,
             "event": event,
             "transformed_payload_text": transformed_payload_text,
+            "redacted_query_params": redact_query_params(event.query_params),
         },
     )
 

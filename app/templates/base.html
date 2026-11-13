@@ -2,12 +2,13 @@
 <html lang="en" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="view-transition" content="same-origin">
     <title>{% block title %}DeadHook — Webhook Retry Proxy &amp; Dead-Letter Queue{% endblock %}</title>
     <meta name="description" content="{% block meta_description %}DeadHook buffers incoming webhooks, retries failed deliveries with exponential backoff and jitter, and keeps a dead-letter queue you can replay.{% endblock %}">
     <meta name="robots" content="{% block robots %}index,follow{% endblock %}">
     <link rel="canonical" href="{{ base_url }}{{ request.url.path }}">
-    <meta name="theme-color" content="#05060d">
+    <meta name="theme-color" content="#030508">
     <meta name="color-scheme" content="dark">
     <meta property="og:site_name" content="DeadHook">
     <meta property="og:type" content="website">
@@ -24,6 +25,7 @@
     <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
     <link rel="preload" href="/static/fonts/plus-jakarta-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/fonts/jetbrains-mono-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     <!-- Compiled Tailwind file. Run "npm run build:css" after you change a class. -->
     <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
     <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
@@ -31,77 +33,135 @@
 </head>
 <body class="text-slate-100 min-h-screen flex flex-col antialiased">
     <a href="#main" class="dh-skip">Skip to main content</a>
-    <!-- Top Navigation Bar -->
-    <nav class="border-b border-slate-800/80 bg-slate-950/70 backdrop-blur sticky top-0 z-50" aria-label="Main">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="flex items-center justify-between h-16">
-                <a href="/" class="flex items-center gap-2.5" aria-label="DeadHook home">
-                    <span class="w-9 h-9 rounded-lg bg-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="5" r="2"/><path d="M12 7v9a4 4 0 0 1-8 0"/></svg>
-                    </span>
-                    <span class="text-xl font-bold tracking-tight text-white">Dead<span class="text-indigo-400">Hook</span></span>
-                    <span class="hidden sm:inline text-xs px-2 py-0.5 rounded-full bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">v{{ app_version }}</span>
-                </a>
 
-                <!-- Menu button. It shows on small screens only. -->
-                <button id="nav-toggle" type="button" class="lg:hidden dh-touch rounded-lg border border-slate-700 text-slate-200"
+    <!-- Persistent Optical Obsidian HUD navigation bar. -->
+    <nav class="sticky top-0 z-50 border-b border-white/15 backdrop-blur-md" aria-label="Main"
+         style="view-transition-name: dh-top-hud; background: rgba(3, 5, 8, 0.88); padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
+        <div class="max-w-7xl mx-auto">
+            <div class="flex items-center justify-between h-16 gap-3">
+                <div class="flex items-center gap-2.5 min-w-0">
+                    <a href="/" class="inline-flex items-center gap-2.5 min-h-[44px] shrink-0" aria-label="DeadHook home">
+                        <span class="dh-brand-dot" aria-hidden="true"></span>
+                        <span class="font-mono text-sm sm:text-base font-bold tracking-[0.16em] text-white uppercase">DEADHOOK</span>
+                    </a>
+                    <span class="hidden sm:inline-flex items-center px-2 py-0.5 font-mono text-[10px] tracking-[0.1em] uppercase border border-white/15 bg-black/50 text-slate-300 shrink-0">[v{{ app_version }}]</span>
+                    {% if nav_active == 'dashboard' %}
+                    <span class="hidden md:inline-flex dh-badge dh-badge--cyan">[CONSOLE // LIVE]</span>
+                    {% elif '/events/' in request.url.path %}
+                    <span class="hidden md:inline-flex dh-badge dh-badge--cyan">[INSPECTOR // BYTE-EXACT]</span>
+                    {% elif nav_active == 'endpoints' %}
+                    <span class="hidden md:inline-flex dh-badge dh-badge--violet">[CONFIG // ENDPOINTS]</span>
+                    {% elif nav_active == 'guide' %}
+                    <span class="hidden md:inline-flex dh-badge dh-badge--muted">[MANUAL // REF]</span>
+                    {% else %}
+                    <span class="hidden md:inline-flex dh-badge dh-badge--muted">[ACCESS // AUTH]</span>
+                    {% endif %}
+                </div>
+
+                <!-- Mobile navigation toggle button. -->
+                <button id="nav-toggle" type="button" class="lg:hidden dh-touch dh-btn-ghost min-w-[44px] min-h-[44px] px-0 shrink-0"
                         aria-expanded="false" aria-controls="nav-menu" aria-label="Main menu">
-                    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+                    <svg viewBox="0 0 24 24" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+                        <path d="M4 7h16M4 12h16M4 17h16"/>
+                    </svg>
                 </button>
 
-                <div id="nav-menu" class="hidden absolute left-0 right-0 top-16 flex-col gap-1 border-b border-slate-800 bg-slate-950 p-4 text-sm lg:static lg:flex lg:flex-row lg:items-center lg:gap-6 lg:border-0 lg:bg-transparent lg:p-0">
+                <div id="nav-menu" class="hidden absolute left-0 right-0 top-full flex-col gap-2 border-b border-white/15 bg-[#050911] p-4 text-xs font-mono lg:static lg:flex lg:flex-row lg:items-center lg:gap-3 lg:border-0 lg:bg-transparent lg:p-0">
                     {% if user %}
-                    <a href="/dashboard" {% if nav_active == 'dashboard' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'dashboard' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Dashboard</a>
-                    <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'endpoints' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Endpoints &amp; Keys</a>
-                    <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %} class="py-3 lg:py-0 {% if nav_active == 'guide' %}text-white font-semibold{% else %}text-slate-300 hover:text-white font-medium{% endif %} transition">Guide</a>
-                    <a href="/docs" target="_blank" rel="noopener" class="py-3 lg:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
-                    <div class="flex flex-wrap items-center gap-3 pt-3 mt-2 border-t border-slate-800 lg:border-t-0 lg:border-l lg:pt-0 lg:mt-0 lg:pl-4">
+                    <a href="/dashboard" {% if nav_active == 'dashboard' %}aria-current="page"{% endif %}
+                       class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border tracking-[0.08em] uppercase transition {% if nav_active == 'dashboard' %}border-cyan-400/60 bg-cyan-950/30 text-cyan-300 font-semibold{% else %}border-transparent text-slate-300 hover:border-white/20 hover:text-white{% endif %}">
+                        [Dashboard]
+                    </a>
+                    <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %}
+                       class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border tracking-[0.08em] uppercase transition {% if nav_active == 'endpoints' %}border-cyan-400/60 bg-cyan-950/30 text-cyan-300 font-semibold{% else %}border-transparent text-slate-300 hover:border-white/20 hover:text-white{% endif %}">
+                        [Endpoints &amp; Keys]
+                    </a>
+                    <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %}
+                       class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border tracking-[0.08em] uppercase transition {% if nav_active == 'guide' %}border-cyan-400/60 bg-cyan-950/30 text-cyan-300 font-semibold{% else %}border-transparent text-slate-300 hover:border-white/20 hover:text-white{% endif %}">
+                        [Guide]
+                    </a>
+                    {% if docs_enabled %}
+                    <a href="/docs" target="_blank" rel="noopener"
+                       class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border border-transparent tracking-[0.08em] uppercase text-slate-400 hover:border-white/20 hover:text-cyan-300 transition">
+                        [API docs ↗]
+                    </a>
+                    {% endif %}
+
+                    <div class="flex flex-wrap items-center gap-2.5 pt-3 mt-1 border-t border-white/10 lg:border-t-0 lg:border-l lg:border-white/15 lg:pt-0 lg:mt-0 lg:pl-3">
                         {% if user.plan == 'pro' %}
-                        <button onclick="openPortal()" class="dh-touch text-xs px-2.5 py-1 rounded-full font-semibold bg-indigo-900/60 text-indigo-300 border border-indigo-700/50 hover:bg-indigo-800/60 transition">PRO · Billing</button>
+                        <button type="button" onclick="openPortal()" class="dh-touch dh-badge dh-badge--violet min-h-[44px] lg:min-h-[32px] cursor-pointer hover:opacity-90 transition">
+                            PRO · Billing
+                        </button>
                         {% else %}
-                        <button onclick="startCheckout()" class="dh-touch dh-btn-primary text-xs px-3 py-1.5 rounded-lg font-bold text-white">Upgrade · $19/mo</button>
+                        <button type="button" onclick="startCheckout()" class="dh-touch dh-btn-primary text-xs min-h-[44px] lg:min-h-[32px]">
+                            Upgrade · $19/mo
+                        </button>
                         {% endif %}
-                        <span class="text-xs text-slate-400 max-w-[180px] truncate" title="{{ user.email }}">{{ user.email }}</span>
-                        <button onclick="handleLogout()" class="dh-touch text-xs text-slate-300 hover:text-rose-300 transition font-medium">Log out</button>
+                        <span class="font-mono text-xs text-slate-400 max-w-[180px] truncate" title="{{ user.email }}">{{ user.email }}</span>
+                        <button type="button" onclick="handleLogout()" class="dh-touch dh-btn-ghost dh-btn-micro min-h-[44px] lg:min-h-[32px] text-slate-300 hover:text-rose-300">
+                            Log out
+                        </button>
                     </div>
                     {% else %}
-                    <a href="/#pricing" class="py-3 lg:py-0 text-slate-300 hover:text-white font-medium transition">Pricing</a>
-                    <a href="/docs" target="_blank" rel="noopener" class="py-3 lg:py-0 text-slate-400 hover:text-indigo-300 font-medium transition">API docs ↗</a>
-                    <a href="/login" class="py-3 lg:py-0 text-slate-300 hover:text-white font-medium transition">Log In</a>
-                    <a href="/register" class="dh-touch dh-btn-primary px-4 py-2 rounded-lg text-white font-semibold text-xs">Start free</a>
+                    <a href="/#pricing" class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border border-transparent tracking-[0.08em] uppercase text-slate-300 hover:border-white/20 hover:text-white transition">
+                        [Pricing]
+                    </a>
+                    {% if docs_enabled %}
+                    <a href="/docs" target="_blank" rel="noopener" class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border border-transparent tracking-[0.08em] uppercase text-slate-400 hover:border-white/20 hover:text-cyan-300 transition">
+                        [API docs ↗]
+                    </a>
+                    {% endif %}
+                    <a href="/login" class="dh-touch inline-flex items-center min-h-[44px] lg:min-h-[34px] px-2.5 border border-transparent tracking-[0.08em] uppercase text-slate-300 hover:border-white/20 hover:text-white transition">
+                        [Log In]
+                    </a>
+                    <a href="/register" class="dh-touch dh-btn-primary text-xs min-h-[44px] lg:min-h-[34px]">
+                        Start free
+                    </a>
                     {% endif %}
                 </div>
             </div>
         </div>
     </nav>
 
-    <!-- Main Content -->
-    <main id="main" tabindex="-1" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
+    <!-- Main stage with cross-document view transition. -->
+    <main id="main" tabindex="-1" class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none" style="view-transition-name: dh-stage-main;">
         {% if user %}
-        <div id="session-banner" role="alert" hidden class="dh-session-banner rounded-lg border border-amber-700 bg-amber-950 px-4 py-3 text-sm text-amber-200 flex items-center justify-between gap-4 shadow-lg">
-            <span>Your session has expired. Live updates and actions are paused.</span>
-            <a href="/login?next=/dashboard" class="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-600 text-white font-semibold text-xs shrink-0 transition">Log in again</a>
+        <div id="session-banner" role="alert" hidden class="dh-session-banner dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+            <div class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[SESSION // EXPIRED]</span>
+                <span class="dh-hud-frame-status">AUTH REQUIRED</span>
+            </div>
+            <div class="dh-hud-frame-body flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
+                <span>Your session has expired. Live updates and actions are paused.</span>
+                <a href="/login?next=/dashboard" class="dh-btn-amber dh-touch shrink-0">Log in again</a>
+            </div>
         </div>
         {% endif %}
         {% block content %}{% endblock %}
     </main>
 
-    <!-- Footer -->
-    <footer class="border-t border-slate-800/80 py-6 text-center text-xs text-slate-400">
+    <!-- Brutalist Obsidian HUD footer. -->
+    <footer class="border-t border-white/10 py-6 font-mono text-xs text-slate-400"
+            style="background: rgba(2, 5, 10, 0.72); padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span>DeadHook Webhook Proxy &amp; DLQ • The Tireless Webhook Doorman</span>
+            <span class="inline-flex items-center gap-2 tracking-[0.06em] uppercase text-slate-400">
+                <span class="dh-brand-dot" aria-hidden="true"></span>
+                <span>DEADHOOK // ASYNC WEBHOOK PROXY &amp; DLQ</span>
+            </span>
             <div class="flex items-center gap-4 text-slate-400">
                 {% if user %}
-                <a href="/guide" class="hover:text-slate-200 transition">Guide</a>
+                <a href="/guide" class="hover:text-cyan-300 transition py-2">[GUIDE]</a>
                 {% endif %}
-                <a href="/privacy" class="hover:text-slate-200 transition">Privacy Policy</a>
-                <a href="/docs" target="_blank" rel="noopener" class="hover:text-slate-200 transition">API Docs</a>
+                <a href="/privacy" class="hover:text-cyan-300 transition py-2">[PRIVACY]</a>
+                {% if docs_enabled %}
+                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition py-2">[API DOCS ↗]</a>
+                {% endif %}
             </div>
         </div>
     </footer>
 
-    <!-- Global Toast & Scripts -->
-    <div id="toast" role="status" aria-live="polite" class="fixed bottom-5 right-5 z-50 transform transition-all duration-300 translate-y-20 opacity-0 pointer-events-none px-4 py-3 rounded-lg shadow-xl text-sm font-medium flex items-center gap-2"></div>
+    <!-- Global telemetry toast and shared scripts. -->
+    <div id="toast" role="status" aria-live="polite" class="dh-hud-toast translate-y-20 opacity-0 pointer-events-none"></div>
 
     <script src="{{ static_url('js/app-core.js') }}"></script>
     {% if user %}

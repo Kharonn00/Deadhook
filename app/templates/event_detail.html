@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_hud_macros.html" import telemetry_badge, provider_badge, masked_kv_row %}
 {% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}{{ event.id }} | DeadHook Webhook Inspector{% endblock %}
@@ -7,273 +8,595 @@
 <div class="space-y-6">
     <!-- Breadcrumb & Actions -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <nav aria-label="Breadcrumb" class="flex items-center gap-2 text-sm text-slate-400">
-            <a href="/" class="hover:text-white transition">Dashboard</a>
-            <span>/</span>
-            <span class="text-slate-200 font-mono" aria-current="page">{{ event.id }}</span>
+        <nav aria-label="Breadcrumb" class="font-mono text-xs tracking-[0.08em] uppercase text-slate-400 flex items-center gap-2 flex-wrap">
+            <a href="/" class="hover:text-cyan-300 transition">CONSOLE</a>
+            <span class="text-slate-600">/</span>
+            <span>EVENTS</span>
+            <span class="text-slate-600">/</span>
+            <span class="text-cyan-300 font-semibold break-all" aria-current="page">{{ event.id }}</span>
         </nav>
-        <div class="flex items-center gap-3">
-            <button type="button" onclick="replayEvent('{{ event.id }}', {{ 'true' if event.status.value == 'delivered' else 'false' }})" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition flex items-center gap-1.5">
-                <span>↺</span> Replay This Webhook
+        <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" onclick="replayEvent('{{ event.id }}', {{ 'true' if event.status.value == 'delivered' else 'false' }})" class="dh-btn-primary dh-touch">
+                [↺ REPLAY WEBHOOK]
             </button>
-            <a href="/" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition">
-                Back
+            <a href="/" class="dh-btn-ghost dh-touch">
+                [← STREAM]
             </a>
         </div>
     </div>
 
-    <!-- Overview Banner -->
-    <div class="dh-card dh-card-static p-6 shadow-sm">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div class="space-y-1">
-                <div class="flex items-center gap-3">
-                    <h1 class="text-lg font-bold font-mono text-white">{{ event.id }}</h1>
+    <!-- Overview HudFrame -->
+    <section class="dh-hud-frame dh-crosshairs"
+             style="--dh-card-accent: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }}; --dh-reticle: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }};">
+        <header class="dh-hud-frame-head flex-wrap">
+            <span class="dh-hud-frame-title">[INSPECTOR // EVENT TELEMETRY]</span>
+            <span class="dh-hud-frame-status">{{ event.http_method }} // {{ event.content_type or 'UNKNOWN MEDIA' }}</span>
+        </header>
+        <div class="dh-hud-frame-body flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="space-y-2.5 min-w-0">
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <h1 class="text-lg sm:text-xl font-bold font-mono text-white break-all">{{ event.id }}</h1>
                     {% if event.status.value == 'delivered' %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Delivered</span>
+                        {{ telemetry_badge('DELIVERED', 'cyan') }}
                     {% elif event.status.value == 'retrying' %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-950 text-amber-400 border border-amber-800/50">Retrying</span>
+                        {{ telemetry_badge('RETRYING', 'amber') }}
                     {% elif event.status.value == 'pending' %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-950 text-sky-300 border border-sky-800/50">Pending</span>
+                        {{ telemetry_badge('PENDING', 'violet') }}
                     {% elif event.status.value == 'dead_letter' %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-950 text-rose-400 border border-rose-800/50">Dead Letter (DLQ)</span>
+                        {{ telemetry_badge('DEAD LETTER // DLQ', 'crimson') }}
                     {% elif event.status.value == 'filtered' %}
                         {% if event.is_duplicate %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/50">Duplicate Ignored</span>
+                        {{ telemetry_badge('DUPLICATE IGNORED', 'cyan') }}
                         {% else %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">Filtered</span>
+                        {{ telemetry_badge('FILTERED', 'muted') }}
                         {% endif %}
                     {% elif event.status.value == 'manually_resolved' %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-950 text-indigo-300 border border-indigo-800/50">Resolved</span>
+                        {{ telemetry_badge('RESOLVED', 'cyan') }}
                     {% else %}
-                        <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">{{ event.status.value }}</span>
+                        {{ telemetry_badge(event.status.value | upper, 'muted') }}
                     {% endif %}
                 </div>
-                <p class="text-xs text-slate-400">
-                    Endpoint: <span class="font-medium text-slate-300">{{ event.endpoint.name if event.endpoint else event.endpoint_id }}</span>
+
+                <div class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span>ENDPOINT: <strong class="text-slate-200">{{ event.endpoint.name if event.endpoint else event.endpoint_id }}</strong></span>
                     {% if event.destination_name %}
-                    &nbsp;•&nbsp; Destination: <span class="text-cyan-400 font-semibold">🎯 {{ event.destination_name }}</span>
+                    <span class="text-slate-600">//</span>
+                    <span>DESTINATION: <strong class="text-cyan-300">{{ event.destination_name }}</strong></span>
                     {% endif %}
-                    &nbsp;•&nbsp; Forwarding to: <span class="font-mono text-indigo-400">{{ event.destination.target_url if event.destination else (event.endpoint.target_url if event.endpoint else 'N/A') }}</span>
+                    <span class="text-slate-600">//</span>
+                    <span class="break-all">TARGET: <span class="text-cyan-300">{{ event.destination.target_url if event.destination else (event.endpoint.target_url if event.endpoint else 'N/A') }}</span></span>
                     {% if event.parent_event_id %}
-                    &nbsp;•&nbsp; Parent Webhook: <a href="/events/{{ event.parent_event_id }}" class="text-indigo-400 hover:underline font-mono">{{ event.parent_event_id }}</a>
+                    <span class="text-slate-600">//</span>
+                    <span>PARENT: <a href="/events/{{ event.parent_event_id }}" class="text-purple-300 hover:underline">{{ event.parent_event_id }}</a></span>
                     {% endif %}
-                </p>
-                <div class="flex items-center gap-2 pt-1">
-                    {% if event.provider == 'stripe' %}
-                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">💳 Stripe</span>
-                    {% elif event.provider == 'shopify' %}
-                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">🛍️ Shopify</span>
-                    {% elif event.provider == 'github' %}
-                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
-                    {% elif event.provider == 'twilio' %}
-                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>
-                    {% else %}
-                        <span class="px-2 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
-                    {% endif %}
+                </div>
+
+                <div class="flex items-center gap-2 flex-wrap">
+                    {{ provider_badge(event.provider, show_label=True) }}
                     {% if event.event_type %}
-                        <span class="font-mono text-xs text-indigo-300 font-semibold px-2 py-0.5 bg-indigo-950/60 rounded border border-indigo-900/50">{{ event.event_type }}</span>
+                    <span class="dh-badge dh-badge--violet">TYPE: {{ event.event_type }}</span>
                     {% endif %}
                     {% if event.idempotency_key %}
-                        <span class="font-mono text-xs text-cyan-300 px-2 py-0.5 bg-cyan-950/60 rounded border border-cyan-900/50" title="Idempotency Key">🛡️ Key: {{ event.idempotency_key }}</span>
+                    <span class="dh-badge dh-badge--cyan" title="Idempotency Key">KEY: {{ event.idempotency_key }}</span>
                     {% endif %}
                 </div>
             </div>
 
-            <div class="text-right text-xs space-y-1">
-                <div class="text-slate-400">Total Attempts: <span class="font-semibold text-white">{{ event.attempts_count }}</span></div>
+            <div class="font-mono text-xs lg:text-right space-y-1.5 shrink-0 tabular-nums border-t border-white/10 pt-3 lg:border-t-0 lg:pt-0">
+                <div class="text-slate-400">ATTEMPTS: <strong class="text-white">{{ event.attempts_count }}</strong></div>
                 {% if event.next_retry_at %}
-                <div class="text-amber-400 font-medium">
-                    Next Retry: {{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
-                    <time data-countdown datetime="{{ event.next_retry_at.isoformat() }}" class="font-mono text-amber-300 ml-1"></time>
+                <div class="text-amber-300">
+                    NEXT RETRY: {{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
+                    <time data-countdown datetime="{{ event.next_retry_at.isoformat() }}" class="text-amber-200 ml-1"></time>
                 </div>
                 {% endif %}
                 <div class="text-slate-400">
-                    Ingested: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
+                    INGESTED: {{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
                     (<time data-relative datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>)
                 </div>
             </div>
         </div>
-    </div>
+    </section>
 
+    <!-- Fan-Out Topology -->
     {% if event.child_events %}
-    <!-- Fan-Out Deliveries Card -->
-    <div class="dh-card dh-card-static p-5">
-        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3 flex items-center gap-2">
-            <span>🔀 Multi-Destination Deliveries</span>
-            <span class="text-slate-400 font-normal">({{ event.child_events | length }} Targets)</span>
-        </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-            {% for child in event.child_events %}
-            <a href="/events/{{ child.id }}" class="p-3 rounded-lg bg-slate-950 border border-slate-800/80 hover:border-slate-700 hover:bg-slate-900/60 transition block space-y-1">
-                <div class="flex items-center justify-between">
-                    <span class="font-mono text-xs text-indigo-300">{{ child.id }}</span>
-                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold {% if child.status.value == 'delivered' %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% elif child.status.value == 'retrying' %}bg-amber-950 text-amber-400 border border-amber-800/50{% elif child.status.value == 'pending' %}bg-sky-950 text-sky-300 border border-sky-800/50{% elif child.status.value == 'dead_letter' %}bg-rose-950 text-rose-400 border border-rose-800/50{% elif child.status.value == 'filtered' %}bg-slate-800 text-slate-300 border border-slate-700{% elif child.status.value == 'manually_resolved' %}bg-indigo-950 text-indigo-300 border border-indigo-800/50{% else %}bg-slate-800 text-slate-300{% endif %}">
-                        {% if child.status.value == 'delivered' %}Delivered{% elif child.status.value == 'retrying' %}Retrying{% elif child.status.value == 'pending' %}Pending{% elif child.status.value == 'dead_letter' %}Dead Letter{% elif child.status.value == 'filtered' %}Filtered{% elif child.status.value == 'manually_resolved' %}Resolved{% else %}{{ child.status.value }}{% endif %}
-                    </span>
-                </div>
-                <div class="text-xs text-cyan-400 font-semibold truncate">🎯 {{ child.destination_name or 'Destination' }}</div>
-                <div class="text-xs text-slate-400 font-mono truncate">{{ child.destination.target_url if child.destination else 'Custom Target' }}</div>
-            </a>
-            {% endfor %}
-        </div>
-    </div>
-    {% endif %}
-
-    {% if transformed_payload_text %}
-    <!-- Transformed Outbound Payload Card -->
-    <div class="dh-card dh-card-static overflow-hidden flex flex-col border-sky-800/60 bg-sky-950/20">
-        <div class="px-5 py-3 border-b border-sky-800/60 bg-sky-950/40 flex items-center justify-between">
-            <div class="flex items-center gap-2">
-                <span class="text-xs font-semibold text-sky-300">🔄 Transformed Outbound Payload</span>
-                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-sky-900/60 text-sky-200 border border-sky-700/50">Dispatched Downstream</span>
-            </div>
-            <button type="button" onclick="copyToClipboard(document.getElementById('transformed-payload-content').textContent)" class="text-xs text-sky-400 hover:text-sky-300 font-medium">
-                Copy
-            </button>
-        </div>
-        <div tabindex="0" role="region" aria-label="Transformed payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
-            <pre id="transformed-payload-content" class="text-xs text-sky-200 font-mono whitespace-pre-wrap">{{ transformed_payload_text }}</pre>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- Payload & Headers Grid -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- Payload Card -->
-        <div class="dh-card dh-card-static overflow-hidden flex flex-col">
-            <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2">
-                    <span class="text-xs font-semibold text-slate-300">Raw Webhook Payload (Exact Bytes Preserved)</span>
-                    <span class="px-1.5 py-0.5 rounded text-xs font-medium bg-slate-900 text-slate-300 border border-slate-700">🔒 Exact HMAC bytes preserved</span>
-                </div>
-                <div class="flex items-center gap-2">
-                    <div class="inline-flex rounded-lg border border-slate-700 bg-slate-900 p-0.5" role="group" aria-label="Payload display mode">
-                        <button id="payload-raw-btn" type="button" aria-pressed="true" class="px-2 py-0.5 text-xs font-semibold rounded bg-indigo-600 text-white transition">Raw</button>
-                        <button id="payload-pretty-btn" type="button" aria-pressed="false" class="px-2 py-0.5 text-xs font-semibold rounded text-slate-300 hover:text-white transition">Pretty</button>
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+        <header class="dh-hud-frame-head">
+            <span class="dh-hud-frame-title">[TOPOLOGY // MULTI-DESTINATION FAN-OUT]</span>
+            <span class="dh-hud-frame-status">{{ event.child_events | length }} TARGETS</span>
+        </header>
+        <div class="dh-hud-frame-body">
+            <div class="dh-fanout-rail grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {% for child in event.child_events %}
+                <a href="/events/{{ child.id }}" class="dh-fanout-node dh-obsidian-card p-3.5 block space-y-1.5" style="--dh-card-accent: {{ 'var(--dh-cyan)' if child.status.value == 'delivered' else ('var(--dh-crimson)' if child.status.value == 'dead_letter' else 'var(--dh-amber)') }};">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-mono text-xs text-cyan-300 truncate">{{ child.id }}</span>
+                        {% if child.status.value == 'delivered' %}
+                            {{ telemetry_badge('DELIVERED', 'cyan') }}
+                        {% elif child.status.value == 'retrying' %}
+                            {{ telemetry_badge('RETRYING', 'amber') }}
+                        {% elif child.status.value == 'pending' %}
+                            {{ telemetry_badge('PENDING', 'violet') }}
+                        {% elif child.status.value == 'dead_letter' %}
+                            {{ telemetry_badge('DEAD LETTER', 'crimson') }}
+                        {% else %}
+                            {{ telemetry_badge(child.status.value | upper, 'muted') }}
+                        {% endif %}
                     </div>
-                    <button type="button" onclick="copyToClipboard(document.getElementById('payload-content').textContent)" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">
-                        Copy
-                    </button>
-                </div>
-            </div>
-            <div tabindex="0" role="region" aria-label="Raw webhook payload" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
-                <pre id="payload-content" class="text-xs text-slate-300 font-mono whitespace-pre-wrap">{{ event.payload_text }}</pre>
+                    <div class="font-mono text-xs text-white font-semibold truncate">TGT: {{ child.destination_name or 'Destination' }}</div>
+                    <div class="font-mono text-[11px] text-slate-400 truncate">{{ child.destination.target_url if child.destination else 'Custom Target' }}</div>
+                </a>
+                {% endfor %}
             </div>
         </div>
+    </section>
+    {% endif %}
 
-        <!-- Headers Card -->
-        <div class="dh-card dh-card-static overflow-hidden flex flex-col">
-            <div class="px-5 py-3 border-b border-slate-800 bg-slate-950/50 flex items-center justify-between">
-                <span class="text-xs font-semibold text-slate-300">Inbound HTTP Headers</span>
-                <span class="text-xs text-slate-400 font-mono">{{ event.http_method }} • {{ event.content_type or 'no-type' }}</span>
+    <!-- Holographic Payload & Transformation Diff Drawer -->
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
+        <header class="dh-hud-frame-head flex-wrap">
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <span class="dh-hud-frame-title">[PAYLOAD // HOLOGRAPHIC BUFFER]</span>
+                <span class="dh-badge dh-badge--cyan">[EXACT HMAC BYTES PRESERVED]</span>
+                <span id="payload-byte-badge" class="dh-badge dh-badge--muted tabular-nums">{{ event.payload_text | length }} CHARS</span>
             </div>
-            <div tabindex="0" role="region" aria-label="Inbound HTTP headers" class="p-4 flex-1 bg-slate-950 overflow-auto max-h-96">
-                <table class="w-full text-left text-xs font-mono">
-                    <tbody class="divide-y divide-slate-800/60">
+            <div class="flex items-center gap-2 flex-wrap">
+                <div class="inline-flex flex-wrap items-center gap-1" role="group" aria-label="Payload display mode">
+                    <button id="payload-raw-btn" type="button" aria-pressed="true" class="dh-mode-tab">[RAW BYTES]</button>
+                    <button id="payload-pretty-btn" type="button" aria-pressed="false" class="dh-mode-tab">[PRETTY JSON]</button>
+                    {% if transformed_payload_text %}
+                    <button id="payload-diff-btn" type="button" aria-pressed="false" class="dh-mode-tab">[DIFF // INBOUND -&gt; OUTBOUND]</button>
+                    {% endif %}
+                </div>
+                <button id="copy-payload-btn" type="button" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY PAYLOAD]</button>
+            </div>
+        </header>
+        <div class="p-3 sm:p-4 bg-[#02050a] space-y-2">
+            <div id="payload-diff-legend" hidden class="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] px-2 py-1 border border-white/10 bg-black/60">
+                <div class="flex items-center gap-3">
+                    <span class="text-rose-300">- INBOUND RAW</span>
+                    <span class="text-cyan-300">+ TRANSFORMED OUTBOUND</span>
+                </div>
+                <span id="payload-diff-note" class="text-slate-400"></span>
+            </div>
+            <div id="payload-viewer-region" tabindex="0" role="region" aria-label="Webhook payload viewer" class="dh-code-well">
+                <pre id="payload-content" class="sr-only">{{ event.payload_text }}</pre>
+                <table class="dh-code-table">
+                    <tbody id="payload-lines-tbody"></tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
+    <!-- Inbound Headers & Redacted Query Params -->
+    <section class="dh-hud-frame dh-crosshairs">
+        <header class="dh-hud-frame-head flex-wrap">
+            <div class="flex items-center gap-2.5 flex-wrap">
+                <span class="dh-hud-frame-title">[INGRESS // HEADERS &amp; QUERY PARAMS]</span>
+                <span class="dh-badge dh-badge--muted tabular-nums">{{ event.headers | length }} HEADERS</span>
+            </div>
+            <button id="toggle-all-secrets" type="button" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">
+                [REVEAL ALL SECRETS]
+            </button>
+        </header>
+        <div class="p-0">
+            <div id="headers-kv-table" tabindex="0" role="region" aria-label="Inbound HTTP headers" class="bg-[#02050a] overflow-x-auto max-h-96">
+                <table class="dh-kv-table w-full text-left font-mono text-xs">
+                    <tbody>
                         {% for k, v in event.headers.items() %}
+                        {% set k_norm = (k | string | trim | lower | replace('-', '_')) %}
+                        {% set extra_mask = ('cookie' in k_norm) or ('auth' in k_norm) or ('bearer' in k_norm) or ('hmac' in k_norm) %}
+                        {{ masked_kv_row(k, v, force_mask=extra_mask, copyable=True) }}
+                        {% else %}
                         <tr>
-                            <td class="py-1.5 pr-3 text-indigo-300 font-medium whitespace-nowrap align-top">{{ k }}</td>
-                            <td class="py-1.5 text-slate-300 break-all">{{ v }}</td>
+                            <td colspan="2" class="p-4 font-mono text-xs text-slate-500">No inbound headers recorded.</td>
                         </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-        </div>
-    </div>
 
-    <!-- Delivery Attempts Timeline -->
-    <div class="dh-card dh-card-static overflow-hidden shadow-sm">
-        <div class="px-6 py-4 border-b border-slate-800">
-            <h2 class="text-sm font-semibold text-slate-200">Delivery Attempt History</h2>
-            <p class="text-xs text-slate-400 mt-0.5">Chronological record of all live attempts and manual replays.</p>
+            {% if redacted_query_params %}
+            <details class="border-t border-white/10 bg-black/50" open>
+                <summary class="px-4 py-3 cursor-pointer font-mono text-xs text-cyan-300 flex items-center justify-between select-none">
+                    <span>[QUERY PARAMS // {{ redacted_query_params | length }} KEYS (SENSITIVE REDACTED)]</span>
+                    <span class="text-slate-400">▾</span>
+                </summary>
+                <div class="border-t border-white/10 bg-[#02050a] overflow-x-auto">
+                    <table class="dh-kv-table w-full text-left font-mono text-xs">
+                        <tbody>
+                            {% for qk, qv in redacted_query_params.items() %}
+                            <tr class="dh-kv-row">
+                                <th scope="row" class="dh-kv-key">{{ qk }}</th>
+                                <td class="dh-kv-val-cell">
+                                    <div class="dh-kv-val-wrap">
+                                        {% if qv == '[redacted]' %}
+                                        <span class="dh-badge dh-badge--amber">[REDACTED]</span>
+                                        {% else %}
+                                        <code class="dh-kv-value" data-copy-value="{{ qv }}">{{ qv }}</code>
+                                        {% endif %}
+                                    </div>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            {% endif %}
         </div>
+    </section>
 
-        <div class="divide-y divide-slate-800/80">
-            {% for att in event.attempts %}
-            <div class="p-6 space-y-3 hover:bg-slate-800/20 transition">
-                <div class="flex items-center justify-between flex-wrap gap-2">
-                    <div class="flex items-center gap-3">
-                        <span class="text-xs font-bold font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
-                            Attempt #{{ att.attempt_number }}
-                        </span>
-                        {% if att.is_manual_replay %}
-                        <span class="text-xs font-semibold px-2 py-0.5 rounded bg-indigo-950 text-indigo-300 border border-indigo-800/50">
-                            Manual Replay
-                        </span>
-                        {% endif %}
-                        <span class="font-mono text-xs text-slate-400">→ {{ att.target_url }}</span>
+    <!-- Delivery Attempt Telemetry Timeline -->
+    {% set ns_lat = namespace(max_ms=1.0) %}
+    {% for att in event.attempts %}
+      {% if (att.latency_ms or 0) > ns_lat.max_ms %}
+        {% set ns_lat.max_ms = att.latency_ms %}
+      {% endif %}
+    {% endfor %}
+
+    <section class="dh-hud-frame dh-crosshairs">
+        <header class="dh-hud-frame-head flex-wrap">
+            <span class="dh-hud-frame-title">[TELEMETRY // DELIVERY ATTEMPT TIMELINE]</span>
+            <span class="dh-hud-frame-status tabular-nums">{{ event.attempts | length }} ATTEMPTS</span>
+        </header>
+        <div class="dh-hud-frame-body">
+            {% if event.attempts %}
+            <div class="dh-attempt-rail space-y-5">
+                {% for att in event.attempts %}
+                {% set pct = ((att.latency_ms or 0) / ns_lat.max_ms * 100) | round(0) | int %}
+                <article class="dh-attempt-item dh-obsidian-card p-4 space-y-3"
+                         data-attempt-index="{{ loop.index0 }}"
+                         data-attempt-status="{{ att.response_status_code if att.response_status_code else 'FAILED' }}"
+                         data-attempt-latency="{{ att.latency_ms or 0 }}"
+                         style="--dh-card-accent: {{ 'var(--dh-cyan)' if att.is_success else 'var(--dh-crimson)' }};">
+                    <span class="dh-attempt-marker" style="background: {{ 'var(--dh-cyan)' if att.is_success else 'var(--dh-crimson)' }};" aria-hidden="true"></span>
+
+                    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                        <div class="flex items-center gap-2 flex-wrap min-w-0">
+                            <span class="dh-badge dh-badge--muted">[ATTEMPT #{{ '%02d' % att.attempt_number }}]</span>
+                            {% if att.is_manual_replay %}
+                            <span class="dh-badge dh-badge--violet">[MANUAL REPLAY]</span>
+                            {% endif %}
+                            <span class="font-mono text-xs text-slate-300 break-all">-&gt; {{ att.target_url }}</span>
+                        </div>
+
+                        <div class="flex items-center gap-3 flex-wrap shrink-0 font-mono text-xs tabular-nums">
+                            <div class="flex items-center gap-2" title="Attempt latency">
+                                <div class="dh-latency-track" aria-hidden="true">
+                                    <div class="dh-latency-bar" style="width: {{ pct }}%; background: {{ 'var(--dh-cyan)' if att.is_success else 'var(--dh-amber)' }};"></div>
+                                </div>
+                                <span class="text-slate-300">{{ att.latency_ms | round(1) }}ms</span>
+                            </div>
+                            {% if att.is_success %}
+                                {{ telemetry_badge('HTTP ' ~ att.response_status_code ~ ' OK', 'cyan') }}
+                            {% else %}
+                                {{ telemetry_badge(('HTTP ' ~ att.response_status_code) if att.response_status_code else 'FAILED', 'crimson') }}
+                            {% endif %}
+                            <span class="text-slate-400">{{ att.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</span>
+                            {% if not loop.first %}
+                            <button type="button" data-diff-attempt="{{ loop.index0 }}" aria-expanded="false" class="dh-btn-ghost dh-btn-micro dh-touch">
+                                [DIFF PREV RESPONSE]
+                            </button>
+                            {% endif %}
+                        </div>
                     </div>
 
-                    <div class="flex items-center gap-4 text-xs">
-                        <span class="text-slate-400">{{ att.latency_ms }}ms</span>
-                        {% if att.is_success %}
-                            <span class="font-mono text-emerald-400 font-bold bg-emerald-950/80 px-2 py-0.5 rounded border border-emerald-800/50">
-                                HTTP {{ att.response_status_code }} OK
-                            </span>
-                        {% else %}
-                            <span class="font-mono text-rose-400 font-bold bg-rose-950/80 px-2 py-0.5 rounded border border-rose-800/50">
-                                {% if att.response_status_code %}HTTP {{ att.response_status_code }}{% else %}FAILED{% endif %}
-                            </span>
-                        {% endif %}
-                        <span class="text-slate-400 text-xs">{{ att.started_at.strftime('%H:%M:%S UTC') }}</span>
+                    {% if att.error_message %}
+                    <div class="p-3 bg-rose-950/30 border border-rose-500/35 text-xs font-mono text-rose-300 break-words">
+                        {{ att.error_message }}
                     </div>
-                </div>
+                    {% endif %}
 
-                {% if att.error_message %}
-                <div class="p-3 bg-rose-950/30 border border-rose-900/50 rounded-lg text-xs font-mono text-rose-300">
-                    {{ att.error_message }}
-                </div>
-                {% endif %}
+                    {% if att.response_headers %}
+                    <details class="border border-white/10 bg-[#02050a]">
+                        <summary class="px-3 py-2 cursor-pointer font-mono text-xs text-slate-300 flex items-center justify-between select-none">
+                            <span>[RESPONSE HEADERS // {{ att.response_headers | length }} KEYS]</span>
+                            <span class="text-slate-500">▾</span>
+                        </summary>
+                        <div class="border-t border-white/10 overflow-x-auto">
+                            <table class="dh-kv-table w-full text-left font-mono text-xs">
+                                <tbody>
+                                    {% for hk, hv in att.response_headers.items() %}
+                                    {% set hk_norm = (hk | string | trim | lower | replace('-', '_')) %}
+                                    {% set h_extra = ('cookie' in hk_norm) or ('auth' in hk_norm) or ('bearer' in hk_norm) or ('hmac' in hk_norm) %}
+                                    {{ masked_kv_row(hk, hv, force_mask=h_extra, copyable=True) }}
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                    {% endif %}
 
-                {% if att.response_body %}
-                <div class="bg-slate-950 rounded-lg p-3 border border-slate-800/60 text-xs font-mono">
-                    <div class="text-xs text-slate-400 uppercase tracking-wider mb-1">Downstream Response Body Preview</div>
-                    <pre tabindex="0" aria-label="Downstream response body" class="text-slate-300 whitespace-pre-wrap max-h-40 overflow-y-auto">{{ att.response_body }}</pre>
-                </div>
-                {% endif %}
+                    {% if att.response_body %}
+                    <details class="border border-white/10 bg-[#02050a]" open>
+                        <summary class="px-3 py-2 cursor-pointer font-mono text-xs text-slate-300 flex items-center justify-between select-none">
+                            <span>[RESPONSE BODY PREVIEW]</span>
+                            <span class="text-slate-500">▾</span>
+                        </summary>
+                        <pre tabindex="0" aria-label="Downstream response body" class="p-3 border-t border-white/10 font-mono text-xs text-slate-300 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">{{ att.response_body }}</pre>
+                    </details>
+                    {% endif %}
+
+                    <script type="application/json" class="dh-attempt-body-src">{{ (att.response_body or '') | tojson }}</script>
+                    {% if not loop.first %}
+                    <div id="attempt-diff-panel-{{ loop.index0 }}" hidden class="p-3 border border-cyan-400/35 bg-black/80 space-y-2 font-mono text-xs"></div>
+                    {% endif %}
+                </article>
+                {% endfor %}
             </div>
             {% else %}
-            <div class="p-8 text-center text-slate-400 text-xs">
+            <div class="py-8 text-center font-mono text-xs text-slate-400">
                 No delivery attempts recorded yet.
             </div>
-            {% endfor %}
+            {% endif %}
         </div>
-    </div>
+    </section>
 </div>
+
+<script id="raw-payload-source" type="application/json">{{ event.payload_text | tojson }}</script>
+<script id="transformed-payload-source" type="application/json">{{ transformed_payload_text | tojson }}</script>
+
 <script>
     (function () {
-        const pre = document.getElementById('payload-content');
+        const rawSrcEl = document.getElementById('raw-payload-source');
+        const transSrcEl = document.getElementById('transformed-payload-source');
+        const linesTbody = document.getElementById('payload-lines-tbody');
         const rawBtn = document.getElementById('payload-raw-btn');
         const prettyBtn = document.getElementById('payload-pretty-btn');
-        if (!pre || !rawBtn || !prettyBtn) return;
+        const diffBtn = document.getElementById('payload-diff-btn');
+        const copyBtn = document.getElementById('copy-payload-btn');
+        const diffLegend = document.getElementById('payload-diff-legend');
+        const diffNote = document.getElementById('payload-diff-note');
 
-        const exactRawText = pre.textContent;
+        const exactRawText = rawSrcEl ? JSON.parse(rawSrcEl.textContent || '""') : '';
+        const transformedRawText = transSrcEl ? JSON.parse(transSrcEl.textContent || 'null') : null;
+
         let prettyText = null;
         try {
             prettyText = JSON.stringify(JSON.parse(exactRawText), null, 2);
         } catch (e) {
-            prettyBtn.disabled = true;
-            prettyBtn.title = 'Payload is not valid JSON';
-            prettyBtn.classList.add('opacity-40', 'cursor-not-allowed');
-            return;
+            if (prettyBtn) {
+                prettyBtn.disabled = true;
+                prettyBtn.title = 'Payload is not valid JSON';
+            }
         }
 
+        let transformedPrettyText = transformedRawText;
+        if (transformedRawText !== null) {
+            try {
+                transformedPrettyText = JSON.stringify(JSON.parse(transformedRawText), null, 2);
+            } catch (e) {
+                transformedPrettyText = transformedRawText;
+            }
+        }
+
+        // Compute line-level LCS diff capped at 2,000 lines total.
+        function computeLineDiff(leftLines, rightLines) {
+            const m = leftLines.length;
+            const n = rightLines.length;
+            if (m + n > 2000) {
+                return null;
+            }
+            const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+            for (let i = m - 1; i >= 0; i--) {
+                for (let j = n - 1; j >= 0; j--) {
+                    dp[i][j] = leftLines[i] === rightLines[j]
+                        ? dp[i + 1][j + 1] + 1
+                        : Math.max(dp[i + 1][j], dp[i][j + 1]);
+                }
+            }
+            const ops = [];
+            let i = 0;
+            let j = 0;
+            while (i < m && j < n) {
+                if (leftLines[i] === rightLines[j]) {
+                    ops.push({ type: 'eq', text: leftLines[i], ln: i + 1, rn: j + 1 });
+                    i++; j++;
+                } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+                    ops.push({ type: 'del', text: leftLines[i], ln: i + 1, rn: '' });
+                    i++;
+                } else {
+                    ops.push({ type: 'add', text: rightLines[j], ln: '', rn: j + 1 });
+                    j++;
+                }
+            }
+            while (i < m) { ops.push({ type: 'del', text: leftLines[i], ln: i + 1, rn: '' }); i++; }
+            while (j < n) { ops.push({ type: 'add', text: rightLines[j], ln: '', rn: j + 1 }); j++; }
+            return ops;
+        }
+
+        function highlightJsonLine(line) {
+            const escaped = escapeHtml(line);
+            return escaped
+                .replace(/(&quot;[^&]*?&quot;)(\s*:)/g, '<span class="dh-tok-key">$1</span>$2')
+                .replace(/:\s*(&quot;.*?&quot;)/g, ': <span class="dh-tok-str">$1</span>')
+                .replace(/\b(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/g, '<span class="dh-tok-num">$1</span>')
+                .replace(/\b(true|false)\b/g, '<span class="dh-tok-bool">$1</span>')
+                .replace(/\b(null)\b/g, '<span class="dh-tok-null">$1</span>');
+        }
+
+        function renderLineTable(text, useJsonTokens) {
+            if (!linesTbody) return;
+            const lines = String(text || '').split('\n');
+            const frag = document.createDocumentFragment();
+            lines.forEach((line, idx) => {
+                const tr = document.createElement('tr');
+                const tdNum = document.createElement('td');
+                tdNum.className = 'dh-line-num';
+                tdNum.textContent = String(idx + 1);
+                const tdCode = document.createElement('td');
+                tdCode.className = 'dh-line-code';
+                if (useJsonTokens) {
+                    tdCode.innerHTML = highlightJsonLine(line) || ' ';
+                } else {
+                    tdCode.textContent = line || ' ';
+                }
+                tr.appendChild(tdNum);
+                tr.appendChild(tdCode);
+                frag.appendChild(tr);
+            });
+            linesTbody.replaceChildren(frag);
+        }
+
+        function renderDiffView() {
+            if (!linesTbody || transformedRawText === null) return;
+            const leftText = prettyText !== null ? prettyText : exactRawText;
+            const rightText = transformedPrettyText !== null ? transformedPrettyText : transformedRawText;
+            const leftLines = leftText.split('\n');
+            const rightLines = rightText.split('\n');
+            const ops = computeLineDiff(leftLines, rightLines);
+
+            if (ops === null) {
+                if (diffNote) diffNote.textContent = 'Large payload fallback: side-by-side comparison';
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 2;
+                td.className = 'p-3';
+                td.innerHTML = `
+                    <div class="dh-diff-split">
+                        <div class="p-2 border border-rose-500/30 bg-black/70 overflow-auto max-h-80">
+                            <div class="font-mono text-[10px] text-rose-300 mb-1">[INBOUND RAW]</div>
+                            <pre class="font-mono text-xs text-slate-300 whitespace-pre-wrap">${escapeHtml(leftText)}</pre>
+                        </div>
+                        <div class="p-2 border border-cyan-500/30 bg-black/70 overflow-auto max-h-80">
+                            <div class="font-mono text-[10px] text-cyan-300 mb-1">[TRANSFORMED OUTBOUND]</div>
+                            <pre class="font-mono text-xs text-slate-200 whitespace-pre-wrap">${escapeHtml(rightText)}</pre>
+                        </div>
+                    </div>
+                `;
+                tr.appendChild(td);
+                linesTbody.replaceChildren(tr);
+                return;
+            }
+
+            if (diffNote) diffNote.textContent = `${ops.filter((o) => o.type !== 'eq').length} line changes`;
+            const frag = document.createDocumentFragment();
+            ops.forEach((op) => {
+                const tr = document.createElement('tr');
+                if (op.type === 'del') tr.className = 'dh-diff-del';
+                else if (op.type === 'add') tr.className = 'dh-diff-add';
+                const tdNum = document.createElement('td');
+                tdNum.className = 'dh-line-num';
+                tdNum.textContent = op.type === 'del' ? `-${op.ln}` : (op.type === 'add' ? `+${op.rn}` : String(op.ln));
+                const tdCode = document.createElement('td');
+                tdCode.className = 'dh-line-code';
+                const prefix = op.type === 'del' ? '- ' : (op.type === 'add' ? '+ ' : '  ');
+                tdCode.textContent = prefix + op.text;
+                tr.appendChild(tdNum);
+                tr.appendChild(tdCode);
+                frag.appendChild(tr);
+            });
+            linesTbody.replaceChildren(frag);
+        }
+
+        let currentMode = 'raw';
         function setMode(mode) {
-            const isPretty = mode === 'pretty';
-            pre.textContent = isPretty ? prettyText : exactRawText;
-            prettyBtn.setAttribute('aria-pressed', String(isPretty));
-            rawBtn.setAttribute('aria-pressed', String(!isPretty));
-            prettyBtn.className = isPretty
-                ? 'px-2 py-0.5 text-xs font-semibold rounded bg-indigo-600 text-white transition'
-                : 'px-2 py-0.5 text-xs font-semibold rounded text-slate-300 hover:text-white transition';
-            rawBtn.className = !isPretty
-                ? 'px-2 py-0.5 text-xs font-semibold rounded bg-indigo-600 text-white transition'
-                : 'px-2 py-0.5 text-xs font-semibold rounded text-slate-300 hover:text-white transition';
+            currentMode = mode;
+            if (rawBtn) rawBtn.setAttribute('aria-pressed', String(mode === 'raw'));
+            if (prettyBtn) prettyBtn.setAttribute('aria-pressed', String(mode === 'pretty'));
+            if (diffBtn) diffBtn.setAttribute('aria-pressed', String(mode === 'diff'));
+            if (diffLegend) diffLegend.hidden = mode !== 'diff';
+
+            if (mode === 'pretty' && prettyText !== null) {
+                renderLineTable(prettyText, true);
+            } else if (mode === 'diff' && transformedRawText !== null) {
+                renderDiffView();
+            } else {
+                renderLineTable(exactRawText, false);
+            }
         }
 
-        rawBtn.addEventListener('click', () => setMode('raw'));
-        prettyBtn.addEventListener('click', () => setMode('pretty'));
+        if (rawBtn) rawBtn.addEventListener('click', () => setMode('raw'));
+        if (prettyBtn) prettyBtn.addEventListener('click', () => setMode('pretty'));
+        if (diffBtn) diffBtn.addEventListener('click', () => setMode('diff'));
+
+        if (copyBtn) {
+            copyBtn.addEventListener('click', () => {
+                const textToCopy = currentMode === 'pretty' && prettyText !== null
+                    ? prettyText
+                    : (currentMode === 'diff' && transformedRawText !== null ? transformedRawText : exactRawText);
+                copyToClipboard(textToCopy);
+            });
+        }
+
+        setMode('raw');
+
+        // Master reveal/mask toggle for inbound header secrets.
+        const masterSecretBtn = document.getElementById('toggle-all-secrets');
+        if (masterSecretBtn) {
+            masterSecretBtn.addEventListener('click', () => {
+                const shouldReveal = masterSecretBtn.getAttribute('aria-pressed') !== 'true';
+                masterSecretBtn.setAttribute('aria-pressed', String(shouldReveal));
+                masterSecretBtn.textContent = shouldReveal ? '[MASK ALL]' : '[REVEAL ALL SECRETS]';
+                document.querySelectorAll('#headers-kv-table [data-secret-toggle]').forEach((btn) => {
+                    const isPressed = btn.getAttribute('aria-pressed') === 'true';
+                    if (isPressed !== shouldReveal) {
+                        btn.click();
+                    }
+                });
+            });
+        }
+
+        // Delivery attempt response diff against the previous attempt.
+        const attemptArticles = Array.from(document.querySelectorAll('[data-attempt-index]'));
+        document.querySelectorAll('[data-diff-attempt]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const idx = parseInt(btn.dataset.diffAttempt, 10);
+                const panel = document.getElementById(`attempt-diff-panel-${idx}`);
+                if (!panel) return;
+                const willOpen = panel.hidden;
+                panel.hidden = !willOpen;
+                btn.setAttribute('aria-expanded', String(willOpen));
+                if (!willOpen || panel.dataset.rendered === 'true') return;
+
+                const curr = attemptArticles[idx];
+                const prev = attemptArticles[idx - 1];
+                if (!curr || !prev) return;
+
+                const currSt = curr.dataset.attemptStatus || 'N/A';
+                const prevSt = prev.dataset.attemptStatus || 'N/A';
+                const currLat = parseFloat(curr.dataset.attemptLatency || '0');
+                const prevLat = parseFloat(prev.dataset.attemptLatency || '0');
+                const deltaLat = currLat - prevLat;
+                const deltaSign = deltaLat >= 0 ? '+' : '';
+
+                const prevBodySrc = prev.querySelector('.dh-attempt-body-src');
+                const currBodySrc = curr.querySelector('.dh-attempt-body-src');
+                const prevBody = prevBodySrc ? JSON.parse(prevBodySrc.textContent || '""') : '';
+                const currBody = currBodySrc ? JSON.parse(currBodySrc.textContent || '""') : '';
+
+                const ops = computeLineDiff(prevBody.split('\n'), currBody.split('\n'));
+                let bodyHtml = '';
+                if (!prevBody && !currBody) {
+                    bodyHtml = '<div class="text-slate-400">Both responses had empty bodies.</div>';
+                } else if (ops === null) {
+                    bodyHtml = '<div class="text-amber-300">Response body exceeds 2,000-line diff cap.</div>';
+                } else {
+                    const changed = ops.filter((o) => o.type !== 'eq');
+                    if (changed.length === 0) {
+                        bodyHtml = '<div class="text-slate-400">Response bodies are identical.</div>';
+                    } else {
+                        bodyHtml = '<div class="space-y-0.5 max-h-48 overflow-y-auto">' + ops.map((op) => {
+                            if (op.type === 'del') return `<div class="dh-diff-del px-2 text-rose-300">- ${escapeHtml(op.text)}</div>`;
+                            if (op.type === 'add') return `<div class="dh-diff-add px-2 text-cyan-300">+ ${escapeHtml(op.text)}</div>`;
+                            return `<div class="px-2 text-slate-400">  ${escapeHtml(op.text)}</div>`;
+                        }).join('') + '</div>';
+                    }
+                }
+
+                const deltaCls = deltaLat > 0 ? 'text-amber-300' : 'text-cyan-300';
+                panel.innerHTML = `
+                    <div class="flex flex-wrap items-center gap-3 pb-2 border-b border-white/10">
+                        <span class="text-cyan-300">[DIFF vs ATTEMPT #${String(idx).padStart(2, '0')}]</span>
+                        <span class="text-slate-300">STATUS: ${escapeHtml(prevSt)} -&gt; ${escapeHtml(currSt)}</span>
+                        <span class="${deltaCls} tabular-nums">Δ ${deltaSign}${deltaLat.toFixed(1)}ms</span>
+                    </div>
+                    ${bodyHtml}
+                `;
+                panel.dataset.rendered = 'true';
+            });
+        });
     })();
 </script>
 {% endblock %}

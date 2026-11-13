@@ -4,744 +4,723 @@
 {% block meta_description %}Technical reference manual for DeadHook webhook buffering, provider signature verification, retries, dead-letter queues, and configuration parameters.{% endblock %}
 
 {% block content %}
-<div class="max-w-6xl mx-auto py-4 space-y-8">
-
-    <!-- Wiki Article Header -->
-    <header class="border-b border-slate-700 pb-4">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 mb-1">
-            <span class="font-mono">Reference Manual / Technical Encyclopedia</span>
-            <span>Last revision: 2026-11-04</span>
+<div class="max-w-7xl mx-auto py-4 space-y-8">
+    <!-- Technical Field Manual Header -->
+    <header class="border-b border-white/15 pb-5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">
+            <span class="text-cyan-300">[DEADHOOK // TECHNICAL FIELD MANUAL]</span>
+            <span>LAST REVISION: 2026-11-12</span>
         </div>
         <h1 class="text-3xl sm:text-4xl font-bold text-white tracking-tight">
             DeadHook Developer Guide
         </h1>
-        <p class="text-xs text-slate-400 mt-1 italic">
-            From DeadHook Technical Documentation, the authoritative reference for resilient webhook proxying.
+        <p class="text-xs text-slate-400 font-mono">
+            Authoritative specification for byte-exact webhook buffering, HMAC verification, circuit breakers, and DLQ recovery.
         </p>
     </header>
 
-    <!-- Main Article Body -->
-    <div class="relative">
+    <!-- 12-Column Grid: Sticky TOC Rail + Reference Modules -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
-        <!-- Wikipedia-style Infobox (Desktop: Float Right, Mobile: Full Width) -->
-        <aside class="w-full md:w-80 md:float-right md:ml-8 mb-8 bg-slate-900 border border-slate-700 rounded-lg p-4 shadow-lg text-xs space-y-4">
-            <div class="text-center border-b border-slate-800 pb-2">
-                <span class="font-bold text-sm text-white block">DeadHook</span>
-                <span class="text-slate-400 text-xs">Webhook Buffer, Proxy &amp; Dead-Letter Queue</span>
-            </div>
-
-            <div class="rounded bg-slate-950 p-2.5 border border-slate-800 text-center">
-                <span class="text-slate-400 block text-xs uppercase tracking-wider font-semibold">Warm latency (p50, local)</span>
-                <span class="text-emerald-400 font-mono font-bold text-lg">17 ms</span>
-                <span class="text-slate-400 block text-xs">20 sequential requests · local SQLite · Windows 11</span>
-            </div>
-
-            <table class="w-full border-collapse text-left">
-                <tbody class="divide-y divide-slate-800">
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">System Type</th>
-                        <td class="py-1.5 text-slate-200">Asynchronous Proxy</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Ingestion Response</th>
-                        <td class="py-1.5 font-mono text-indigo-300">202 Accepted</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Payload Encryption</th>
-                        <td class="py-1.5 text-slate-200">AES-256-GCM</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Outbound Signature</th>
-                        <td class="py-1.5 font-mono text-indigo-300">X-DeadHook-Signature</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Backoff Policy</th>
-                        <td class="py-1.5 text-slate-200">Exponential + Full Jitter</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Circuit Breaker</th>
-                        <td class="py-1.5 text-slate-200">CLOSED · OPEN · HALF_OPEN</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Supported Presets</th>
-                        <td class="py-1.5 text-slate-200">Stripe, GitHub, Shopify, Twilio, Generic</td>
-                    </tr>
-                    <tr>
-                        <th scope="row" class="py-1.5 text-slate-400 font-medium pr-2">Zero-Trust Network</th>
-                        <td class="py-1.5 text-slate-200">SSRF Pinning, mTLS, Proxy</td>
-                    </tr>
-                </tbody>
-            </table>
-
-            <div class="border-t border-slate-800 pt-2 text-xs text-slate-400">
-                <span class="font-semibold text-slate-300">Operational Invariant:</span>
-                Exact byte preservation via binary storage to maintain cryptographic validity.
-            </div>
+        <!-- Left Rail: Sticky HUD Table of Contents -->
+        <aside class="lg:col-span-3 lg:sticky lg:top-20 lg:max-h-[85dvh] lg:overflow-y-auto">
+            <nav aria-label="Table of Contents" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[INDEX // TOC]</span>
+                    <button type="button" onclick="toggleToc()" id="toc-toggle-btn" class="dh-touch dh-btn-micro font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">[hide]</button>
+                </header>
+                <div class="dh-hud-frame-body p-3">
+                    <ol id="toc-list" class="space-y-1.5 font-mono text-xs text-slate-300">
+                        <li>
+                            <a href="#section-1" data-toc-link="section-1" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">1. System Architecture</a>
+                            <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
+                                <li><a href="#section-1-1" class="block py-0.5 hover:text-white transition">1.1 Ingestion Buffer</a></li>
+                                <li><a href="#section-1-2" class="block py-0.5 hover:text-white transition">1.2 Outbound Signing</a></li>
+                                <li><a href="#section-1-3" class="block py-0.5 hover:text-white transition">1.3 Circuit Breaker</a></li>
+                                <li><a href="#section-1-4" class="block py-0.5 hover:text-white transition">1.4 Dead-Letter Queue</a></li>
+                            </ol>
+                        </li>
+                        <li>
+                            <a href="#section-2" data-toc-link="section-2" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">2. Endpoint Dictionary</a>
+                            <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
+                                <li><a href="#input-ep-name" class="block py-0.5 hover:text-white transition">2.1 Endpoint Name</a></li>
+                                <li><a href="#input-ep-slug" class="block py-0.5 hover:text-white transition">2.2 Slug Identifier</a></li>
+                                <li><a href="#input-ep-provider" class="block py-0.5 hover:text-white transition">2.3 Provider Preset</a></li>
+                                <li><a href="#input-ep-target" class="block py-0.5 hover:text-white transition">2.4 Destination URL</a></li>
+                                <li><a href="#input-ep-provider-secret" class="block py-0.5 hover:text-white transition">2.5 Signing Secret</a></li>
+                                <li><a href="#input-ep-retries" class="block py-0.5 hover:text-white transition">2.6 Max Retries</a></li>
+                                <li><a href="#input-ep-timeout" class="block py-0.5 hover:text-white transition">2.7 Timeout (sec)</a></li>
+                                <li><a href="#input-ep-rate-limit" class="block py-0.5 hover:text-white transition">2.8 Rate Limit</a></li>
+                                <li><a href="#input-ep-burst" class="block py-0.5 hover:text-white transition">2.9 Burst Capacity</a></li>
+                                <li><a href="#input-ep-filter-include" class="block py-0.5 hover:text-white transition">2.10 Include Globs</a></li>
+                                <li><a href="#input-ep-filter-exclude" class="block py-0.5 hover:text-white transition">2.11 Exclude Globs</a></li>
+                                <li><a href="#input-ep-retention-delivered" class="block py-0.5 hover:text-white transition">2.12 Delivered TTL</a></li>
+                                <li><a href="#input-ep-retention-dead-letter" class="block py-0.5 hover:text-white transition">2.13 DLQ TTL</a></li>
+                                <li><a href="#input-ep-archive-storage" class="block py-0.5 hover:text-white transition">2.14 Cold Archive</a></li>
+                                <li><a href="#input-ep-custom-headers" class="block py-0.5 hover:text-white transition">2.15 Custom Headers</a></li>
+                                <li><a href="#input-ep-transform-rules" class="block py-0.5 hover:text-white transition">2.16 Transformations</a></li>
+                                <li><a href="#input-ep-egress-proxy" class="block py-0.5 hover:text-white transition">2.17 Egress Proxy</a></li>
+                                <li><a href="#input-ep-mtls" class="block py-0.5 hover:text-white transition">2.18 Mutual TLS</a></li>
+                                <li><a href="#input-ep-dedup" class="block py-0.5 hover:text-white transition">2.19 Deduplication</a></li>
+                            </ol>
+                        </li>
+                        <li><a href="#section-3" data-toc-link="section-3" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">3. Provider Presets</a></li>
+                        <li><a href="#section-4" data-toc-link="section-4" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">4. CLI Tunneling</a></li>
+                        <li><a href="#section-5" data-toc-link="section-5" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">5. Transformations</a></li>
+                        <li><a href="#section-6" data-toc-link="section-6" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">6. Error Matrix</a></li>
+                    </ol>
+                </div>
+            </nav>
         </aside>
 
-        <!-- Lead Section / Abstract -->
-        <div class="space-y-4 text-sm sm:text-base text-slate-300 leading-relaxed">
-            <p>
-                <strong class="text-white font-semibold">DeadHook</strong> is an asynchronous, resilient webhook buffer, proxy, and Dead-Letter Queue (DLQ) operating between third-party event emitters (such as Stripe, Shopify, GitHub, or Twilio) and downstream application servers.
-            </p>
-            <p>
-                The primary purpose of DeadHook is to prevent data loss when downstream consumer servers suffer outages, latency spikes, or deployments. In traditional webhook integrations, a consumer failure causes third-party senders to drop events after a brief retry window. DeadHook accepts incoming webhooks durably, answers with an immediate <code class="text-xs font-mono bg-slate-900 px-1 py-0.5 rounded text-indigo-300">202 Accepted</code>, and dispatches events asynchronously through bounded worker sweeps with full jitter backoff.
-            </p>
-        </div>
+        <!-- Right Column: System Spec Summary + Technical Modules -->
+        <div class="lg:col-span-9 space-y-10 min-w-0">
 
-        <!-- Table of Contents (Wikipedia Box) -->
-        <nav aria-label="Table of Contents" class="w-full md:max-w-md bg-slate-900/80 border border-slate-700 rounded-lg p-4 my-6 shadow-sm">
-            <div class="flex items-center justify-between border-b border-slate-800 pb-2 mb-3">
-                <span class="font-bold text-xs uppercase tracking-wider text-slate-200">Contents</span>
-                <button type="button" onclick="toggleToc()" id="toc-toggle-btn" class="text-xs text-indigo-400 hover:text-indigo-300 font-medium">[hide]</button>
-            </div>
-            <ol id="toc-list" class="space-y-1.5 text-xs text-slate-300">
-                <li>
-                    <a href="#section-1" class="hover:text-white transition">1. System Architecture &amp; Core Pipeline</a>
-                    <ol class="pl-4 mt-1 space-y-1 text-slate-400">
-                        <li><a href="#section-1-1" class="hover:text-white transition">1.1 Ingestion &amp; Fast Durability Buffer</a></li>
-                        <li><a href="#section-1-2" class="hover:text-white transition">1.2 Cryptographic Passthrough &amp; Outbound Signing</a></li>
-                        <li><a href="#section-1-3" class="hover:text-white transition">1.3 Circuit Breaker States</a></li>
-                        <li><a href="#section-1-4" class="hover:text-white transition">1.4 Dead-Letter Queue &amp; Retries</a></li>
-                    </ol>
-                </li>
-                <li>
-                    <a href="#section-2" class="hover:text-white transition">2. Endpoint Configuration Dictionary (Dashboard Inputs)</a>
-                    <ol class="pl-4 mt-1 space-y-1 text-slate-400">
-                        <li><a href="#input-ep-name" class="hover:text-white transition">2.1 Endpoint Name</a></li>
-                        <li><a href="#input-ep-slug" class="hover:text-white transition">2.2 Slug Identifier</a></li>
-                        <li><a href="#input-ep-provider" class="hover:text-white transition">2.3 Provider Preset</a></li>
-                        <li><a href="#input-ep-target" class="hover:text-white transition">2.4 Downstream Destination URL</a></li>
-                        <li><a href="#input-ep-provider-secret" class="hover:text-white transition">2.5 Provider Signing Secret</a></li>
-                        <li><a href="#input-ep-retries" class="hover:text-white transition">2.6 Max Retries</a></li>
-                        <li><a href="#input-ep-timeout" class="hover:text-white transition">2.7 Timeout (seconds)</a></li>
-                        <li><a href="#input-ep-rate-limit" class="hover:text-white transition">2.8 Rate Limit (req/min)</a></li>
-                        <li><a href="#input-ep-burst" class="hover:text-white transition">2.9 Burst Capacity</a></li>
-                        <li><a href="#input-ep-filter-include" class="hover:text-white transition">2.10 Include Event Patterns</a></li>
-                        <li><a href="#input-ep-filter-exclude" class="hover:text-white transition">2.11 Exclude Event Patterns</a></li>
-                        <li><a href="#input-ep-retention-delivered" class="hover:text-white transition">2.12 Delivered Retention Days</a></li>
-                        <li><a href="#input-ep-retention-dead-letter" class="hover:text-white transition">2.13 Dead-Letter Retention Days</a></li>
-                        <li><a href="#input-ep-archive-storage" class="hover:text-white transition">2.14 Archive Cold Storage</a></li>
-                        <li><a href="#input-ep-custom-headers" class="hover:text-white transition">2.15 Custom Forwarding Headers</a></li>
-                        <li><a href="#input-ep-transform-rules" class="hover:text-white transition">2.16 Payload Transformation Rules</a></li>
-                        <li><a href="#input-ep-egress-proxy" class="hover:text-white transition">2.17 Static Egress Proxy</a></li>
-                        <li><a href="#input-ep-mtls" class="hover:text-white transition">2.18 Mutual TLS (mTLS)</a></li>
-                        <li><a href="#input-ep-dedup" class="hover:text-white transition">2.19 Webhook Deduplication</a></li>
-                    </ol>
-                </li>
-                <li>
-                    <a href="#section-3" class="hover:text-white transition">3. Provider Presets &amp; Cryptographic Verification</a>
-                </li>
-                <li>
-                    <a href="#section-4" class="hover:text-white transition">4. Local CLI Forwarding (deadhook listen &amp; tail)</a>
-                </li>
-                <li>
-                    <a href="#section-5" class="hover:text-white transition">5. Declarative Payload Transformations</a>
-                </li>
-                <li>
-                    <a href="#section-6" class="hover:text-white transition">6. Technical Reference &amp; Error Classification</a>
-                </li>
-            </ol>
-        </nav>
-
-        <div class="clear-both"></div>
-
-        <!-- SECTION 1 -->
-        <section id="section-1" class="space-y-4 pt-6">
-            <h2 class="text-xl sm:text-2xl font-bold text-white border-b border-slate-700 pb-1.5 flex items-center justify-between">
-                <span>1. System Architecture &amp; Core Pipeline</span>
-                <a href="#section-1" class="dh-anchor text-xs text-slate-400 hover:text-indigo-400 font-mono" aria-label="Link to section 1">#</a>
-            </h2>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                DeadHook separates ingress buffering from egress dispatching. Ingestion operates statelessly with an in-memory cache and immediately commits the event to durable storage. Egress dispatch runs asynchronously through distributed or built-in worker processes.
-            </p>
-
-            <div class="border-l-4 border-indigo-500 bg-slate-900/60 p-3 rounded-r text-xs text-slate-300 space-y-1">
-                <span class="font-bold text-indigo-300">Architectural Principle: Raw Byte Preservation</span>
-                <p>
-                    Incoming payloads are stored directly as binary bytes (<code class="font-mono text-indigo-300">LargeBinary</code>). When DeadHook forwards payloads downstream, it dispatches the identical raw bytes without re-serializing or sorting JSON keys. This invariant prevents HMAC invalidation downstream.
-                </p>
-            </div>
-
-            <h3 id="section-1-1" class="text-base sm:text-lg font-semibold text-white pt-2">1.1 Ingestion &amp; Fast Durability Buffer</h3>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                When an emitter posts a payload to <code class="font-mono text-xs bg-slate-950 px-1 py-0.5 rounded text-indigo-300">/wh/{slug}</code>, DeadHook executes the following sequence:
-            </p>
-            <ol class="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm text-slate-300">
-                <li>Checks the route slug against a 30-second immutable endpoint cache to avoid database round-trips.</li>
-                <li>Validates provider-specific cryptographic signatures using constant-time comparison.</li>
-                <li>Stores the raw body, headers, and assigns a pre-generated ID (<code class="font-mono text-xs text-slate-200">evt_*</code>).</li>
-                <li>Commits the event and answers with status <code class="font-mono text-xs text-emerald-400">202 Accepted</code>.</li>
-            </ol>
-
-            <h3 id="section-1-2" class="text-base sm:text-lg font-semibold text-white pt-2">1.2 Cryptographic Passthrough &amp; Outbound Signing</h3>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                DeadHook decouples inbound secrets from outbound secrets. For downstream authenticity verification, DeadHook computes an outbound signature header:
-            </p>
-            <pre class="bg-slate-950 border border-slate-800 p-3 rounded-lg text-xs font-mono text-indigo-300 overflow-x-auto"><code>X-DeadHook-Signature: t=1730000000,v1=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</code></pre>
-            <p class="text-xs text-slate-400">
-                You can verify this signature on your target server using the rotatable <code class="text-slate-200 font-mono">signing_secret</code> displayed in your endpoint dashboard.
-            </p>
-
-            <h3 id="section-1-3" class="text-base sm:text-lg font-semibold text-white pt-2">1.3 Circuit Breaker States</h3>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                To protect downstream applications from crash loops, DeadHook monitors failure rates with a 3-state downstream circuit breaker:
-            </p>
-            <ul class="list-disc pl-5 space-y-1 text-xs sm:text-sm text-slate-300">
-                <li><strong class="text-emerald-400 font-mono">CLOSED</strong>: Normal traffic state. Dispatches proceed directly.</li>
-                <li><strong class="text-rose-400 font-mono">OPEN</strong>: Triggered after 5 consecutive delivery failures. Requests fast-fail to retries without hitting downstream targets.</li>
-                <li><strong class="text-amber-400 font-mono">HALF_OPEN</strong>: Enters after a 30-second cooldown period. Dispatches a limited probe request. Two consecutive successes transition back to <span class="font-mono text-emerald-400">CLOSED</span>.</li>
-            </ul>
-
-            <h3 id="section-1-4" class="text-base sm:text-lg font-semibold text-white pt-2">1.4 Dead-Letter Queue &amp; Retries</h3>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                Delivery attempts use exponential backoff with full jitter:
-                <br>
-                <code class="font-mono text-xs text-indigo-300">t = min(t_max, t_base * 2^(attempt-1)) ± jitter</code>.
-                When retries exhaust or non-retryable 4xx codes occur, events route to the Dead-Letter Queue for inspection and manual replaying.
-            </p>
-        </section>
-
-        <!-- SECTION 2: ENDPOINT INPUTS DICTIONARY -->
-        <section id="section-2" class="space-y-6 pt-10">
-            <h2 class="text-xl sm:text-2xl font-bold text-white border-b border-slate-700 pb-1.5 flex items-center justify-between">
-                <span>2. Endpoint Configuration Dictionary (Dashboard Inputs)</span>
-                <a href="#section-2" class="dh-anchor text-xs text-slate-400 hover:text-indigo-400 font-mono" aria-label="Link to section 2">#</a>
-            </h2>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                This section defines every input parameter on the DeadHook dashboard. Use the table below or jump directly to parameter anchors from the dashboard help markers.
-            </p>
-
-            <div class="space-y-6">
-
-                <!-- 2.1 Endpoint Name -->
-                <div id="input-ep-name" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Endpoint Name (<code class="text-xs text-indigo-300">ep-name</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">String · Required</span>
+            <!-- System Spec Summary Grid -->
+            <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[SYSTEM SPEC // DEADHOOK]</span>
+                    <span class="dh-hud-frame-status">BYTE-EXACT RELAY</span>
+                </header>
+                <div class="dh-hud-frame-body p-5 space-y-5">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
+                        <div class="md:col-span-2 space-y-3 text-sm text-slate-300 leading-relaxed">
+                            <p>
+                                <strong class="text-white font-semibold">DeadHook</strong> is an asynchronous, resilient webhook buffer, proxy, and Dead-Letter Queue (DLQ) operating between third-party event emitters (Stripe, Shopify, GitHub, Twilio) and downstream application servers.
+                            </p>
+                            <p class="text-xs sm:text-sm text-slate-300">
+                                DeadHook prevents data loss during outages, latency spikes, and deployments. Incoming payloads commit durably in raw binary form and answer with <code class="font-mono text-xs bg-[#02050a] border border-white/10 px-1.5 py-0.5 text-cyan-300">202 Accepted</code> before asynchronous worker dispatch.
+                            </p>
+                        </div>
+                        <div class="border border-cyan-400/30 bg-[#02050a] p-4 flex flex-col justify-center text-center">
+                            <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">WARM LATENCY (P50, LOCAL)</span>
+                            <span class="font-mono font-bold text-2xl text-cyan-300 tabular-nums my-1">17 ms</span>
+                            <span class="font-mono text-[10px] text-slate-400">20 sequential requests · SQLite WAL</span>
+                        </div>
                     </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        A friendly descriptive label for this webhook stream (e.g. <em class="text-slate-200">"Shopify US Store Orders"</em> or <em class="text-slate-200">"Stripe Billing"</em>).
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Operational Impact:</strong> Used in alert notifications, audit logging, and dashboard lists.</li>
-                        <li><strong>Validation:</strong> Plain text, maximum 255 characters.</li>
-                    </ul>
-                </div>
 
-                <!-- 2.2 Slug Identifier -->
-                <div id="input-ep-slug" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Slug (Identifier) (<code class="text-xs text-indigo-300">ep-slug</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Slug · Required · Unique</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        The URL path segment that uniquely identifies this endpoint for incoming webhooks. Your public ingest URL will be:
-                        <br>
-                        <code class="font-mono text-xs text-indigo-300 bg-slate-950 px-2 py-1 rounded inline-block mt-1">https://your-domain.com/wh/{slug}</code>
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Constraint:</strong> Alphanumeric characters, dashes (<code class="text-slate-300">-</code>), and underscores (<code class="text-slate-300">_</code>) only. Must be unique across all user endpoints.</li>
-                        <li><strong>Performance:</strong> Indexed with immutable in-memory caching for sub-millisecond route resolution.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.3 Provider Preset -->
-                <div id="input-ep-provider" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Provider Preset (<code class="text-xs text-indigo-300">ep-provider</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Enum · Required</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Selects the cryptographic verification algorithm and header extraction rules.
-                    </p>
-                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 pt-1">
-                        <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                            <strong class="text-indigo-400">Generic:</strong> Standard API token in secret header or authorization header.
+                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10 font-mono text-xs">
+                        <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">INGEST RESPONSE</span>
+                            <span class="text-cyan-300 font-semibold">202 Accepted</span>
                         </div>
-                        <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                            <strong class="text-indigo-400">Stripe:</strong> Validates <code class="text-slate-200">Stripe-Signature</code> with HMAC-SHA256 and timestamp anti-replay.
+                        <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">AT-REST CIPHER</span>
+                            <span class="text-white font-semibold">AES-256-GCM</span>
                         </div>
-                        <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                            <strong class="text-indigo-400">Shopify:</strong> Validates <code class="text-slate-200">X-Shopify-Hmac-Sha256</code> base64 digest.
+                        <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">OUTBOUND HEADER</span>
+                            <span class="text-violet-300 font-semibold break-all">X-DeadHook-Signature</span>
                         </div>
-                        <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                            <strong class="text-indigo-400">GitHub:</strong> Validates <code class="text-slate-200">X-Hub-Signature-256</code> hex digest.
-                        </div>
-                        <div class="p-2 rounded bg-slate-950 border border-slate-800">
-                            <strong class="text-indigo-400">Twilio:</strong> Validates <code class="text-slate-200">X-Twilio-Signature</code> with HMAC-SHA1 over sorted POST parameters.
+                        <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">CIRCUIT BREAKER</span>
+                            <span class="text-amber-300 font-semibold break-words">CLOSED · OPEN · HALF_OPEN</span>
                         </div>
                     </div>
                 </div>
+            </section>
 
-                <!-- 2.4 Downstream Destination URL -->
-                <div id="input-ep-target" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Downstream Destination URL (<code class="text-xs text-indigo-300">ep-target</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">URL · Required</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        The HTTPS endpoint on your web application server that accepts the forwarded webhook.
+            <!-- SECTION 1 -->
+            <section id="section-1" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[MODULE 01 // SYSTEM ARCHITECTURE &amp; CORE PIPELINE]</span>
+                    <a href="#section-1" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 1">#</a>
+                </header>
+                <div class="dh-hud-frame-body p-6 space-y-5">
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">1. System Architecture &amp; Core Pipeline</h2>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        DeadHook separates ingress buffering from egress dispatching. Ingestion operates statelessly with an in-memory cache and immediately commits the event to durable storage. Egress dispatch runs asynchronously through distributed or built-in worker processes.
                     </p>
-                    <div class="border-l-4 border-amber-500 bg-amber-950/20 p-2.5 rounded-r text-xs text-amber-200">
-                        <strong>SSRF Defense:</strong> DeadHook verifies destination hostnames via loop-safe DNS resolution. It pins IP addresses and rejects private RFC 1918 addresses (<code class="font-mono">10.0.0.0/8</code>, <code class="font-mono">172.16.0.0/12</code>, <code class="font-mono">192.168.0.0/16</code>) and cloud metadata services (<code class="font-mono">169.254.169.254</code>) unless private targets are enabled in non-production environments.
+
+                    <div class="border border-cyan-400/30 border-l-2 border-l-cyan-400 bg-[#02050a] p-4 text-xs text-slate-300 space-y-1">
+                        <span class="font-mono font-bold text-cyan-300 uppercase tracking-[0.08em]">[INVARIANT // RAW BYTE PRESERVATION]</span>
+                        <p>
+                            Incoming payloads are stored directly as binary bytes (<code class="font-mono text-cyan-300">LargeBinary</code>). When DeadHook forwards payloads downstream, it dispatches the identical raw bytes without re-serializing or sorting JSON keys. This invariant prevents HMAC invalidation downstream.
+                        </p>
+                    </div>
+
+                    <div class="space-y-2 pt-2">
+                        <h3 id="section-1-1" class="text-base sm:text-lg font-semibold text-white">1.1 Ingestion &amp; Fast Durability Buffer</h3>
+                        <p class="text-sm text-slate-300 leading-relaxed">
+                            When an emitter posts a payload to <code class="font-mono text-xs bg-[#02050a] border border-white/10 px-1.5 py-0.5 text-cyan-300">/wh/{slug}</code>, DeadHook executes four steps:
+                        </p>
+                        <ol class="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm text-slate-300">
+                            <li>Checks the route slug against a 30-second immutable endpoint cache to avoid database round-trips.</li>
+                            <li>Validates provider-specific cryptographic signatures using constant-time comparison.</li>
+                            <li>Stores the raw body, headers, and assigns a pre-generated ID (<code class="font-mono text-xs text-slate-200">evt_*</code>).</li>
+                            <li>Commits the event and answers with status <code class="font-mono text-xs text-cyan-300">202 Accepted</code>.</li>
+                        </ol>
+                    </div>
+
+                    <div class="space-y-2 pt-2">
+                        <h3 id="section-1-2" class="text-base sm:text-lg font-semibold text-white">1.2 Cryptographic Passthrough &amp; Outbound Signing</h3>
+                        <p class="text-sm text-slate-300 leading-relaxed">
+                            DeadHook decouples inbound secrets from outbound secrets. For downstream authenticity verification, DeadHook computes an outbound signature header:
+                        </p>
+                        <pre class="bg-[#02050a] border border-white/10 p-3 text-xs font-mono text-cyan-300 overflow-x-auto"><code>X-DeadHook-Signature: t=1730000000,v1=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</code></pre>
+                        <p class="text-xs text-slate-400">
+                            Verify this signature on your target server using the rotatable <code class="text-slate-200 font-mono">signing_secret</code> displayed in your endpoint console.
+                        </p>
+                    </div>
+
+                    <div class="space-y-2 pt-2">
+                        <h3 id="section-1-3" class="text-base sm:text-lg font-semibold text-white">1.3 Circuit Breaker States</h3>
+                        <p class="text-sm text-slate-300 leading-relaxed">
+                            To protect downstream applications from crash loops, DeadHook monitors failure rates with a 3-state downstream Circuit Breaker:
+                        </p>
+                        <ul class="space-y-2 text-xs sm:text-sm text-slate-300">
+                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--cyan">CLOSED</span><span>Normal traffic state. Dispatches proceed directly.</span></li>
+                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--crimson">OPEN</span><span>Triggered after 5 consecutive delivery failures. Requests fast-fail to retries without hitting downstream targets.</span></li>
+                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--amber">HALF_OPEN</span><span>Enters after a 30-second cooldown period (escalating on flapping). Dispatches a single probe request. Two consecutive successes transition back to <span class="font-mono text-cyan-300">CLOSED</span>.</span></li>
+                        </ul>
+                    </div>
+
+                    <div class="space-y-2 pt-2">
+                        <h3 id="section-1-4" class="text-base sm:text-lg font-semibold text-white">1.4 Dead-Letter Queue &amp; Retries</h3>
+                        <p class="text-sm text-slate-300 leading-relaxed">
+                            Delivery attempts use exponential backoff with full jitter:
+                            <code class="font-mono text-xs text-cyan-300 bg-[#02050a] border border-white/10 px-1.5 py-0.5">t = min(t_max, t_base * 2^(attempt-1)) ± jitter</code>.
+                            When retries exhaust or non-retryable 4xx codes occur, events route to the Dead-Letter Queue for inspection and manual or paced batch replay.
+                        </p>
                     </div>
                 </div>
+            </section>
 
-                <!-- 2.5 Provider Signing Secret -->
-                <div id="input-ep-provider-secret" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Provider Signing Secret (<code class="text-xs text-indigo-300">ep-provider-secret</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Secret · Optional</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        The secret key issued by the provider (e.g. <code class="font-mono text-xs text-slate-200">whsec_...</code> from Stripe or webhook secret from GitHub).
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Storage:</strong> Encrypted at rest using AES-256-GCM. Plaintext is never written to disk or logs.</li>
-                        <li><strong>Failure Mode:</strong> If configured and an incoming request carries an invalid HMAC digest, DeadHook responds immediately with <code class="text-rose-400 font-mono">401 Unauthorized</code> and rejects the event.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.6 Max Retries -->
-                <div id="input-ep-retries" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Max Retries (<code class="text-xs text-indigo-300">ep-retries</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 5</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        The maximum count of redelivery attempts before DeadHook flags the event as dead-lettered (<code class="font-mono text-xs text-rose-400">dead_letter</code>).
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Allowed Range:</strong> 0 to 20 attempts. Setting to 0 disables automated retries.</li>
-                        <li><strong>Exhaustion:</strong> When retries exhaust, an alert webhook is triggered if configured.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.7 Timeout (seconds) -->
-                <div id="input-ep-timeout" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Timeout (seconds) (<code class="text-xs text-indigo-300">ep-timeout</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Float · Default: 10.0</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        The maximum time in seconds DeadHook waits for your destination target to accept the HTTP connection and finish returning response headers.
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Allowed Range:</strong> 1.0 to 120.0 seconds.</li>
-                        <li><strong>Behavior on Timeout:</strong> The attempt records a timeout error, increments retry count, and reschedules with exponential backoff.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.8 Rate Limit (req/min) -->
-                <div id="input-ep-rate-limit" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Rate Limit (req/min) (<code class="text-xs text-indigo-300">ep-rate-limit</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 60</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Steady-state delivery rate cap in requests per minute dispatched toward this target.
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Mechanism:</strong> Token bucket limiter backed by memory or Redis. Throttled dispatches are delayed without consuming retry counts.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.9 Burst Capacity -->
-                <div id="input-ep-burst" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Burst Capacity (<code class="text-xs text-indigo-300">ep-burst</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Default: 10</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        The maximum count of instantaneous tokens permitted above the steady-state rate during traffic spikes.
-                    </p>
-                </div>
-
-                <!-- 2.10 Include Event Patterns -->
-                <div id="input-ep-filter-include" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Include Event Patterns (<code class="text-xs text-indigo-300">ep-filter-include</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Glob List · Optional</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Comma-separated glob list of event types to dispatch (e.g. <code class="font-mono text-xs text-indigo-300">payment_intent.*, orders/create</code>).
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Action:</strong> Events not matching any include glob are flagged as <code class="text-slate-200 font-mono">filtered</code> and bypassed from delivery.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.11 Exclude Event Patterns -->
-                <div id="input-ep-filter-exclude" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Exclude Event Patterns (<code class="text-xs text-indigo-300">ep-filter-exclude</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Glob List · Optional</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Comma-separated glob list of noisy events to drop (e.g. <code class="font-mono text-xs text-indigo-300">charge.updated, ping</code>). Exclude filters take precedence over include filters.
-                    </p>
-                </div>
-
-                <!-- 2.12 Delivered Retention Days -->
-                <div id="input-ep-retention-delivered" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Delivered Retention (days) (<code class="text-xs text-indigo-300">ep-retention-delivered</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Days</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        How long successfully delivered events (<code class="text-emerald-400 font-mono text-xs">delivered</code>) stay in active database storage before automated pruning.
-                    </p>
-                </div>
-
-                <!-- 2.13 Dead-Letter Retention Days -->
-                <div id="input-ep-retention-dead-letter" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Dead-Letter Retention (days) (<code class="text-xs text-indigo-300">ep-retention-dead-letter</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Integer · Days</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        How long failed and exhausted events stay in the Dead-Letter Queue before automated purging.
-                    </p>
-                </div>
-
-                <!-- 2.14 Archive Cold Storage -->
-                <div id="input-ep-archive-storage" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Archive Cold Storage (<code class="text-xs text-indigo-300">ep-archive-storage</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Boolean · Checkbox</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        When enabled, pruned events are appended to a tamper-evident, encrypted JSONL cold export file instead of hard deletion.
-                    </p>
-                </div>
-
-                <!-- 2.15 Custom Forwarding Headers -->
-                <div id="input-ep-custom-headers" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Custom Forwarding Headers (<code class="text-xs text-indigo-300">ep-custom-headers</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">JSON Object · Encrypted</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Static HTTP headers injected into outbound webhook dispatches (e.g. <code class="font-mono text-xs text-slate-200">{"Authorization": "Bearer secret-token", "X-Target-Env": "prod"}</code>).
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Security:</strong> Encrypted with AES-256-GCM. Hop-by-hop headers (<code class="text-slate-300">Host</code>, <code class="text-slate-300">Connection</code>) are stripped automatically.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.16 Payload Transformation Rules -->
-                <div id="input-ep-transform-rules" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Payload Transformation Rules (<code class="text-xs text-indigo-300">ep-transform-rules</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">JSON Array · Declarative</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Declarative list of JSON manipulation rules applied before downstream dispatch: <code class="text-indigo-400 font-mono">rename</code>, <code class="text-rose-400 font-mono">remove</code>, <code class="text-emerald-400 font-mono">set</code>, <code class="text-amber-400 font-mono">mask</code>, or <code class="text-cyan-400 font-mono">extract_root</code>.
-                    </p>
-                </div>
-
-                <!-- 2.17 Static Egress Proxy -->
-                <div id="input-ep-egress-proxy" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Static Egress Proxy (<code class="text-xs text-indigo-300">ep-egress-proxy</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Proxy URI · Encrypted</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        HTTP/HTTPS forward proxy URL (e.g. <code class="font-mono text-xs text-slate-200">http://proxy-user:password@corporate-proxy:8080</code>). Enables delivery through corporate firewalls and static IP NAT gateways.
-                    </p>
-                </div>
-
-                <!-- 2.18 Mutual TLS (mTLS) -->
-                <div id="input-ep-mtls" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Mutual TLS (mTLS) (<code class="text-xs text-indigo-300">ep-mtls-enabled</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Enterprise Security</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        When enabled, DeadHook presents a client X.509 certificate and private key during the TLS handshake with your target server.
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Cert PEM (<code class="text-slate-200">ep-mtls-cert</code>):</strong> Public client certificate in PEM format.</li>
-                        <li><strong>Private Key (<code class="text-slate-200">ep-mtls-key</code>):</strong> Unencrypted RSA/ECDSA private key, encrypted at rest via AES-256-GCM.</li>
-                        <li><strong>CA Cert PEM (<code class="text-slate-200">ep-mtls-ca</code>):</strong> Optional internal CA certificate for validating private destination servers.</li>
-                    </ul>
-                </div>
-
-                <!-- 2.19 Deduplication -->
-                <div id="input-ep-dedup" class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-2 target:border-indigo-500 target:ring-1 target:ring-indigo-500 transition">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                            Webhook Deduplication (<code class="text-xs text-indigo-300">ep-dedup-enabled</code>)
-                        </h3>
-                        <span class="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">Idempotency Governance</span>
-                    </div>
-                    <p class="text-xs sm:text-sm text-slate-300">
-                        Prevents duplicate event processing when third-party emitters retry rapidly.
-                    </p>
-                    <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                        <li><strong>Window (<code class="text-slate-200">ep-dedup-window</code>):</strong> Sliding duration in seconds (1 to 86400) to keep deduplication keys active.</li>
-                        <li><strong>Header (<code class="text-slate-200">ep-dedup-header</code>):</strong> Header containing event ID (e.g. <code class="font-mono text-xs text-slate-200">Stripe-Event-Id</code> or <code class="font-mono text-xs text-slate-200">X-GitHub-Delivery</code>).</li>
-                        <li><strong>JSON Path (<code class="text-slate-200">ep-dedup-json-path</code>):</strong> Dot-path inside payload (e.g. <code class="font-mono text-xs text-slate-200">event.id</code>).</li>
-                        <li><strong>Payload Hash (<code class="text-slate-200">ep-dedup-payload-hash</code>):</strong> Fallback to SHA-256 digest over the raw body when no explicit ID is present.</li>
-                    </ul>
-                </div>
-
-            </div>
-        </section>
-
-        <!-- SECTION 3: PROVIDER PRESETS -->
-        <section id="section-3" class="space-y-4 pt-10">
-            <h2 class="text-xl sm:text-2xl font-bold text-white border-b border-slate-700 pb-1.5 flex items-center justify-between">
-                <span>3. Provider Presets &amp; Cryptographic Signatures</span>
-                <a href="#section-3" class="dh-anchor text-xs text-slate-400 hover:text-indigo-400 font-mono" aria-label="Link to section 3">#</a>
-            </h2>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                DeadHook validates signatures on raw bytes before saving events. Select a provider below to view header specifications and test commands.
-            </p>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <!-- Stripe -->
-                <div class="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span class="font-bold text-white flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Stripe
-                        </span>
-                        <code class="font-mono text-indigo-400 text-xs">Stripe-Signature</code>
-                    </div>
-                    <p class="text-slate-300">Algorithm: HMAC-SHA256 with timestamp anti-replay (<code class="font-mono text-slate-200">t=timestamp,v1=hex_digest</code>).</p>
-                    <p class="text-slate-400">Secret Format: Starts with <code class="font-mono text-slate-200">whsec_...</code></p>
-                </div>
-
-                <!-- GitHub -->
-                <div class="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span class="font-bold text-white flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-slate-300"></span> GitHub
-                        </span>
-                        <code class="font-mono text-indigo-400 text-xs">X-Hub-Signature-256</code>
-                    </div>
-                    <p class="text-slate-300">Algorithm: HMAC-SHA256 raw digest (<code class="font-mono text-slate-200">sha256=hex_digest</code>).</p>
-                    <p class="text-slate-400">Secret Format: Plaintext secret string.</p>
-                </div>
-
-                <!-- Shopify -->
-                <div class="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span class="font-bold text-white flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Shopify
-                        </span>
-                        <code class="font-mono text-indigo-400 text-xs">X-Shopify-Hmac-Sha256</code>
-                    </div>
-                    <p class="text-slate-300">Algorithm: HMAC-SHA256 with base64 encoded digest.</p>
-                    <p class="text-slate-400">Secret Format: Shopify app client secret or webhook secret.</p>
-                </div>
-
-                <!-- Twilio -->
-                <div class="p-4 rounded-lg bg-slate-900 border border-slate-800 space-y-2">
-                    <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                        <span class="font-bold text-white flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-full bg-rose-400"></span> Twilio
-                        </span>
-                        <code class="font-mono text-indigo-400 text-xs">X-Twilio-Signature</code>
-                    </div>
-                    <p class="text-slate-300">Algorithm: HMAC-SHA1 over full URL + alphabetically sorted POST parameters.</p>
-                    <p class="text-slate-400">Secret Format: Twilio primary Auth Token.</p>
-                </div>
-            </div>
-        </section>
-
-        <!-- SECTION 4: LOCAL CLI FORWARDING -->
-        <section id="section-4" class="space-y-4 pt-10">
-            <h2 class="text-xl sm:text-2xl font-bold text-white border-b border-slate-700 pb-1.5 flex items-center justify-between">
-                <span>4. Local CLI Forwarding (deadhook listen &amp; tail)</span>
-                <a href="#section-4" class="dh-anchor text-xs text-slate-400 hover:text-indigo-400 font-mono" aria-label="Link to section 4">#</a>
-            </h2>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                Forward production webhooks to local developer machines without public tunneling tools (like ngrok). DeadHook includes a bidirectional WebSocket tunnel in the official CLI.
-            </p>
-
-            <div class="space-y-3">
-                <div class="bg-slate-950 border border-slate-800 rounded-lg p-4 font-mono text-xs">
-                    <div class="text-slate-400 mb-1"># Forward webhooks to local development server</div>
-                    <div class="text-indigo-300 flex items-center justify-between">
-                        <span>deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</span>
-                        <button type="button" onclick="copyText('deadhook listen -e <slug> -f http://localhost:3000/api/webhooks -k <api_key>')" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Copy</button>
-                    </div>
-                </div>
-
-                <div class="bg-slate-950 border border-slate-800 rounded-lg p-4 font-mono text-xs">
-                    <div class="text-slate-400 mb-1"># Live stream incoming webhook metadata</div>
-                    <div class="text-indigo-300 flex items-center justify-between">
-                        <span>deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</span>
-                        <button type="button" onclick="copyText('deadhook tail -e <slug> -k <api_key>')" class="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-700">Copy</button>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- SECTION 5: DECLARATIVE PAYLOAD TRANSFORMATIONS -->
-        <section id="section-5" class="space-y-4 pt-10">
-            <h2 class="text-xl sm:text-2xl font-bold text-white border-b border-slate-700 pb-1.5 flex items-center justify-between">
-                <span>5. Declarative Payload Transformations</span>
-                <a href="#section-5" class="dh-anchor text-xs text-slate-400 hover:text-indigo-400 font-mono" aria-label="Link to section 5">#</a>
-            </h2>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                Transform incoming payloads before delivery without deploying serverless functions. DeadHook evaluates JSON mutation pipelines in memory.
-            </p>
-
-            <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs border border-slate-800 bg-slate-900 rounded-lg">
-                    <thead class="bg-slate-950 border-b border-slate-800 text-slate-400 uppercase font-semibold">
-                        <tr>
-                            <th class="p-3">Action</th>
-                            <th class="p-3">Description</th>
-                            <th class="p-3">Parameters</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-800">
-                        <tr>
-                            <td class="p-3 font-mono text-indigo-400">rename</td>
-                            <td class="p-3 text-slate-300">Renames a JSON key at <code class="font-mono">from_path</code> to <code class="font-mono">to_path</code>.</td>
-                            <td class="p-3 font-mono text-slate-400">from_path, to_path</td>
-                        </tr>
-                        <tr>
-                            <td class="p-3 font-mono text-rose-400">remove</td>
-                            <td class="p-3 text-slate-300">Deletes the field at <code class="font-mono">path</code> from the payload.</td>
-                            <td class="p-3 font-mono text-slate-400">path</td>
-                        </tr>
-                        <tr>
-                            <td class="p-3 font-mono text-amber-400">mask</td>
-                            <td class="p-3 text-slate-300">Masks sensitive PII or token data (e.g. credit card numbers).</td>
-                            <td class="p-3 font-mono text-slate-400">path</td>
-                        </tr>
-                        <tr>
-                            <td class="p-3 font-mono text-emerald-400">set</td>
-                            <td class="p-3 text-slate-300">Sets a static value or environment flag at <code class="font-mono">path</code>.</td>
-                            <td class="p-3 font-mono text-slate-400">path, value</td>
-                        </tr>
-                        <tr>
-                            <td class="p-3 font-mono text-cyan-400">extract_root</td>
-                            <td class="p-3 text-slate-300">Extracts an inner JSON object to become the entire root payload.</td>
-                            <td class="p-3 font-mono text-slate-400">path</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <!-- Transformation Sandbox -->
-            <div class="bg-slate-900 border border-slate-800 rounded-lg p-5 space-y-4 mt-6">
-                <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                    <span class="text-sm font-semibold text-white">Interactive Transformation Preview</span>
-                    <div class="flex gap-1.5" role="group" aria-label="Rule presets">
-                        <button type="button" onclick="applyPreset('rename')" id="pr-rename" class="trans-preset px-2.5 py-1 rounded text-xs font-semibold bg-indigo-600 text-white">rename</button>
-                        <button type="button" onclick="applyPreset('mask')" id="pr-mask" class="trans-preset px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">mask</button>
-                        <button type="button" onclick="applyPreset('remove')" id="pr-remove" class="trans-preset px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">remove</button>
-                        <button type="button" onclick="applyPreset('set')" id="pr-set" class="trans-preset px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white">set</button>
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+            <!-- SECTION 2: ENDPOINT INPUTS DICTIONARY -->
+            <section id="section-2" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[MODULE 02 // ENDPOINT CONFIGURATION DICTIONARY]</span>
+                    <a href="#section-2" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 2">#</a>
+                </header>
+                <div class="dh-hud-frame-body p-6 space-y-6">
                     <div>
-                        <span class="text-slate-400 block mb-1">Inbound JSON Payload</span>
-                        <pre id="payload-before" class="bg-slate-950 p-3 rounded border border-slate-800 text-slate-200 overflow-x-auto">{
+                        <h2 class="text-xl sm:text-2xl font-bold text-white">2. Endpoint Configuration Dictionary (Dashboard Inputs)</h2>
+                        <p class="text-sm text-slate-300 leading-relaxed mt-2">
+                            This section defines every input parameter on the DeadHook dashboard. Jump directly to parameter anchors from the dashboard <code class="font-mono text-xs text-cyan-300">?</code> help markers.
+                        </p>
+                    </div>
+
+                    <div class="space-y-4">
+                        <!-- 2.1 Endpoint Name -->
+                        <div id="input-ep-name" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Endpoint Name (<code class="text-xs text-cyan-300">ep-name</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">String · Required</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">A friendly descriptive label for this webhook stream (e.g. <em class="text-slate-200">"Shopify US Store Orders"</em> or <em class="text-slate-200">"Stripe Billing"</em>).</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Operational Impact:</strong> Used in alert notifications, audit logging, and dashboard lists.</li>
+                                <li><strong class="text-slate-200">Validation:</strong> Plain text, maximum 255 characters.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.2 Slug Identifier -->
+                        <div id="input-ep-slug" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Slug (Identifier) (<code class="text-xs text-cyan-300">ep-slug</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Slug · Required · Unique</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">
+                                The URL path segment that uniquely identifies this endpoint for incoming webhooks. Public ingest URL:
+                                <code class="font-mono text-xs text-cyan-300 bg-[#02050a] border border-white/10 px-2 py-0.5 inline-block mt-1">https://your-domain.com/wh/{slug}</code>
+                            </p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Constraint:</strong> Alphanumeric characters, dashes (<code class="text-slate-300">-</code>), and underscores (<code class="text-slate-300">_</code>) only. Must be unique across all user endpoints.</li>
+                                <li><strong class="text-slate-200">Performance:</strong> Indexed with immutable in-memory caching for sub-millisecond route resolution.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.3 Provider Preset -->
+                        <div id="input-ep-provider" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Provider Preset (<code class="text-xs text-cyan-300">ep-provider</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Enum · Required</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Selects the cryptographic verification algorithm and header extraction rules.</p>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 pt-1">
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-cyan-300">Generic:</strong> Standard API token in secret header or authorization header.</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-violet-300">Stripe:</strong> Validates <code class="text-slate-200">Stripe-Signature</code> with HMAC-SHA256 and timestamp anti-replay.</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-teal-300">Shopify:</strong> Validates <code class="text-slate-200">X-Shopify-Hmac-Sha256</code> base64 digest.</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-slate-200">GitHub:</strong> Validates <code class="text-slate-200">X-Hub-Signature-256</code> hex digest.</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-rose-300">Twilio:</strong> Validates <code class="text-slate-200">X-Twilio-Signature</code> with HMAC-SHA1 over sorted POST parameters.</div>
+                            </div>
+                        </div>
+
+                        <!-- 2.4 Downstream Destination URL -->
+                        <div id="input-ep-target" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Downstream Destination URL (<code class="text-xs text-cyan-300">ep-target</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">URL · Required</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">The HTTPS endpoint on your web application server that accepts the forwarded webhook.</p>
+                            <div class="border border-amber-400/30 border-l-2 border-l-amber-400 bg-[#02050a] p-3 text-xs text-amber-200">
+                                <strong>SSRF Defense:</strong> DeadHook verifies destination hostnames via DNS resolution, pins IP addresses, and rejects private RFC 1918 addresses (<code class="font-mono">10.0.0.0/8</code>, <code class="font-mono">172.16.0.0/12</code>, <code class="font-mono">192.168.0.0/16</code>) and cloud metadata services (<code class="font-mono">169.254.169.254</code>) unless private targets are enabled in non-production environments.
+                            </div>
+                        </div>
+
+                        <!-- 2.5 Provider Signing Secret -->
+                        <div id="input-ep-provider-secret" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Provider Signing Secret (<code class="text-xs text-cyan-300">ep-provider-secret</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Secret · Optional</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">The secret key issued by the provider (e.g. <code class="font-mono text-xs text-slate-200">whsec_...</code> from Stripe or webhook secret from GitHub).</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Storage:</strong> Encrypted at rest using AES-256-GCM. Plaintext is never written to disk or logs.</li>
+                                <li><strong class="text-slate-200">Failure Mode:</strong> If configured and an incoming request carries an invalid HMAC digest, DeadHook responds immediately with <code class="text-rose-400 font-mono">401 Unauthorized</code> and rejects the event.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.6 Max Retries -->
+                        <div id="input-ep-retries" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Max Retries (<code class="text-xs text-cyan-300">ep-retries</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Integer · Default: 5</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Maximum redelivery attempts before DeadHook flags the event as dead-lettered (<code class="font-mono text-xs text-rose-400">dead_letter</code>).</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Allowed Range:</strong> 0 to 20 attempts. Setting to 0 disables automated retries.</li>
+                                <li><strong class="text-slate-200">Exhaustion:</strong> When retries exhaust, an alert webhook is triggered if configured.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.7 Timeout -->
+                        <div id="input-ep-timeout" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Timeout (seconds) (<code class="text-xs text-cyan-300">ep-timeout</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Float · Default: 10.0</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Maximum time in seconds DeadHook waits for your destination target to accept the HTTP connection and return headers.</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Allowed Range:</strong> 1.0 to 120.0 seconds.</li>
+                                <li><strong class="text-slate-200">Behavior on Timeout:</strong> Records a timeout error, increments retry count, and reschedules with exponential backoff.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.8 Rate Limit -->
+                        <div id="input-ep-rate-limit" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Rate Limit (req/min) (<code class="text-xs text-cyan-300">ep-rate-limit</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Integer · Default: 60</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Steady-state delivery rate cap in requests per minute dispatched toward this target.</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Mechanism:</strong> Token bucket limiter backed by memory or Redis. Throttled dispatches delay without consuming retry counts.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.9 Burst Capacity -->
+                        <div id="input-ep-burst" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Burst Capacity (<code class="text-xs text-cyan-300">ep-burst</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Integer · Default: 10</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Maximum count of instantaneous tokens permitted above the steady-state rate during traffic spikes.</p>
+                        </div>
+
+                        <!-- 2.10 Include Event Patterns -->
+                        <div id="input-ep-filter-include" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Include Event Patterns (<code class="text-xs text-cyan-300">ep-filter-include</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Glob List · Optional</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Comma-separated glob list of event types to dispatch (e.g. <code class="font-mono text-xs text-cyan-300">payment_intent.*, orders/create</code>).</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Action:</strong> Events not matching any include glob are flagged as <code class="text-slate-200 font-mono">filtered</code> and bypassed from delivery.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.11 Exclude Event Patterns -->
+                        <div id="input-ep-filter-exclude" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Exclude Event Patterns (<code class="text-xs text-cyan-300">ep-filter-exclude</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Glob List · Optional</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Comma-separated glob list of noisy events to drop (e.g. <code class="font-mono text-xs text-cyan-300">charge.updated, ping</code>). Exclude filters take precedence over include filters.</p>
+                        </div>
+
+                        <!-- 2.12 Delivered Retention Days -->
+                        <div id="input-ep-retention-delivered" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Delivered Retention (days) (<code class="text-xs text-cyan-300">ep-retention-delivered</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Integer · Days</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">How long successfully delivered events (<code class="text-cyan-300 font-mono text-xs">delivered</code>) stay in active database storage before automated pruning.</p>
+                        </div>
+
+                        <!-- 2.13 Dead-Letter Retention Days -->
+                        <div id="input-ep-retention-dead-letter" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Dead-Letter Retention (days) (<code class="text-xs text-cyan-300">ep-retention-dead-letter</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Integer · Days</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">How long failed and exhausted events stay in the Dead-Letter Queue before automated purging.</p>
+                        </div>
+
+                        <!-- 2.14 Archive Cold Storage -->
+                        <div id="input-ep-archive-storage" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Archive Cold Storage (<code class="text-xs text-cyan-300">ep-archive-storage</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--muted">Boolean · Checkbox</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">When enabled, pruned events are appended to a tamper-evident, encrypted JSONL cold export file instead of hard deletion.</p>
+                        </div>
+
+                        <!-- 2.15 Custom Forwarding Headers -->
+                        <div id="input-ep-custom-headers" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Custom Forwarding Headers (<code class="text-xs text-cyan-300">ep-custom-headers</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--cyan">JSON Object · Encrypted</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Static HTTP headers injected into outbound webhook dispatches (e.g. <code class="font-mono text-xs text-slate-200">{"Authorization": "Bearer secret-token", "X-Target-Env": "prod"}</code>).</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Security:</strong> Encrypted with AES-256-GCM. Hop-by-hop headers (<code class="text-slate-300">Host</code>, <code class="text-slate-300">Connection</code>) are stripped automatically.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.16 Payload Transformation Rules -->
+                        <div id="input-ep-transform-rules" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Payload Transformation Rules (<code class="text-xs text-cyan-300">ep-transform-rules</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--violet">JSON Array · Declarative</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">
+                                Declarative list of JSON manipulation rules applied before downstream dispatch: <code class="text-cyan-300 font-mono">rename</code>, <code class="text-rose-400 font-mono">remove</code>, <code class="text-emerald-400 font-mono">set</code>, <code class="text-amber-400 font-mono">mask</code>, or <code class="text-violet-300 font-mono">extract_root</code>.
+                            </p>
+                        </div>
+
+                        <!-- 2.17 Static Egress Proxy -->
+                        <div id="input-ep-egress-proxy" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Static Egress Proxy (<code class="text-xs text-cyan-300">ep-egress-proxy</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--cyan">Proxy URI · Encrypted</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">HTTP/HTTPS forward proxy URL (e.g. <code class="font-mono text-xs text-slate-200">http://proxy-user:password@corporate-proxy:8080</code>). Enables delivery through corporate firewalls and static IP NAT gateways.</p>
+                        </div>
+
+                        <!-- 2.18 Mutual TLS (mTLS) -->
+                        <div id="input-ep-mtls" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Mutual TLS (mTLS) (<code class="text-xs text-cyan-300">ep-mtls-enabled</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--cyan">Enterprise Security</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">When enabled, DeadHook presents a client X.509 certificate and private key during the TLS handshake with your target server.</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Cert PEM (<code class="text-slate-200">ep-mtls-cert</code>):</strong> Public client certificate in PEM format.</li>
+                                <li><strong class="text-slate-200">Private Key (<code class="text-slate-200">ep-mtls-key</code>):</strong> Unencrypted RSA/ECDSA private key, encrypted at rest via AES-256-GCM.</li>
+                                <li><strong class="text-slate-200">CA Cert PEM (<code class="text-slate-200">ep-mtls-ca</code>):</strong> Optional internal CA certificate for validating private destination servers.</li>
+                            </ul>
+                        </div>
+
+                        <!-- 2.19 Deduplication -->
+                        <div id="input-ep-dedup" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
+                                    <span class="dh-brand-dot" aria-hidden="true"></span>
+                                    <span>Webhook Deduplication (<code class="text-xs text-cyan-300">ep-dedup-enabled</code>)</span>
+                                </h3>
+                                <span class="dh-badge dh-badge--amber">Idempotency Governance</span>
+                            </div>
+                            <p class="text-xs sm:text-sm text-slate-300">Prevents duplicate event processing when third-party emitters retry rapidly.</p>
+                            <ul class="text-xs text-slate-400 space-y-1 pt-1">
+                                <li><strong class="text-slate-200">Window (<code class="text-slate-200">ep-dedup-window</code>):</strong> Sliding duration in seconds (1 to 86400) to keep deduplication keys active.</li>
+                                <li><strong class="text-slate-200">Header (<code class="text-slate-200">ep-dedup-header</code>):</strong> Header containing event ID (e.g. <code class="font-mono text-xs text-slate-200">Stripe-Event-Id</code> or <code class="font-mono text-xs text-slate-200">X-GitHub-Delivery</code>).</li>
+                                <li><strong class="text-slate-200">JSON Path (<code class="text-slate-200">ep-dedup-json-path</code>):</strong> Dot-path inside payload (e.g. <code class="font-mono text-xs text-slate-200">event.id</code>).</li>
+                                <li><strong class="text-slate-200">Payload Hash (<code class="text-slate-200">ep-dedup-payload-hash</code>):</strong> Fallback to SHA-256 digest over the raw body when no explicit ID is present.</li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 3: PROVIDER PRESETS -->
+            <section id="section-3" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[MODULE 03 // PROVIDER PRESETS &amp; CRYPTOGRAPHIC SIGNATURES]</span>
+                    <a href="#section-3" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 3">#</a>
+                </header>
+                <div class="dh-hud-frame-body p-6 space-y-4">
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">3. Provider Presets &amp; Cryptographic Signatures</h2>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        DeadHook validates signatures on raw bytes before saving events. Filter Provider Presets below to inspect header specifications and copy test <code class="font-mono text-xs text-cyan-300">curl</code> commands.
+                    </p>
+
+                    <!-- Provider filter tabs preserving guide-tab-btn and provider-pill hooks. -->
+                    <div class="flex flex-wrap gap-2" role="group" aria-label="Filter provider presets">
+                        <button type="button" onclick="filterProvider('all')" data-provider-tab="all" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">[ALL PROVIDERS]</button>
+                        <button type="button" onclick="filterProvider('stripe')" data-provider-tab="stripe" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[STRIPE]</button>
+                        <button type="button" onclick="filterProvider('github')" data-provider-tab="github" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[GITHUB]</button>
+                        <button type="button" onclick="filterProvider('shopify')" data-provider-tab="shopify" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[SHOPIFY]</button>
+                        <button type="button" onclick="filterProvider('twilio')" data-provider-tab="twilio" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[TWILIO]</button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                        <!-- Stripe -->
+                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="stripe">
+                            <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <span class="dh-provider-tag dh-provider-tag--stripe">STRIPE</span>
+                                <code class="font-mono text-cyan-300 text-xs truncate">Stripe-Signature</code>
+                            </div>
+                            <p class="text-slate-300">Algorithm: HMAC-SHA256 with timestamp anti-replay (<code class="font-mono text-slate-200 break-all">t=timestamp,v1=hex_digest</code>).</p>
+                            <p class="text-slate-400">Secret Format: Starts with <code class="font-mono text-slate-200">whsec_...</code></p>
+                            <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                                <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "Stripe-Signature: t=1730000000,v1=&lt;sig&gt;" -d '{"type":"invoice.paid"}'</code>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+
+                        <!-- GitHub -->
+                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="github">
+                            <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <span class="dh-provider-tag dh-provider-tag--github">GITHUB</span>
+                                <code class="font-mono text-cyan-300 text-xs truncate">X-Hub-Signature-256</code>
+                            </div>
+                            <p class="text-slate-300">Algorithm: HMAC-SHA256 raw digest (<code class="font-mono text-slate-200 break-all">sha256=hex_digest</code>).</p>
+                            <p class="text-slate-400">Secret Format: Plaintext secret string.</p>
+                            <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                                <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Hub-Signature-256: sha256=&lt;sig&gt;" -d '{"action":"opened"}'</code>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+
+                        <!-- Shopify -->
+                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="shopify">
+                            <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <span class="dh-provider-tag dh-provider-tag--shopify">SHOPIFY</span>
+                                <code class="font-mono text-cyan-300 text-xs truncate">X-Shopify-Hmac-Sha256</code>
+                            </div>
+                            <p class="text-slate-300">Algorithm: HMAC-SHA256 with base64 encoded digest.</p>
+                            <p class="text-slate-400">Secret Format: Shopify app client secret or webhook secret.</p>
+                            <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                                <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Shopify-Hmac-Sha256: &lt;b64_sig&gt;" -d '{"id":1001}'</code>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+
+                        <!-- Twilio -->
+                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="twilio">
+                            <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
+                                <span class="dh-provider-tag dh-provider-tag--twilio">TWILIO</span>
+                                <code class="font-mono text-cyan-300 text-xs truncate">X-Twilio-Signature</code>
+                            </div>
+                            <p class="text-slate-300">Algorithm: HMAC-SHA1 over full URL + alphabetically sorted POST parameters.</p>
+                            <p class="text-slate-400">Secret Format: Twilio primary Auth Token.</p>
+                            <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                                <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Twilio-Signature: &lt;b64_sig&gt;" -d "MessageSid=SM123"</code>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 4: LOCAL CLI FORWARDING -->
+            <section id="section-4" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[MODULE 04 // LOCAL CLI FORWARDING]</span>
+                    <a href="#section-4" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 4">#</a>
+                </header>
+                <div class="dh-hud-frame-body p-6 space-y-4">
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">4. Local CLI Forwarding (deadhook listen &amp; tail)</h2>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        Forward production webhooks to local developer machines without public tunneling tools (like ngrok). DeadHook includes a bidirectional WebSocket tunnel in the official CLI.
+                    </p>
+
+                    <div class="space-y-3">
+                        <div class="bg-[#02050a] border border-white/10 p-4 font-mono text-xs space-y-2">
+                            <div class="text-slate-400"># Forward webhooks to local development server</div>
+                            <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
+                                <span class="break-all">deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</span>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+
+                        <div class="bg-[#02050a] border border-white/10 p-4 font-mono text-xs space-y-2">
+                            <div class="text-slate-400"># Live stream incoming webhook metadata</div>
+                            <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
+                                <span class="break-all">deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</span>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+
+                        <div class="bg-[#02050a] border border-white/10 p-4 font-mono text-xs space-y-2">
+                            <div class="text-slate-400"># Send a local smoke test webhook via curl</div>
+                            <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
+                                <span class="break-all">curl -X POST http://localhost:8000/wh/&lt;slug&gt; -H "Content-Type: application/json" -d '{"event":"ping"}'</span>
+                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- SECTION 5: DECLARATIVE PAYLOAD TRANSFORMATIONS -->
+            <section id="section-5" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[MODULE 05 // DECLARATIVE PAYLOAD TRANSFORMATIONS]</span>
+                    <a href="#section-5" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 5">#</a>
+                </header>
+                <div class="dh-hud-frame-body p-6 space-y-5">
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">5. Declarative Payload Transformations</h2>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        Transform incoming payloads before delivery without deploying serverless functions. DeadHook evaluates JSON mutation pipelines in memory.
+                    </p>
+
+                    <div class="overflow-x-auto border border-white/10 bg-[#02050a]">
+                        <table class="w-full text-left text-xs">
+                            <thead class="border-b border-white/10 text-slate-400 font-mono uppercase">
+                                <tr>
+                                    <th class="p-3">Action</th>
+                                    <th class="p-3">Description</th>
+                                    <th class="p-3">Parameters</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-white/10">
+                                <tr>
+                                    <td class="p-3 font-mono text-cyan-300">rename</td>
+                                    <td class="p-3 text-slate-300">Renames a JSON key at <code class="font-mono">from_path</code> to <code class="font-mono">to_path</code>.</td>
+                                    <td class="p-3 font-mono text-slate-400">from_path, to_path</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 font-mono text-rose-400">remove</td>
+                                    <td class="p-3 text-slate-300">Deletes the field at <code class="font-mono">path</code> from the payload.</td>
+                                    <td class="p-3 font-mono text-slate-400">path</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 font-mono text-amber-400">mask</td>
+                                    <td class="p-3 text-slate-300">Masks sensitive PII or token data (e.g. credit card numbers).</td>
+                                    <td class="p-3 font-mono text-slate-400">path</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 font-mono text-emerald-400">set</td>
+                                    <td class="p-3 text-slate-300">Sets a static value or environment flag at <code class="font-mono">path</code>.</td>
+                                    <td class="p-3 font-mono text-slate-400">path, value</td>
+                                </tr>
+                                <tr>
+                                    <td class="p-3 font-mono text-violet-300">extract_root</td>
+                                    <td class="p-3 text-slate-300">Extracts an inner JSON object to become the entire root payload.</td>
+                                    <td class="p-3 font-mono text-slate-400">path</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Transformation Sandbox -->
+                    <div class="dh-obsidian-card p-5 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+                            <span class="font-mono text-xs uppercase tracking-[0.1em] text-white">Interactive Transformation Preview</span>
+                            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Rule presets">
+                                <button type="button" onclick="applyPreset('rename')" id="pr-rename" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
+                                <button type="button" onclick="applyPreset('mask')" id="pr-mask" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
+                                <button type="button" onclick="applyPreset('remove')" id="pr-remove" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
+                                <button type="button" onclick="applyPreset('set')" id="pr-set" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">set</button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+                            <div class="min-w-0">
+                                <span class="dh-label">[INBOUND JSON PAYLOAD]</span>
+                                <pre id="payload-before" class="bg-[#02050a] p-3 border border-white/10 text-slate-200 overflow-x-auto">{
   "customer_id": "cus_123",
   "amount_in_cents": 5000,
   "card_number": "4242424242424242"
 }</pre>
-                    </div>
-                    <div>
-                        <span class="text-slate-400 block mb-1">Transformed Egress Payload</span>
-                        <pre id="payload-after" class="bg-slate-950 p-3 rounded border border-slate-800 text-emerald-300 overflow-x-auto">{
+                            </div>
+                            <div class="min-w-0">
+                                <span class="dh-label">[TRANSFORMED EGRESS PAYLOAD]</span>
+                                <pre id="payload-after" class="bg-[#02050a] p-3 border border-white/10 text-cyan-300 overflow-x-auto">{
   "user_id": "cus_123",
   "amount_in_cents": 5000,
   "card_number": "4242424242424242"
 }</pre>
+                            </div>
+                        </div>
                     </div>
                 </div>
-            </div>
-        </section>
+            </section>
 
-        <!-- SECTION 6: ERROR CLASSIFICATION -->
-        <section id="section-6" class="space-y-4 pt-10 border-t border-slate-800">
-            <h2 class="text-xl sm:text-2xl font-bold text-white border-b border-slate-700 pb-1.5 flex items-center justify-between">
-                <span>6. Technical Reference &amp; Error Classification</span>
-                <a href="#section-6" class="dh-anchor text-xs text-slate-400 hover:text-indigo-400 font-mono" aria-label="Link to section 6">#</a>
-            </h2>
-            <p class="text-sm text-slate-300 leading-relaxed">
-                DeadHook classifies downstream HTTP responses into three strict handling pathways:
-            </p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                <div class="p-3.5 rounded bg-slate-900 border border-slate-800 space-y-1">
-                    <span class="font-bold text-emerald-400 text-sm">2xx Status Codes</span>
-                    <p class="text-slate-300">Marked as <strong class="text-white">Delivered</strong>. Attempt logged with latency. Retries stopped.</p>
+            <!-- SECTION 6: ERROR CLASSIFICATION -->
+            <section id="section-6" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+                <header class="dh-hud-frame-head">
+                    <span class="dh-hud-frame-title">[MODULE 06 // ERROR CLASSIFICATION MATRIX]</span>
+                    <a href="#section-6" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 6">#</a>
+                </header>
+                <div class="dh-hud-frame-body p-6 space-y-4">
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">6. Technical Reference &amp; Error Classification</h2>
+                    <p class="text-sm text-slate-300 leading-relaxed">
+                        DeadHook classifies downstream HTTP responses into three strict handling pathways:
+                    </p>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+                        <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-cyan);">
+                            <span class="dh-badge dh-badge--cyan">2xx Status Codes</span>
+                            <p class="text-slate-300">Marked as <strong class="text-white">Delivered</strong>. Attempt logged with latency. Retries stopped.</p>
+                        </div>
+                        <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-amber);">
+                            <span class="dh-badge dh-badge--amber">5xx, 429, Timeout</span>
+                            <p class="text-slate-300">Marked as <strong class="text-white">Retryable</strong>. Rescheduled with exponential backoff and full jitter.</p>
+                        </div>
+                        <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-crimson);">
+                            <span class="dh-badge dh-badge--crimson">400, 401, 403, 404</span>
+                            <p class="text-slate-300">Marked as <strong class="text-white">Immediate DLQ</strong>. Non-retryable client failure routed straight to dead letters.</p>
+                        </div>
+                    </div>
                 </div>
-                <div class="p-3.5 rounded bg-slate-900 border border-slate-800 space-y-1">
-                    <span class="font-bold text-amber-400 text-sm">5xx, 429, Timeout</span>
-                    <p class="text-slate-300">Marked as <strong class="text-white">Retryable</strong>. Rescheduled with exponential backoff and full jitter.</p>
-                </div>
-                <div class="p-3.5 rounded bg-slate-900 border border-slate-800 space-y-1">
-                    <span class="font-bold text-rose-400 text-sm">400, 401, 403, 404</span>
-                    <p class="text-slate-300">Marked as <strong class="text-white">Immediate DLQ</strong>. Non-retryable client failure routed straight to dead letters.</p>
-                </div>
-            </div>
-        </section>
-
+            </section>
+        </div>
     </div>
 </div>
 
@@ -759,16 +738,15 @@
         }
     }
 
-    function copyText(str) {
-        navigator.clipboard.writeText(str).then(() => {
-            const toast = document.getElementById('toast');
-            if (toast) {
-                toast.textContent = 'Copied to clipboard!';
-                toast.className = 'fixed bottom-5 right-5 z-50 transform transition-all duration-300 opacity-100 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold shadow-xl';
-                setTimeout(() => {
-                    toast.className = 'fixed bottom-5 right-5 z-50 transform transition-all duration-300 opacity-0 pointer-events-none px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold shadow-xl';
-                }, 2000);
-            }
+    function filterProvider(provider) {
+        document.querySelectorAll('.guide-tab-btn').forEach((btn) => {
+            const active = btn.getAttribute('data-provider-tab') === provider;
+            btn.classList.toggle('dh-btn-primary', active);
+            btn.classList.toggle('dh-btn-ghost', !active);
+        });
+        document.querySelectorAll('.provider-detail').forEach((card) => {
+            const matches = provider === 'all' || card.getAttribute('data-provider') === provider;
+            card.classList.toggle('hidden', !matches);
         });
     }
 
@@ -795,18 +773,47 @@
         const item = presets[name];
         if (!item) return;
 
-        ['rename', 'mask', 'remove', 'set'].forEach(k => {
+        ['rename', 'mask', 'remove', 'set'].forEach((k) => {
             const btn = document.getElementById('pr-' + k);
             if (!btn) return;
-            if (k === name) {
-                btn.className = 'trans-preset px-2.5 py-1 rounded text-xs font-semibold bg-indigo-600 text-white';
-            } else {
-                btn.className = 'trans-preset px-2.5 py-1 rounded text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white';
-            }
+            const active = k === name;
+            btn.classList.toggle('dh-btn-primary', active);
+            btn.classList.toggle('dh-btn-ghost', !active);
         });
 
         document.getElementById('payload-before').textContent = JSON.stringify(item.before, null, 2);
         document.getElementById('payload-after').textContent = JSON.stringify(item.after, null, 2);
     }
+
+    // Highlight the active TOC section during scroll.
+    (function () {
+        const tocLinks = Array.from(document.querySelectorAll('[data-toc-link]'));
+        if (!tocLinks.length || typeof IntersectionObserver !== 'function') return;
+
+        function setActiveSection(sectionId) {
+            tocLinks.forEach((link) => {
+                const isActive = link.getAttribute('data-toc-link') === sectionId;
+                link.classList.toggle('border-cyan-400', isActive);
+                link.classList.toggle('text-cyan-300', isActive);
+                link.classList.toggle('bg-cyan-950/30', isActive);
+                link.classList.toggle('border-transparent', !isActive);
+            });
+        }
+
+        const observer = new IntersectionObserver((entries) => {
+            const visible = entries
+                .filter((e) => e.isIntersecting)
+                .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+            if (visible.length > 0) {
+                setActiveSection(visible[0].target.id);
+            }
+        }, { rootMargin: '-15% 0px -65% 0px', threshold: 0 });
+
+        ['section-1', 'section-2', 'section-3', 'section-4', 'section-5', 'section-6'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) observer.observe(el);
+        });
+        setActiveSection('section-1');
+    })();
 </script>
 {% endblock %}

@@ -111,9 +111,13 @@ async def lifespan(app: FastAPI):
     logger.info("DeadHook stopped.")
 
 
-# Python does not know the font MIME types on every platform. Register them once.
+# Python does not know font or streaming video MIME types on every platform.
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("font/woff", ".woff")
+mimetypes.add_type("video/mp4", ".mp4")
+mimetypes.add_type("video/webm", ".webm")
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("image/avif", ".avif")
 
 
 app = FastAPI(
@@ -273,6 +277,7 @@ async def add_security_headers(request, call_next):
             "style-src 'self' 'unsafe-inline'; "
             "font-src 'self'; "
             "img-src 'self' data: https:; "
+            "media-src 'self'; "
             "connect-src 'self' ws: wss:; "
             "object-src 'none'; "
             "base-uri 'self'; "

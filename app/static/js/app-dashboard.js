@@ -1,27 +1,66 @@
 // Behavior for signed-in pages only. base.html loads this file when user is set.
 // Function declarations stay at the top level. Inline handlers can then call them.
 
-async function replayEvent(eventId, alreadyDelivered = false) {
-    // A delivered event can create a duplicate order. Ask first.
-    if (alreadyDelivered && !confirm("This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?")) return;
+function triggerRowReplayFeedback(eventId) {
+    const row = document.getElementById(`event-row-${eventId}`);
+    if (row) {
+        row.dataset.status = 'retrying';
+        row.classList.remove('dh-row-arrival');
+        void row.offsetWidth;
+        row.classList.add('dh-row-arrival');
+        window.setTimeout(() => {
+            row.classList.remove('dh-row-arrival');
+        }, 920);
+    }
+
+    const statusCell = document.getElementById(`status-cell-${eventId}`);
+    if (statusCell) {
+        statusCell.innerHTML = '<span class="dh-badge dh-badge--amber">[RETRYING]</span>';
+        const badgeEl = statusCell.querySelector('.dh-badge');
+        if (badgeEl && window.DeadHookHud && typeof window.DeadHookHud.scramble === 'function') {
+            window.DeadHookHud.scramble(badgeEl, '[RETRYING]', 220);
+        }
+    }
+}
+
+async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = false) {
+    // Ask the operator before replaying an already delivered event.
+    if (alreadyDelivered && !skipConfirm) {
+        const confirmed = window.DeadHookHud && typeof window.DeadHookHud.confirmModal === 'function'
+            ? await window.DeadHookHud.confirmModal({
+                title: 'REPLAY DELIVERED EVENT',
+                message: 'This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?',
+                confirmLabel: 'REPLAY ANYWAY',
+                cancelLabel: 'ABORT',
+                tone: 'amber',
+            })
+            : false;
+        if (!confirmed) return false;
+    }
     try {
         const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
         const res = await fetch(url, { method: 'POST' });
         if (res.ok) {
             if (document.getElementById('events-tbody')) {
-                showToast(`Replay queued for ${eventId}`);
+                triggerRowReplayFeedback(eventId);
+                if (!skipConfirm) {
+                    showToast(`Replay queued for ${eventId}`);
+                }
                 if (typeof window.refreshDashboardStats === 'function') {
                     window.refreshDashboardStats();
                 }
             } else {
                 reloadWithToast(`Replay queued for ${eventId}`);
             }
+            return true;
         } else {
             const data = await res.json();
             showToast(data.detail || "Replay failed", "error");
+            return false;
         }
     } catch (err) {
         showToast("Network error triggering replay", "error");
+        return false;
     }
 }
 
@@ -30,7 +69,16 @@ async function batchReplayDLQ() {
         window.openDlqDialog();
         return;
     }
-    if (!confirm("Are you sure you want to replay all Dead-Letter webhooks?")) return;
+    const confirmed = window.DeadHookHud && typeof window.DeadHookHud.confirmModal === 'function'
+        ? await window.DeadHookHud.confirmModal({
+            title: 'RELEASE DEAD-LETTER QUEUE',
+            message: 'Are you sure you want to replay all Dead-Letter webhooks?',
+            confirmLabel: 'RELEASE DLQ',
+            cancelLabel: 'ABORT',
+            tone: 'amber',
+        })
+        : false;
+    if (!confirmed) return;
     try {
         const res = await fetch('/api/events/batch-replay', {
             method: 'POST',

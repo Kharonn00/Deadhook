@@ -1,14 +1,17 @@
 // frontend/src/controllers/ScrollExperienceController.ts
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import * as THREE from 'three';
-import { QUANTUM_STAGE_COORDS } from '../systems/QuantumAtomSystem';
+import type { CompositorFrameInput } from './SceneCompositorController';
 
 gsap.registerPlugin(ScrollTrigger);
+ScrollTrigger.config({ ignoreMobileResize: true, limitCallbacks: true });
 
 export type DeadHookWaypointId = 'wp-1' | 'wp-2' | 'wp-3' | 'wp-4';
+export type LandingStageMode = 'part1' | 'transition' | 'part2';
 
-export interface WaypointPlateauSpec {
+export const PART2_CHANNELS_PROGRESS = 0.86;
+
+export interface TelemetryPlateauSpec {
   readonly id: DeadHookWaypointId;
   readonly label: string;
   readonly min: number;
@@ -16,375 +19,297 @@ export interface WaypointPlateauSpec {
   readonly center: number;
 }
 
-export interface CameraOffsetVector {
-  x: number;
-  y: number;
-  z: number;
-}
-
-export interface WorldAnchorTarget {
-  readonly id: string;
-  readonly element?: HTMLElement | null;
-  readonly worldPosition: THREE.Vector3;
-  readonly visibleWaypoints?: readonly DeadHookWaypointId[];
-  readonly labelOffsetX?: number;
-  readonly labelOffsetY?: number;
-}
-
-export interface ProjectedAnchorResult {
-  readonly id: string;
-  readonly anchorX: number;
-  readonly anchorY: number;
-  readonly ndcZ: number;
-  readonly visible: boolean;
-  readonly inViewport: boolean;
-  readonly labelX?: number;
-  readonly labelY?: number;
-}
-
 export interface ScrollFrameState {
   readonly uProgress: number;
-  readonly splineT: number;
   readonly activeWaypoint: DeadHookWaypointId | null;
+  readonly stageMode: LandingStageMode;
   readonly isTransitioning: boolean;
-  readonly plungeVelocity: number;
-  readonly plungeTransitionStrength: number;
-  readonly cameraPosition: THREE.Vector3;
-  readonly cameraLookAt: THREE.Vector3;
-  readonly projectedAnchors: readonly ProjectedAnchorResult[];
+  readonly compositorInput: CompositorFrameInput;
 }
 
 export interface ScrollExperienceOptions {
-  readonly camera: THREE.PerspectiveCamera;
   readonly scrollProxySelector?: string;
-  readonly viewportStageSelector?: string;
-  readonly onProgressUpdate?: (state: ScrollFrameState) => void;
-  readonly cameraZMultiplier?: number;
+  readonly scrollHeightVh?: number;
   readonly prefersReducedMotion?: boolean;
+  readonly onProgressUpdate?: (state: ScrollFrameState) => void;
 }
 
-export const DEADHOOK_WAYPOINTS: readonly WaypointPlateauSpec[] = [
-  { id: 'wp-1', label: 'Hero: Atom Core & Emitters', min: 0.0, max: 0.22, center: 0.0 },
-  { id: 'wp-2', label: 'Core Zoom: Encrypted Vault', min: 0.25, max: 0.47, center: 0.36 },
-  { id: 'wp-3', label: 'Conduit Midsection: Smart Proxy', min: 0.5, max: 0.72, center: 0.61 },
-  { id: 'wp-4', label: 'DLQ Torus: Retry & Replay', min: 0.75, max: 1.0, center: 0.875 },
+// Ranges lock to Part 1 animated hook callouts before transitioning to Part 2 social channels.
+export const DEADHOOK_PLATEAUS: readonly TelemetryPlateauSpec[] = [
+  { id: 'wp-1', label: 'Ingestion Buffer', min: 0.0, max: 0.14, center: 0.05 },
+  { id: 'wp-2', label: 'HMAC Signature Lock', min: 0.14, max: 0.28, center: 0.21 },
+  { id: 'wp-3', label: 'Downstream Proxy', min: 0.28, max: 0.42, center: 0.35 },
+  { id: 'wp-4', label: 'DLQ Stasis', min: 0.42, max: 0.56, center: 0.49 },
 ] as const;
 
-// Control points align directly with QUANTUM_STAGE_COORDS and MobileGpuAuditor depths.
-const DEFAULT_POSITION_POINTS: readonly THREE.Vector3[] = [
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CORE_Y + 1.4, 12.0),
-  new THREE.Vector3(1.6, QUANTUM_STAGE_COORDS.CORE_Y + 0.9, 11.8),
-  new THREE.Vector3(1.5, QUANTUM_STAGE_COORDS.CORE_Y + 0.6, 7.6),
-  new THREE.Vector3(-1.4, QUANTUM_STAGE_COORDS.CORE_Y + 0.4, 7.6),
-  new THREE.Vector3(3.4, QUANTUM_STAGE_COORDS.CONDUIT_TAP_Y + 9.0, 11.2),
-  new THREE.Vector3(-3.0, QUANTUM_STAGE_COORDS.CONDUIT_TAP_Y - 7.0, 11.2),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.DLQ_Y + 3.2, 12.2),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.DLQ_Y + 1.6, 12.2),
-];
-
-const DEFAULT_LOOKAT_POINTS: readonly THREE.Vector3[] = [
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CORE_Y, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CORE_Y + 0.1, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CORE_Y, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CORE_Y - 0.1, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CONDUIT_TAP_Y + 6.0, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.CONDUIT_TAP_Y - 6.0, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.DLQ_Y, 0.0),
-  new THREE.Vector3(0.0, QUANTUM_STAGE_COORDS.DLQ_Y, 0.0),
-];
-
-function clamp01(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(1, value));
+interface TimelineChannelState {
+  part1Opacity: number;
+  part1Scale: number;
+  part2Opacity: number;
+  part2Scale: number;
+  holoOpacity: number;
+  holoGlow: number;
+  scrimStrength: number;
 }
 
-function smoothstep01(edge0: number, edge1: number, x: number): number {
-  if (edge1 === edge0) return x < edge0 ? 0 : 1;
-  const t = clamp01((x - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
+const SPRING_STIFFNESS = 110.0;
+const SPRING_DAMPING = 18.5;
+const SETTLE_EPSILON = 1e-4;
+
+function clamp(val: number, min: number, max: number): number {
+  if (!Number.isFinite(val)) return min;
+  return Math.max(min, Math.min(max, val));
 }
 
-/**
- * Resolve active waypoint ID only inside settled plateaus. Return null during plunges.
- */
-export function resolveActiveWaypoint(uProgress: number): DeadHookWaypointId | null {
+function clamp01(val: number): number {
+  return clamp(val, 0, 1);
+}
+
+/** Resolve active Part 1 hook waypoint for scroll progress uProgress. */
+export function resolveActivePlateau(uProgress: number): DeadHookWaypointId | null {
   const p = clamp01(uProgress);
-  for (const wp of DEADHOOK_WAYPOINTS) {
-    if (p >= wp.min && p <= wp.max) {
-      return wp.id;
+  if (p >= 0.56) return null;
+  for (const plateau of DEADHOOK_PLATEAUS) {
+    if (p >= plateau.min && p < plateau.max) {
+      return plateau.id;
     }
   }
-  return null;
+  return 'wp-4';
+}
+
+/** Resolve stage phase across Part 1 Hook, Plunge Transition, and Part 2 Social Hologram. */
+export function resolveStageMode(uProgress: number): LandingStageMode {
+  const p = clamp01(uProgress);
+  if (p < 0.56) return 'part1';
+  if (p < 0.72) return 'transition';
+  return 'part2';
 }
 
 /**
- * Project 3D world anchors to viewport pixels without allocating per call.
- */
-export function projectWorldAnchorsToScreen(
-  camera: THREE.Camera,
-  anchors: readonly WorldAnchorTarget[],
-  viewportWidth: number,
-  viewportHeight: number,
-  activeWaypoint: DeadHookWaypointId | null,
-  isTransitioning: boolean,
-  scratchVec: THREE.Vector3
-): ProjectedAnchorResult[] {
-  const w = Math.max(1, viewportWidth);
-  const h = Math.max(1, viewportHeight);
-  const results: ProjectedAnchorResult[] = [];
-
-  for (let i = 0; i < anchors.length; i++) {
-    const anchor = anchors[i];
-    scratchVec.copy(anchor.worldPosition).project(camera);
-
-    const anchorX = (scratchVec.x * 0.5 + 0.5) * w;
-    const anchorY = (-scratchVec.y * 0.5 + 0.5) * h;
-
-    const inFrustumDepth = scratchVec.z >= -1.0 && scratchVec.z <= 1.0;
-    const inViewport =
-      inFrustumDepth &&
-      anchorX >= -48 &&
-      anchorX <= w + 48 &&
-      anchorY >= -48 &&
-      anchorY <= h + 48;
-
-    const waypointAllowed =
-      activeWaypoint !== null &&
-      (!anchor.visibleWaypoints || anchor.visibleWaypoints.includes(activeWaypoint));
-
-    const visible = inViewport && waypointAllowed && !isTransitioning;
-
-    const labelX =
-      anchor.labelOffsetX !== undefined ? anchorX + anchor.labelOffsetX : undefined;
-    const labelY =
-      anchor.labelOffsetY !== undefined ? anchorY + anchor.labelOffsetY : undefined;
-
-    results.push({
-      id: anchor.id,
-      anchorX,
-      anchorY,
-      ndcZ: scratchVec.z,
-      visible,
-      inViewport,
-      labelX,
-      labelY,
-    });
-  }
-
-  return results;
-}
-
-/**
- * Synchronize the master ScrollTrigger track, spline camera rig, and 3D-to-2D callouts.
+ * Drive ScrollTrigger over a 560vh runway and interpolate Part 1 to Part 2 frames.
  */
 export class ScrollExperienceController {
-  private readonly camera: THREE.PerspectiveCamera;
   private readonly scrollProxyEl: HTMLElement;
-  private readonly viewportStageEl: HTMLElement | null;
+  private readonly scrollHeightVh: number;
   private readonly onProgressUpdate?: (state: ScrollFrameState) => void;
 
-  private readonly positionCurve: THREE.CatmullRomCurve3;
-  private readonly lookAtCurve: THREE.CatmullRomCurve3;
+  private readonly channels: TimelineChannelState = {
+    part1Opacity: 1,
+    part1Scale: 1,
+    part2Opacity: 0,
+    part2Scale: 1.08,
+    holoOpacity: 0,
+    holoGlow: 0.9,
+    scrimStrength: 0.88,
+  };
 
+  private masterTimeline: gsap.core.Timeline | null = null;
   private masterTrigger: ScrollTrigger | null = null;
   private scrollProxyTween: gsap.core.Tween | null = null;
   private reducedMotionQuery: MediaQueryList | null = null;
-
-  private viewportWidth: number;
-  private viewportHeight: number;
-  private cameraZMultiplier: number;
-  private prefersReducedMotion: boolean;
-  private readonly cameraOffset: CameraOffsetVector = { x: 0, y: 0, z: 0 };
-
-  private targetPointerX = 0;
-  private targetPointerY = 0;
-  private smoothPointerX = 0;
-  private smoothPointerY = 0;
+  private coarsePointerQuery: MediaQueryList | null = null;
 
   private uProgress = 0;
-  private prevProgress = 0;
-  private elapsedSeconds = 0;
+  private targetPointerX = 0;
+  private targetPointerY = 0;
+  private posX = 0;
+  private posY = 0;
+  private velX = 0;
+  private velY = 0;
+  private tiltVelocityX = 0;
+  private tiltVelocityY = 0;
+  private lastSampledProgress = -1;
+  private lastSampledPart1Opacity = -1;
+  private lastSampledPart2Opacity = -1;
+  private lastSampledHoloOpacity = -1;
+  private lastSampledPart1Scale = -1;
+  private lastSampledPart2Scale = -1;
+  private channelsSettled = false;
+  private dirty = true;
+
+  private viewportWidth = 1280;
+  private viewportHeight = 720;
   private lockedScrollY = 0;
   private isScrollLocked = false;
+  private prefersReducedMotion: boolean;
+  private isCoarsePointer: boolean;
   private disposed = false;
-
-  private readonly baseCamPos = new THREE.Vector3();
-  private readonly baseLookAt = new THREE.Vector3();
-  private readonly currentCamPos = new THREE.Vector3();
-  private readonly currentLookAt = new THREE.Vector3();
-  private readonly rightAxis = new THREE.Vector3();
-  private readonly upAxis = new THREE.Vector3(0, 1, 0);
-  private readonly viewDir = new THREE.Vector3();
-  private readonly projectScratch = new THREE.Vector3();
 
   private readonly onPointerMoveBound: (ev: PointerEvent) => void;
   private readonly onPointerLeaveBound: () => void;
   private readonly onMotionChangeBound: (ev: MediaQueryListEvent) => void;
+  private readonly onPointerModeChangeBound: (ev: MediaQueryListEvent) => void;
 
-  public constructor(options: ScrollExperienceOptions) {
-    this.camera = options.camera;
-    this.onProgressUpdate = options.onProgressUpdate;
-    this.cameraZMultiplier = options.cameraZMultiplier ?? 1.0;
-
+  public constructor(options: ScrollExperienceOptions = {}) {
     const proxySelector = options.scrollProxySelector ?? '.scroll-proxy';
-    const stageSelector = options.viewportStageSelector ?? '.viewport-stage';
     const proxy = document.querySelector<HTMLElement>(proxySelector);
     if (!proxy) {
       throw new Error(`ScrollExperienceController: missing element "${proxySelector}"`);
     }
-    this.scrollProxyEl = proxy;
-    this.viewportStageEl = document.querySelector<HTMLElement>(stageSelector);
 
-    this.viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1280;
-    this.viewportHeight = typeof window !== 'undefined' ? window.innerHeight : 720;
+    this.scrollProxyEl = proxy;
+    this.scrollHeightVh = Math.max(400, Math.min(600, options.scrollHeightVh ?? 560));
+    this.onProgressUpdate = options.onProgressUpdate;
+
+    if (typeof window !== 'undefined') {
+      this.viewportWidth = Math.max(1, window.innerWidth);
+      this.viewportHeight = Math.max(1, window.innerHeight);
+    }
 
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-      this.prefersReducedMotion =
-        options.prefersReducedMotion ?? this.reducedMotionQuery.matches;
+      this.prefersReducedMotion = options.prefersReducedMotion ?? this.reducedMotionQuery.matches;
+      this.coarsePointerQuery = window.matchMedia('(pointer: coarse)');
+      this.isCoarsePointer = this.coarsePointerQuery.matches;
     } else {
       this.prefersReducedMotion = Boolean(options.prefersReducedMotion);
+      this.isCoarsePointer = false;
     }
 
-    this.positionCurve = new THREE.CatmullRomCurve3(
-      DEFAULT_POSITION_POINTS.map((p) => p.clone()),
-      false,
-      'centripetal',
-      0.5
-    );
-    this.lookAtCurve = new THREE.CatmullRomCurve3(
-      DEFAULT_LOOKAT_POINTS.map((p) => p.clone()),
-      false,
-      'centripetal',
-      0.5
-    );
-
     this.onPointerMoveBound = (ev: PointerEvent) => {
-      if (this.prefersReducedMotion || this.disposed) return;
-      const w = Math.max(1, this.viewportWidth);
-      const h = Math.max(1, this.viewportHeight);
-      this.targetPointerX = clamp01(ev.clientX / w) * 2 - 1;
-      this.targetPointerY = -(clamp01(ev.clientY / h) * 2 - 1);
+      if (this.prefersReducedMotion || this.isCoarsePointer || this.disposed) return;
+      this.targetPointerX = clamp01(ev.clientX / Math.max(1, this.viewportWidth)) * 2 - 1;
+      this.targetPointerY = -(clamp01(ev.clientY / Math.max(1, this.viewportHeight)) * 2 - 1);
+      this.markDirty();
     };
 
     this.onPointerLeaveBound = () => {
       this.targetPointerX = 0;
       this.targetPointerY = 0;
+      this.markDirty();
     };
 
     this.onMotionChangeBound = (ev: MediaQueryListEvent) => {
       this.prefersReducedMotion = ev.matches;
-      this.rebuildScrollTrigger();
+      this.resetPointerSpring();
+      this.markDirty();
+      this.buildScrollTimeline();
     };
 
-    this.applyViewportArchitecture();
-    this.initMasterScrollTrigger();
-    this.bindInputEvents();
+    this.onPointerModeChangeBound = (ev: MediaQueryListEvent) => {
+      this.isCoarsePointer = ev.matches;
+      if (ev.matches) {
+        this.resetPointerSpring();
+      }
+      this.markDirty();
+    };
 
-    // Place camera at initial waypoint immediately on frame zero.
-    this.update(0, []);
+    this.applyRunwayLayout();
+    this.buildScrollTimeline();
+    this.bindInputListeners();
   }
 
-  private applyViewportArchitecture(): void {
+  private applyRunwayLayout(): void {
     document.documentElement.style.overflowX = 'clip';
     this.scrollProxyEl.style.position = 'relative';
     this.scrollProxyEl.style.width = '100%';
-    this.scrollProxyEl.style.height = '600vh';
+    this.scrollProxyEl.style.height = `${this.scrollHeightVh}vh`;
     this.scrollProxyEl.style.pointerEvents = 'none';
-
-    if (this.viewportStageEl) {
-      // Pin with fixed positioning so overflow-x: clip cannot break scroll anchoring.
-      this.viewportStageEl.style.position = 'fixed';
-      this.viewportStageEl.style.inset = '0';
-      this.viewportStageEl.style.width = '100vw';
-      this.viewportStageEl.style.height = '100dvh';
-      this.viewportStageEl.style.overflow = 'hidden';
-    }
   }
 
-  private initMasterScrollTrigger(): void {
+  private buildScrollTimeline(): void {
+    const preservedProgress = this.uProgress;
     this.masterTrigger?.kill();
+    this.masterTimeline?.kill();
+
+    const tl = gsap.timeline({ paused: true, defaults: { ease: 'none' } });
+
+    // 0.00 -> 0.56: Tour 4 animated hook pipeline callouts with subtle organic scale drift.
+    tl.to(this.channels, { part1Scale: 1.018, duration: 0.14 }, 0.0);
+    tl.to(this.channels, { part1Scale: 1.032, duration: 0.14 }, 0.14);
+    tl.to(this.channels, { part1Scale: 1.022, duration: 0.14 }, 0.28);
+    tl.to(this.channels, { part1Scale: 1.04, duration: 0.14 }, 0.42);
+
+    // 0.56 -> 0.68: Plunge transition from Part 1 Hook to Part 2 Social Hologram workshop.
+    tl.to(
+      this.channels,
+      { part1Opacity: 0, part1Scale: 1.18, ease: 'power2.inOut', duration: 0.12 },
+      0.56
+    );
+    tl.to(
+      this.channels,
+      { part2Opacity: 1, part2Scale: 1.0, ease: 'power2.out', duration: 0.12 },
+      0.56
+    );
+
+    // 0.66 -> 0.75: Illuminate Layer 3 cyan hologram beam after Part 1 decoder pauses.
+    tl.to(this.channels, { holoOpacity: 1, ease: 'power2.out', duration: 0.09 }, 0.66);
+
+    // 0.75 -> 1.00: Subtle framing settle on Part 2 Social Hologram stage.
+    tl.to(
+      this.channels,
+      { part2Scale: 1.02, scrimStrength: 0.94, holoGlow: 1.08, duration: 0.25 },
+      0.75
+    );
+
+    // Anchor timeline length strictly to 1.00.
+    tl.set({}, {}, 1.0);
+
+    this.masterTimeline = tl;
     this.masterTrigger = ScrollTrigger.create({
       trigger: this.scrollProxyEl,
       start: 'top top',
       end: 'bottom bottom',
-      scrub: this.prefersReducedMotion ? false : 1.0,
+      scrub: this.prefersReducedMotion ? false : 0.85,
+      animation: tl,
       invalidateOnRefresh: true,
       onUpdate: (self) => {
         this.uProgress = clamp01(self.progress);
+        if (this.prefersReducedMotion) {
+          tl.progress(this.uProgress);
+        }
+        this.markDirty();
+        this.onProgressUpdate?.(this.buildState());
       },
     });
+
+    tl.progress(preservedProgress);
+    this.uProgress = preservedProgress;
+    this.markDirty();
   }
 
-  private rebuildScrollTrigger(): void {
-    const preserved = this.uProgress;
-    this.initMasterScrollTrigger();
-    this.uProgress = preserved;
-  }
-
-  private bindInputEvents(): void {
+  private bindInputListeners(): void {
     window.addEventListener('pointermove', this.onPointerMoveBound, { passive: true });
     window.addEventListener('pointerleave', this.onPointerLeaveBound, { passive: true });
     this.reducedMotionQuery?.addEventListener('change', this.onMotionChangeBound);
+    this.coarsePointerQuery?.addEventListener('change', this.onPointerModeChangeBound);
   }
 
-  /**
-   * Convert master progress [0..1] into spline curve parameter [0..1] with plateau dwells.
-   */
-  public mapProgressToSplineT(uProgress: number): number {
-    const p = clamp01(uProgress);
+  private resetPointerSpring(): void {
+    this.targetPointerX = 0;
+    this.targetPointerY = 0;
+    this.posX = 0;
+    this.posY = 0;
+    this.velX = 0;
+    this.velY = 0;
+    this.tiltVelocityX = 0;
+    this.tiltVelocityY = 0;
+  }
 
-    // Plateau 1 (0.00..0.22) -> t in [0.00..0.18]
-    if (p <= 0.22) {
-      return (p / 0.22) * 0.18;
+  public markDirty(): void {
+    this.dirty = true;
+    this.channelsSettled = false;
+  }
+
+  public isSettled(): boolean {
+    if (this.dirty || !this.channelsSettled || this.scrollProxyTween?.isActive()) {
+      return false;
     }
-    // Dive 1 (0.22..0.25) -> t in [0.18..0.28]
-    if (p < 0.25) {
-      const k = smoothstep01(0.22, 0.25, p);
-      return 0.18 + k * 0.1;
+    if (this.prefersReducedMotion || this.isCoarsePointer) {
+      return true;
     }
-    // Plateau 2 (0.25..0.47) -> t in [0.28..0.44]
-    if (p <= 0.47) {
-      return 0.28 + ((p - 0.25) / 0.22) * 0.16;
-    }
-    // Dive 2 (0.47..0.50) -> t in [0.44..0.58]
-    if (p < 0.5) {
-      const k = smoothstep01(0.47, 0.5, p);
-      return 0.44 + k * 0.14;
-    }
-    // Plateau 3 (0.50..0.72) -> t in [0.58..0.74]
-    if (p <= 0.72) {
-      return 0.58 + ((p - 0.5) / 0.22) * 0.16;
-    }
-    // Dive 3 (0.72..0.75) -> t in [0.74..0.86]
-    if (p < 0.75) {
-      const k = smoothstep01(0.72, 0.75, p);
-      return 0.74 + k * 0.12;
-    }
-    // Plateau 4 (0.75..1.00) -> t in [0.86..1.00]
-    return 0.86 + ((p - 0.75) / 0.25) * 0.14;
+    return (
+      Math.abs(this.targetPointerX - this.posX) < SETTLE_EPSILON &&
+      Math.abs(this.targetPointerY - this.posY) < SETTLE_EPSILON &&
+      Math.abs(this.velX) < SETTLE_EPSILON &&
+      Math.abs(this.velY) < SETTLE_EPSILON
+    );
   }
 
   public setViewportSize(width: number, height: number): void {
     this.viewportWidth = Math.max(1, width);
     this.viewportHeight = Math.max(1, height);
     ScrollTrigger.refresh();
-  }
-
-  public setCameraZMultiplier(zMult: number): void {
-    if (Number.isFinite(zMult)) {
-      this.cameraZMultiplier = Math.max(0.5, zMult);
-    }
-  }
-
-  public setCameraOffsets(offsets: Partial<CameraOffsetVector>): void {
-    if (offsets.x !== undefined && Number.isFinite(offsets.x)) this.cameraOffset.x = offsets.x;
-    if (offsets.y !== undefined && Number.isFinite(offsets.y)) this.cameraOffset.y = offsets.y;
-    if (offsets.z !== undefined && Number.isFinite(offsets.z)) this.cameraOffset.z = offsets.z;
-  }
-
-  public setCameraOffset(x: number, y: number, z: number): void {
-    this.setCameraOffsets({ x, y, z });
   }
 
   public setScrollLocked(locked: boolean): void {
@@ -405,9 +330,13 @@ export class ScrollExperienceController {
   }
 
   public scrollToWaypoint(waypointId: DeadHookWaypointId): void {
-    const spec = DEADHOOK_WAYPOINTS.find((w) => w.id === waypointId);
+    const spec = DEADHOOK_PLATEAUS.find((p) => p.id === waypointId);
     if (!spec) return;
     this.scrollToProgress(spec.center);
+  }
+
+  public scrollToPart2(): void {
+    this.scrollToProgress(PART2_CHANNELS_PROGRESS);
   }
 
   public scrollToProgress(targetProgress: number): void {
@@ -420,16 +349,21 @@ export class ScrollExperienceController {
     if (this.prefersReducedMotion) {
       window.scrollTo({ top: targetY, behavior: 'auto' });
       this.uProgress = clamped;
+      this.masterTimeline?.progress(clamped);
+      this.markDirty();
+      this.onProgressUpdate?.(this.buildState());
       return;
     }
 
-    const proxyState = { y: window.scrollY || window.pageYOffset || 0 };
-    this.scrollProxyTween = gsap.to(proxyState, {
+    const proxy = { y: window.scrollY || window.pageYOffset || 0 };
+    this.markDirty();
+    this.scrollProxyTween = gsap.to(proxy, {
       y: targetY,
       duration: 0.9,
       ease: 'power3.inOut',
       onUpdate: () => {
-        window.scrollTo({ top: proxyState.y, behavior: 'auto' });
+        window.scrollTo({ top: proxy.y, behavior: 'auto' });
+        this.markDirty();
       },
     });
   }
@@ -438,118 +372,90 @@ export class ScrollExperienceController {
     return this.uProgress;
   }
 
-  public update(
-    dtSeconds: number,
-    worldAnchors: readonly WorldAnchorTarget[] = []
-  ): ScrollFrameState {
+  public update(dtSeconds: number): ScrollFrameState {
     const safeDt = Math.min(0.05, Math.max(0, dtSeconds));
-    this.elapsedSeconds += safeDt;
+    const pointerActive = !this.prefersReducedMotion && !this.isCoarsePointer;
 
-    const p = this.uProgress;
-    const splineT = this.mapProgressToSplineT(p);
-    const activeWaypoint = resolveActiveWaypoint(p);
-    const isTransitioning = activeWaypoint === null;
-
-    // Sample centripetal spline position and look target.
-    this.positionCurve.getPoint(splineT, this.baseCamPos);
-    this.lookAtCurve.getPoint(splineT, this.baseLookAt);
-
-    // Apply responsive Z distance pullback around current look target.
-    const zMult = Math.max(0.5, this.cameraZMultiplier);
-    if (Math.abs(zMult - 1.0) > 1e-4) {
-      this.viewDir.subVectors(this.baseCamPos, this.baseLookAt);
-      this.baseCamPos.copy(this.baseLookAt).addScaledVector(this.viewDir, zMult);
+    if (!pointerActive) {
+      this.posX = 0;
+      this.posY = 0;
+      this.velX = 0;
+      this.velY = 0;
+      this.tiltVelocityX = 0;
+      this.tiltVelocityY = 0;
+    } else if (safeDt > 0) {
+      const ax = SPRING_STIFFNESS * (this.targetPointerX - this.posX) - SPRING_DAMPING * this.velX;
+      const ay = SPRING_STIFFNESS * (this.targetPointerY - this.posY) - SPRING_DAMPING * this.velY;
+      this.velX += ax * safeDt;
+      this.velY += ay * safeDt;
+      this.posX += this.velX * safeDt;
+      this.posY += this.velY * safeDt;
+      this.tiltVelocityX = clamp(this.velX * 0.35, -1.0, 1.0);
+      this.tiltVelocityY = clamp(this.velY * 0.35, -1.0, 1.0);
     }
 
-    // Smooth mouse parallax in camera-right and world-up directions.
-    const damp = 1 - Math.exp(-safeDt * 8.0);
-    this.smoothPointerX += (this.targetPointerX - this.smoothPointerX) * damp;
-    this.smoothPointerY += (this.targetPointerY - this.smoothPointerY) * damp;
+    const delta =
+      Math.abs(this.uProgress - this.lastSampledProgress) +
+      Math.abs(this.channels.part1Opacity - this.lastSampledPart1Opacity) +
+      Math.abs(this.channels.part2Opacity - this.lastSampledPart2Opacity) +
+      Math.abs(this.channels.holoOpacity - this.lastSampledHoloOpacity) +
+      Math.abs(this.channels.part1Scale - this.lastSampledPart1Scale) +
+      Math.abs(this.channels.part2Scale - this.lastSampledPart2Scale);
 
-    const motionMult = this.prefersReducedMotion || isTransitioning ? 0.0 : 1.0;
-    const parallaxX = this.smoothPointerX * 0.42 * motionMult;
-    const parallaxY = this.smoothPointerY * 0.24 * motionMult;
-    const floatY = Math.sin(this.elapsedSeconds * 0.72) * 0.06 * motionMult;
-    const floatX = Math.cos(this.elapsedSeconds * 0.48) * 0.04 * motionMult;
+    this.lastSampledProgress = this.uProgress;
+    this.lastSampledPart1Opacity = this.channels.part1Opacity;
+    this.lastSampledPart2Opacity = this.channels.part2Opacity;
+    this.lastSampledHoloOpacity = this.channels.holoOpacity;
+    this.lastSampledPart1Scale = this.channels.part1Scale;
+    this.lastSampledPart2Scale = this.channels.part2Scale;
+    this.channelsSettled = delta < SETTLE_EPSILON;
+    this.dirty = false;
 
-    this.viewDir.subVectors(this.baseLookAt, this.baseCamPos).normalize();
-    this.rightAxis.crossVectors(this.viewDir, this.upAxis).normalize();
+    return this.buildState();
+  }
 
-    this.currentCamPos
-      .copy(this.baseCamPos)
-      .addScaledVector(this.rightAxis, parallaxX + floatX)
-      .addScaledVector(this.upAxis, parallaxY + floatY);
+  private buildState(): ScrollFrameState {
+    const activeWaypoint = resolveActivePlateau(this.uProgress);
+    const stageMode = resolveStageMode(this.uProgress);
+    const isTransitioning = stageMode === 'transition';
+    const shutterBoost = Math.sin(clamp01((this.uProgress - 0.56) / 0.16) * Math.PI);
 
-    this.currentCamPos.x += this.cameraOffset.x;
-    this.currentCamPos.y += this.cameraOffset.y;
-    this.currentCamPos.z += this.cameraOffset.z;
-
-    this.currentLookAt.copy(this.baseLookAt);
-    this.currentLookAt.x += this.cameraOffset.x * 0.5;
-    this.currentLookAt.y += this.cameraOffset.y * 0.5;
-
-    this.camera.position.copy(this.currentCamPos);
-    this.camera.lookAt(this.currentLookAt);
-    this.camera.updateMatrixWorld();
-
-    // Measure scroll speed across gaps for LensTransitionShader intensity.
-    const rawDelta = safeDt > 1e-4 ? Math.abs(p - this.prevProgress) / safeDt : 0;
-    this.prevProgress = p;
-    const plungeVelocity = Math.min(1, rawDelta * 1.4);
-
-    let gapBell = 0;
-    if (isTransitioning) {
-      if (p > 0.22 && p < 0.25) gapBell = Math.sin(((p - 0.22) / 0.03) * Math.PI);
-      else if (p > 0.47 && p < 0.5) gapBell = Math.sin(((p - 0.47) / 0.03) * Math.PI);
-      else if (p > 0.72 && p < 0.75) gapBell = Math.sin(((p - 0.72) / 0.03) * Math.PI);
-    }
-    const plungeTransitionStrength = this.prefersReducedMotion
-      ? 0
-      : Math.min(1, Math.max(gapBell * 0.9, plungeVelocity * 0.35));
-
-    const projectedAnchors = projectWorldAnchorsToScreen(
-      this.camera,
-      worldAnchors,
-      this.viewportWidth,
-      this.viewportHeight,
+    return {
+      uProgress: this.uProgress,
       activeWaypoint,
+      stageMode,
       isTransitioning,
-      this.projectScratch
-    );
-
-    const frameState: ScrollFrameState = {
-      uProgress: p,
-      splineT,
-      activeWaypoint,
-      isTransitioning,
-      plungeVelocity,
-      plungeTransitionStrength,
-      cameraPosition: this.currentCamPos.clone(),
-      cameraLookAt: this.currentLookAt.clone(),
-      projectedAnchors,
+      compositorInput: {
+        uProgress: this.uProgress,
+        part1Opacity: this.channels.part1Opacity,
+        part1Scale: this.channels.part1Scale,
+        part2Opacity: this.channels.part2Opacity,
+        part2Scale: this.channels.part2Scale,
+        holoOpacity: this.channels.holoOpacity,
+        holoGlow: this.channels.holoGlow,
+        scrimStrength: this.channels.scrimStrength,
+        parallaxX: this.posX,
+        parallaxY: this.posY,
+        tiltVelocityX: this.tiltVelocityX,
+        tiltVelocityY: this.tiltVelocityY,
+        shutterBoost,
+      },
     };
-
-    this.onProgressUpdate?.(frameState);
-    return frameState;
   }
 
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-
     this.scrollProxyTween?.kill();
-    this.scrollProxyTween = null;
-
     this.masterTrigger?.kill();
-    this.masterTrigger = null;
-
+    this.masterTimeline?.kill();
     if (this.isScrollLocked) {
       document.documentElement.style.overflow = '';
     }
     document.documentElement.style.overflowX = '';
-
     window.removeEventListener('pointermove', this.onPointerMoveBound);
     window.removeEventListener('pointerleave', this.onPointerLeaveBound);
     this.reducedMotionQuery?.removeEventListener('change', this.onMotionChangeBound);
+    this.coarsePointerQuery?.removeEventListener('change', this.onPointerModeChangeBound);
   }
 }

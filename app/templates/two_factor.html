@@ -4,81 +4,268 @@
 {% block title %}Two-Factor Authentication — DeadHook{% endblock %}
 
 {% block content %}
-<div class="max-w-md mx-auto py-12">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl space-y-6">
-        <div class="text-center space-y-2">
-            <div class="w-12 h-12 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center font-bold text-2xl text-indigo-400 mx-auto shadow-lg shadow-indigo-500/10">
-                🛡️
-            </div>
-            <h1 class="text-2xl font-bold text-white tracking-tight">Two-Factor Authentication</h1>
-            <p class="text-xs text-slate-400">Enter the 6-digit code from your authenticator application or an emergency recovery code.</p>
-        </div>
+<div class="max-w-md mx-auto py-10">
+    <section id="auth-frame" class="dh-hud-frame dh-crosshairs -mx-2 sm:mx-0" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <header class="dh-hud-frame-head">
+            <span class="dh-hud-frame-title">[SECURITY // 2FA CHALLENGE]</span>
+            <span class="dh-hud-frame-status">[RFC 6238 // TOTP]</span>
+        </header>
 
-        <div id="error-alert" role="alert" class="hidden p-3 rounded-lg bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs font-medium"></div>
-
-        <form id="two-factor-form" class="space-y-4">
-            <div>
-                <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5" for="code">
-                    Verification Code / Recovery PIN
-                </label>
-                <input
-                    type="text"
-                    id="code"
-                    required
-                    autocomplete="one-time-code"
-                    placeholder="123456 or xxxx-xxxx"
-                    class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-600 text-slate-100 placeholder-slate-400 text-center text-lg tracking-widest font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
+        <div class="dh-hud-frame-body px-2 py-6 sm:p-8 space-y-6">
+            <div class="text-center space-y-2.5">
+                <div class="w-12 h-12 mx-auto border border-cyan-400/40 bg-[#02050a] flex items-center justify-center" aria-hidden="true">
+                    <svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="var(--dh-cyan)" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter">
+                        <polygon points="18,3 31,10.5 31,25.5 18,33 5,25.5 5,10.5"/>
+                        <rect x="12.5" y="16.5" width="11" height="8.5"/>
+                        <path d="M14.5 16.5v-3a3.5 3.5 0 0 1 7 0v3"/>
+                        <circle cx="18" cy="20.75" r="1"/>
+                    </svg>
+                </div>
+                <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[HARDWARE / TOTP RETICLE]</p>
+                <h1 class="text-2xl font-bold text-white tracking-tight">Two-Factor Authentication</h1>
+                <p class="text-xs text-slate-400">Enter the 6-digit code from your authenticator app or switch to recovery PIN mode.</p>
             </div>
 
-            <button
-                type="submit"
-                id="submit-btn"
-                class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2"
-            >
-                <span>Verify & Continue</span>
-            </button>
-        </form>
+            <div id="error-alert" role="alert"
+                 class="hidden w-full dh-badge dh-badge--crimson justify-start text-left py-2.5 px-3 text-xs"
+                 style="white-space: normal; text-transform: none; letter-spacing: 0.02em; border-left: 2px solid var(--dh-crimson);"></div>
 
-        <div class="pt-4 border-t border-slate-800 text-center text-xs text-slate-400">
-            <a href="/login" class="text-slate-400 hover:text-white transition">Cancel and back to login</a>
+            <form id="two-factor-form" class="space-y-4">
+                <input type="hidden" id="code" value="" />
+
+                <div class="flex items-center justify-between gap-2">
+                    <span id="mode-label" class="dh-label mb-0">[6-DIGIT TOTP SLOT]</span>
+                    <button type="button" id="toggle-recovery-btn" class="dh-btn-ghost dh-btn-micro dh-touch">
+                        [USE RECOVERY PIN]
+                    </button>
+                </div>
+
+                <!-- Segmented 6-cell TOTP digit slots. -->
+                <div id="totp-grid-wrap" class="flex items-center justify-center gap-[2px] sm:gap-2">
+                    {% for i in range(6) %}
+                    <input
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="1"
+                        pattern="[0-9]"
+                        autocomplete="{% if loop.first %}one-time-code{% else %}off{% endif %}"
+                        aria-label="TOTP digit {{ i + 1 }} of 6"
+                        data-totp-slot="{{ i }}"
+                        class="dh-input min-w-[44px] w-[44px] h-[52px] px-0 text-center font-mono text-lg font-bold"
+                    />
+                    {% endfor %}
+                </div>
+
+                <!-- Single recovery PIN input for backup codes. -->
+                <div id="recovery-wrap" class="hidden">
+                    <input
+                        type="text"
+                        id="recovery-input"
+                        autocomplete="off"
+                        placeholder="xxxx-xxxx"
+                        aria-label="Emergency recovery PIN"
+                        class="dh-input text-center text-base tracking-[0.2em] font-mono"
+                    />
+                </div>
+
+                <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full min-h-[44px]">
+                    <span id="submit-text">Verify &amp; Continue</span>
+                </button>
+            </form>
+
+            <div class="pt-4 border-t border-white/10 text-center font-mono text-xs text-slate-400">
+                <a href="/login" class="inline-flex items-center min-h-[44px] text-slate-400 hover:text-cyan-300 transition">Cancel and back to login</a>
+            </div>
         </div>
-    </div>
+    </section>
 </div>
 
 <script>
-    document.getElementById('two-factor-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const code = document.getElementById('code').value.trim();
+    (function () {
+        const frame = document.getElementById('auth-frame');
+        const form = document.getElementById('two-factor-form');
+        const hiddenCode = document.getElementById('code');
+        const slots = Array.from(document.querySelectorAll('[data-totp-slot]'));
+        const totpWrap = document.getElementById('totp-grid-wrap');
+        const recoveryWrap = document.getElementById('recovery-wrap');
+        const recoveryInput = document.getElementById('recovery-input');
+        const toggleBtn = document.getElementById('toggle-recovery-btn');
+        const modeLabel = document.getElementById('mode-label');
         const alertBox = document.getElementById('error-alert');
         const submitBtn = document.getElementById('submit-btn');
+        const submitTextEl = document.getElementById('submit-text');
+        const DEFAULT_LABEL = 'Verify & Continue';
+        let recoveryMode = false;
 
-        alertBox.classList.add('hidden');
-        submitBtn.disabled = true;
-        submitBtn.innerHTML = '<span>Verifying...</span>';
+        function setReticle(colorCss) {
+            if (!frame) return;
+            frame.style.setProperty('--dh-reticle', colorCss);
+            frame.style.setProperty('--dh-card-accent', colorCss);
+        }
 
-        try {
-            const res = await fetch('/auth/2fa', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ code })
+        function triggerShake() {
+            if (!frame) return;
+            frame.classList.remove('dh-shake');
+            void frame.offsetWidth;
+            frame.classList.add('dh-shake');
+            window.setTimeout(() => frame.classList.remove('dh-shake'), 220);
+        }
+
+        function syncHiddenCode() {
+            if (recoveryMode) {
+                hiddenCode.value = recoveryInput.value.trim();
+            } else {
+                hiddenCode.value = slots.map((s) => s.value.replace(/\D/g, '')).join('');
+            }
+        }
+
+        function setControlsDisabled(disabled) {
+            slots.forEach((s) => { s.disabled = disabled; });
+            recoveryInput.disabled = disabled;
+            toggleBtn.disabled = disabled;
+            submitBtn.disabled = disabled;
+        }
+
+        slots.forEach((slot, idx) => {
+            slot.addEventListener('input', (e) => {
+                const digits = slot.value.replace(/\D/g, '');
+                if (digits.length > 1) {
+                    digits.slice(0, slots.length - idx).split('').forEach((d, offset) => {
+                        if (slots[idx + offset]) slots[idx + offset].value = d;
+                    });
+                    const nextIdx = Math.min(slots.length - 1, idx + digits.length);
+                    slots[nextIdx].focus();
+                } else {
+                    slot.value = digits;
+                    if (digits && idx < slots.length - 1) {
+                        slots[idx + 1].focus();
+                    }
+                }
+                syncHiddenCode();
             });
 
-            if (res.ok) {
-                window.location.href = '/dashboard';
+            slot.addEventListener('keydown', (e) => {
+                if (e.key === 'Backspace' && !slot.value && idx > 0) {
+                    slots[idx - 1].value = '';
+                    slots[idx - 1].focus();
+                    syncHiddenCode();
+                } else if (e.key === 'ArrowLeft' && idx > 0) {
+                    e.preventDefault();
+                    slots[idx - 1].focus();
+                } else if (e.key === 'ArrowRight' && idx < slots.length - 1) {
+                    e.preventDefault();
+                    slots[idx + 1].focus();
+                }
+            });
+
+            slot.addEventListener('paste', (e) => {
+                const pasted = (e.clipboardData || window.clipboardData).getData('text') || '';
+                const digits = pasted.replace(/\D/g, '').slice(0, 6);
+                if (!digits) return;
+                e.preventDefault();
+                digits.split('').forEach((d, pos) => {
+                    if (slots[pos]) slots[pos].value = d;
+                });
+                const focusIdx = Math.min(slots.length - 1, digits.length);
+                slots[focusIdx].focus();
+                syncHiddenCode();
+            });
+        });
+
+        recoveryInput.addEventListener('input', syncHiddenCode);
+
+        toggleBtn.addEventListener('click', () => {
+            recoveryMode = !recoveryMode;
+            alertBox.classList.add('hidden');
+            if (recoveryMode) {
+                totpWrap.classList.add('hidden');
+                recoveryWrap.classList.remove('hidden');
+                modeLabel.textContent = '[RECOVERY PIN MODE]';
+                toggleBtn.textContent = '[USE 6-DIGIT TOTP]';
+                recoveryInput.focus();
             } else {
+                recoveryWrap.classList.add('hidden');
+                totpWrap.classList.remove('hidden');
+                modeLabel.textContent = '[6-DIGIT TOTP SLOT]';
+                toggleBtn.textContent = '[USE RECOVERY PIN]';
+                slots[0].focus();
+            }
+            syncHiddenCode();
+        });
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            syncHiddenCode();
+            const code = hiddenCode.value.trim();
+
+            if (!recoveryMode && code.length < 6) {
+                setReticle('var(--dh-crimson)');
+                triggerShake();
+                alertBox.textContent = 'Enter all 6 TOTP digits or switch to recovery PIN mode.';
+                alertBox.classList.remove('hidden');
+                const firstEmpty = slots.find((s) => !s.value) || slots[0];
+                firstEmpty.focus();
+                return;
+            }
+            if (recoveryMode && !code) {
+                setReticle('var(--dh-crimson)');
+                triggerShake();
+                alertBox.textContent = 'Enter your emergency recovery PIN.';
+                alertBox.classList.remove('hidden');
+                recoveryInput.focus();
+                return;
+            }
+
+            alertBox.classList.add('hidden');
+            setControlsDisabled(true);
+            setReticle('var(--dh-violet)');
+            if (window.DeadHookHud) {
+                window.DeadHookHud.scramble(submitTextEl, 'VERIFYING TOKEN...');
+            } else {
+                submitTextEl.textContent = 'VERIFYING TOKEN...';
+            }
+
+            try {
+                const res = await fetch('/auth/2fa', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code })
+                });
+
+                if (res.ok) {
+                    setReticle('var(--dh-cyan)');
+                    if (window.DeadHookHud) {
+                        window.DeadHookHud.scramble(submitTextEl, 'HANDSHAKE ACCEPTED // MOUNTING');
+                        await window.DeadHookHud.navigate('/dashboard');
+                    } else {
+                        submitTextEl.textContent = 'HANDSHAKE ACCEPTED // MOUNTING';
+                        window.location.href = '/dashboard';
+                    }
+                    return;
+                }
+
                 const data = await res.json();
+                setReticle('var(--dh-crimson)');
+                triggerShake();
                 alertBox.textContent = data.detail || 'Invalid verification code.';
                 alertBox.classList.remove('hidden');
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '<span>Verify & Continue</span>';
+            } catch (err) {
+                setReticle('var(--dh-crimson)');
+                triggerShake();
+                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.classList.remove('hidden');
             }
-        } catch (err) {
-            alertBox.textContent = 'Network error. Please try again.';
-            alertBox.classList.remove('hidden');
-            submitBtn.disabled = false;
-            submitBtn.innerHTML = '<span>Verify & Continue</span>';
-        }
-    });
+
+            setControlsDisabled(false);
+            // Cancel the running scramble, then restore the submit label.
+            if (window.DeadHookHud) {
+                window.DeadHookHud.scramble(submitTextEl, DEFAULT_LABEL, 120);
+            } else {
+                submitTextEl.textContent = DEFAULT_LABEL;
+            }
+        });
+
+        slots[0].focus();
+    })();
 </script>
 {% endblock %}

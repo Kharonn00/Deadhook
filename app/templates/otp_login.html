@@ -4,153 +4,299 @@
 {% block title %}Passwordless Login — DeadHook{% endblock %}
 
 {% block content %}
-<div class="max-w-md mx-auto py-12">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl space-y-6">
-        <div class="text-center space-y-2">
-            <div class="w-12 h-12 rounded-xl bg-indigo-600/20 border border-indigo-500/30 flex items-center justify-center font-bold text-2xl text-indigo-400 mx-auto shadow-lg shadow-indigo-500/10">
-                ✉️
+<div class="max-w-md mx-auto py-10">
+    <section id="auth-frame" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <header class="dh-hud-frame-head">
+            <span class="dh-hud-frame-title">[PROTOCOL // EMAIL PIN DISPATCH]</span>
+            <span class="dh-hud-frame-status">[5M TTL // 3 ATTEMPTS]</span>
+        </header>
+
+        <div class="dh-hud-frame-body p-6 sm:p-8 space-y-6">
+            <div class="text-center space-y-2.5">
+                <div class="w-12 h-12 mx-auto border border-cyan-400/40 bg-[#02050a] flex items-center justify-center" aria-hidden="true">
+                    <svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="var(--dh-cyan)" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter">
+                        <rect x="5" y="9" width="26" height="18"/>
+                        <path d="M5 10.5 18 20l13-9.5"/>
+                        <path d="M23 27h8M27 23v8"/>
+                    </svg>
+                </div>
+                <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[SECURITY // HANDSHAKE]</p>
+                <h1 class="text-2xl font-bold text-white tracking-tight">Passwordless Email Login</h1>
+                <p class="text-xs text-slate-400">Receive a single-use 6-digit PIN in your inbox to authenticate without a password.</p>
             </div>
-            <h1 class="text-2xl font-bold text-white tracking-tight">Passwordless Email Login</h1>
-            <p class="text-xs text-slate-400">Receive a secure 6-digit PIN in your email to log in without a password.</p>
+
+            <div id="error-alert" role="alert"
+                 class="hidden w-full dh-badge dh-badge--crimson justify-start text-left py-2.5 px-3 text-xs"
+                 style="white-space: normal; text-transform: none; letter-spacing: 0.02em; border-left: 2px solid var(--dh-crimson);"></div>
+            <div id="info-alert" role="status"
+                 class="hidden w-full dh-badge dh-badge--cyan justify-start text-left py-2.5 px-3 text-xs"
+                 style="white-space: normal; text-transform: none; letter-spacing: 0.02em; border-left: 2px solid var(--dh-cyan);"></div>
+
+            <!-- Step 1: Request OTP. -->
+            <form id="request-otp-form" class="space-y-4 transition-all duration-200 opacity-100">
+                <div>
+                    <label class="dh-label" for="email">[OPERATOR EMAIL]</label>
+                    <input
+                        type="email"
+                        id="email"
+                        required
+                        autocomplete="email"
+                        placeholder="alex@example.com"
+                        class="dh-input"
+                    />
+                </div>
+
+                <button type="submit" id="send-btn" class="dh-btn-primary dh-touch w-full min-h-[44px]">
+                    <span id="send-text">Send 6-Digit PIN</span>
+                </button>
+            </form>
+
+            <!-- Step 2: Verify OTP with live countdown and attempt telemetry. -->
+            <form id="verify-otp-form" class="space-y-4 transition-all duration-200 opacity-0 hidden">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="dh-badge dh-badge--muted">
+                        TTL: <span id="otp-countdown" class="tabular-nums font-bold text-cyan-300 ml-1">05:00</span>
+                    </span>
+                    <span id="otp-attempts-badge" class="dh-badge dh-badge--cyan">[ATTEMPTS REMAINING: 3/3]</span>
+                </div>
+
+                <div>
+                    <label class="dh-label" for="otp-code">[6-DIGIT VERIFICATION PIN]</label>
+                    <input
+                        type="text"
+                        id="otp-code"
+                        inputmode="numeric"
+                        required
+                        maxlength="6"
+                        autocomplete="one-time-code"
+                        placeholder="123456"
+                        class="dh-input text-center text-xl tracking-[0.28em] font-mono"
+                    />
+                    <p class="font-mono text-[10px] text-slate-400 mt-1.5">Valid for 5 minutes. 3 verification attempts maximum.</p>
+                </div>
+
+                <button type="submit" id="verify-btn" class="dh-btn-primary dh-touch w-full min-h-[44px]">
+                    <span id="verify-text">Verify &amp; Log In</span>
+                </button>
+            </form>
+
+            <div class="pt-4 border-t border-white/10 text-center font-mono text-xs text-slate-400">
+                <a href="/login" class="inline-flex items-center min-h-[44px] text-slate-400 hover:text-cyan-300 transition">Back to password login</a>
+            </div>
         </div>
-
-        <div id="error-alert" role="alert" class="hidden p-3 rounded-lg bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs font-medium"></div>
-        <div id="info-alert" class="hidden p-3 rounded-lg bg-emerald-950/60 border border-emerald-800/80 text-emerald-300 text-xs font-medium"></div>
-
-        <!-- Step 1: Request OTP -->
-        <form id="request-otp-form" class="space-y-4">
-            <div>
-                <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5" for="email">
-                    Account Email Address
-                </label>
-                <input
-                    type="email"
-                    id="email"
-                    required
-                    autocomplete="email"
-                    placeholder="alex@example.com"
-                    class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-600 text-slate-100 placeholder-slate-400 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-            </div>
-
-            <button
-                type="submit"
-                id="send-btn"
-                class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2"
-            >
-                <span>Send 6-Digit PIN</span>
-            </button>
-        </form>
-
-        <!-- Step 2: Verify OTP -->
-        <form id="verify-otp-form" class="space-y-4 hidden">
-            <div>
-                <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5" for="otp-code">
-                    6-Digit Verification PIN
-                </label>
-                <input
-                    type="text"
-                    id="otp-code"
-                    required
-                    maxlength="6"
-                    autocomplete="one-time-code"
-                    placeholder="123456"
-                    class="w-full px-3.5 py-2.5 rounded-lg bg-slate-950 border border-slate-600 text-slate-100 placeholder-slate-400 text-center text-xl tracking-widest font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <p class="text-xs text-slate-400 mt-1.5">Valid for 5 minutes. 3 attempts maximum.</p>
-            </div>
-
-            <button
-                type="submit"
-                id="verify-btn"
-                class="w-full py-2.5 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm shadow-lg shadow-indigo-600/30 transition flex items-center justify-center gap-2"
-            >
-                <span>Verify & Log In</span>
-            </button>
-        </form>
-
-        <div class="pt-4 border-t border-slate-800 text-center text-xs text-slate-400">
-            <a href="/login" class="text-slate-400 hover:text-white transition">Back to password login</a>
-        </div>
-    </div>
+    </section>
 </div>
 
 <script>
-    let activeEmail = '';
-
-    document.getElementById('request-otp-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const email = document.getElementById('email').value.trim();
+    (function () {
+        const frame = document.getElementById('auth-frame');
+        const requestForm = document.getElementById('request-otp-form');
+        const verifyForm = document.getElementById('verify-otp-form');
+        const emailInput = document.getElementById('email');
+        const otpInput = document.getElementById('otp-code');
         const alertBox = document.getElementById('error-alert');
         const infoBox = document.getElementById('info-alert');
         const sendBtn = document.getElementById('send-btn');
+        const sendTextEl = document.getElementById('send-text');
+        const verifyBtn = document.getElementById('verify-btn');
+        const verifyTextEl = document.getElementById('verify-text');
+        const countdownEl = document.getElementById('otp-countdown');
+        const attemptsBadge = document.getElementById('otp-attempts-badge');
 
-        alertBox.classList.add('hidden');
-        infoBox.classList.add('hidden');
-        sendBtn.disabled = true;
-        sendBtn.innerHTML = '<span>Sending PIN...</span>';
+        let activeEmail = '';
+        let remainingSec = 300;
+        let remainingAttempts = 3;
+        let countdownTimer = null;
 
-        try {
-            const res = await fetch('/auth/otp/request', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email })
-            });
+        function setReticle(colorCss) {
+            if (!frame) return;
+            frame.style.setProperty('--dh-reticle', colorCss);
+            frame.style.setProperty('--dh-card-accent', colorCss);
+        }
 
-            const data = await res.json();
-            if (res.ok) {
-                activeEmail = email;
-                infoBox.textContent = data.message || 'Verification PIN sent to your email.';
-                infoBox.classList.remove('hidden');
-                document.getElementById('request-otp-form').classList.add('hidden');
-                document.getElementById('verify-otp-form').classList.remove('hidden');
-                document.getElementById('otp-code').focus();
+        function triggerShake() {
+            if (!frame) return;
+            frame.classList.remove('dh-shake');
+            void frame.offsetWidth;
+            frame.classList.add('dh-shake');
+            window.setTimeout(() => frame.classList.remove('dh-shake'), 220);
+        }
+
+        function formatCountdown(sec) {
+            const safe = Math.max(0, sec);
+            const mm = String(Math.floor(safe / 60)).padStart(2, '0');
+            const ss = String(safe % 60).padStart(2, '0');
+            return mm + ':' + ss;
+        }
+
+        function startCountdown() {
+            if (countdownTimer) window.clearInterval(countdownTimer);
+            remainingSec = 300;
+            countdownEl.textContent = formatCountdown(remainingSec);
+            countdownTimer = window.setInterval(() => {
+                remainingSec = Math.max(0, remainingSec - 1);
+                countdownEl.textContent = formatCountdown(remainingSec);
+                if (remainingSec <= 60) {
+                    countdownEl.style.color = 'var(--dh-amber)';
+                }
+                if (remainingSec === 0) {
+                    window.clearInterval(countdownTimer);
+                    countdownEl.style.color = 'var(--dh-crimson)';
+                    countdownEl.textContent = '00:00';
+                    setReticle('var(--dh-amber)');
+                    verifyBtn.disabled = true;
+                    alertBox.textContent = 'PIN window expired. Reload to request a fresh PIN.';
+                    alertBox.classList.remove('hidden');
+                }
+            }, 1000);
+        }
+
+        function updateAttemptsBadge() {
+            attemptsBadge.textContent = `[ATTEMPTS REMAINING: ${remainingAttempts}/3]`;
+            attemptsBadge.classList.remove('dh-badge--cyan', 'dh-badge--amber', 'dh-badge--crimson');
+            if (remainingAttempts >= 3) {
+                attemptsBadge.classList.add('dh-badge--cyan');
+            } else if (remainingAttempts === 2) {
+                attemptsBadge.classList.add('dh-badge--amber');
             } else {
+                attemptsBadge.classList.add('dh-badge--crimson');
+            }
+        }
+
+        function transitionToVerify() {
+            const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            requestForm.classList.add('opacity-0');
+            const revealStep2 = () => {
+                requestForm.classList.add('hidden');
+                verifyForm.classList.remove('hidden');
+                window.requestAnimationFrame(() => {
+                    verifyForm.classList.remove('opacity-0');
+                    verifyForm.classList.add('opacity-100');
+                    otpInput.focus();
+                });
+                startCountdown();
+            };
+            if (reduced) {
+                revealStep2();
+            } else {
+                window.setTimeout(revealStep2, 180);
+            }
+        }
+
+        requestForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const email = emailInput.value.trim();
+
+            alertBox.classList.add('hidden');
+            infoBox.classList.add('hidden');
+            emailInput.disabled = true;
+            sendBtn.disabled = true;
+            setReticle('var(--dh-violet)');
+            if (window.DeadHookHud) {
+                window.DeadHookHud.scramble(sendTextEl, 'DISPATCHING PIN...');
+            } else {
+                sendTextEl.textContent = 'DISPATCHING PIN...';
+            }
+
+            try {
+                const res = await fetch('/auth/otp/request', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email })
+                });
+
+                const data = await res.json();
+                if (res.ok) {
+                    activeEmail = email;
+                    remainingAttempts = 3;
+                    updateAttemptsBadge();
+                    setReticle('var(--dh-cyan)');
+                    infoBox.textContent = data.message || 'Verification PIN sent to your email.';
+                    infoBox.classList.remove('hidden');
+                    transitionToVerify();
+                    return;
+                }
+
+                setReticle('var(--dh-crimson)');
+                triggerShake();
                 alertBox.textContent = data.detail || 'Failed to dispatch PIN.';
                 alertBox.classList.remove('hidden');
-                sendBtn.disabled = false;
-                sendBtn.innerHTML = '<span>Send 6-Digit PIN</span>';
+            } catch (err) {
+                setReticle('var(--dh-crimson)');
+                triggerShake();
+                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.classList.remove('hidden');
             }
-        } catch (err) {
-            alertBox.textContent = 'Network error. Please try again.';
-            alertBox.classList.remove('hidden');
+
+            emailInput.disabled = false;
             sendBtn.disabled = false;
-            sendBtn.innerHTML = '<span>Send 6-Digit PIN</span>';
-        }
-    });
-
-    document.getElementById('verify-otp-form').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const code = document.getElementById('otp-code').value.trim();
-        const alertBox = document.getElementById('error-alert');
-        const verifyBtn = document.getElementById('verify-btn');
-
-        alertBox.classList.add('hidden');
-        verifyBtn.disabled = true;
-        verifyBtn.innerHTML = '<span>Verifying...</span>';
-
-        try {
-            const res = await fetch('/auth/otp/verify', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email: activeEmail, code })
-            });
-
-            if (res.ok) {
-                window.location.href = '/dashboard';
+            // Cancel the running scramble, then restore the button label.
+            if (window.DeadHookHud) {
+                window.DeadHookHud.scramble(sendTextEl, 'Send 6-Digit PIN', 120);
             } else {
+                sendTextEl.textContent = 'Send 6-Digit PIN';
+            }
+        });
+
+        verifyForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const code = otpInput.value.trim();
+
+            alertBox.classList.add('hidden');
+            otpInput.disabled = true;
+            verifyBtn.disabled = true;
+            setReticle('var(--dh-violet)');
+            if (window.DeadHookHud) {
+                window.DeadHookHud.scramble(verifyTextEl, 'VERIFYING PIN...');
+            } else {
+                verifyTextEl.textContent = 'VERIFYING PIN...';
+            }
+
+            try {
+                const res = await fetch('/auth/otp/verify', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ email: activeEmail, code })
+                });
+
                 const data = await res.json();
+                if (res.ok) {
+                    if (countdownTimer) window.clearInterval(countdownTimer);
+                    setReticle('var(--dh-cyan)');
+                    // Route to the 2FA challenge when the account requires TOTP.
+                    const nextPath = data.requires_2fa ? '/auth/2fa' : '/dashboard';
+                    if (window.DeadHookHud) {
+                        window.DeadHookHud.scramble(verifyTextEl, 'HANDSHAKE ACCEPTED // MOUNTING');
+                        await window.DeadHookHud.navigate(nextPath);
+                    } else {
+                        verifyTextEl.textContent = 'HANDSHAKE ACCEPTED // MOUNTING';
+                        window.location.href = nextPath;
+                    }
+                    return;
+                }
+
+                remainingAttempts = Math.max(0, remainingAttempts - 1);
+                updateAttemptsBadge();
+                setReticle('var(--dh-crimson)');
+                triggerShake();
                 alertBox.textContent = data.detail || 'Invalid verification PIN.';
                 alertBox.classList.remove('hidden');
-                verifyBtn.disabled = false;
-                verifyBtn.innerHTML = '<span>Verify & Log In</span>';
+            } catch (err) {
+                setReticle('var(--dh-crimson)');
+                triggerShake();
+                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.classList.remove('hidden');
             }
-        } catch (err) {
-            alertBox.textContent = 'Network error. Please try again.';
-            alertBox.classList.remove('hidden');
-            verifyBtn.disabled = false;
-            verifyBtn.innerHTML = '<span>Verify & Log In</span>';
-        }
-    });
+
+            otpInput.disabled = false;
+            verifyBtn.disabled = remainingAttempts === 0 || remainingSec === 0;
+            // Cancel the running scramble, then restore the button label.
+            if (window.DeadHookHud) {
+                window.DeadHookHud.scramble(verifyTextEl, 'Verify & Log In', 120);
+            } else {
+                verifyTextEl.textContent = 'Verify & Log In';
+            }
+        });
+    })();
 </script>
 {% endblock %}

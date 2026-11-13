@@ -1,197 +1,270 @@
 {% extends "base.html" %}
+{% from "_hud_macros.html" import telemetry_badge, provider_badge %}
 {% block robots %}noindex,nofollow{% endblock %}
 
 {% block content %}
-<div id="live-region" class="space-y-8">
-    <!-- Header with Action -->
-    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-            <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Activity & DLQ</h1>
-            <p class="text-slate-400 text-sm mt-1 flex items-center gap-2"><span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span><span id="live-status-text" aria-live="polite">Connecting to live stream...</span> · <span id="live-age">just now</span></p>
+{% set ns_prov = namespace(stripe=0, shopify=0, github=0, twilio=0, generic=0) %}
+{% for evt in events %}
+  {% set p = (evt.provider or 'generic') | lower %}
+  {% if p == 'stripe' %}{% set ns_prov.stripe = ns_prov.stripe + 1 %}
+  {% elif p == 'shopify' %}{% set ns_prov.shopify = ns_prov.shopify + 1 %}
+  {% elif p == 'github' %}{% set ns_prov.github = ns_prov.github + 1 %}
+  {% elif p == 'twilio' %}{% set ns_prov.twilio = ns_prov.twilio + 1 %}
+  {% else %}{% set ns_prov.generic = ns_prov.generic + 1 %}
+  {% endif %}
+{% endfor %}
+
+<div id="live-region" class="space-y-6 pb-20">
+    <!-- Command Header & Live WebSocket Strip -->
+    <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+        <div class="space-y-1.5">
+            <div class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-400">[PIPELINE // TELEMETRY STREAM]</div>
+            <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Activity &amp; DLQ</h1>
+            <p class="font-mono text-xs text-slate-400 flex items-center gap-2 tabular-nums">
+                <span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span>
+                <span id="live-status-text" aria-live="polite">Connecting to live stream...</span>
+                <span class="text-slate-600" aria-hidden="true">//</span>
+                <span id="live-age">just now</span>
+            </p>
         </div>
-        <div class="flex items-center gap-3">
-            <button onclick="window.location.reload()" class="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition flex items-center gap-1.5">
-                Refresh now
+        <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" onclick="window.location.reload()" class="dh-btn-ghost dh-touch">
+                [REFRESH]
             </button>
-            <button id="batch-replay-btn" onclick="batchReplayDLQ()" {% if stats.dead_letter == 0 %}hidden{% endif %} class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white rounded-lg shadow-lg shadow-rose-900/30 transition flex items-center gap-1.5">
-                Replay all dead letters (<span id="batch-dlq-count" class="tabular-nums">{{ stats.dead_letter }}</span>)
+            <button id="batch-replay-btn" type="button" onclick="batchReplayDLQ()" {% if stats.dead_letter == 0 %}hidden{% endif %} class="dh-btn-amber dh-touch">
+                [RELEASE DLQ // <span id="batch-dlq-count" class="tabular-nums">{{ stats.dead_letter }}</span>]
             </button>
-            <a href="/endpoints-ui" class="px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
-                + New endpoint
+            <a href="/endpoints-ui" class="dh-btn-primary dh-touch">
+                [+ NEW ENDPOINT]
             </a>
         </div>
     </div>
 
-    <!-- KPI Metric Cards -->
+    <!-- 4-Card Brutalist KPI Strip -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <!-- Total Ingested -->
-        <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}" class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-slate-400 uppercase tracking-wider">Total Ingested</span>
-                <span class="text-slate-400" aria-hidden="true">📥</span>
+        <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}"
+                class="dh-obsidian-card dh-crosshairs dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer"
+                style="--kpi: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-purple-300">[01 // INGESTED]</span>
+                <span class="dh-led-sq" style="background: var(--dh-violet);" aria-hidden="true"></span>
             </div>
-            <div id="kpi-total" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.total }}</div>
-            <div class="mt-2 text-xs text-slate-400">Buffered safely in DeadHook</div>
+            <div id="kpi-total" class="mt-3 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.total }}</div>
+            <div class="mt-2 font-mono text-[11px] text-slate-400">Buffered raw bytes in storage</div>
         </button>
 
-        <!-- Delivered -->
-        <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}" class="dh-card dh-kpi dh-kpi-ok p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-emerald-400 uppercase tracking-wider">Delivered</span>
-                <span class="text-emerald-500" aria-hidden="true">✅</span>
+        <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}"
+                class="dh-obsidian-card dh-crosshairs dh-kpi dh-kpi-ok p-4 sm:p-5 text-left w-full cursor-pointer"
+                style="--kpi: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-cyan-300">[02 // DELIVERED]</span>
+                <span class="dh-led-sq" style="background: var(--dh-cyan);" aria-hidden="true"></span>
             </div>
-            <div id="kpi-delivered" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.delivered }}</div>
-            <div id="kpi-success-rate" class="mt-2 text-xs text-emerald-400/90 font-medium tabular-nums">{{ stats.success_rate }}% delivery success rate</div>
+            <div id="kpi-delivered" class="mt-3 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.delivered }}</div>
+            <div id="kpi-success-rate" class="mt-2 font-mono text-[11px] text-cyan-300/90 tabular-nums">{{ stats.success_rate }}% delivery success rate</div>
         </button>
 
-        <!-- In-Flight / Retrying -->
-        <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}" class="dh-card dh-kpi dh-kpi-warn p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-amber-400 uppercase tracking-wider">Retrying</span>
-                <span class="relative flex h-3 w-3">
-                    {% if stats.retrying > 0 %}
-                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75"></span>
-                    {% endif %}
-                    <span class="relative inline-flex rounded-full h-3 w-3 bg-amber-500"></span>
-                </span>
+        <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}"
+                class="dh-obsidian-card dh-crosshairs dh-kpi dh-kpi-warn p-4 sm:p-5 text-left w-full cursor-pointer"
+                style="--kpi: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-300">[03 // RETRYING]</span>
+                <span class="dh-led-sq {% if stats.retrying > 0 %}dh-led-sq--ping{% endif %}" aria-hidden="true"></span>
             </div>
-            <div id="kpi-retrying" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.retrying }}</div>
-            <div class="mt-2 text-xs text-amber-400/90 font-medium">Automatic backoff in progress</div>
+            <div id="kpi-retrying" class="mt-3 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.retrying }}</div>
+            <div class="mt-2 font-mono text-[11px] text-amber-300/90">Exponential backoff active</div>
         </button>
 
-        <!-- Dead Letter Queue (DLQ) -->
-        <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}" class="dh-card dh-kpi dh-kpi-bad p-4 sm:p-5 text-left w-full cursor-pointer transition focus:outline-none">
-            <div class="flex items-center justify-between">
-                <span class="text-xs font-medium text-rose-400 uppercase tracking-wider">Dead Letters</span>
-                <span class="text-rose-500" aria-hidden="true">🚨</span>
+        <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}"
+                class="dh-obsidian-card dh-crosshairs dh-kpi dh-kpi-bad p-4 sm:p-5 text-left w-full cursor-pointer"
+                style="--kpi: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-rose-300">[04 // STASIS DLQ]</span>
+                <span class="dh-led-sq" style="background: var(--dh-crimson);" aria-hidden="true"></span>
             </div>
-            <div id="kpi-dead-letter" class="mt-3 text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.dead_letter }}</div>
-            <div class="mt-2 text-xs text-rose-400/90 font-medium">Exhausted retries / actionable</div>
+            <div id="kpi-dead-letter" class="mt-3 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white tracking-tight">{{ stats.dead_letter }}</div>
+            <div class="mt-2 font-mono text-[11px] text-rose-300/90">Exhausted retries // actionable</div>
         </button>
     </div>
 
-    <!-- Active Endpoints Banner (Collapsible) -->
-    <details id="endpoints-strip" class="dh-card dh-card-static group" {% if endpoints|length <= 3 %}open{% endif %}>
-        <summary class="p-5 cursor-pointer flex items-center justify-between gap-3 select-none">
-            <div class="flex items-center gap-2.5">
-                <h2 class="text-sm font-semibold text-slate-200">Your Ingress Endpoints</h2>
-                <span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-900 border border-slate-700 text-slate-300 tabular-nums">
-                    {{ endpoints|selectattr('is_active')|list|length }}/{{ endpoints|length }} active
+    <!-- Live Emitter Pulse Matrix -->
+    <section id="emitter-pulse-bar" aria-label="Webhook Emitter Activity" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
+        <button type="button" data-emitter-filter="stripe" aria-pressed="false" data-pulse="idle" class="dh-emitter-cell dh-obsidian-card dh-crosshairs">
+            <div class="flex items-center gap-2 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--dh-prov-stripe);" aria-hidden="true">
+                    <path d="M11.5 5.2c0-.9-.9-1.4-2.3-1.4-1.7 0-3.2.6-3.2 2.1 0 2.5 5.8 1.5 5.8 4.4 0 1.6-1.5 2.5-3.6 2.5-1.5 0-3-.5-4-1.2" stroke-linecap="round"/>
+                    <path d="M8 1.5v13" stroke-linecap="round"/>
+                </svg>
+                <span class="font-mono text-[11px] font-semibold tracking-[0.1em] text-slate-200 truncate">STRIPE</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="emitter-count-stripe" class="font-mono text-xs font-bold tabular-nums text-white">{{ ns_prov.stripe }}</span>
+                <span class="dh-emitter-led" aria-hidden="true"></span>
+            </div>
+        </button>
+
+        <button type="button" data-emitter-filter="shopify" aria-pressed="false" data-pulse="idle" class="dh-emitter-cell dh-obsidian-card dh-crosshairs">
+            <div class="flex items-center gap-2 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--dh-prov-shopify);" aria-hidden="true">
+                    <path d="M4.2 4.5 3 13.5h10L11.8 4.5H4.2Z" stroke-linejoin="round"/>
+                    <path d="M6 4.5a2 2 0 1 1 4 0"/>
+                    <path d="M8.5 7.2 7 9.5h2l-1.5 2.3" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span class="font-mono text-[11px] font-semibold tracking-[0.1em] text-slate-200 truncate">SHOPIFY</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="emitter-count-shopify" class="font-mono text-xs font-bold tabular-nums text-white">{{ ns_prov.shopify }}</span>
+                <span class="dh-emitter-led" aria-hidden="true"></span>
+            </div>
+        </button>
+
+        <button type="button" data-emitter-filter="github" aria-pressed="false" data-pulse="idle" class="dh-emitter-cell dh-obsidian-card dh-crosshairs">
+            <div class="flex items-center gap-2 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="color: var(--dh-prov-github);" aria-hidden="true">
+                    <path d="M8 2a6 6 0 0 0-1.9 11.7c.3.1.4-.1.4-.3v-1.2c-1.7.4-2-.8-2-.8-.3-.7-.7-.9-.7-.9-.6-.4 0-.4 0-.4.6 0 1 .7 1 .7.6 1 1.5.7 1.8.5.1-.4.2-.7.4-.9-1.3-.1-2.7-.7-2.7-3 0-.7.2-1.2.6-1.6-.1-.2-.3-.8.1-1.6 0 0 .5-.2 1.7.6a5.8 5.8 0 0 1 3 0c1.2-.8 1.7-.6 1.7-.6.3.8.1 1.4.1 1.6.4.4.6.9.6 1.6 0 2.3-1.4 2.9-2.7 3 .2.2.4.6.4 1.2v1.8c0 .2.1.4.4.3A6 6 0 0 0 8 2Z"/>
+                </svg>
+                <span class="font-mono text-[11px] font-semibold tracking-[0.1em] text-slate-200 truncate">GITHUB</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="emitter-count-github" class="font-mono text-xs font-bold tabular-nums text-white">{{ ns_prov.github }}</span>
+                <span class="dh-emitter-led" aria-hidden="true"></span>
+            </div>
+        </button>
+
+        <button type="button" data-emitter-filter="twilio" aria-pressed="false" data-pulse="idle" class="dh-emitter-cell dh-obsidian-card dh-crosshairs">
+            <div class="flex items-center gap-2 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--dh-prov-twilio);" aria-hidden="true">
+                    <circle cx="8" cy="8" r="6"/>
+                    <circle cx="6" cy="6" r="1.1" fill="currentColor" stroke="none"/>
+                    <circle cx="10" cy="6" r="1.1" fill="currentColor" stroke="none"/>
+                    <circle cx="6" cy="10" r="1.1" fill="currentColor" stroke="none"/>
+                    <circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none"/>
+                </svg>
+                <span class="font-mono text-[11px] font-semibold tracking-[0.1em] text-slate-200 truncate">TWILIO</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="emitter-count-twilio" class="font-mono text-xs font-bold tabular-nums text-white">{{ ns_prov.twilio }}</span>
+                <span class="dh-emitter-led" aria-hidden="true"></span>
+            </div>
+        </button>
+
+        <button type="button" data-emitter-filter="generic" aria-pressed="false" data-pulse="idle" class="dh-emitter-cell dh-obsidian-card dh-crosshairs col-span-2 sm:col-span-1">
+            <div class="flex items-center gap-2 min-w-0">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" style="color: var(--dh-prov-generic);" aria-hidden="true">
+                    <path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke-linejoin="round"/>
+                </svg>
+                <span class="font-mono text-[11px] font-semibold tracking-[0.1em] text-slate-200 truncate">GENERIC</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <span id="emitter-count-generic" class="font-mono text-xs font-bold tabular-nums text-white">{{ ns_prov.generic }}</span>
+                <span class="dh-emitter-led" aria-hidden="true"></span>
+            </div>
+        </button>
+    </section>
+
+    <!-- Ingress Endpoints Collapsible Matrix -->
+    <details id="endpoints-strip" class="dh-hud-frame dh-crosshairs group" {% if endpoints|length <= 3 %}open{% endif %}>
+        <summary class="dh-hud-frame-head cursor-pointer select-none list-none">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <span class="dh-hud-frame-title">[INGRESS // ENDPOINT MATRIX]</span>
+                <span class="dh-badge dh-badge--muted tabular-nums">
+                    {{ endpoints|selectattr('is_active')|list|length }}/{{ endpoints|length }} ACTIVE
                 </span>
             </div>
-            <span class="text-xs text-slate-400 flex items-center gap-1.5">
-                <span class="hidden sm:inline group-open:hidden">Expand</span>
-                <span class="hidden sm:group-open:inline">Collapse</span>
+            <span class="dh-hud-frame-status flex items-center gap-1.5">
+                <span class="hidden sm:inline group-open:hidden">[EXPAND]</span>
+                <span class="hidden sm:group-open:inline">[COLLAPSE]</span>
                 <span class="group-open:rotate-180 transition-transform">▾</span>
             </span>
         </summary>
-        <div class="px-5 pb-5 pt-1 border-t border-slate-800/60">
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mt-3">
+        <div class="dh-hud-frame-body">
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {% for ep in endpoints %}
-                <div class="bg-slate-950 border border-slate-800/80 rounded-lg p-3 text-xs flex flex-col justify-between">
-                    <div>
-                        <div class="flex items-center justify-between">
-                            <div class="flex items-center gap-1.5 truncate">
-                                <span class="font-semibold text-slate-200 truncate">{{ ep.name }}</span>
-                                {% if ep.provider == 'stripe' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950 text-violet-400 border border-violet-800/50">Stripe</span>
-                                {% elif ep.provider == 'shopify' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950 text-emerald-400 border border-emerald-800/50">Shopify</span>
-                                {% elif ep.provider == 'github' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">GitHub</span>
-                                {% elif ep.provider == 'twilio' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">Twilio</span>
+                <div class="dh-obsidian-card p-3.5 text-xs flex flex-col justify-between gap-3" style="--dh-card-accent: {{ 'var(--dh-cyan)' if ep.is_active else 'var(--dh-hairline)' }};">
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between gap-2 flex-wrap">
+                            <div class="flex items-center gap-1.5 min-w-0">
+                                <span class="font-semibold text-white truncate">{{ ep.name }}</span>
+                                {{ provider_badge(ep.provider, show_label=True) }}
+                            </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                                {{ telemetry_badge('ACTIVE' if ep.is_active else 'INACTIVE', 'cyan' if ep.is_active else 'muted') }}
+                                {% set cb = endpoint_circuit_status.get(ep.id) if endpoint_circuit_status else None %}
+                                {% if cb and cb.state == 'open' %}
+                                <span class="dh-badge dh-badge--crimson" title="Circuit Breaker OPEN">
+                                    <span class="dh-led-sq dh-led-sq--ping" style="background: var(--dh-crimson); width: 6px; height: 6px;" aria-hidden="true"></span>
+                                    CIRCUIT OPEN
+                                </span>
                                 {% endif %}
                             </div>
-                            <span class="px-2 py-0.5 rounded text-xs shrink-0 {% if ep.is_active %}bg-emerald-950 text-emerald-400 border border-emerald-800/50{% else %}bg-slate-800 text-slate-400{% endif %}">
-                                {{ "ACTIVE" if ep.is_active else "INACTIVE" }}
-                            </span>
-                            {% set cb = endpoint_circuit_status.get(ep.id) if endpoint_circuit_status else None %}
-                            {% if cb and cb.state == 'open' %}
-                            <span class="px-2 py-0.5 rounded text-xs shrink-0 bg-rose-950 text-rose-300 border border-rose-600/60 flex items-center gap-1" title="Circuit Breaker OPEN">
-                                <span class="h-1.5 w-1.5 rounded-full bg-rose-500 animate-ping"></span>
-                                CIRCUIT OPEN
-                            </span>
-                            {% endif %}
                         </div>
-                        <div class="text-slate-400 mt-1 truncate" title="{{ ep.target_url }}">→ {{ ep.target_url }}</div>
+                        <div class="font-mono text-[11px] text-slate-400 truncate" title="{{ ep.target_url }}">-&gt; {{ ep.target_url }}</div>
                         {% if ep.filter_events_include or ep.filter_events_exclude %}
-                        <div class="flex items-center gap-1.5 mt-1 text-xs truncate">
+                        <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
                             {% if ep.filter_events_include %}
-                            <span class="text-emerald-400 bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-900/50 truncate">Allow: {{ ep.filter_events_include }}</span>
+                            <span class="dh-badge dh-badge--cyan">ALLOW: {{ ep.filter_events_include }}</span>
                             {% endif %}
                             {% if ep.filter_events_exclude %}
-                            <span class="text-rose-400 bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-900/50 truncate">Drop: {{ ep.filter_events_exclude }}</span>
+                            <span class="dh-badge dh-badge--crimson">DROP: {{ ep.filter_events_exclude }}</span>
                             {% endif %}
                         </div>
                         {% endif %}
                     </div>
-                    <div class="mt-3 pt-2 border-t border-slate-800/60 flex items-center justify-between text-slate-400">
-                        <span class="font-mono text-xs truncate text-indigo-300">/wh/{{ ep.slug }}</span>
-                        <button onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="hover:text-white text-indigo-400 font-medium">
-                            Copy Ingest URL
+                    <div class="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                        <span class="font-mono text-[11px] truncate text-cyan-300">/wh/{{ ep.slug }}</span>
+                        <button type="button" onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.slug }}')" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">
+                            [COPY URL]
                         </button>
                     </div>
                 </div>
                 {% else %}
-                <div class="col-span-full py-6 text-center text-slate-400 text-xs">
-                    No endpoints configured yet. <a href="/endpoints-ui" class="text-indigo-400 underline">Create your first endpoint</a> to start receiving webhooks.
+                <div class="col-span-full py-6 text-center font-mono text-xs text-slate-400">
+                    No endpoints configured yet. <a href="/endpoints-ui" class="text-cyan-300 underline">Create your first endpoint</a> to start receiving webhooks.
                 </div>
                 {% endfor %}
             </div>
         </div>
     </details>
 
-    <!-- Webhook Stream Table -->
-    <div id="events-table-card" class="dh-card dh-card-static overflow-hidden">
-        <div class="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
-                <h2 class="text-base font-semibold text-slate-200">Recent Webhooks</h2>
-                <button id="new-events-pill" type="button" hidden class="dh-touch px-3 py-1 text-xs font-semibold rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm transition">
-                    <span id="new-events-count" class="tabular-nums">0</span> new events · Show
+    <!-- Live Webhook Stream Table -->
+    <section id="events-table-card" class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden {% if filter_status == 'dead_letter' %}dh-stasis-active{% endif %}">
+        <div class="dh-hud-frame-head flex-wrap">
+            <div class="flex items-center gap-3 flex-wrap">
+                <span class="dh-hud-frame-title">[STREAM // LIVE WEBHOOKS]</span>
+                <span id="stasis-mode-badge" class="dh-badge dh-badge--amber" {% if filter_status != 'dead_letter' %}hidden{% endif %}>[STASIS CONTAINMENT]</span>
+                <button id="new-events-pill" type="button" hidden class="dh-btn-primary dh-btn-micro dh-touch">
+                    <span id="new-events-count" class="tabular-nums">0</span> NEW EVENTS // SHOW
                 </button>
             </div>
-            <div class="flex items-center gap-3">
-                <button id="stream-toggle" type="button" aria-pressed="false" class="dh-touch px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
-                    Pause stream
+            <div class="flex items-center gap-3 flex-wrap">
+                <button id="stream-toggle" type="button" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">
+                    [PAUSE STREAM]
                 </button>
-                <span id="events-count-label" class="text-xs text-slate-400 tabular-nums">Showing last {{ events|length }} events</span>
+                <span id="events-count-label" class="dh-hud-frame-status">Showing last {{ events|length }} events</span>
             </div>
         </div>
 
         <!-- Stream Filter & Search Toolbar -->
-        <div class="px-6 py-3 border-b border-slate-800/80 bg-slate-950/40 flex flex-wrap items-center justify-between gap-3">
+        <div class="px-4 py-3 border-b border-white/10 bg-black/40 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter events by status">
                 {% set active_st = filter_status or '' %}
-                <button type="button" data-status-chip="" aria-pressed="{{ 'true' if active_st == '' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == '' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
-                    All
-                </button>
-                <button type="button" data-status-chip="delivered" aria-pressed="{{ 'true' if active_st == 'delivered' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'delivered' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
-                    Delivered
-                </button>
-                <button type="button" data-status-chip="retrying" aria-pressed="{{ 'true' if active_st == 'retrying' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'retrying' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
-                    Retrying
-                </button>
-                <button type="button" data-status-chip="dead_letter" aria-pressed="{{ 'true' if active_st == 'dead_letter' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'dead_letter' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
-                    Dead Letter
-                </button>
-                <button type="button" data-status-chip="pending" aria-pressed="{{ 'true' if active_st == 'pending' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'pending' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
-                    Pending
-                </button>
-                <button type="button" data-status-chip="filtered" aria-pressed="{{ 'true' if active_st == 'filtered' else 'false' }}" class="px-2.5 py-1 rounded-lg text-xs font-semibold border transition {% if active_st == 'filtered' %}bg-indigo-600 text-white border-indigo-500{% else %}bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800{% endif %}">
-                    Filtered
-                </button>
+                <button type="button" data-status-chip="" aria-pressed="{{ 'true' if active_st == '' else 'false' }}" class="dh-filter-tab">[ALL]</button>
+                <button type="button" data-status-chip="delivered" aria-pressed="{{ 'true' if active_st == 'delivered' else 'false' }}" class="dh-filter-tab">[DELIVERED]</button>
+                <button type="button" data-status-chip="retrying" aria-pressed="{{ 'true' if active_st == 'retrying' else 'false' }}" class="dh-filter-tab">[RETRYING]</button>
+                <button type="button" data-status-chip="dead_letter" aria-pressed="{{ 'true' if active_st == 'dead_letter' else 'false' }}" class="dh-filter-tab">[DEAD LETTER]</button>
+                <button type="button" data-status-chip="pending" aria-pressed="{{ 'true' if active_st == 'pending' else 'false' }}" class="dh-filter-tab">[PENDING]</button>
+                <button type="button" data-status-chip="filtered" aria-pressed="{{ 'true' if active_st == 'filtered' else 'false' }}" class="dh-filter-tab">[FILTERED]</button>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <label for="filter-endpoint" class="sr-only">Filter by endpoint</label>
-                <select id="filter-endpoint" class="bg-slate-900 border border-slate-600 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-indigo-500">
+                <select id="filter-endpoint" class="dh-input dh-input--compact sm:w-48">
                     <option value="">All endpoints</option>
                     {% for ep in endpoints %}
                     <option value="{{ ep.id }}" {% if filter_endpoint_id == ep.id %}selected{% endif %}>{{ ep.name }}</option>
                     {% endfor %}
                 </select>
                 <label for="filter-search" class="sr-only">Search events by ID or type</label>
-                <input id="filter-search" type="search" value="{{ filter_q or '' }}" placeholder="Search event ID or type..." class="bg-slate-900 border border-slate-600 rounded-lg px-3 py-1.5 text-xs text-slate-200 placeholder-slate-400 w-48 sm:w-56 focus:outline-none focus:border-indigo-500">
+                <input id="filter-search" type="search" value="{{ filter_q or '' }}" placeholder="Search event ID or type..." class="dh-input dh-input--compact sm:w-56">
             </div>
         </div>
 
@@ -200,169 +273,141 @@
         <div class="overflow-x-auto">
             <table class="dh-table w-full text-left text-xs">
                 <caption class="sr-only">Recent webhook events stream</caption>
-                <thead class="bg-slate-950/60 text-slate-400 uppercase tracking-wider font-semibold border-b border-slate-800">
+                <thead class="bg-black/60 font-mono text-[10px] text-slate-400 uppercase tracking-[0.1em] border-b border-white/10">
                     <tr>
-                        <th scope="col" class="py-3 px-6">Status</th>
+                        <th scope="col" class="w-10 py-3 px-4">
+                            <label class="dh-check-hit" aria-label="Select all visible events">
+                                <input id="select-all-events" type="checkbox" class="dh-checkbox">
+                            </label>
+                        </th>
+                        <th scope="col" class="py-3 px-4">Status</th>
                         <th scope="col" class="py-3 px-4">Event ID</th>
                         <th scope="col" class="py-3 px-4">Endpoint</th>
                         <th scope="col" class="py-3 px-4">Attempts</th>
                         <th scope="col" class="py-3 px-4">Last Status</th>
                         <th scope="col" class="py-3 px-4">Received At</th>
-                        <th scope="col" class="py-3 px-6 text-right">Actions</th>
+                        <th scope="col" class="py-3 px-4 text-right">Actions</th>
                     </tr>
                 </thead>
-                <tbody id="events-tbody" class="divide-y divide-slate-800/60">
+                <tbody id="events-tbody" class="divide-y divide-white/5">
                     {% for evt in events %}
                     <tr id="event-row-{{ evt.id }}"
                         data-status="{{ evt.status.value }}"
+                        data-provider="{{ (evt.provider or 'generic') | lower }}"
                         data-endpoint-id="{{ evt.endpoint_id }}"
                         data-search="{{ (evt.id ~ ' ' ~ (evt.event_type or '') ~ ' ' ~ (evt.endpoint.name if evt.endpoint else '') ~ ' ' ~ (evt.destination_name or '')) | lower }}"
-                        class="hover:bg-slate-800/30 transition">
-                        <!-- Status Pill -->
-                        <td data-label="Status" id="status-cell-{{ evt.id }}" class="py-4 px-6 whitespace-nowrap">
+                        class="dh-stream-row">
+                        <td data-label="Select" class="py-3 px-4">
+                            <label class="dh-check-hit" aria-label="Select event {{ evt.id }}">
+                                <input type="checkbox" class="dh-checkbox" data-select-event="{{ evt.id }}">
+                            </label>
+                        </td>
+                        <td data-label="Status" id="status-cell-{{ evt.id }}" class="py-3.5 px-4 whitespace-nowrap">
                             {% if evt.status.value == 'delivered' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Delivered
-                                </span>
+                                {{ telemetry_badge('DELIVERED', 'cyan') }}
                             {% elif evt.status.value == 'retrying' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Retrying
-                                </span>
+                                {{ telemetry_badge('RETRYING', 'amber') }}
                             {% elif evt.status.value == 'pending' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-950/80 text-sky-300 border border-sky-800/50">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"></span> Pending
-                                </span>
+                                {{ telemetry_badge('PENDING', 'violet') }}
                             {% elif evt.status.value == 'dead_letter' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
-                                </span>
+                                {{ telemetry_badge('DEAD LETTER', 'crimson') }}
                             {% elif evt.status.value == 'filtered' %}
                                 {% if evt.is_duplicate %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-cyan-950/80 text-cyan-300 border border-cyan-800/50" title="Duplicate webhook ignored by idempotency engine">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-cyan-400"></span> Duplicate
-                                </span>
+                                <span class="dh-badge dh-badge--cyan" title="Duplicate webhook ignored by idempotency engine">[DUPLICATE]</span>
                                 {% else %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Filtered
-                                </span>
+                                {{ telemetry_badge('FILTERED', 'muted') }}
                                 {% endif %}
                             {% elif evt.status.value == 'manually_resolved' %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">
-                                    <span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span> Resolved
-                                </span>
+                                {{ telemetry_badge('RESOLVED', 'cyan') }}
                             {% else %}
-                                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300">
-                                    {{ evt.status.value }}
-                                </span>
+                                {{ telemetry_badge(evt.status.value | upper, 'muted') }}
                             {% endif %}
                         </td>
-
-                        <!-- Event ID -->
-                        <td data-label="Event ID" class="py-4 px-4 font-mono text-slate-300">
-                            <a href="/events/{{ evt.id }}" class="hover:text-indigo-400 underline decoration-slate-600 underline-offset-2">
+                        <td data-label="Event ID" class="py-3.5 px-4 font-mono text-slate-200">
+                            <a href="/events/{{ evt.id }}" class="hover:text-cyan-300 underline decoration-white/20 underline-offset-2">
                                 {{ evt.id }}
                             </a>
                         </td>
-
-                        <!-- Endpoint & Provider -->
-                        <td data-label="Endpoint" class="py-4 px-4 text-slate-300">
+                        <td data-label="Endpoint" class="py-3.5 px-4 text-slate-300">
                             <div class="font-medium text-slate-200 flex items-center gap-1.5 flex-wrap">
                                 <span>{{ evt.endpoint.name if evt.endpoint else evt.endpoint_id }}</span>
                                 {% if evt.destination_name %}
-                                <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/60">
-                                    🎯 {{ evt.destination_name }}
-                                </span>
+                                <span class="dh-badge dh-badge--cyan">TGT: {{ evt.destination_name }}</span>
                                 {% endif %}
                                 {% if evt.parent_event_id %}
-                                <a href="/events/{{ evt.parent_event_id }}" class="text-xs text-slate-400 hover:text-indigo-300 underline">↳ parent</a>
+                                <a href="/events/{{ evt.parent_event_id }}" class="font-mono text-[11px] text-slate-400 hover:text-cyan-300 underline">↳ parent</a>
                                 {% endif %}
                             </div>
-                            <div class="flex items-center gap-1.5 mt-1">
-                                {% if evt.provider == 'stripe' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950/80 text-violet-400 border border-violet-800/40">💳 Stripe</span>
-                                {% elif evt.provider == 'shopify' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/40">🛍️ Shopify</span>
-                                {% elif evt.provider == 'github' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>
-                                {% elif evt.provider == 'twilio' %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>
-                                {% else %}
-                                    <span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>
-                                {% endif %}
+                            <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+                                {{ provider_badge(evt.provider, show_label=True) }}
                                 {% if evt.event_type %}
-                                    <span class="font-mono text-xs text-slate-400 bg-slate-950 px-1 py-0.5 rounded border border-slate-800">{{ evt.event_type }}</span>
+                                <span class="font-mono text-[11px] text-slate-300 bg-black/70 px-1.5 py-0.5 border border-white/10">{{ evt.event_type }}</span>
                                 {% endif %}
                             </div>
                         </td>
-
-                        <!-- Attempts -->
-                        <td data-label="Attempts" id="attempts-cell-{{ evt.id }}" class="py-4 px-4 text-slate-300 tabular-nums">
-                            <span class="font-semibold">{{ evt.attempts_count }}</span>
-                            <span class="text-slate-400">/{{ evt.endpoint.max_retries if evt.endpoint else 5 }}</span>
+                        <td data-label="Attempts" id="attempts-cell-{{ evt.id }}" class="py-3.5 px-4 font-mono text-slate-300 tabular-nums">
+                            <span class="font-semibold text-white">{{ evt.attempts_count }}</span>
+                            <span class="text-slate-500">/{{ evt.endpoint.max_retries if evt.endpoint else 5 }}</span>
                             {% if evt.manual_replay_count > 0 %}
-                            <span class="text-xs text-indigo-400">({{ evt.manual_replay_count }} replays)</span>
+                            <span class="text-[11px] text-purple-300">({{ evt.manual_replay_count }}x)</span>
                             {% endif %}
                         </td>
-
-                        <!-- Last Status -->
-                        <td data-label="Last status" id="last-status-cell-{{ evt.id }}" class="py-4 px-4">
+                        <td data-label="Last status" id="last-status-cell-{{ evt.id }}" class="py-3.5 px-4 font-mono">
                             {% if evt.last_status_code %}
                                 {% if evt.last_status_code >= 200 and evt.last_status_code < 300 %}
-                                    <span class="font-mono text-emerald-400">{{ evt.last_status_code }} OK</span>
+                                    <span class="text-cyan-300">{{ evt.last_status_code }} OK</span>
                                 {% elif evt.last_status_code == 429 or evt.last_status_code >= 500 %}
-                                    <span class="font-mono text-amber-400" title="Transient failure — scheduled for retry">{{ evt.last_status_code }} Retryable</span>
+                                    <span class="text-amber-300" title="Transient failure — scheduled for retry">{{ evt.last_status_code }} RETRYABLE</span>
                                 {% else %}
-                                    <span class="font-mono text-rose-400" title="Permanent rejection — routed to Dead-Letter Queue">{{ evt.last_status_code }} Rejected</span>
+                                    <span class="text-rose-400" title="Permanent rejection — routed to Dead-Letter Queue">{{ evt.last_status_code }} REJECTED</span>
                                 {% endif %}
                             {% elif evt.last_error %}
                                 <span class="text-slate-400 max-w-[220px] truncate inline-block align-bottom" title="{{ evt.last_error }}">
                                     {{ evt.last_error }}
                                 </span>
                             {% else %}
-                                <span class="text-slate-400">Pending</span>
+                                <span class="text-slate-500">PENDING</span>
                             {% endif %}
                         </td>
-
-                        <!-- Timestamp -->
-                        <td data-label="Received" class="py-4 px-4 text-slate-400 tabular-nums">
+                        <td data-label="Received" class="py-3.5 px-4 font-mono text-slate-400 tabular-nums">
                             {% if evt.created_at %}
                             <time data-relative datetime="{{ evt.created_at.isoformat() }}" title="{{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}">
                                 {{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}
                             </time>
                             {% endif %}
                         </td>
-
-                        <!-- Actions -->
-                        <td data-label="Actions" class="py-4 px-6 text-right whitespace-nowrap space-x-2">
-                            <button type="button" data-replay="{{ evt.id }}" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
-                                ↺ Replay
-                            </button>
-                            <a href="/events/{{ evt.id }}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
-                                Inspect
-                            </a>
+                        <td data-label="Actions" class="py-3.5 px-4 text-right whitespace-nowrap">
+                            <div class="inline-flex items-center gap-2">
+                                <button type="button" data-replay="{{ evt.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">
+                                    [↺ REPLAY]
+                                </button>
+                                <a href="/events/{{ evt.id }}" class="dh-btn-primary dh-btn-micro dh-touch">
+                                    [INSPECT →]
+                                </a>
+                            </div>
                         </td>
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="7" class="py-12 px-6 text-center text-slate-300">
-                            <div class="max-w-lg mx-auto space-y-3">
-                                <p class="font-semibold text-white">No webhooks received yet.</p>
+                        <td colspan="8" class="py-12 px-6 text-center text-slate-300">
+                            <div class="max-w-lg mx-auto space-y-3 min-w-0">
+                                <p class="font-mono text-sm font-semibold text-white">[STREAM // NO WEBHOOKS RECORDED]</p>
                                 {% if endpoints|length == 0 %}
                                 <p class="text-xs text-slate-400">Create your first ingress endpoint to start buffering and forwarding webhooks.</p>
                                 <div>
-                                    <a href="/endpoints-ui" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
-                                        + Register Your First Endpoint
+                                    <a href="/endpoints-ui" class="dh-btn-primary dh-touch">
+                                        [+ REGISTER FIRST ENDPOINT]
                                     </a>
                                 </div>
                                 {% else %}
-                                <p class="text-xs text-slate-400">Send a test webhook to <span class="text-indigo-300 font-semibold">{{ endpoints[0].name }}</span> to watch live ingestion and delivery:</p>
-                                <div class="bg-slate-950 border border-slate-800 rounded-lg p-2.5 text-left font-mono text-xs text-slate-300 flex items-center justify-between gap-2">
-                                    <code id="empty-curl-snippet" class="truncate">curl -X POST {{ base_url }}/wh/{{ endpoints[0].secret_token }} -H "Content-Type: application/json" -d '{"type":"order.created","order_id":"ord_demo_101"}'</code>
-                                    <button type="button" onclick="copyToClipboard(document.getElementById('empty-curl-snippet').textContent)" class="text-indigo-400 hover:text-white shrink-0 font-sans font-medium">Copy</button>
+                                <p class="text-xs text-slate-400">Send a test webhook to <span class="text-cyan-300 font-semibold">{{ endpoints[0].name }}</span> to watch live ingestion and delivery:</p>
+                                <div class="bg-black/80 border border-white/15 p-2.5 text-left font-mono text-xs text-slate-300 flex items-center justify-between gap-2 min-w-0">
+                                    <code id="empty-curl-snippet" class="truncate min-w-0 flex-1">curl -X POST {{ base_url }}/wh/{{ endpoints[0].secret_token }} -H "Content-Type: application/json" -d '{"type":"order.created","order_id":"ord_demo_101"}'</code>
+                                    <button type="button" onclick="copyToClipboard(document.getElementById('empty-curl-snippet').textContent)" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                                 </div>
                                 <div>
-                                    <button type="button" onclick="sendTestWebhook('{{ endpoints[0].secret_token }}')" class="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg shadow-lg shadow-indigo-600/30 transition">
-                                        ⚡ Send Test Webhook
+                                    <button type="button" onclick="sendTestWebhook('{{ endpoints[0].secret_token }}')" class="dh-btn-primary dh-touch">
+                                        [SEND TEST WEBHOOK]
                                     </button>
                                 </div>
                                 {% endif %}
@@ -373,42 +418,138 @@
                 </tbody>
             </table>
         </div>
-    </div>
+    </section>
 </div>
 
-<!-- Scoped Batch DLQ Release Dialog -->
-<dialog id="dlq-dialog" aria-labelledby="dlq-title" class="backdrop:bg-slate-950/80 bg-slate-900 border border-slate-700 rounded-xl p-0 max-w-md w-full text-slate-100 shadow-2xl">
-    <div class="p-6">
-        <div class="flex items-center justify-between gap-3">
-            <h2 id="dlq-title" class="text-lg font-bold text-white">Release Dead-Letter Queue</h2>
-            <button type="button" onclick="document.getElementById('dlq-dialog').close()" aria-label="Close" class="dh-touch text-slate-400 hover:text-white rounded-lg p-1.5 transition">
-                <svg viewBox="0 0 24 24" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+<!-- Floating Batch Triage Bar -->
+<aside id="dlq-batch-bar" hidden aria-label="Batch selection actions" class="dh-batch-bar dh-hud-frame dh-crosshairs dh-stasis-active">
+    <div class="px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div class="flex items-center gap-3 flex-wrap">
+            <span id="dlq-selection-label" class="dh-badge dh-badge--amber">[STASIS SELECTION // <span id="dlq-selected-count" class="tabular-nums">0</span> EVENTS]</span>
+            <button id="dlq-select-all-btn" type="button" class="dh-btn-ghost dh-btn-micro dh-touch">[SELECT ALL DLQ]</button>
+            <button id="dlq-clear-selection-btn" type="button" class="dh-btn-ghost dh-btn-micro dh-touch">[CLEAR]</button>
+        </div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+            <button id="dlq-discharge-selected-btn" type="button" class="dh-btn-primary dh-touch">
+                [DISCHARGE SELECTED (<span id="dlq-selected-btn-count" class="tabular-nums">0</span>)]
+            </button>
+            <button id="dlq-open-paced-btn" type="button" class="dh-btn-amber dh-touch">
+                [PACED SCOPE RELEASE…]
             </button>
         </div>
-        <p class="mt-2 text-xs text-slate-300 leading-relaxed">
-            Every dead-letter event in the selected scope will be reset to <code class="text-amber-300">retrying</code> and dispatched immediately.
+    </div>
+</aside>
+
+<!-- Scoped Stasis Containment Batch DLQ Release Dialog -->
+<dialog id="dlq-dialog" aria-labelledby="dlq-title" class="dh-dialog dh-hud-frame dh-crosshairs dh-stasis-active">
+    <div class="dh-hud-frame-head">
+        <span id="dlq-title" class="dh-hud-frame-title">[STASIS CONTAINMENT // PACED DLQ DISCHARGE]</span>
+        <button type="button" onclick="document.getElementById('dlq-dialog').close()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">
+            [ESC]
+        </button>
+    </div>
+    <div class="p-5 space-y-4">
+        <p class="font-mono text-xs text-slate-300 leading-relaxed">
+            Re-queue dead-letter events in the selected scope with rate-paced <code class="text-amber-300">next_retry_at</code> scheduling.
         </p>
-        <div class="mt-4">
-            <label for="dlq-scope" class="block text-xs font-semibold text-slate-300">Endpoint Scope</label>
-            <select id="dlq-scope" class="mt-1.5 w-full bg-slate-950 border border-slate-600 rounded-lg px-3 py-2 text-xs text-white focus:border-indigo-500">
-                <option value="">All endpoints</option>
-                {% for ep in endpoints %}
-                <option value="{{ ep.id }}">{{ ep.name }} (/wh/{{ ep.slug }})</option>
-                {% endfor %}
-            </select>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+                <label for="dlq-scope" class="dh-label">[ENDPOINT SCOPE]</label>
+                <select id="dlq-scope" class="dh-input">
+                    <option value="">All endpoints</option>
+                    {% for ep in endpoints %}
+                    <option value="{{ ep.id }}">{{ ep.name }} (/wh/{{ ep.slug }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label for="dlq-destination" class="dh-label">[DESTINATION TARGET]</label>
+                <select id="dlq-destination" class="dh-input" disabled>
+                    <option value="">Primary + all targets</option>
+                </select>
+            </div>
         </div>
-        <div class="mt-6 flex items-center justify-end gap-3">
-            <button type="button" onclick="document.getElementById('dlq-dialog').close()" class="px-4 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg border border-slate-700 transition">
-                Cancel
-            </button>
-            <button id="dlq-confirm-btn" type="button" class="px-4 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white rounded-lg shadow-lg shadow-rose-900/30 transition">
-                Release <span id="dlq-count-btn" class="tabular-nums">{{ stats.dead_letter }}</span> events
-            </button>
+
+        <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="dh-label mb-0">[STASIS TIME WINDOW (UTC)]</span>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    <button type="button" data-dlq-window="1h" class="dh-btn-ghost dh-btn-micro dh-touch">[LAST 1H]</button>
+                    <button type="button" data-dlq-window="24h" class="dh-btn-ghost dh-btn-micro dh-touch">[LAST 24H]</button>
+                    <button type="button" data-dlq-window="7d" class="dh-btn-ghost dh-btn-micro dh-touch">[LAST 7D]</button>
+                    <button type="button" data-dlq-window="all" class="dh-btn-ghost dh-btn-micro dh-touch">[ALL TIME]</button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label for="dlq-from" class="dh-label">[FROM UTC]</label>
+                    <input id="dlq-from" type="datetime-local" class="dh-input">
+                </div>
+                <div>
+                    <label for="dlq-to" class="dh-label">[TO UTC]</label>
+                    <input id="dlq-to" type="datetime-local" class="dh-input">
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div>
+                <label for="dlq-limit" class="dh-label">[BATCH CEILING (1..1000)]</label>
+                <input id="dlq-limit" type="number" min="1" max="1000" value="100" class="dh-input">
+            </div>
+            <div>
+                <div class="flex items-center justify-between gap-2 mb-1.5">
+                    <label for="dlq-rate" class="dh-label mb-0">[DISPATCH PACE]</label>
+                    <span id="dlq-rate-val" class="font-mono text-xs text-amber-300 tabular-nums">5.0 req/s</span>
+                </div>
+                <input id="dlq-rate" type="range" min="0.1" max="50.0" step="0.1" value="5.0" class="dh-slider">
+            </div>
+        </div>
+
+        <div class="p-3 border border-amber-500/35 bg-black/70 font-mono text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <span class="text-slate-300">MATCHING IN SCOPE: <strong id="dlq-count-btn" class="text-amber-300 tabular-nums">{{ stats.dead_letter }}</strong></span>
+            <span id="dlq-eta-readout" class="text-amber-300 tabular-nums">DISCHARGE DURATION ≈ 0.0s</span>
+        </div>
+
+        <!-- Tactile Slide-to-Discharge + Keyboard 2-Step Trigger -->
+        <div class="space-y-2.5 pt-1">
+            <div id="dlq-discharge-track" class="dh-discharge-track" data-disabled="false">
+                <div id="dlq-discharge-fill" class="dh-discharge-fill"></div>
+                <div id="dlq-discharge-label" class="dh-discharge-label">SLIDE TO DISCHARGE STASIS QUEUE &gt;&gt;</div>
+                <div id="dlq-discharge-thumb" class="dh-discharge-thumb" aria-hidden="true">||</div>
+            </div>
+            <div class="flex items-center justify-between gap-3 flex-wrap">
+                <button type="button" onclick="document.getElementById('dlq-dialog').close()" class="dh-btn-ghost dh-touch">
+                    [ABORT]
+                </button>
+                <button id="dlq-confirm-btn" type="button" class="dh-btn-amber dh-touch">
+                    [DISCHARGE <span id="dlq-confirm-count" class="tabular-nums">{{ stats.dead_letter }}</span> EVENTS]
+                </button>
+            </div>
         </div>
     </div>
 </dialog>
+
+<script id="dh-endpoints-data" type="application/json">
+[
+  {% for ep in endpoints %}
+  {
+    "id": {{ ep.id | tojson }},
+    "name": {{ ep.name | tojson }},
+    "destinations": [
+      {% for d in ep.destinations %}
+      {"id": {{ d.id | tojson }}, "name": {{ d.name | tojson }}}
+      {% if not loop.last %},{% endif %}
+      {% endfor %}
+    ]
+  }{% if not loop.last %},{% endif %}
+  {% endfor %}
+]
+</script>
+
 <script>
-    // Real-Time Dashboard Live Stream Engine with Hover Lock & Polling Fallback
+    // Real-time dashboard live stream engine, emitter matrix, and stasis DLQ controls.
     (function () {
         let ws = null;
         let isWsConnected = false;
@@ -418,10 +559,10 @@
         let pollingInterval = null;
         let statsDebounceTimer = null;
 
-        // Buffered stream state to prevent rows shifting under the user's cursor
         const streamBuffer = [];
         let isStreamPaused = false;
         let flushScheduled = false;
+        const selectedEventIds = new Set();
 
         const liveDot = document.getElementById('live-dot');
         const liveStatusText = document.getElementById('live-status-text');
@@ -435,17 +576,37 @@
         const batchDlqCount = document.getElementById('batch-dlq-count');
         const eventsTbody = document.getElementById('events-tbody');
         const tableCard = document.getElementById('events-table-card');
+        const stasisModeBadge = document.getElementById('stasis-mode-badge');
         const countLabel = document.getElementById('events-count-label');
         const streamToggleBtn = document.getElementById('stream-toggle');
         const newEventsPill = document.getElementById('new-events-pill');
         const newEventsCount = document.getElementById('new-events-count');
+        const selectAllCheckbox = document.getElementById('select-all-events');
+
+        const dlqBatchBar = document.getElementById('dlq-batch-bar');
+        const dlqSelectedCount = document.getElementById('dlq-selected-count');
+        const dlqSelectAllBtn = document.getElementById('dlq-select-all-btn');
+        const dlqClearBtn = document.getElementById('dlq-clear-selection-btn');
+        const dlqDischargeSelectedBtn = document.getElementById('dlq-discharge-selected-btn');
+        const dlqOpenPacedBtn = document.getElementById('dlq-open-paced-btn');
+
+        let activeStatusFilter = {{ (filter_status or '') | tojson }};
+        let activeProviderFilter = '';
+        const filterEndpointEl = document.getElementById('filter-endpoint');
+        const filterSearchEl = document.getElementById('filter-search');
+        const statusChips = document.querySelectorAll('[data-status-chip]');
+        const kpiCards = document.querySelectorAll('[data-kpi-filter]');
+        const emitterCells = document.querySelectorAll('[data-emitter-filter]');
+
+        function normalizeProvider(provider) {
+            const val = String(provider || 'generic').trim().toLowerCase();
+            return ['stripe', 'shopify', 'github', 'twilio'].includes(val) ? val : 'generic';
+        }
 
         function setStatus(active, message) {
             isWsConnected = active;
             if (liveStatusText) liveStatusText.textContent = message;
-            if (liveDot) {
-                liveDot.dataset.state = active ? 'live' : 'degraded';
-            }
+            if (liveDot) liveDot.dataset.state = active ? 'live' : 'degraded';
         }
 
         function isStreamHeld() {
@@ -469,169 +630,212 @@
 
         function renderStatusBadgeHtml(statusVal) {
             if (statusVal === 'delivered') {
-                return `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/50">
-                        <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Delivered
-                    </span>
-                `;
-            } else if (statusVal === 'retrying') {
-                return `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-400 border border-amber-800/50">
-                        <span class="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse"></span> Retrying
-                    </span>
-                `;
-            } else if (statusVal === 'pending') {
-                return `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-950/80 text-sky-300 border border-sky-800/50">
-                        <span class="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"></span> Pending
-                    </span>
-                `;
-            } else if (statusVal === 'dead_letter') {
-                return `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-950/80 text-rose-400 border border-rose-800/50">
-                        <span class="h-1.5 w-1.5 rounded-full bg-rose-400"></span> Dead Letter
-                    </span>
-                `;
-            } else if (statusVal === 'filtered') {
-                return `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">
-                        <span class="h-1.5 w-1.5 rounded-full bg-slate-400"></span> Filtered
-                    </span>
-                `;
-            } else if (statusVal === 'manually_resolved') {
-                return `
-                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-indigo-950/80 text-indigo-300 border border-indigo-800/50">
-                        <span class="h-1.5 w-1.5 rounded-full bg-indigo-400"></span> Resolved
-                    </span>
-                `;
+                return '<span class="dh-badge dh-badge--cyan">[DELIVERED]</span>';
             }
-            return `
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-950/80 text-sky-300 border border-sky-800/50">
-                    <span class="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse"></span> Pending
-                </span>
-            `;
+            if (statusVal === 'retrying') {
+                return '<span class="dh-badge dh-badge--amber">[RETRYING]</span>';
+            }
+            if (statusVal === 'pending') {
+                return '<span class="dh-badge dh-badge--violet">[PENDING]</span>';
+            }
+            if (statusVal === 'dead_letter') {
+                return '<span class="dh-badge dh-badge--crimson">[DEAD LETTER]</span>';
+            }
+            if (statusVal === 'filtered') {
+                return '<span class="dh-badge dh-badge--muted">[FILTERED]</span>';
+            }
+            if (statusVal === 'manually_resolved') {
+                return '<span class="dh-badge dh-badge--cyan">[RESOLVED]</span>';
+            }
+            return '<span class="dh-badge dh-badge--muted">[PENDING]</span>';
         }
 
         function renderLastStatusHtml(statusCode, lastError, statusVal) {
             if (statusCode) {
                 if (statusCode >= 200 && statusCode < 300) {
-                    return `<span class="font-mono text-emerald-400">${statusCode} OK</span>`;
+                    return `<span class="text-cyan-300">${statusCode} OK</span>`;
                 }
                 if (statusCode === 429 || statusCode >= 500) {
-                    return `<span class="font-mono text-amber-400" title="Transient failure — scheduled for retry">${statusCode} Retryable</span>`;
+                    return `<span class="text-amber-300" title="Transient failure — scheduled for retry">${statusCode} RETRYABLE</span>`;
                 }
-                return `<span class="font-mono text-rose-400" title="Permanent rejection — routed to Dead-Letter Queue">${statusCode} Rejected</span>`;
+                return `<span class="text-rose-400" title="Permanent rejection — routed to Dead-Letter Queue">${statusCode} REJECTED</span>`;
             }
             if (lastError) {
                 const safeErr = escapeHtml(lastError);
                 return `<span class="text-slate-400 max-w-[220px] truncate inline-block align-bottom" title="${safeErr}">${safeErr}</span>`;
             }
-            return `<span class="text-slate-400">${statusVal === 'delivered' ? 'OK' : 'Pending'}</span>`;
+            return `<span class="text-slate-500">${statusVal === 'delivered' ? 'OK' : 'PENDING'}</span>`;
         }
 
         function createProviderBadge(provider) {
-            if (provider === 'stripe') {
-                return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-violet-950/80 text-violet-400 border border-violet-800/40">💳 Stripe</span>';
-            } else if (provider === 'shopify') {
-                return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-emerald-950/80 text-emerald-400 border border-emerald-800/40">🛍️ Shopify</span>';
-            } else if (provider === 'github') {
-                return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-700">🐙 GitHub</span>';
-            } else if (provider === 'twilio') {
-                return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-red-950 text-red-400 border border-red-800/50">📞 Twilio</span>';
-            }
-            return '<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-slate-800/60 text-slate-400 border border-slate-700/50">⚡ Generic</span>';
+            const norm = normalizeProvider(provider);
+            const icons = {
+                stripe: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 5.2c0-.9-.9-1.4-2.3-1.4-1.7 0-3.2.6-3.2 2.1 0 2.5 5.8 1.5 5.8 4.4 0 1.6-1.5 2.5-3.6 2.5-1.5 0-3-.5-4-1.2" stroke-linecap="round"/><path d="M8 1.5v13" stroke-linecap="round"/></svg>',
+                shopify: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 4.5 3 13.5h10L11.8 4.5H4.2Z" stroke-linejoin="round"/><path d="M6 4.5a2 2 0 1 1 4 0"/><path d="M8.5 7.2 7 9.5h2l-1.5 2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+                github: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2a6 6 0 0 0-1.9 11.7c.3.1.4-.1.4-.3v-1.2c-1.7.4-2-.8-2-.8-.3-.7-.7-.9-.7-.9-.6-.4 0-.4 0-.4.6 0 1 .7 1 .7.6 1 1.5.7 1.8.5.1-.4.2-.7.4-.9-1.3-.1-2.7-.7-2.7-3 0-.7.2-1.2.6-1.6-.1-.2-.3-.8.1-1.6 0 0 .5-.2 1.7.6a5.8 5.8 0 0 1 3 0c1.2-.8 1.7-.6 1.7-.6.3.8.1 1.4.1 1.6.4.4.6.9.6 1.6 0 2.3-1.4 2.9-2.7 3 .2.2.4.6.4 1.2v1.8c0 .2.1.4.4.3A6 6 0 0 0 8 2Z"/></svg>',
+                twilio: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="6" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="10" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="6" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>',
+                generic: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke-linejoin="round"/></svg>',
+            };
+            return `<span class="dh-provider-tag dh-provider-tag--${norm}">${icons[norm]}<span class="dh-provider-code">${norm.toUpperCase()}</span></span>`;
         }
 
         function buildEventRow(evt) {
             const tr = document.createElement('tr');
             const statusVal = evt.status || 'pending';
+            const normProvider = normalizeProvider(evt.provider);
             tr.id = `event-row-${evt.id}`;
             tr.dataset.status = statusVal;
+            tr.dataset.provider = normProvider;
             tr.dataset.endpointId = evt.endpoint_id || '';
             tr.dataset.search = `${evt.id || ''} ${evt.event_type || ''} ${evt.endpoint_name || ''} ${evt.destination_name || ''}`.toLowerCase();
-            tr.className = 'hover:bg-slate-800/30 transition bg-indigo-950/40';
+            tr.className = 'dh-stream-row dh-row-arrival';
 
             const destHtml = evt.destination_name
-                ? `<span class="px-1.5 py-0.5 rounded text-xs font-semibold bg-cyan-950 text-cyan-300 border border-cyan-800/60">🎯 ${escapeHtml(evt.destination_name)}</span>`
+                ? `<span class="dh-badge dh-badge--cyan">TGT: ${escapeHtml(evt.destination_name)}</span>`
                 : '';
             const parentHtml = evt.parent_event_id
-                ? `<a href="/events/${encodeURIComponent(evt.parent_event_id)}" class="text-xs text-slate-400 hover:text-indigo-300 underline">↳ parent</a>`
+                ? `<a href="/events/${encodeURIComponent(evt.parent_event_id)}" class="font-mono text-[11px] text-slate-400 hover:text-cyan-300 underline">↳ parent</a>`
                 : '';
             const eventTypeHtml = evt.event_type
-                ? `<span class="font-mono text-xs text-slate-400 bg-slate-950 px-1 py-0.5 rounded border border-slate-800">${escapeHtml(evt.event_type)}</span>`
+                ? `<span class="font-mono text-[11px] text-slate-300 bg-black/70 px-1.5 py-0.5 border border-white/10">${escapeHtml(evt.event_type)}</span>`
                 : '';
-            const isoTime = evt.created_at_iso || new Date().toISOString();
+            // Server frames send "YYYY-MM-DD HH:MM:SS UTC". parseUtcTimestamp accepts both forms.
+            const isoTime = evt.created_at_iso || evt.created_at || new Date().toISOString();
             const fullUtcLabel = escapeHtml(evt.created_at || isoTime);
+            const checkedAttr = selectedEventIds.has(evt.id) ? 'checked' : '';
 
             tr.innerHTML = `
-                <td data-label="Status" id="status-cell-${escapeHtml(evt.id)}" class="py-4 px-6 whitespace-nowrap">
+                <td data-label="Select" class="py-3 px-4">
+                    <label class="dh-check-hit" aria-label="Select event ${escapeHtml(evt.id)}">
+                        <input type="checkbox" class="dh-checkbox" data-select-event="${escapeHtml(evt.id)}" ${checkedAttr}>
+                    </label>
+                </td>
+                <td data-label="Status" id="status-cell-${escapeHtml(evt.id)}" class="py-3.5 px-4 whitespace-nowrap">
                     ${renderStatusBadgeHtml(statusVal)}
                 </td>
-                <td data-label="Event ID" class="py-4 px-4 font-mono text-slate-300">
-                    <a href="/events/${encodeURIComponent(evt.id)}" class="hover:text-indigo-400 underline decoration-slate-600 underline-offset-2">
+                <td data-label="Event ID" class="py-3.5 px-4 font-mono text-slate-200">
+                    <a href="/events/${encodeURIComponent(evt.id)}" class="hover:text-cyan-300 underline decoration-white/20 underline-offset-2">
                         ${escapeHtml(evt.id)}
                     </a>
                 </td>
-                <td data-label="Endpoint" class="py-4 px-4 text-slate-300">
+                <td data-label="Endpoint" class="py-3.5 px-4 text-slate-300">
                     <div class="font-medium text-slate-200 flex items-center gap-1.5 flex-wrap">
                         <span>${escapeHtml(evt.endpoint_name || evt.endpoint_id)}</span>
                         ${destHtml}
                         ${parentHtml}
                     </div>
-                    <div class="flex items-center gap-1.5 mt-1">
-                        ${createProviderBadge(evt.provider)}
+                    <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+                        ${createProviderBadge(normProvider)}
                         ${eventTypeHtml}
                     </div>
                 </td>
-                <td data-label="Attempts" id="attempts-cell-${evt.id}" class="py-4 px-4 text-slate-300 tabular-nums">
-                    <span class="font-semibold">${evt.attempts_count || 0}</span>
-                    <span class="text-slate-400">/${evt.max_retries || 5}</span>
+                <td data-label="Attempts" id="attempts-cell-${escapeHtml(evt.id)}" class="py-3.5 px-4 font-mono text-slate-300 tabular-nums">
+                    <span class="font-semibold text-white">${evt.attempts_count || 0}</span>
+                    <span class="text-slate-500">/${evt.max_retries || 5}</span>
                 </td>
-                <td data-label="Last status" id="last-status-cell-${evt.id}" class="py-4 px-4">
+                <td data-label="Last status" id="last-status-cell-${escapeHtml(evt.id)}" class="py-3.5 px-4 font-mono">
                     ${renderLastStatusHtml(evt.last_status_code, evt.last_error, statusVal)}
                 </td>
-                <td data-label="Received" class="py-4 px-4 text-slate-400 tabular-nums">
+                <td data-label="Received" class="py-3.5 px-4 font-mono text-slate-400 tabular-nums">
                     <time data-relative datetime="${escapeHtml(isoTime)}" title="${fullUtcLabel}">just now</time>
                 </td>
-                <td data-label="Actions" class="py-4 px-6 text-right whitespace-nowrap space-x-2">
-                    <button type="button" data-replay="${escapeHtml(evt.id)}" class="dh-touch px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded text-xs transition">
-                        ↺ Replay
-                    </button>
-                    <a href="/events/${encodeURIComponent(evt.id)}" class="dh-touch px-3 py-1.5 bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-800/50 rounded text-xs transition">
-                        Inspect
-                    </a>
+                <td data-label="Actions" class="py-3.5 px-4 text-right whitespace-nowrap">
+                    <div class="inline-flex items-center gap-2">
+                        <button type="button" data-replay="${escapeHtml(evt.id)}" class="dh-btn-ghost dh-btn-micro dh-touch">
+                            [↺ REPLAY]
+                        </button>
+                        <a href="/events/${encodeURIComponent(evt.id)}" class="dh-btn-primary dh-btn-micro dh-touch">
+                            [INSPECT →]
+                        </a>
+                    </div>
                 </td>
             `;
 
-            setTimeout(() => {
-                tr.classList.remove('bg-indigo-950/40');
-            }, 2500);
+            window.setTimeout(() => {
+                tr.classList.remove('dh-row-arrival');
+            }, 950);
 
             return tr;
         }
 
-        // Stream Filter State & Toolbar Sync
-        let activeStatusFilter = {{ (filter_status or '') | tojson }};
-        const filterEndpointEl = document.getElementById('filter-endpoint');
-        const filterSearchEl = document.getElementById('filter-search');
-        const statusChips = document.querySelectorAll('[data-status-chip]');
-        const kpiCards = document.querySelectorAll('[data-kpi-filter]');
+        function prependOrUpdateEventRow(evt) {
+            if (!eventsTbody || !evt || !evt.id) return;
+            const emptyRow = eventsTbody.querySelector('td[colspan="8"]');
+            if (emptyRow && emptyRow.parentElement) {
+                emptyRow.parentElement.remove();
+            }
+            const existing = document.getElementById(`event-row-${evt.id}`);
+            if (existing) existing.remove();
+            const row = buildEventRow(evt);
+            eventsTbody.insertBefore(row, eventsTbody.firstChild);
+            while (eventsTbody.children.length > 50) {
+                eventsTbody.lastElementChild.remove();
+            }
+            refreshEmitterCounts();
+            applyStreamFilters();
+        }
+        window.prependOrUpdateEventRow = prependOrUpdateEventRow;
+
+        function refreshEmitterCounts() {
+            if (!eventsTbody) return;
+            const totals = { stripe: 0, shopify: 0, github: 0, twilio: 0, generic: 0 };
+            eventsTbody.querySelectorAll('tr[id^="event-row-"]').forEach((row) => {
+                const p = normalizeProvider(row.dataset.provider);
+                totals[p] = (totals[p] || 0) + 1;
+            });
+            Object.keys(totals).forEach((key) => {
+                const el = document.getElementById(`emitter-count-${key}`);
+                if (el) el.textContent = String(totals[key]);
+            });
+        }
+
+        function pulseEmitterCell(provider) {
+            const norm = normalizeProvider(provider);
+            const cell = document.querySelector(`[data-emitter-filter="${norm}"]`);
+            if (!cell) return;
+            cell.dataset.pulse = 'idle';
+            void cell.offsetWidth;
+            cell.dataset.pulse = 'burst';
+            window.setTimeout(() => {
+                cell.dataset.pulse = 'idle';
+            }, 650);
+        }
+
+        function syncSelectionUi() {
+            const count = selectedEventIds.size;
+            // Re-query the button count span. Discharge rebuilds it via innerHTML.
+            const btnCountEl = document.getElementById('dlq-selected-btn-count');
+            if (dlqSelectedCount) dlqSelectedCount.textContent = String(count);
+            if (btnCountEl) btnCountEl.textContent = String(count);
+            if (dlqBatchBar) dlqBatchBar.hidden = count === 0;
+            if (selectAllCheckbox && eventsTbody) {
+                const visibleBoxes = Array.from(eventsTbody.querySelectorAll('tr[id^="event-row-"]:not([hidden]) [data-select-event]'));
+                selectAllCheckbox.checked = visibleBoxes.length > 0 && visibleBoxes.every((cb) => cb.checked);
+            }
+        }
+
+        function updateStasisContainmentState() {
+            const dlg = document.getElementById('dlq-dialog');
+            const inStasis = activeStatusFilter === 'dead_letter' || (dlg && dlg.open);
+            if (tableCard) tableCard.classList.toggle('dh-stasis-active', inStasis);
+            if (stasisModeBadge) stasisModeBadge.hidden = activeStatusFilter !== 'dead_letter';
+        }
 
         function updateFilterChipsUi() {
             statusChips.forEach((chip) => {
                 const isSelected = (chip.dataset.statusChip || '') === activeStatusFilter;
                 chip.setAttribute('aria-pressed', String(isSelected));
-                chip.className = isSelected
-                    ? 'px-2.5 py-1 rounded-lg text-xs font-semibold border transition bg-indigo-600 text-white border-indigo-500'
-                    : 'px-2.5 py-1 rounded-lg text-xs font-semibold border transition bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800';
             });
             kpiCards.forEach((card) => {
                 const kpiSt = card.dataset.kpiFilter || '';
                 const isSelected = kpiSt === '' ? !activeStatusFilter : kpiSt === activeStatusFilter;
                 card.setAttribute('aria-pressed', String(isSelected));
-                card.classList.toggle('ring-2', isSelected);
-                card.classList.toggle('ring-indigo-500', isSelected);
             });
+            emitterCells.forEach((cell) => {
+                const isSelected = (cell.dataset.emitterFilter || '') === activeProviderFilter;
+                cell.setAttribute('aria-pressed', String(isSelected));
+            });
+            updateStasisContainmentState();
         }
 
         function applyStreamFilters() {
@@ -643,20 +847,23 @@
 
             rows.forEach((row) => {
                 const stMatch = !activeStatusFilter || row.dataset.status === activeStatusFilter;
+                const provMatch = !activeProviderFilter || normalizeProvider(row.dataset.provider) === activeProviderFilter;
                 const epMatch = !epFilter || row.dataset.endpointId === epFilter;
                 const qMatch = !qFilter || (row.dataset.search || '').includes(qFilter);
-                const show = stMatch && epMatch && qMatch;
+                const show = stMatch && provMatch && epMatch && qMatch;
                 row.hidden = !show;
                 if (show) visibleCount++;
             });
 
             if (countLabel) {
-                if (activeStatusFilter || epFilter || qFilter) {
+                if (activeStatusFilter || activeProviderFilter || epFilter || qFilter) {
                     countLabel.textContent = `Showing ${visibleCount} of ${rows.length} events`;
                 } else {
                     countLabel.textContent = `Showing last ${rows.length} events`;
                 }
             }
+
+            syncSelectionUi();
 
             try {
                 const params = new URLSearchParams(window.location.search);
@@ -665,7 +872,7 @@
                 if (qFilter) params.set('q', qFilter); else params.delete('q');
                 const qs = params.toString();
                 window.history.replaceState(null, '', qs ? `${window.location.pathname}?${qs}` : window.location.pathname);
-            } catch (e) { /* Ignore history errors */ }
+            } catch (e) { /* Ignore history errors. */ }
         }
 
         statusChips.forEach((chip) => {
@@ -685,10 +892,19 @@
             });
         });
 
+        emitterCells.forEach((cell) => {
+            cell.addEventListener('click', () => {
+                const target = cell.dataset.emitterFilter || '';
+                activeProviderFilter = activeProviderFilter === target ? '' : target;
+                updateFilterChipsUi();
+                applyStreamFilters();
+            });
+        });
+
         if (filterEndpointEl) filterEndpointEl.addEventListener('change', applyStreamFilters);
         if (filterSearchEl) filterSearchEl.addEventListener('input', applyStreamFilters);
 
-        // Persist collapsible endpoints strip state in localStorage
+        // Persist collapsible endpoints strip state in localStorage.
         const epStrip = document.getElementById('endpoints-strip');
         if (epStrip) {
             try {
@@ -698,10 +914,10 @@
                 epStrip.addEventListener('toggle', () => {
                     try { localStorage.setItem('dh_ep_strip_open', String(epStrip.open)); } catch (e) {}
                 });
-            } catch (e) { /* Ignore storage errors */ }
+            } catch (e) { /* Ignore storage errors. */ }
         }
 
-        // Throttled screen-reader summary for incoming stream events
+        // Throttled screen-reader summary for incoming stream events.
         const srSummary = document.getElementById('sr-stream-summary');
         let srPendingCount = 0;
         let srTimer = null;
@@ -744,7 +960,7 @@
             flushScheduled = false;
             if (!eventsTbody || streamBuffer.length === 0) return;
 
-            const emptyRow = eventsTbody.querySelector('td[colspan="7"]');
+            const emptyRow = eventsTbody.querySelector('td[colspan="8"]');
             if (emptyRow && emptyRow.parentElement) {
                 emptyRow.parentElement.remove();
             }
@@ -763,6 +979,7 @@
                 eventsTbody.lastElementChild.remove();
             }
 
+            refreshEmitterCounts();
             applyStreamFilters();
             if (typeof window.refreshRelativeTimes === 'function') {
                 window.refreshRelativeTimes();
@@ -776,15 +993,26 @@
             requestAnimationFrame(flushStreamBuffer);
         }
 
+        function updateKpiDigit(el, value) {
+            if (!el) return;
+            const nextStr = String(value);
+            if (el.textContent.trim() === nextStr) return;
+            if (window.DeadHookHud && typeof window.DeadHookHud.scramble === 'function') {
+                window.DeadHookHud.scramble(el, nextStr, 220);
+            } else {
+                el.textContent = nextStr;
+            }
+        }
+
         async function fetchStatsNow() {
             try {
                 const res = await fetch('/api/stats');
                 if (!res.ok) return;
                 const s = await res.json();
-                if (kpiTotal) kpiTotal.textContent = String(s.total_events);
-                if (kpiDelivered) kpiDelivered.textContent = String(s.delivered_events);
-                if (kpiRetrying) kpiRetrying.textContent = String(s.retrying_events);
-                if (kpiDeadLetter) kpiDeadLetter.textContent = String(s.dead_letter_events);
+                updateKpiDigit(kpiTotal, s.total_events);
+                updateKpiDigit(kpiDelivered, s.delivered_events);
+                updateKpiDigit(kpiRetrying, s.retrying_events);
+                updateKpiDigit(kpiDeadLetter, s.dead_letter_events);
                 if (kpiSuccessRate) {
                     kpiSuccessRate.textContent = `${s.success_rate_percent.toFixed(1)}% delivery success rate`;
                 }
@@ -794,7 +1022,7 @@
                 if (batchReplayBtn) {
                     batchReplayBtn.hidden = s.dead_letter_events === 0;
                 }
-            } catch (e) { /* Ignore transient network errors */ }
+            } catch (e) { /* Ignore transient network errors. */ }
         }
 
         function scheduleStatsRefresh() {
@@ -805,6 +1033,7 @@
 
         function handleEventIngested(evt) {
             lastOk = Date.now();
+            pulseEmitterCell(evt ? evt.provider : 'generic');
             streamBuffer.push(evt);
             announceNewEventSr();
             if (isStreamHeld()) {
@@ -818,7 +1047,6 @@
         function handleEventUpdated(data) {
             lastOk = Date.now();
 
-            // Check if the event is still waiting in streamBuffer (not yet mounted in DOM)
             for (let i = 0; i < streamBuffer.length; i++) {
                 if (streamBuffer[i].id === data.event_id) {
                     streamBuffer[i].status = data.status;
@@ -844,8 +1072,8 @@
 
             if (attemptsCell) {
                 attemptsCell.innerHTML = `
-                    <span class="font-semibold">${data.attempts_count}</span>
-                    <span class="text-slate-400">/${data.max_retries || 5}</span>
+                    <span class="font-semibold text-white">${data.attempts_count}</span>
+                    <span class="text-slate-500">/${data.max_retries || 5}</span>
                 `;
             }
 
@@ -879,10 +1107,9 @@
                         last_error: ev.last_error
                     });
                 }
-            } catch (err) { /* Fallback request failed; retry on next interval */ }
+            } catch (err) { /* Retry on next poll interval. */ }
         }
 
-        // Event delegation for Replay buttons: reads current row status at click time
         if (eventsTbody) {
             eventsTbody.addEventListener('click', (e) => {
                 const btn = e.target.closest('[data-replay]');
@@ -890,6 +1117,15 @@
                 const row = btn.closest('tr');
                 const isDelivered = row ? row.dataset.status === 'delivered' : false;
                 replayEvent(btn.dataset.replay, isDelivered);
+            });
+
+            eventsTbody.addEventListener('change', (e) => {
+                const cb = e.target.closest('[data-select-event]');
+                if (!cb) return;
+                const id = cb.dataset.selectEvent;
+                if (cb.checked) selectedEventIds.add(id);
+                else selectedEventIds.delete(id);
+                syncSelectionUi();
             });
 
             eventsTbody.addEventListener('mouseleave', () => {
@@ -905,11 +1141,99 @@
             });
         }
 
+        if (selectAllCheckbox && eventsTbody) {
+            selectAllCheckbox.addEventListener('change', () => {
+                const checked = selectAllCheckbox.checked;
+                eventsTbody.querySelectorAll('tr[id^="event-row-"]:not([hidden]) [data-select-event]').forEach((cb) => {
+                    cb.checked = checked;
+                    const id = cb.dataset.selectEvent;
+                    if (checked) selectedEventIds.add(id);
+                    else selectedEventIds.delete(id);
+                });
+                syncSelectionUi();
+            });
+        }
+
+        if (dlqSelectAllBtn && eventsTbody) {
+            dlqSelectAllBtn.addEventListener('click', () => {
+                eventsTbody.querySelectorAll('tr[data-status="dead_letter"] [data-select-event]').forEach((cb) => {
+                    cb.checked = true;
+                    selectedEventIds.add(cb.dataset.selectEvent);
+                });
+                syncSelectionUi();
+            });
+        }
+
+        if (dlqClearBtn && eventsTbody) {
+            dlqClearBtn.addEventListener('click', () => {
+                selectedEventIds.clear();
+                eventsTbody.querySelectorAll('[data-select-event]').forEach((cb) => {
+                    cb.checked = false;
+                });
+                syncSelectionUi();
+            });
+        }
+
+        if (dlqDischargeSelectedBtn) {
+            dlqDischargeSelectedBtn.addEventListener('click', async () => {
+                const ids = Array.from(selectedEventIds);
+                if (ids.length === 0) return;
+
+                const hasDelivered = ids.some((id) => {
+                    const row = document.getElementById(`event-row-${id}`);
+                    return row && row.dataset.status === 'delivered';
+                });
+
+                const ok = window.DeadHookHud && typeof window.DeadHookHud.confirmModal === 'function'
+                    ? await window.DeadHookHud.confirmModal({
+                        title: 'DISCHARGE SELECTED EVENTS',
+                        message: hasDelivered
+                            ? `Replay ${ids.length} selected events? Already delivered items will be re-dispatched downstream.`
+                            : `Queue ${ids.length} selected webhook events for replay now?`,
+                        confirmLabel: `DISCHARGE ${ids.length}`,
+                        cancelLabel: 'ABORT',
+                        tone: 'amber',
+                    })
+                    : false;
+                if (!ok) return;
+
+                dlqDischargeSelectedBtn.disabled = true;
+                let succeeded = 0;
+                for (let i = 0; i < ids.length; i++) {
+                    const id = ids[i];
+                    dlqDischargeSelectedBtn.textContent = `[DISCHARGING ${i + 1}/${ids.length}...]`;
+                    const row = document.getElementById(`event-row-${id}`);
+                    const isDel = row ? row.dataset.status === 'delivered' : false;
+                    const resOk = await replayEvent(id, isDel, true);
+                    if (resOk) succeeded++;
+                }
+
+                selectedEventIds.clear();
+                if (eventsTbody) {
+                    eventsTbody.querySelectorAll('[data-select-event]').forEach((cb) => {
+                        cb.checked = false;
+                    });
+                }
+                dlqDischargeSelectedBtn.disabled = false;
+                dlqDischargeSelectedBtn.innerHTML = '[DISCHARGE SELECTED (<span id="dlq-selected-btn-count" class="tabular-nums">0</span>)]';
+                syncSelectionUi();
+                showToast(`Queued ${succeeded}/${ids.length} selected webhooks for replay`, succeeded > 0 ? 'success' : 'error');
+            });
+        }
+
+        if (dlqOpenPacedBtn) {
+            dlqOpenPacedBtn.addEventListener('click', () => {
+                if (typeof window.openDlqDialog === 'function') {
+                    window.openDlqDialog();
+                }
+            });
+        }
+
         if (streamToggleBtn) {
             streamToggleBtn.addEventListener('click', () => {
                 isStreamPaused = !isStreamPaused;
                 streamToggleBtn.setAttribute('aria-pressed', String(isStreamPaused));
-                streamToggleBtn.textContent = isStreamPaused ? 'Resume stream' : 'Pause stream';
+                streamToggleBtn.textContent = isStreamPaused ? '[RESUME STREAM]' : '[PAUSE STREAM]';
                 if (!isStreamPaused && streamBuffer.length > 0) {
                     scheduleFlush();
                 }
@@ -922,31 +1246,165 @@
             });
         }
 
-        // Scoped Dead-Letter Queue release dialog
+        // Scoped Stasis Containment batch DLQ release dialog.
         const dlqDialog = document.getElementById('dlq-dialog');
         const dlqScopeSelect = document.getElementById('dlq-scope');
+        const dlqDestSelect = document.getElementById('dlq-destination');
+        const dlqFromInput = document.getElementById('dlq-from');
+        const dlqToInput = document.getElementById('dlq-to');
+        const dlqLimitInput = document.getElementById('dlq-limit');
+        const dlqRateInput = document.getElementById('dlq-rate');
+        const dlqRateVal = document.getElementById('dlq-rate-val');
+        const dlqEtaReadout = document.getElementById('dlq-eta-readout');
         const dlqCountBtn = document.getElementById('dlq-count-btn');
         const dlqConfirmBtn = document.getElementById('dlq-confirm-btn');
+        const dlqTrack = document.getElementById('dlq-discharge-track');
+        const dlqFill = document.getElementById('dlq-discharge-fill');
+        const dlqLabel = document.getElementById('dlq-discharge-label');
+        const dlqThumb = document.getElementById('dlq-discharge-thumb');
+        const dlqWindowChips = document.querySelectorAll('[data-dlq-window]');
+
+        let endpointsMap = [];
+        try {
+            const rawEps = document.getElementById('dh-endpoints-data');
+            if (rawEps) endpointsMap = JSON.parse(rawEps.textContent || '[]');
+        } catch (e) { endpointsMap = []; }
+
+        let currentScopeDlqCount = Number({{ stats.dead_letter | int }});
+        let armTimer = null;
+        let isArmed = false;
+
+        function populateDestinationOptions(epId) {
+            if (!dlqDestSelect) return;
+            dlqDestSelect.replaceChildren();
+            const baseOpt = document.createElement('option');
+            baseOpt.value = '';
+            baseOpt.textContent = epId ? 'Primary + all targets' : 'Select endpoint first';
+            dlqDestSelect.appendChild(baseOpt);
+
+            const ep = endpointsMap.find((item) => item.id === epId);
+            if (!ep || !ep.destinations || ep.destinations.length === 0) {
+                dlqDestSelect.disabled = true;
+                return;
+            }
+            ep.destinations.forEach((dst) => {
+                const opt = document.createElement('option');
+                opt.value = dst.id;
+                opt.textContent = dst.name;
+                dlqDestSelect.appendChild(opt);
+            });
+            dlqDestSelect.disabled = false;
+        }
+
+        function updateDischargeEta() {
+            const limit = Math.max(1, Math.min(1000, parseInt(dlqLimitInput ? dlqLimitInput.value : '100', 10) || 100));
+            const rate = Math.max(0.1, Math.min(50.0, parseFloat(dlqRateInput ? dlqRateInput.value : '5.0') || 5.0));
+            if (dlqRateVal) dlqRateVal.textContent = `${rate.toFixed(1)} req/s`;
+            const targetCount = Math.min(currentScopeDlqCount, limit);
+            const durationSec = targetCount <= 1 ? 0 : (targetCount - 1) / rate;
+            if (dlqEtaReadout) {
+                dlqEtaReadout.textContent = `DISCHARGE DURATION ≈ ${durationSec.toFixed(1)}s`;
+            }
+            const hasCandidates = currentScopeDlqCount > 0;
+            if (dlqConfirmBtn) dlqConfirmBtn.disabled = !hasCandidates;
+            if (dlqTrack) dlqTrack.dataset.disabled = String(!hasCandidates);
+        }
 
         async function updateDlqScopeCount() {
-            if (!dlqScopeSelect || !dlqCountBtn || !dlqConfirmBtn) return;
+            if (!dlqScopeSelect || !dlqCountBtn) return;
             const epId = dlqScopeSelect.value;
             const url = epId ? `/api/stats?endpoint_id=${encodeURIComponent(epId)}` : '/api/stats';
             try {
                 const res = await fetch(url);
                 if (!res.ok) return;
                 const s = await res.json();
-                const count = Number(s.dead_letter_events || 0);
-                dlqCountBtn.textContent = String(count);
-                dlqConfirmBtn.disabled = count === 0;
-            } catch (e) { /* Ignore transient error */ }
+                currentScopeDlqCount = Number(s.dead_letter_events || 0);
+                dlqCountBtn.textContent = String(currentScopeDlqCount);
+                // Re-query the count span. resetDischargeControls rebuilds it via innerHTML.
+                const confirmCountEl = document.getElementById('dlq-confirm-count');
+                if (confirmCountEl) confirmCountEl.textContent = String(currentScopeDlqCount);
+                updateDischargeEta();
+            } catch (e) { /* Ignore transient error. */ }
+        }
+
+        function toUtcInputValue(dateObj) {
+            return dateObj.toISOString().slice(0, 16);
+        }
+
+        function resetDischargeControls() {
+            isArmed = false;
+            if (armTimer) {
+                clearTimeout(armTimer);
+                armTimer = null;
+            }
+            if (dlqThumb) dlqThumb.style.left = '1px';
+            if (dlqFill) dlqFill.style.width = '0px';
+            if (dlqLabel) dlqLabel.textContent = 'SLIDE TO DISCHARGE STASIS QUEUE >>';
+            if (dlqConfirmBtn) {
+                dlqConfirmBtn.innerHTML = `[DISCHARGE <span id="dlq-confirm-count" class="tabular-nums">${currentScopeDlqCount}</span> EVENTS]`;
+            }
+        }
+
+        async function executeBatchReplay() {
+            if (!dlqConfirmBtn) return;
+            const epId = dlqScopeSelect ? dlqScopeSelect.value : '';
+            const destId = dlqDestSelect ? dlqDestSelect.value : '';
+            const fromVal = dlqFromInput && dlqFromInput.value ? `${dlqFromInput.value}:00Z` : null;
+            const toVal = dlqToInput && dlqToInput.value ? `${dlqToInput.value}:00Z` : null;
+            const limitVal = Math.max(1, Math.min(1000, parseInt(dlqLimitInput ? dlqLimitInput.value : '100', 10) || 100));
+            const rateVal = Math.max(0.1, Math.min(50.0, parseFloat(dlqRateInput ? dlqRateInput.value : '5.0') || 5.0));
+
+            if (fromVal && toVal && Date.parse(fromVal) > Date.parse(toVal)) {
+                showToast('From UTC timestamp must precede To UTC timestamp', 'error');
+                resetDischargeControls();
+                return;
+            }
+
+            dlqConfirmBtn.disabled = true;
+            if (dlqLabel && window.DeadHookHud && typeof window.DeadHookHud.scramble === 'function') {
+                window.DeadHookHud.scramble(dlqLabel, '[DISCHARGING STASIS QUEUE...]', 240);
+            }
+
+            try {
+                const res = await fetch('/api/events/batch-replay', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        status: 'dead_letter',
+                        endpoint_id: epId || null,
+                        destination_id: destId || null,
+                        from_date: fromVal,
+                        to_date: toVal,
+                        limit: limitVal,
+                        rate_limit_per_second: rateVal,
+                    }),
+                });
+                const data = await res.json();
+                if (dlqDialog) dlqDialog.close();
+                if (res.ok) {
+                    reloadWithToast(data.message);
+                } else {
+                    showToast(data.detail || 'Batch replay failed', 'error');
+                }
+            } catch (err) {
+                if (dlqDialog) dlqDialog.close();
+                showToast('Error executing batch replay', 'error');
+            } finally {
+                resetDischargeControls();
+                updateDischargeEta();
+            }
         }
 
         window.openDlqDialog = function () {
             if (!dlqDialog) return;
+            resetDischargeControls();
+            if (dlqScopeSelect) {
+                populateDestinationOptions(dlqScopeSelect.value);
+            }
             if (typeof dlqDialog.showModal === 'function') {
                 dlqDialog.showModal();
             }
+            updateStasisContainmentState();
             updateDlqScopeCount();
         };
 
@@ -954,36 +1412,95 @@
             dlqDialog.addEventListener('click', (e) => {
                 if (e.target === dlqDialog) dlqDialog.close();
             });
+            dlqDialog.addEventListener('close', () => {
+                resetDischargeControls();
+                updateStasisContainmentState();
+            });
         }
+
         if (dlqScopeSelect) {
-            dlqScopeSelect.addEventListener('change', updateDlqScopeCount);
+            dlqScopeSelect.addEventListener('change', () => {
+                populateDestinationOptions(dlqScopeSelect.value);
+                updateDlqScopeCount();
+            });
         }
-        if (dlqConfirmBtn) {
-            dlqConfirmBtn.addEventListener('click', async () => {
-                const epId = dlqScopeSelect ? dlqScopeSelect.value : '';
-                dlqConfirmBtn.disabled = true;
-                try {
-                    const res = await fetch('/api/events/batch-replay', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                            status: 'dead_letter',
-                            endpoint_id: epId || null
-                        })
-                    });
-                    const data = await res.json();
-                    if (dlqDialog) dlqDialog.close();
-                    if (res.ok) {
-                        reloadWithToast(data.message);
-                    } else {
-                        showToast(data.detail || "Batch replay failed", "error");
-                    }
-                } catch (err) {
-                    if (dlqDialog) dlqDialog.close();
-                    showToast("Error executing batch replay", "error");
-                } finally {
-                    dlqConfirmBtn.disabled = false;
+        if (dlqLimitInput) dlqLimitInput.addEventListener('input', updateDischargeEta);
+        if (dlqRateInput) dlqRateInput.addEventListener('input', updateDischargeEta);
+
+        dlqWindowChips.forEach((chip) => {
+            chip.addEventListener('click', () => {
+                const preset = chip.dataset.dlqWindow;
+                const now = new Date();
+                if (preset === 'all') {
+                    if (dlqFromInput) dlqFromInput.value = '';
+                    if (dlqToInput) dlqToInput.value = '';
+                    return;
                 }
+                const offsetMs = preset === '1h'
+                    ? 3600 * 1000
+                    : preset === '24h'
+                        ? 24 * 3600 * 1000
+                        : 7 * 24 * 3600 * 1000;
+                if (dlqFromInput) dlqFromInput.value = toUtcInputValue(new Date(now.getTime() - offsetMs));
+                if (dlqToInput) dlqToInput.value = toUtcInputValue(now);
+            });
+        });
+
+        // Pointer slide-to-discharge gesture.
+        if (dlqTrack && dlqThumb && dlqFill && dlqLabel) {
+            let dragging = false;
+            let startX = 0;
+            let maxOffset = 0;
+
+            dlqThumb.addEventListener('pointerdown', (e) => {
+                if (dlqTrack.dataset.disabled === 'true') return;
+                dragging = true;
+                startX = e.clientX - dlqThumb.offsetLeft;
+                maxOffset = Math.max(1, dlqTrack.clientWidth - dlqThumb.offsetWidth - 2);
+                dlqThumb.setPointerCapture(e.pointerId);
+            });
+
+            dlqThumb.addEventListener('pointermove', (e) => {
+                if (!dragging) return;
+                const rawLeft = Math.max(1, Math.min(maxOffset, e.clientX - startX));
+                const ratio = rawLeft / maxOffset;
+                dlqThumb.style.left = `${rawLeft}px`;
+                dlqFill.style.width = `${Math.round(ratio * 100)}%`;
+                if (ratio >= 0.92) {
+                    dragging = false;
+                    dlqThumb.style.left = `${maxOffset}px`;
+                    dlqFill.style.width = '100%';
+                    executeBatchReplay();
+                }
+            });
+
+            function endSlide() {
+                if (!dragging) return;
+                dragging = false;
+                dlqThumb.style.left = '1px';
+                dlqFill.style.width = '0px';
+            }
+            dlqThumb.addEventListener('pointerup', endSlide);
+            dlqThumb.addEventListener('pointercancel', endSlide);
+        }
+
+        // Accessible keyboard 2-step confirmation button.
+        if (dlqConfirmBtn) {
+            dlqConfirmBtn.addEventListener('click', () => {
+                if (currentScopeDlqCount <= 0) return;
+                if (!isArmed) {
+                    isArmed = true;
+                    dlqConfirmBtn.textContent = '[ARMED — PRESS AGAIN TO CONFIRM]';
+                    armTimer = window.setTimeout(() => {
+                        resetDischargeControls();
+                    }, 4000);
+                    return;
+                }
+                if (armTimer) {
+                    clearTimeout(armTimer);
+                    armTimer = null;
+                }
+                executeBatchReplay();
             });
         }
 
@@ -995,7 +1512,7 @@
                 ws = new WebSocket(wsUrl);
 
                 ws.onopen = function () {
-                    setStatus(true, "Live stream active");
+                    setStatus(true, 'Live stream active');
                     reconnectDelay = 2000;
                     lastOk = Date.now();
                     if (pollingInterval) {
@@ -1013,16 +1530,16 @@
                             handleEventUpdated(data);
                         }
                     } catch (e) {
-                        console.debug("Failed to parse WS frame:", e);
+                        console.debug('Failed to parse WS frame:', e);
                     }
                 };
 
                 ws.onerror = function () {
-                    setStatus(false, "Live stream interrupted · Polling active");
+                    setStatus(false, 'Live stream interrupted · Polling active');
                 };
 
                 ws.onclose = function () {
-                    setStatus(false, "Reconnecting live stream... · Polling active");
+                    setStatus(false, 'Reconnecting live stream... · Polling active');
                     if (!pollingInterval) {
                         pollingInterval = setInterval(pollFallback, FALLBACK_POLL_MS);
                     }
@@ -1030,7 +1547,7 @@
                     reconnectDelay = Math.min(reconnectDelay * 1.5, 15000);
                 };
             } catch (err) {
-                setStatus(false, "Connection failed · Polling active");
+                setStatus(false, 'Connection failed · Polling active');
                 if (!pollingInterval) {
                     pollingInterval = setInterval(pollFallback, FALLBACK_POLL_MS);
                 }
@@ -1038,17 +1555,16 @@
             }
         }
 
-        // Initialize WebSocket connection
+        updateFilterChipsUi();
+        updateDischargeEta();
         connectWebSocket();
 
-        // Keepalive ping every 25s
         setInterval(() => {
             if (ws && ws.readyState === WebSocket.OPEN) {
-                ws.send(JSON.stringify({ type: "ping" }));
+                ws.send(JSON.stringify({ type: 'ping' }));
             }
         }, 25000);
 
-        // Update relative age label
         setInterval(() => {
             if (!liveAge) return;
             const s = Math.round((Date.now() - lastOk) / 1000);
