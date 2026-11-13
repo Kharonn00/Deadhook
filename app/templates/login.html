@@ -26,13 +26,11 @@
             </div>
 
             <div id="error-alert" role="alert"
-                 class="hidden w-full dh-badge dh-badge--crimson justify-start text-left py-2.5 px-3 text-xs"
-                 style="white-space: normal; text-transform: none; letter-spacing: 0.02em; border-left: 2px solid var(--dh-crimson);"></div>
+                 class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
 
             {% if error_msg %}
             <div role="alert"
-                 class="w-full dh-badge dh-badge--crimson justify-start text-left py-2.5 px-3 text-xs"
-                 style="white-space: normal; text-transform: none; letter-spacing: 0.02em; border-left: 2px solid var(--dh-crimson);">
+                 class="w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs">
                 {{ error_msg }}
             </div>
             {% endif %}
@@ -135,17 +133,11 @@
         const DEFAULT_LABEL = 'Log In';
 
         function setReticle(colorCss) {
-            if (!frame) return;
-            frame.style.setProperty('--dh-reticle', colorCss);
-            frame.style.setProperty('--dh-card-accent', colorCss);
+            if (window.DeadHookHud) window.DeadHookHud.setReticle(colorCss, frame);
         }
 
         function triggerShake() {
-            if (!frame) return;
-            frame.classList.remove('dh-shake');
-            void frame.offsetWidth;
-            frame.classList.add('dh-shake');
-            window.setTimeout(() => frame.classList.remove('dh-shake'), 220);
+            if (window.DeadHookHud) window.DeadHookHud.triggerShake(frame);
         }
 
         function setControlsDisabled(disabled) {

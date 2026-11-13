@@ -148,6 +148,7 @@
                     <button id="payload-diff-btn" type="button" aria-pressed="false" class="dh-mode-tab">[DIFF // INBOUND -&gt; OUTBOUND]</button>
                     {% endif %}
                 </div>
+                <button id="wrap-payload-btn" type="button" aria-pressed="true" class="dh-btn-ghost dh-btn-micro dh-touch">[WRAP: ON]</button>
                 <button id="copy-payload-btn" type="button" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY PAYLOAD]</button>
             </div>
         </header>
@@ -161,7 +162,7 @@
             </div>
             <div id="payload-viewer-region" tabindex="0" role="region" aria-label="Webhook payload viewer" class="dh-code-well">
                 <pre id="payload-content" class="sr-only">{{ event.payload_text }}</pre>
-                <table class="dh-code-table">
+                <table id="payload-code-table" class="dh-code-table">
                     <tbody id="payload-lines-tbody"></tbody>
                 </table>
             </div>
@@ -517,6 +518,18 @@
                     ? prettyText
                     : (currentMode === 'diff' && transformedRawText !== null ? transformedRawText : exactRawText);
                 copyToClipboard(textToCopy);
+            });
+        }
+
+        const wrapBtn = document.getElementById('wrap-payload-btn');
+        const codeTable = document.getElementById('payload-code-table');
+        if (wrapBtn && codeTable) {
+            wrapBtn.addEventListener('click', () => {
+                const isWrapped = wrapBtn.getAttribute('aria-pressed') === 'true';
+                const nextWrapped = !isWrapped;
+                wrapBtn.setAttribute('aria-pressed', String(nextWrapped));
+                wrapBtn.textContent = nextWrapped ? '[WRAP: ON]' : '[WRAP: OFF]';
+                codeTable.classList.toggle('dh-code-table--nowrap', !nextWrapped);
             });
         }
 

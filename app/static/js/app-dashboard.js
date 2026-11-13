@@ -24,13 +24,17 @@ function triggerRowReplayFeedback(eventId) {
 }
 
 async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = false) {
-    // Ask the operator before replaying an already delivered event.
-    if (alreadyDelivered && !skipConfirm) {
+    // Require confirmation for delivered events or mobile touch taps to prevent accidental replay.
+    const isCoarseOrMobile = typeof window.matchMedia === 'function'
+        && window.matchMedia('(pointer: coarse), (max-width: 767px)').matches;
+    if (!skipConfirm && (alreadyDelivered || isCoarseOrMobile)) {
         const confirmed = window.DeadHookHud && typeof window.DeadHookHud.confirmModal === 'function'
             ? await window.DeadHookHud.confirmModal({
-                title: 'REPLAY DELIVERED EVENT',
-                message: 'This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?',
-                confirmLabel: 'REPLAY ANYWAY',
+                title: alreadyDelivered ? 'REPLAY DELIVERED EVENT' : 'CONFIRM EVENT REPLAY',
+                message: alreadyDelivered
+                    ? 'This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?'
+                    : `Queue webhook event ${eventId} for immediate downstream replay?`,
+                confirmLabel: alreadyDelivered ? 'REPLAY ANYWAY' : 'QUEUE REPLAY',
                 cancelLabel: 'ABORT',
                 tone: 'amber',
             })

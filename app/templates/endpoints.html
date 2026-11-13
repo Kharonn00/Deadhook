@@ -26,7 +26,7 @@
     </nav>
 
     <!-- Section 01: Create & Manage Endpoints -->
-    <section id="sec-endpoints" class="space-y-6">
+    <section id="sec-endpoints" class="space-y-6 scroll-mt-32">
         <!-- Create New Endpoint Form -->
         <div class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <div class="dh-hud-frame-head flex-wrap">
@@ -524,7 +524,7 @@
     </section>
 
     <!-- Section 02: Developer API Keys -->
-    <section id="api-keys" class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden">
+    <section id="api-keys" class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden scroll-mt-32">
         <div class="dh-hud-frame-head flex-wrap">
             <span class="dh-hud-frame-title">[02 // DEVELOPER API KEYS]</span>
             <button type="button" onclick="openCreateKeyModal()" class="dh-btn-primary dh-btn-micro dh-touch">
@@ -542,7 +542,7 @@
     </section>
 
     <!-- Section 03: Retention Sweeper -->
-    <section id="sec-retention" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+    <section id="sec-retention" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
         <div class="dh-hud-frame-head flex-wrap">
             <span class="dh-hud-frame-title">[03 // RETENTION SWEEPER &amp; COLD ARCHIVE]</span>
             <span class="dh-badge dh-badge--muted">PLAN: {{ user.plan | upper }}</span>
@@ -575,7 +575,7 @@
     </section>
 
     <!-- Section 04: Operator Security & 2FA -->
-    <section id="sec-security" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+    <section id="sec-security" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
         <div class="dh-hud-frame-head flex-wrap">
             <span class="dh-hud-frame-title">[04 // OPERATOR SECURITY &amp; TOTP 2FA]</span>
             <span id="twofa-status-badge" class="dh-badge {{ 'dh-badge--cyan' if user.is_totp_enabled else 'dh-badge--amber' }}">
@@ -982,10 +982,11 @@
     });
 
     async function pollEndpointTelemetry() {
-        const cards = document.querySelectorAll('[data-endpoint-card]');
-        for (const card of cards) {
+        if (document.hidden) return;
+        const cards = Array.from(document.querySelectorAll('[data-endpoint-card]'));
+        await Promise.all(cards.map(async (card) => {
             const epId = card.dataset.endpointCard;
-            if (!epId) continue;
+            if (!epId) return;
             try {
                 const [cbRes, latRes] = await Promise.all([
                     fetch(`/api/endpoints/${encodeURIComponent(epId)}/circuit`),
@@ -1033,7 +1034,7 @@
                     }
                 }
             } catch (e) { /* Ignore transient polling errors. */ }
-        }
+        }));
     }
 
     async function validateMtlsInputs(certId, keyId, caId, resultId) {

@@ -572,8 +572,28 @@ export class TwoStageHudController {
     window.addEventListener(
       'keydown',
       (evt) => {
-        if (evt.key === 'Escape' && this.isModalOpen) {
+        if (!this.isModalOpen) return;
+        if (evt.key === 'Escape') {
           this.closeDossier();
+          return;
+        }
+        if (evt.key === 'Tab' && this.modalEl) {
+          const focusables = Array.from(
+            this.modalEl.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          ).filter((el) => el.offsetParent !== null);
+          if (focusables.length === 0) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (evt.shiftKey && (active === first || !this.modalEl.contains(active))) {
+            evt.preventDefault();
+            last.focus();
+          } else if (!evt.shiftKey && (active === last || !this.modalEl.contains(active))) {
+            evt.preventDefault();
+            first.focus();
+          }
         }
       },
       { signal }

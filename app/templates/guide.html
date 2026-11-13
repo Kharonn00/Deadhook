@@ -27,10 +27,10 @@
             <nav aria-label="Table of Contents" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
                     <span class="dh-hud-frame-title">[INDEX // TOC]</span>
-                    <button type="button" onclick="toggleToc()" id="toc-toggle-btn" class="dh-touch dh-btn-micro font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">[hide]</button>
+                    <button type="button" onclick="toggleToc()" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">[show]</button>
                 </header>
                 <div class="dh-hud-frame-body p-3">
-                    <ol id="toc-list" class="space-y-1.5 font-mono text-xs text-slate-300">
+                    <ol id="toc-list" class="hidden lg:block space-y-1.5 font-mono text-xs text-slate-300">
                         <li>
                             <a href="#section-1" data-toc-link="section-1" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">1. System Architecture</a>
                             <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
@@ -729,13 +729,9 @@
         const list = document.getElementById('toc-list');
         const btn = document.getElementById('toc-toggle-btn');
         if (!list || !btn) return;
-        if (list.hidden) {
-            list.hidden = false;
-            btn.textContent = '[hide]';
-        } else {
-            list.hidden = true;
-            btn.textContent = '[show]';
-        }
+        const isHidden = list.classList.toggle('hidden');
+        btn.setAttribute('aria-expanded', String(!isHidden));
+        btn.textContent = isHidden ? '[show]' : '[hide]';
     }
 
     function filterProvider(provider) {

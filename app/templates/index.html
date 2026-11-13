@@ -14,7 +14,7 @@
   {% endif %}
 {% endfor %}
 
-<div id="live-region" class="space-y-6 pb-20">
+<div id="live-region" class="space-y-6 pb-32">
     <!-- Command Header & Live WebSocket Strip -->
     <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div class="space-y-1.5">
@@ -402,11 +402,11 @@
                                 {% else %}
                                 <p class="text-xs text-slate-400">Send a test webhook to <span class="text-cyan-300 font-semibold">{{ endpoints[0].name }}</span> to watch live ingestion and delivery:</p>
                                 <div class="bg-black/80 border border-white/15 p-2.5 text-left font-mono text-xs text-slate-300 flex items-center justify-between gap-2 min-w-0">
-                                    <code id="empty-curl-snippet" class="truncate min-w-0 flex-1">curl -X POST {{ base_url }}/wh/{{ endpoints[0].secret_token }} -H "Content-Type: application/json" -d '{"type":"order.created","order_id":"ord_demo_101"}'</code>
+                                    <code id="empty-curl-snippet" class="truncate min-w-0 flex-1">curl -X POST {{ base_url }}/wh/{{ endpoints[0].slug }} -H "Content-Type: application/json" -d '{"type":"order.created","order_id":"ord_demo_101"}'</code>
                                     <button type="button" onclick="copyToClipboard(document.getElementById('empty-curl-snippet').textContent)" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                                 </div>
                                 <div>
-                                    <button type="button" onclick="sendTestWebhook('{{ endpoints[0].secret_token }}')" class="dh-btn-primary dh-touch">
+                                    <button type="button" onclick="sendTestWebhook('{{ endpoints[0].slug }}')" class="dh-btn-primary dh-touch">
                                         [SEND TEST WEBHOOK]
                                     </button>
                                 </div>
@@ -560,6 +560,8 @@
         let statsDebounceTimer = null;
 
         const streamBuffer = [];
+        const STREAM_BUFFER_CAP = 50;
+        let streamBufferedTotal = 0;
         let isStreamPaused = false;
         let flushScheduled = false;
         const selectedEventIds = new Set();
@@ -620,8 +622,8 @@
 
         function updateNewEventsPill() {
             if (!newEventsPill || !newEventsCount) return;
-            if (streamBuffer.length > 0) {
-                newEventsCount.textContent = String(streamBuffer.length);
+            if (streamBufferedTotal > 0) {
+                newEventsCount.textContent = String(streamBufferedTotal);
                 newEventsPill.hidden = false;
             } else {
                 newEventsPill.hidden = true;
@@ -667,16 +669,25 @@
             return `<span class="text-slate-500">${statusVal === 'delivered' ? 'OK' : 'PENDING'}</span>`;
         }
 
+        const providerIconCache = new Map();
         function createProviderBadge(provider) {
             const norm = normalizeProvider(provider);
-            const icons = {
-                stripe: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M11.5 5.2c0-.9-.9-1.4-2.3-1.4-1.7 0-3.2.6-3.2 2.1 0 2.5 5.8 1.5 5.8 4.4 0 1.6-1.5 2.5-3.6 2.5-1.5 0-3-.5-4-1.2" stroke-linecap="round"/><path d="M8 1.5v13" stroke-linecap="round"/></svg>',
-                shopify: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4.2 4.5 3 13.5h10L11.8 4.5H4.2Z" stroke-linejoin="round"/><path d="M6 4.5a2 2 0 1 1 4 0"/><path d="M8.5 7.2 7 9.5h2l-1.5 2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-                github: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 2a6 6 0 0 0-1.9 11.7c.3.1.4-.1.4-.3v-1.2c-1.7.4-2-.8-2-.8-.3-.7-.7-.9-.7-.9-.6-.4 0-.4 0-.4.6 0 1 .7 1 .7.6 1 1.5.7 1.8.5.1-.4.2-.7.4-.9-1.3-.1-2.7-.7-2.7-3 0-.7.2-1.2.6-1.6-.1-.2-.3-.8.1-1.6 0 0 .5-.2 1.7.6a5.8 5.8 0 0 1 3 0c1.2-.8 1.7-.6 1.7-.6.3.8.1 1.4.1 1.6.4.4.6.9.6 1.6 0 2.3-1.4 2.9-2.7 3 .2.2.4.6.4 1.2v1.8c0 .2.1.4.4.3A6 6 0 0 0 8 2Z"/></svg>',
-                twilio: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6"/><circle cx="6" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="10" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="6" cy="10" r="1.1" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>',
-                generic: '<svg class="dh-provider-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8l1-5.5Z" stroke-linejoin="round"/></svg>',
-            };
-            return `<span class="dh-provider-tag dh-provider-tag--${norm}">${icons[norm]}<span class="dh-provider-code">${norm.toUpperCase()}</span></span>`;
+            let iconHtml = providerIconCache.get(norm);
+            if (iconHtml === undefined) {
+                const srcSvg = document.querySelector(`#emitter-pulse-bar [data-emitter-filter="${norm}"] svg`);
+                if (srcSvg) {
+                    const clone = srcSvg.cloneNode(true);
+                    clone.setAttribute('width', '12');
+                    clone.setAttribute('height', '12');
+                    clone.setAttribute('class', 'dh-provider-icon');
+                    clone.removeAttribute('style');
+                    iconHtml = clone.outerHTML;
+                } else {
+                    iconHtml = '';
+                }
+                providerIconCache.set(norm, iconHtml);
+            }
+            return `<span class="dh-provider-tag dh-provider-tag--${norm}">${iconHtml}<span class="dh-provider-code">${norm.toUpperCase()}</span></span>`;
         }
 
         function buildEventRow(evt) {
@@ -808,6 +819,7 @@
             if (dlqSelectedCount) dlqSelectedCount.textContent = String(count);
             if (btnCountEl) btnCountEl.textContent = String(count);
             if (dlqBatchBar) dlqBatchBar.hidden = count === 0;
+            document.body.classList.toggle('dh-batch-bar-open', count > 0);
             if (selectAllCheckbox && eventsTbody) {
                 const visibleBoxes = Array.from(eventsTbody.querySelectorAll('tr[id^="event-row-"]:not([hidden]) [data-select-event]'));
                 selectAllCheckbox.checked = visibleBoxes.length > 0 && visibleBoxes.every((cb) => cb.checked);
@@ -966,6 +978,7 @@
             }
 
             const batch = streamBuffer.splice(0, streamBuffer.length);
+            streamBufferedTotal = 0;
             const frag = document.createDocumentFragment();
             for (let i = batch.length - 1; i >= 0; i--) {
                 const evt = batch[i];
@@ -1034,7 +1047,11 @@
         function handleEventIngested(evt) {
             lastOk = Date.now();
             pulseEmitterCell(evt ? evt.provider : 'generic');
+            if (streamBuffer.length >= STREAM_BUFFER_CAP) {
+                streamBuffer.shift();
+            }
             streamBuffer.push(evt);
+            streamBufferedTotal++;
             announceNewEventSr();
             if (isStreamHeld()) {
                 updateNewEventsPill();
@@ -1560,13 +1577,14 @@
         connectWebSocket();
 
         setInterval(() => {
+            if (document.hidden) return;
             if (ws && ws.readyState === WebSocket.OPEN) {
                 ws.send(JSON.stringify({ type: 'ping' }));
             }
         }, 25000);
 
         setInterval(() => {
-            if (!liveAge) return;
+            if (document.hidden || !liveAge) return;
             const s = Math.round((Date.now() - lastOk) / 1000);
             liveAge.textContent = s < 3 ? 'just now' : s + ' s ago';
         }, 1000);

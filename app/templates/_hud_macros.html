@@ -66,8 +66,8 @@
 {% macro masked_kv_row(key, value, force_mask=False, copyable=True) %}
 {%- set key_str = key | string -%}
 {%- set norm_key = key_str | trim | lower | replace('-', '_') -%}
-{%- set exact_keys = ['auth', 'authorization', 'bearer', 'cookie', 'key', 'sig'] -%}
-{%- set part_keys = ['token', 'secret', 'password', 'passwd', 'api_key', 'apikey', 'credential', 'signature', 'private_key', 'access_key'] -%}
+{%- set exact_keys = ['auth', 'authorization', 'bearer', 'cookie', 'set_cookie', 'proxy_authorization', 'key', 'sig', 'x_csrf_token', 'x_xsrf_token'] -%}
+{%- set part_keys = ['token', 'secret', 'password', 'passwd', 'api_key', 'apikey', 'credential', 'signature', 'hmac', 'private_key', 'access_key'] -%}
 {%- set ns = namespace(sensitive=force_mask or (norm_key in exact_keys)) -%}
 {%- if not ns.sensitive -%}
   {%- for part in part_keys -%}

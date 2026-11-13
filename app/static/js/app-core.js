@@ -165,8 +165,12 @@ function escapeHtml(str) {
         'authorization',
         'bearer',
         'cookie',
+        'set_cookie',
+        'proxy_authorization',
         'key',
         'sig',
+        'x_csrf_token',
+        'x_xsrf_token',
     ]);
     const SENSITIVE_PARTS = [
         'token',
@@ -177,6 +181,7 @@ function escapeHtml(str) {
         'apikey',
         'credential',
         'signature',
+        'hmac',
         'private_key',
         'access_key',
     ];
@@ -440,6 +445,26 @@ function escapeHtml(str) {
         });
     }
 
+    function setReticle(colorCss, target = 'auth-frame') {
+        const el = typeof target === 'string'
+            ? (document.getElementById(target) || document.querySelector(target))
+            : target;
+        if (!el) return;
+        el.style.setProperty('--dh-reticle', colorCss);
+        el.style.setProperty('--dh-card-accent', colorCss);
+    }
+
+    function triggerShake(target = 'auth-frame') {
+        const el = typeof target === 'string'
+            ? (document.getElementById(target) || document.querySelector(target))
+            : target;
+        if (!el) return;
+        el.classList.remove('dh-shake');
+        void el.offsetWidth;
+        el.classList.add('dh-shake');
+        window.setTimeout(() => el.classList.remove('dh-shake'), 220);
+    }
+
     window.DeadHookHud = {
         scramble,
         confirmModal,
@@ -448,5 +473,7 @@ function escapeHtml(str) {
         isSensitiveKey,
         maskSecret,
         bindSecretToggles,
+        setReticle,
+        triggerShake,
     };
 })();
