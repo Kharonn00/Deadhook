@@ -671,7 +671,7 @@
 </div>
 
 <!-- Dialog for One-Time Outbound Signing Secret Reveal -->
-<dialog id="signing-secret-modal" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+<dialog id="signing-secret-modal" closedby="any" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
         <span id="signing-secret-title" class="dh-hud-frame-title">[ROTATED // X-DEADHOOK-SIGNATURE SECRET]</span>
         <button type="button" onclick="closeDialogEl(document.getElementById('signing-secret-modal'))" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -694,7 +694,7 @@
 </dialog>
 
 <!-- Dialog for Creating API Key -->
-<dialog id="key-modal" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
+<dialog id="key-modal" closedby="any" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="key-modal-title" class="dh-hud-frame-title">[API KEY // GENERATE]</span>
         <button type="button" onclick="closeCreateKeyModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -733,7 +733,7 @@
 </dialog>
 
 <!-- Dialog for Safe Endpoint Deletion -->
-<dialog id="delete-ep-modal" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+<dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head">
         <span id="delete-ep-title" class="dh-hud-frame-title">[CRITICAL // DELETE ENDPOINT]</span>
         <button type="button" onclick="closeDeleteEndpointModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -757,7 +757,7 @@
 </dialog>
 
 <!-- Dialog for Adding Fan-Out Destination (with mTLS Validator) -->
-<dialog id="dest-modal" aria-labelledby="dest-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
+<dialog id="dest-modal" closedby="any" aria-labelledby="dest-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="dest-modal-title" class="dh-hud-frame-title">[FAN-OUT // ADD TARGET]</span>
         <button type="button" onclick="closeAddDestinationModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -823,7 +823,7 @@
 </dialog>
 
 <!-- Dialog for Payload Transformations -->
-<dialog id="transform-modal" aria-labelledby="transform-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs">
+<dialog id="transform-modal" closedby="any" aria-labelledby="transform-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="transform-modal-title" class="dh-hud-frame-title">[TRANSFORM // PAYLOAD MUTATION RULES]</span>
         <button type="button" onclick="closeTransformModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -876,7 +876,7 @@
 </dialog>
 
 <!-- Dialog for Payload Schema Drift -->
-<dialog id="schema-modal" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+<dialog id="schema-modal" closedby="any" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
         <span id="schema-modal-title" class="dh-hud-frame-title">[SCHEMA // <span id="schema-modal-name">PAYLOAD DRIFT</span>]</span>
         <button type="button" onclick="closeSchemaModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -960,6 +960,7 @@
         ['key-modal', 'delete-ep-modal', 'dest-modal', 'transform-modal', 'schema-modal', 'signing-secret-modal'].forEach((id) => {
             const dlg = document.getElementById(id);
             if (dlg) {
+                window.DeadHookHud?.enableLightDismissFallback(dlg);
                 dlg.addEventListener('click', (e) => {
                     if (e.target === dlg) closeDialogEl(dlg);
                 });

@@ -79,7 +79,11 @@
             <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
                 {% set statuses = [('', 'All'), ('delivered', 'Delivered'), ('retrying', 'Retrying'), ('dead_letter', 'DLQ'), ('pending', 'Pending'), ('filtered', 'Filtered')] %}
                 {% for val, label in statuses %}
-                <a href="/dashboard{% if val %}?status={{ val }}{% endif %}"
+                {% set qns = namespace(sep='?', url='/dashboard') %}
+                {% if val %}{% set qns.url = qns.url ~ qns.sep ~ 'status=' ~ (val | urlencode) %}{% set qns.sep = '&' %}{% endif %}
+                {% if filter_endpoint_id %}{% set qns.url = qns.url ~ qns.sep ~ 'endpoint_id=' ~ (filter_endpoint_id | urlencode) %}{% set qns.sep = '&' %}{% endif %}
+                {% if filter_q %}{% set qns.url = qns.url ~ qns.sep ~ 'q=' ~ (filter_q | urlencode) %}{% set qns.sep = '&' %}{% endif %}
+                <a href="{{ qns.url }}"
                    class="dh-btn-ghost dh-btn-micro dh-touch {% if filter_status == val %}border-cyan-400/60 bg-cyan-500/10 text-cyan-300{% endif %}">
                     {{ label }}
                 </a>
@@ -128,7 +132,7 @@
                 <tr id="event-row-{{ evt.id }}" data-event-id="{{ evt.id }}" data-status="{{ evt.status.value }}">
                     <th scope="row" class="font-mono text-xs text-cyan-300 whitespace-nowrap">
                         <button type="button" onclick="DeadHookHud.openEventDrawer('{{ evt.id }}')"
-                                class="hover:underline text-left font-mono font-semibold text-cyan-300 min-h-[36px]">
+                                class="dh-touch hover:underline text-left font-mono font-semibold text-cyan-300 min-h-[36px] inline-flex items-center">
                             {{ evt.id }}
                         </button>
                     </th>
@@ -229,11 +233,18 @@
 
 <script>
     (function () {
-        // KPI card click filtering
+        // KPI card click filtering (preserving active endpoint_id and search query)
         document.querySelectorAll('[data-kpi-filter]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 const status = btn.getAttribute('data-kpi-filter');
-                window.location.href = status ? `/dashboard?status=${encodeURIComponent(status)}` : '/dashboard';
+                const params = new URLSearchParams(window.location.search);
+                if (status) {
+                    params.set('status', status);
+                } else {
+                    params.delete('status');
+                }
+                const qs = params.toString();
+                window.location.href = qs ? `/dashboard?${qs}` : '/dashboard';
             });
         });
 
@@ -271,23 +282,37 @@
             }
         });
 
-        // Refresh KPI stats
+        // Refresh KPI stats (maps SystemStatsResponse fields with backward-compatible fallbacks)
         window.refreshDashboardStats = async function () {
             try {
                 const res = await fetch('/api/stats');
                 if (!res.ok) return;
                 const s = await res.json();
+                const total = s.total_events ?? s.total ?? 0;
+                const delivered = s.delivered_events ?? s.delivered ?? 0;
+                const retrying = s.retrying_events ?? s.retrying ?? 0;
+                const deadLetter = s.dead_letter_events ?? s.dead_letter ?? 0;
+                const successRate = s.success_rate_percent ?? s.success_rate ?? 100;
                 const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-                set('kpi-total', s.total);
-                set('kpi-delivered', s.delivered);
-                set('kpi-retrying', s.retrying);
-                set('kpi-dead-letter', s.dead_letter);
-                set('batch-dlq-count', s.dead_letter);
-                set('kpi-success-rate', `${s.success_rate}% success rate`);
+                set('kpi-total', total);
+                set('kpi-delivered', delivered);
+                set('kpi-retrying', retrying);
+                set('kpi-dead-letter', deadLetter);
+                set('batch-dlq-count', deadLetter);
+                set('kpi-success-rate', `${successRate}% success rate`);
                 const batchBtn = document.getElementById('batch-replay-btn');
-                if (batchBtn) batchBtn.hidden = (s.dead_letter === 0);
+                if (batchBtn) batchBtn.hidden = (deadLetter === 0);
             } catch (_) { /* ignore */ }
         };
+
+        function statusBadgeSpec(statusVal) {
+            const st = String(statusVal || '').toLowerCase();
+            if (st === 'delivered') return { cls: 'dh-badge--cyan', label: 'DELIVERED' };
+            if (st === 'retrying') return { cls: 'dh-badge--amber', label: 'RETRYING' };
+            if (st === 'dead_letter') return { cls: 'dh-badge--crimson', label: 'DLQ FAILED' };
+            if (st === 'pending') return { cls: 'dh-badge--violet', label: 'PENDING' };
+            return { cls: 'dh-badge--muted', label: st ? st.toUpperCase() : 'UNKNOWN' };
+        }
 
         // Live WebSocket stream
         const dot = document.getElementById('live-dot');
@@ -296,6 +321,7 @@
         let lastUpdate = Date.now();
 
         window.setInterval(() => {
+            if (document.hidden) return;
             const sec = Math.floor((Date.now() - lastUpdate) / 1000);
             if (ageEl) ageEl.textContent = sec < 5 ? 'just now' : `${sec}s ago`;
         }, 5000);
@@ -307,10 +333,33 @@
                 if (dot) dot.setAttribute('data-state', 'live');
                 if (statusText) statusText.textContent = 'Live telemetry connected';
             };
-            ws.onmessage = () => {
+            ws.onmessage = (event) => {
                 lastUpdate = Date.now();
                 if (ageEl) ageEl.textContent = 'just now';
-                window.refreshDashboardStats();
+                try {
+                    const msg = JSON.parse(event.data || '{}');
+                    const evtId = msg.event_id || (msg.event && msg.event.id);
+                    const nextStatus = msg.status || (msg.event && msg.event.status);
+                    if (evtId && nextStatus) {
+                        const row = document.getElementById(`event-row-${evtId}`);
+                        if (row) {
+                            row.dataset.status = String(nextStatus).toLowerCase();
+                            row.classList.remove('dh-row-arrival');
+                            void row.offsetWidth;
+                            row.classList.add('dh-row-arrival');
+                            const statusCell = document.getElementById(`status-cell-${evtId}`);
+                            if (statusCell) {
+                                const spec = statusBadgeSpec(nextStatus);
+                                statusCell.innerHTML = `<span class="dh-badge ${spec.cls}">${spec.label}</span>`;
+                            }
+                        }
+                    }
+                    if (msg.type === 'event_updated' || msg.type === 'event_ingested') {
+                        window.refreshDashboardStats();
+                    }
+                } catch (_) {
+                    window.refreshDashboardStats();
+                }
             };
             ws.onclose = () => {
                 if (dot) dot.setAttribute('data-state', 'error');

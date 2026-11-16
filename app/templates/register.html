@@ -93,7 +93,7 @@
                     <div class="flex items-center justify-between mb-1.5">
                         <label class="dh-label mb-0" for="password">Password (min 8 chars)</label>
                         <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="Show password"
-                                class="font-mono text-[11px] text-slate-400 hover:text-cyan-300 transition min-h-[28px] px-1">
+                                class="dh-touch font-mono text-[11px] text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
                             Show
                         </button>
                     </div>
@@ -251,13 +251,19 @@
                 }
                 alertBox.textContent = data.detail || 'Registration failed.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
                 alertBox.textContent = 'Network error. Please try again.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             setControlsDisabled(false);
-            submitTextEl.textContent = DEFAULT_LABEL;
+            if (window.DeadHookHud?.scramble) {
+                window.DeadHookHud.scramble(submitTextEl, DEFAULT_LABEL, 180);
+            } else {
+                submitTextEl.textContent = DEFAULT_LABEL;
+            }
         });
     })();
 </script>

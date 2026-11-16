@@ -18,7 +18,7 @@
         <form id="two-factor-form" class="space-y-4">
             <div class="flex items-center justify-between gap-2">
                 <label id="mode-label" class="dh-label mb-0" for="code">6-Digit TOTP Code</label>
-                <button type="button" id="toggle-recovery-btn" class="font-mono text-[11px] text-cyan-300 hover:text-white transition">
+                <button type="button" id="toggle-recovery-btn" class="dh-touch inline-flex items-center px-2 font-mono text-[11px] text-cyan-300 hover:text-white transition">
                     Use recovery PIN
                 </button>
             </div>
@@ -57,6 +57,9 @@
         const alertBox = document.getElementById('error-alert');
         const submitBtn = document.getElementById('submit-btn');
         const submitTextEl = document.getElementById('submit-text');
+        const params = new URLSearchParams(window.location.search);
+        const rawNext = params.get('next');
+        const safeNext = (rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/\\')) ? rawNext : '/dashboard';
         let recoveryMode = false;
 
         toggleBtn.addEventListener('click', () => {
@@ -96,19 +99,25 @@
                 const data = await res.json();
                 if (res.ok) {
                     submitTextEl.textContent = 'Authenticated';
-                    window.location.href = '/dashboard';
+                    window.location.href = safeNext;
                     return;
                 }
                 alertBox.textContent = data.detail || 'Invalid 2FA code.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
                 alertBox.textContent = 'Network error. Please try again.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             codeInput.disabled = false;
             submitBtn.disabled = false;
-            submitTextEl.textContent = 'Verify & Continue';
+            if (window.DeadHookHud?.scramble) {
+                window.DeadHookHud.scramble(submitTextEl, 'Verify & Continue', 180);
+            } else {
+                submitTextEl.textContent = 'Verify & Continue';
+            }
         });
     })();
 </script>

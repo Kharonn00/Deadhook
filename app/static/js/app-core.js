@@ -376,6 +376,8 @@ function escapeHtml(str) {
         body.innerHTML = '<div class="font-mono text-xs text-slate-400 py-8 text-center">Loading event telemetry...</div>';
         meta.textContent = 'Fetching...';
         replayBtn.disabled = true;
+        replayBtn.textContent = 'Replay Event';
+        replayBtn.onclick = null;
 
         if (!dialog.open) dialog.showModal();
 
@@ -472,13 +474,20 @@ function escapeHtml(str) {
             });
 
             meta.textContent = `Attempts: ${evt.attempts_count ?? 0}`;
-            replayBtn.disabled = false;
-            replayBtn.onclick = async () => {
-                if (typeof window.replayEvent === 'function') {
-                    const ok = await window.replayEvent(eventId, status === 'delivered');
-                    if (ok) dialog.close();
-                }
-            };
+            if (evt.is_duplicate) {
+                replayBtn.disabled = true;
+                replayBtn.textContent = 'Duplicate Stub (No Replay)';
+                replayBtn.onclick = null;
+            } else {
+                replayBtn.disabled = false;
+                replayBtn.textContent = 'Replay Event';
+                replayBtn.onclick = async () => {
+                    if (typeof window.replayEvent === 'function') {
+                        const ok = await window.replayEvent(eventId, status === 'delivered');
+                        if (ok) dialog.close();
+                    }
+                };
+            }
         } catch (err) {
             body.innerHTML = `<div class="dh-badge dh-badge--crimson w-full py-3">${escapeHtml(err.message || 'Failed to load event')}</div>`;
             meta.textContent = 'Error';
@@ -534,6 +543,14 @@ function escapeHtml(str) {
 
         const allItems = [...baseCommands, ...pageEvents];
 
+        function updateSelection(items, nextIdx) {
+            items.forEach((btn, idx) => {
+                const selected = idx === nextIdx;
+                btn.setAttribute('aria-selected', String(selected));
+                if (selected) btn.scrollIntoView({ block: 'nearest' });
+            });
+        }
+
         function render(query) {
             const q = (query || '').trim().toLowerCase();
             const filtered = q
@@ -548,7 +565,7 @@ function escapeHtml(str) {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'dh-cmd-item';
-                if (idx === 0) btn.setAttribute('aria-selected', 'true');
+                btn.setAttribute('aria-selected', String(idx === 0));
                 btn.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="text-[11px] text-slate-400">${escapeHtml(item.hint)}</span>`;
                 btn.addEventListener('click', () => {
                     dialog.close();
@@ -562,12 +579,18 @@ function escapeHtml(str) {
         render('');
         input.oninput = () => render(input.value);
         input.onkeydown = (e) => {
-            if (e.key === 'Enter') {
-                const first = list.querySelector('.dh-cmd-item');
-                if (first) {
-                    e.preventDefault();
-                    first.click();
-                }
+            const items = Array.from(list.querySelectorAll('.dh-cmd-item'));
+            if (!items.length) return;
+            const currentIdx = Math.max(0, items.findIndex((el) => el.getAttribute('aria-selected') === 'true'));
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                updateSelection(items, (currentIdx + 1) % items.length);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                updateSelection(items, (currentIdx - 1 + items.length) % items.length);
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                items[currentIdx]?.click();
             }
         };
         if (!dialog.open) dialog.showModal();
@@ -597,6 +620,33 @@ function escapeHtml(str) {
 
         bindSecretToggles(document);
         bindPasswordToggles(document);
+
+        // Help tooltip viewport clamping and Escape dismissal (WCAG 1.4.13)
+        document.querySelectorAll('.dh-help-btn').forEach((btn) => {
+            const tip = btn.querySelector('.dh-help-tip');
+            const clampTip = () => {
+                btn.removeAttribute('data-dismissed');
+                if (!tip) return;
+                tip.style.setProperty('--dh-tip-shift', '0px');
+                const rect = tip.getBoundingClientRect();
+                if (!rect.width) return;
+                let shift = 0;
+                if (rect.left < 12) shift = 12 - rect.left;
+                else if (rect.right > window.innerWidth - 12) shift = (window.innerWidth - 12) - rect.right;
+                if (shift !== 0) tip.style.setProperty('--dh-tip-shift', `${Math.round(shift)}px`);
+            };
+            btn.addEventListener('mouseenter', clampTip);
+            btn.addEventListener('focusin', clampTip);
+            btn.addEventListener('mouseleave', () => btn.removeAttribute('data-dismissed'));
+            btn.addEventListener('focusout', () => btn.removeAttribute('data-dismissed'));
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                document.querySelectorAll('.dh-help-btn:hover, .dh-help-btn:focus-within').forEach((btn) => {
+                    btn.setAttribute('data-dismissed', 'true');
+                });
+            }
+        });
 
         document.getElementById('dh-cmd-trigger')?.addEventListener('click', openCommandPalette);
         document.getElementById('dh-cmd-trigger-mobile')?.addEventListener('click', openCommandPalette);

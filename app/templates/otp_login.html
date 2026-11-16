@@ -88,6 +88,9 @@
         const verifyTextEl = document.getElementById('verify-text');
         const countdownEl = document.getElementById('otp-countdown');
         const attemptsBadge = document.getElementById('otp-attempts-badge');
+        const params = new URLSearchParams(window.location.search);
+        const rawNext = params.get('next');
+        const safeNext = (rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/\\')) ? rawNext : '/dashboard';
 
         let activeEmail = '';
         let remainingSec = 300;
@@ -139,14 +142,20 @@
                 }
                 alertBox.textContent = data.detail || 'Could not dispatch PIN.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
                 alertBox.textContent = 'Network error. Please try again.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             emailInput.disabled = false;
             sendBtn.disabled = false;
-            sendTextEl.textContent = 'Send 6-Digit PIN';
+            if (window.DeadHookHud?.scramble) {
+                window.DeadHookHud.scramble(sendTextEl, 'Send 6-Digit PIN', 180);
+            } else {
+                sendTextEl.textContent = 'Send 6-Digit PIN';
+            }
         });
 
         verifyForm.addEventListener('submit', async (e) => {
@@ -165,21 +174,28 @@
                 });
                 const data = await res.json();
                 if (res.ok) {
-                    window.location.href = data.requires_2fa ? '/auth/2fa' : '/dashboard';
+                    const target2fa = safeNext !== '/dashboard' ? `/auth/2fa?next=${encodeURIComponent(safeNext)}` : '/auth/2fa';
+                    window.location.href = data.requires_2fa ? target2fa : safeNext;
                     return;
                 }
                 remainingAttempts = Math.max(0, remainingAttempts - 1);
                 attemptsBadge.textContent = `${remainingAttempts}/3 ATTEMPTS`;
                 alertBox.textContent = data.detail || 'Invalid or expired PIN.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
                 alertBox.textContent = 'Network error. Please try again.';
                 alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             otpInput.disabled = false;
             verifyBtn.disabled = remainingAttempts === 0;
-            verifyTextEl.textContent = 'Verify & Log In';
+            if (window.DeadHookHud?.scramble) {
+                window.DeadHookHud.scramble(verifyTextEl, 'Verify & Log In', 180);
+            } else {
+                verifyTextEl.textContent = 'Verify & Log In';
+            }
         });
     })();
 </script>

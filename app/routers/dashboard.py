@@ -238,6 +238,7 @@ async def login_page(
 
 
 @router.get("/register", response_class=HTMLResponse)
+@router.get("/signup", response_class=HTMLResponse)
 async def register_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),

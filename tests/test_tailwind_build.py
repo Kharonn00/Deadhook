@@ -16,6 +16,7 @@ IGNORED_TOKENS = {
     "provider-detail",  # DOM query hook in guide.html
     "provider-pill",  # DOM query hook in guide.html
     "trans-preset",  # DOM query hook in guide.html
+    "dh-attempt-body-src",  # JSON data script tag hook in event_detail.html
 }
 
 
@@ -55,16 +56,20 @@ async def test_tailwind_classes_are_compiled():
     assert tailwind_css.exists(), "app/static/tailwind.css does not exist."
     assert deadhook_css.exists(), "app/static/deadhook.css does not exist."
 
-    combined_css = tailwind_css.read_text(encoding="utf-8") + "\n" + deadhook_css.read_text(encoding="utf-8")
+    tailwind_content = tailwind_css.read_text(encoding="utf-8")
+    deadhook_content = deadhook_css.read_text(encoding="utf-8")
+    combined_css = tailwind_content + "\n" + deadhook_content
 
     html_files = sorted(templates_dir.glob("*.html"))
     assert len(html_files) > 0, "No HTML templates found."
 
     missing_classes_by_file = {}
+    missing_dh_classes_by_file = {}
 
     for html_file in html_files:
         content = html_file.read_text(encoding="utf-8")
         candidate_classes = set()
+        candidate_dh_classes = set()
 
         for match in re.finditer(r'class=(["\'])(.*?)\1', content):
             val = match.group(2)
@@ -74,20 +79,27 @@ async def test_tailwind_classes_are_compiled():
 
             for tok in val.split():
                 tok = tok.strip()
-                if not tok or tok.startswith("dh-") or tok in IGNORED_TOKENS:
+                if not tok or tok in IGNORED_TOKENS:
                     continue
                 if tok in {"?", ":", "true", "false", "null", "undefined"}:
                     continue
                 if tok.startswith("${") or tok.startswith("'") or tok.startswith('"'):
                     continue
                 clean_tok = tok.rstrip("'\":},")
-                if clean_tok and not clean_tok.startswith("dh-") and clean_tok not in IGNORED_TOKENS:
+                if not clean_tok or clean_tok in IGNORED_TOKENS:
+                    continue
+                if clean_tok.startswith("dh-"):
+                    candidate_dh_classes.add(clean_tok)
+                else:
                     candidate_classes.add(clean_tok)
 
         missing = [cls for cls in sorted(candidate_classes) if not is_utility_in_css(cls, combined_css)]
+        missing_dh = [cls for cls in sorted(candidate_dh_classes) if f".{cls}" not in deadhook_content]
 
         if missing:
             missing_classes_by_file[html_file.name] = missing
+        if missing_dh:
+            missing_dh_classes_by_file[html_file.name] = missing_dh
 
     error_report = []
     for filename, missing in missing_classes_by_file.items():
@@ -96,4 +108,13 @@ async def test_tailwind_classes_are_compiled():
     assert not missing_classes_by_file, (
         "Found missing Tailwind CSS classes. Run 'npm run build:css' to compile them.\n"
         + "\n".join(error_report)
+    )
+
+    dh_error_report = []
+    for filename, missing in missing_dh_classes_by_file.items():
+        dh_error_report.append(f"{filename} is missing {len(missing)} dh-* classes in deadhook.css: {missing}")
+
+    assert not missing_dh_classes_by_file, (
+        "Found missing custom dh-* CSS rules in app/static/deadhook.css.\n"
+        + "\n".join(dh_error_report)
     )

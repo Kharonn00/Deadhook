@@ -65,8 +65,11 @@
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">API Docs ↗</a>
                 {% endif %}
-                <a href="/login" class="inline-flex items-center min-h-[44px] px-2.5 text-slate-300 hover:text-white transition">Log In</a>
-                <a href="/register" class="dh-btn-primary dh-touch text-xs">Start Buffering Free</a>
+                <a href="/login" class="inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition whitespace-nowrap">Log In</a>
+                <a href="/register" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs">
+                    <span class="hidden sm:inline">Start Buffering Free</span>
+                    <span class="sm:hidden">Start Free</span>
+                </a>
             </nav>
         </div>
     </header>
@@ -129,10 +132,10 @@
                         <!-- Controls -->
                         <div class="flex flex-wrap items-center justify-between gap-2.5">
                             <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select webhook provider">
-                                <button type="button" data-sim-provider="stripe" aria-pressed="true" class="dh-btn-ghost dh-btn-micro border-cyan-400/50 text-cyan-300">Stripe</button>
-                                <button type="button" data-sim-provider="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro">Shopify</button>
-                                <button type="button" data-sim-provider="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro">GitHub</button>
-                                <button type="button" data-sim-provider="twilio" aria-pressed="false" class="dh-btn-ghost dh-btn-micro">Twilio</button>
+                                <button type="button" data-sim-provider="stripe" aria-pressed="true" class="dh-btn-ghost dh-btn-micro dh-touch border-cyan-400/50 text-cyan-300">Stripe</button>
+                                <button type="button" data-sim-provider="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
+                                <button type="button" data-sim-provider="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
+                                <button type="button" data-sim-provider="twilio" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <button type="button" id="sim-trigger-503" class="dh-btn-amber dh-btn-micro dh-touch">
@@ -144,21 +147,33 @@
                             </div>
                         </div>
 
+                        <!-- Decorative Signal Packet Conduit -->
+                        <div id="sim-conduit" class="dh-signal-conduit" data-flow-state="live" aria-hidden="true">
+                            <svg class="dh-signal-svg" viewBox="0 0 400 22" preserveAspectRatio="none">
+                                <path class="dh-signal-track" d="M 24 11 L 376 11" />
+                                <path class="dh-signal-packet" d="M 24 11 L 376 11" />
+                                <circle class="dh-signal-node dh-signal-node--ingress" cx="50" cy="11" r="4.5" />
+                                <circle class="dh-signal-node dh-signal-node--buffer" cx="150" cy="11" r="4.5" />
+                                <circle class="dh-signal-node dh-signal-node--target" cx="250" cy="11" r="4.5" />
+                                <circle class="dh-signal-node dh-signal-node--state" cx="350" cy="11" r="4.5" />
+                            </svg>
+                        </div>
+
                         <!-- Live Signal Flow Strip -->
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]" aria-live="polite">
-                            <div id="sim-step-1" class="p-2.5 rounded border border-white/10 bg-[#090A0F]">
+                            <div id="sim-step-1" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
                                 <div class="text-slate-400">01 // INGRESS</div>
                                 <div class="text-white font-semibold mt-1">202 Accepted</div>
                             </div>
-                            <div id="sim-step-2" class="p-2.5 rounded border border-white/10 bg-[#090A0F]">
+                            <div id="sim-step-2" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
                                 <div class="text-slate-400">02 // BUFFER</div>
                                 <div class="text-white font-semibold mt-1">AES-256-GCM</div>
                             </div>
-                            <div id="sim-step-3" class="p-2.5 rounded border border-white/10 bg-[#090A0F]">
+                            <div id="sim-step-3" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
                                 <div class="text-slate-400">03 // TARGET</div>
                                 <div id="sim-step-3-val" class="text-slate-300 font-semibold mt-1">Awaiting...</div>
                             </div>
-                            <div id="sim-step-4" class="p-2.5 rounded border border-white/10 bg-[#090A0F]">
+                            <div id="sim-step-4" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
                                 <div class="text-slate-400">04 // STATE</div>
                                 <div id="sim-step-4-val" class="text-emerald-300 font-semibold mt-1">Standby</div>
                             </div>
@@ -168,7 +183,7 @@
                         <div class="dh-code-viewer">
                             <div class="dh-code-viewer-head">
                                 <span id="sim-header-label">HEADERS // Stripe-Signature (HMAC-SHA256)</span>
-                                <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro" aria-pressed="false">[REVEAL SECRET]</button>
+                                <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">[REVEAL SECRET]</button>
                             </div>
                             <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-[11px] space-y-1 bg-[#090A0F]/60">
                                 <div class="flex flex-wrap justify-between gap-2">
@@ -181,6 +196,15 @@
                                 </div>
                             </div>
                             <pre id="sim-payload-pre" class="dh-code-pre max-h-56" data-wrap="true"></pre>
+                        </div>
+
+                        <!-- Live Telemetry Event Log -->
+                        <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="Simulated webhook telemetry log">
+                            <div class="dh-sim-log-row">
+                                <span class="text-cyan-300 font-semibold">[READY]</span>
+                                <span class="text-slate-300 truncate flex-1">Edge verifier standby · Click Simulate 503 Failure to test DLQ recovery</span>
+                                <span class="text-slate-400 tabular-nums shrink-0">0 ms</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -196,35 +220,39 @@
                     <p class="text-sm sm:text-base text-slate-300">Inspect each stage of the DeadHook execution path. Click a stage to view its guarantees.</p>
                 </div>
 
+                <div class="dh-pipe-rail" aria-hidden="true">
+                    <div id="pipe-progress-bar" class="dh-pipe-progress" style="--dh-pipe-ratio: 0.2;"></div>
+                </div>
+
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="Pipeline stages">
-                    <button type="button" role="tab" aria-selected="true" data-pipe-stage="0" class="dh-card p-4 text-left border-cyan-400/50 bg-cyan-500/[0.06]">
+                    <button type="button" id="pipe-tab-0" role="tab" aria-selected="true" tabindex="0" data-pipe-stage="0" style="--dh-delay: 0ms;" class="dh-card dh-reveal p-4 text-left border-cyan-400/50 bg-cyan-500/[0.06]">
                         <div class="font-mono text-[11px] text-cyan-300">01 // PROVIDER</div>
                         <div class="font-semibold text-white mt-1">Inbound Emitter</div>
                         <div class="text-xs text-slate-400 mt-1">Stripe, Shopify, GitHub, Twilio, Custom</div>
                     </button>
-                    <button type="button" role="tab" aria-selected="false" data-pipe-stage="1" class="dh-card p-4 text-left">
+                    <button type="button" id="pipe-tab-1" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="1" style="--dh-delay: 60ms;" class="dh-card dh-reveal p-4 text-left">
                         <div class="font-mono text-[11px] text-slate-400">02 // INGRESS</div>
                         <div class="font-semibold text-white mt-1">Verified Ingress</div>
                         <div class="text-xs text-slate-400 mt-1">Timing-safe HMAC + 1MB stream cap</div>
                     </button>
-                    <button type="button" role="tab" aria-selected="false" data-pipe-stage="2" class="dh-card p-4 text-left">
+                    <button type="button" id="pipe-tab-2" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="2" style="--dh-delay: 120ms;" class="dh-card dh-reveal p-4 text-left">
                         <div class="font-mono text-[11px] text-slate-400">03 // BUFFER</div>
                         <div class="font-semibold text-white mt-1">Durable Buffer</div>
                         <div class="text-xs text-slate-400 mt-1">Raw BLOB + AES-256-GCM at rest</div>
                     </button>
-                    <button type="button" role="tab" aria-selected="false" data-pipe-stage="3" class="dh-card p-4 text-left">
+                    <button type="button" id="pipe-tab-3" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="3" style="--dh-delay: 180ms;" class="dh-card dh-reveal p-4 text-left">
                         <div class="font-mono text-[11px] text-slate-400">04 // WORKER</div>
                         <div class="font-semibold text-white mt-1">Bounded Retry</div>
                         <div class="text-xs text-slate-400 mt-1">Exponential backoff + full jitter</div>
                     </button>
-                    <button type="button" role="tab" aria-selected="false" data-pipe-stage="4" class="dh-card p-4 text-left">
+                    <button type="button" id="pipe-tab-4" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="4" style="--dh-delay: 240ms;" class="dh-card dh-reveal p-4 text-left">
                         <div class="font-mono text-[11px] text-slate-400">05 // TRIAGE</div>
                         <div class="font-semibold text-white mt-1">Target / DLQ</div>
                         <div class="text-xs text-slate-400 mt-1">Circuit breaker + one-click replay</div>
                     </button>
                 </div>
 
-                <div id="pipe-detail" class="dh-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div id="pipe-detail" role="tabpanel" tabindex="0" aria-labelledby="pipe-tab-0" class="dh-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div class="space-y-1.5">
                         <div id="pipe-detail-tag" class="font-mono text-xs text-cyan-300">[STAGE 01 // INBOUND EMITTER]</div>
                         <h3 id="pipe-detail-title" class="text-lg font-bold text-white">Accepts raw HTTP bytes without JSON re-serialization</h3>
@@ -243,37 +271,37 @@
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <article class="dh-card p-6 space-y-3">
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
                     <span class="dh-badge dh-badge--cyan">PROVIDER VERIFIERS</span>
                     <h3 class="text-lg font-bold text-white">Stripe, Shopify, GitHub, Twilio</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">Edge signature verification with timing-safe comparison. Invalid or spoofed payloads are rejected before hitting your origin.</p>
                 </article>
 
-                <article class="dh-card p-6 space-y-3">
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
                     <span class="dh-badge dh-badge--violet">SCHEMA DRIFT DIFFING</span>
                     <h3 class="text-lg font-bold text-white">Catch silent payload changes</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">Background workers fingerprint JSON and form-encoded fields without storing values—alerting on added, removed, or type-changed keys.</p>
                 </article>
 
-                <article class="dh-card p-6 space-y-3">
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
                     <span class="dh-badge dh-badge--emerald">IDEMPOTENCY &amp; REPLAY</span>
                     <h3 class="text-lg font-bold text-white">Safe deduplication &amp; batch DLQ</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">Deduplicate by provider header, JSON path, or SHA-256 payload hash. Replay single events or pace-limited DLQ batches safely.</p>
                 </article>
 
-                <article class="dh-card p-6 space-y-3">
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
                     <span class="dh-badge dh-badge--amber">CIRCUIT BREAKER</span>
                     <h3 class="text-lg font-bold text-white">Flapping protection &amp; leases</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">Automatic <code class="font-mono text-amber-300">CLOSED → OPEN → HALF_OPEN</code> circuit breakers with escalating cooldowns protect struggling downstream services.</p>
                 </article>
 
-                <article class="dh-card p-6 space-y-3">
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
                     <span class="dh-badge dh-badge--crimson">ZERO-TRUST EGRESS</span>
                     <h3 class="text-lg font-bold text-white">SSRF IP pinning &amp; mTLS</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">DNS resolution pins public IPs and blocks private/metadata CIDRs. Supports encrypted egress proxies and mutual TLS client certificates.</p>
                 </article>
 
-                <article class="dh-card p-6 space-y-3">
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
                     <span class="dh-badge dh-badge--muted">CLI TUNNEL</span>
                     <h3 class="text-lg font-bold text-white">Localhost WebSocket forwarding</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">Stream production webhooks straight to <code class="font-mono text-cyan-300">localhost:3000</code> with <code class="font-mono text-cyan-300">deadhook listen</code> and <code class="font-mono text-cyan-300">deadhook tail</code>.</p>
@@ -290,7 +318,7 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="dh-card p-6 sm:p-8 flex flex-col justify-between space-y-6">
+                    <div class="dh-card dh-reveal p-6 sm:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
                         <div class="space-y-3">
                             <span class="dh-badge dh-badge--muted">FREE // DEVELOPER</span>
                             <div class="flex items-baseline gap-1">
@@ -307,7 +335,7 @@
                         <a href="/register" class="dh-btn-ghost dh-touch w-full">Create Free Account</a>
                     </div>
 
-                    <div class="dh-card p-6 sm:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6">
+                    <div class="dh-card dh-reveal p-6 sm:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
                         <div class="space-y-3">
                             <span class="dh-badge dh-badge--cyan">PRO // PRODUCTION</span>
                             <div class="flex items-baseline gap-1">
@@ -378,8 +406,16 @@
 
             let currentProvider = 'stripe';
             let revealed = false;
+            let backoffTimer = null;
+            const prefersReduced = () => typeof window.matchMedia === 'function'
+                && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const simConduit = document.getElementById('sim-conduit');
             const statusPill = document.getElementById('sim-status-pill');
             const simDot = document.getElementById('sim-dot');
+            const step1 = document.getElementById('sim-step-1');
+            const step2 = document.getElementById('sim-step-2');
+            const step3 = document.getElementById('sim-step-3');
+            const step4 = document.getElementById('sim-step-4');
             const step3Val = document.getElementById('sim-step-3-val');
             const step4Val = document.getElementById('sim-step-4-val');
             const triggerBtn = document.getElementById('sim-trigger-503');
@@ -389,6 +425,39 @@
             const sigVal = document.getElementById('sim-sig-val');
             const revealBtn = document.getElementById('sim-reveal-sig');
             const payloadPre = document.getElementById('sim-payload-pre');
+            const simLogList = document.getElementById('sim-log-list');
+
+            function resetStepTones() {
+                [step1, step2, step3, step4].forEach((el) => {
+                    if (!el) return;
+                    el.classList.remove('dh-step-node--error', 'dh-step-node--warn', 'dh-step-node--success', 'dh-step-node--pulse');
+                });
+            }
+
+            function pulseNode(el, toneClass) {
+                if (!el) return;
+                el.classList.add(toneClass);
+                if (!prefersReduced()) {
+                    void el.offsetWidth;
+                    el.classList.add('dh-step-node--pulse');
+                }
+            }
+
+            function appendSimLog(tagText, msgText, toneClass, latencyText) {
+                if (!simLogList) return;
+                const row = document.createElement('div');
+                row.className = 'dh-sim-log-row';
+                row.style.setProperty('--dh-stagger', `${Math.min(simLogList.children.length * 40, 120)}ms`);
+                row.innerHTML = `
+                    <span class="${toneClass} font-semibold shrink-0">[${tagText}]</span>
+                    <span class="text-slate-300 truncate flex-1">${msgText}</span>
+                    <span class="text-slate-400 tabular-nums shrink-0">${latencyText}</span>
+                `;
+                simLogList.prepend(row);
+                while (simLogList.children.length > 3) {
+                    simLogList.lastElementChild.remove();
+                }
+            }
 
             function renderProvider() {
                 const p = PROVIDERS[currentProvider];
@@ -421,28 +490,63 @@
             });
 
             triggerBtn.addEventListener('click', () => {
+                if (backoffTimer) window.clearTimeout(backoffTimer);
+                resetStepTones();
+                if (simConduit) simConduit.setAttribute('data-flow-state', 'error');
                 simDot.setAttribute('data-state', 'error');
                 statusPill.className = 'dh-badge dh-badge--crimson';
-                statusPill.textContent = 'DLQ FAILED // 503';
+                statusPill.textContent = '503 ORIGIN FAILURE';
                 step3Val.className = 'text-rose-300 font-semibold mt-1';
                 step3Val.textContent = '503 Unavailable';
-                step4Val.className = 'text-rose-300 font-semibold mt-1';
-                step4Val.textContent = 'DLQ Stasis (Safe)';
-                replayBtn.disabled = false;
+                step4Val.className = 'text-amber-300 font-semibold mt-1';
+                step4Val.textContent = 'Buffering (Backoff)';
+                pulseNode(step3, 'dh-step-node--error');
+                appendSimLog('503 ERR', `POST /wh/${currentProvider} -> origin deploy lock`, 'text-rose-300', '41 ms');
+
+                const completeBuffering = () => {
+                    if (simConduit) simConduit.setAttribute('data-flow-state', 'backoff');
+                    pulseNode(step2, 'dh-step-node--warn');
+                    pulseNode(step4, 'dh-step-node--error');
+                    if (window.DeadHookHud?.scramble) {
+                        window.DeadHookHud.scramble(statusPill, 'DLQ FAILED // 503', 180);
+                    } else {
+                        statusPill.textContent = 'DLQ FAILED // 503';
+                    }
+                    step4Val.className = 'text-rose-300 font-semibold mt-1';
+                    step4Val.textContent = 'DLQ Stasis (Safe)';
+                    appendSimLog('BUFFERED', 'AES-256-GCM BLOB queued · Ready for replay', 'text-amber-300', 'safe');
+                    replayBtn.disabled = false;
+                };
+
+                if (prefersReduced()) {
+                    completeBuffering();
+                } else {
+                    backoffTimer = window.setTimeout(completeBuffering, 360);
+                }
             });
 
             replayBtn.addEventListener('click', () => {
+                if (backoffTimer) window.clearTimeout(backoffTimer);
+                resetStepTones();
+                if (simConduit) simConduit.setAttribute('data-flow-state', 'replayed');
                 simDot.setAttribute('data-state', 'live');
                 statusPill.className = 'dh-badge dh-badge--emerald';
-                statusPill.textContent = 'DELIVERED // 200 OK';
+                if (window.DeadHookHud?.scramble) {
+                    window.DeadHookHud.scramble(statusPill, 'DELIVERED // 200 OK', 200);
+                } else {
+                    statusPill.textContent = 'DELIVERED // 200 OK';
+                }
                 step3Val.className = 'text-emerald-300 font-semibold mt-1';
                 step3Val.textContent = '200 OK (18 ms)';
                 step4Val.className = 'text-emerald-300 font-semibold mt-1';
                 step4Val.textContent = 'Delivered';
+                pulseNode(step3, 'dh-step-node--success');
+                pulseNode(step4, 'dh-step-node--success');
+                appendSimLog('REPLAY OK', `HMAC intact · ${currentProvider} event delivered`, 'text-emerald-300', '18 ms');
                 replayBtn.disabled = true;
             });
 
-            // Interactive pipeline tabs
+            // Interactive pipeline tabs (with Arrow/Home/End keyboard navigation & signal rail)
             const STAGES = [
                 { tag: '[STAGE 01 // INBOUND EMITTER]', title: 'Accepts raw HTTP bytes without JSON re-serialization', desc: 'DeadHook captures the exact byte sequence from the upstream emitter so downstream HMAC verification never breaks from whitespace or key-order drift.', badge: '202 ACCEPTED' },
                 { tag: '[STAGE 02 // VERIFIED INGRESS]', title: 'Timing-safe HMAC verification & 1MB stream cap', desc: 'Verifies Stripe, Shopify, GitHub, and Twilio signatures at the edge with constant-time comparison and per-IP token-bucket rate limiting.', badge: 'HMAC VERIFIED' },
@@ -451,22 +555,85 @@
                 { tag: '[STAGE 05 // TARGET / DLQ]', title: 'Circuit breaker protection & deterministic DLQ replay', desc: 'Non-transient 4xx or exhausted retries route to the Dead-Letter Queue with full header/payload inspection and one-click replay.', badge: 'DLQ REPLAYABLE' }
             ];
 
-            document.querySelectorAll('[data-pipe-stage]').forEach((tab) => {
-                tab.addEventListener('click', () => {
-                    const idx = Number(tab.getAttribute('data-pipe-stage'));
-                    const s = STAGES[idx];
-                    document.querySelectorAll('[data-pipe-stage]').forEach((t) => {
-                        const sel = t === tab;
-                        t.setAttribute('aria-selected', String(sel));
-                        t.classList.toggle('border-cyan-400/50', sel);
-                        t.classList.toggle('bg-cyan-500/[0.06]', sel);
-                    });
-                    document.getElementById('pipe-detail-tag').textContent = s.tag;
-                    document.getElementById('pipe-detail-title').textContent = s.title;
-                    document.getElementById('pipe-detail-desc').textContent = s.desc;
-                    document.getElementById('pipe-detail-badge').textContent = s.badge;
+            const pipeTabs = Array.from(document.querySelectorAll('[data-pipe-stage]'));
+            const pipeDetail = document.getElementById('pipe-detail');
+            const pipeProgress = document.getElementById('pipe-progress-bar');
+
+            function selectPipeStage(idx, moveFocus = false) {
+                const safeIdx = ((idx % STAGES.length) + STAGES.length) % STAGES.length;
+                const s = STAGES[safeIdx];
+                const activeTab = pipeTabs[safeIdx];
+                pipeTabs.forEach((t, i) => {
+                    const sel = i === safeIdx;
+                    t.setAttribute('aria-selected', String(sel));
+                    t.setAttribute('tabindex', sel ? '0' : '-1');
+                    t.classList.toggle('border-cyan-400/50', sel);
+                    t.classList.toggle('bg-cyan-500/[0.06]', sel);
+                });
+                if (pipeProgress) {
+                    pipeProgress.style.setProperty('--dh-pipe-ratio', String((safeIdx + 1) / STAGES.length));
+                }
+                if (pipeDetail && activeTab) {
+                    pipeDetail.setAttribute('aria-labelledby', activeTab.id);
+                    if (!prefersReduced()) {
+                        pipeDetail.classList.remove('dh-pipe-detail-enter');
+                        void pipeDetail.offsetWidth;
+                        pipeDetail.classList.add('dh-pipe-detail-enter');
+                    }
+                }
+                const tagEl = document.getElementById('pipe-detail-tag');
+                const badgeEl = document.getElementById('pipe-detail-badge');
+                if (window.DeadHookHud?.scramble && !prefersReduced()) {
+                    window.DeadHookHud.scramble(tagEl, s.tag, 160);
+                    window.DeadHookHud.scramble(badgeEl, s.badge, 140);
+                } else {
+                    if (tagEl) tagEl.textContent = s.tag;
+                    if (badgeEl) badgeEl.textContent = s.badge;
+                }
+                document.getElementById('pipe-detail-title').textContent = s.title;
+                document.getElementById('pipe-detail-desc').textContent = s.desc;
+                if (moveFocus && activeTab) activeTab.focus();
+            }
+
+            pipeTabs.forEach((tab, i) => {
+                tab.addEventListener('click', () => selectPipeStage(i, false));
+                tab.addEventListener('keydown', (e) => {
+                    if (e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        selectPipeStage(i + 1, true);
+                    } else if (e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        selectPipeStage(i - 1, true);
+                    } else if (e.key === 'Home') {
+                        e.preventDefault();
+                        selectPipeStage(0, true);
+                    } else if (e.key === 'End') {
+                        e.preventDefault();
+                        selectPipeStage(pipeTabs.length - 1, true);
+                    }
                 });
             });
+
+            // Scroll-triggered telemetry reveal fallback for browsers without view() scroll-driven animations
+            const revealEls = Array.from(document.querySelectorAll('.dh-reveal'));
+            const supportsScrollDriven = typeof CSS !== 'undefined'
+                && typeof CSS.supports === 'function'
+                && CSS.supports('(animation-timeline: view()) and (animation-range: entry)');
+            if (revealEls.length) {
+                if (prefersReduced() || supportsScrollDriven || typeof IntersectionObserver !== 'function') {
+                    revealEls.forEach((el) => el.classList.add('dh-reveal--visible'));
+                } else {
+                    const revealObserver = new IntersectionObserver((entries, obs) => {
+                        entries.forEach((entry) => {
+                            if (entry.isIntersecting) {
+                                entry.target.classList.add('dh-reveal--visible');
+                                obs.unobserve(entry.target);
+                            }
+                        });
+                    }, { threshold: 0.12 });
+                    revealEls.forEach((el) => revealObserver.observe(el));
+                }
+            }
 
             renderProvider();
         })();
