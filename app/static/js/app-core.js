@@ -27,90 +27,6 @@
     };
 })();
 
-// Restore saved flash toast and bind secret toggles after DOM loads.
-document.addEventListener('DOMContentLoaded', () => {
-    try {
-        const raw = sessionStorage.getItem('dh_flash');
-        if (raw) {
-            sessionStorage.removeItem('dh_flash');
-            const parsed = JSON.parse(raw);
-            if (parsed && parsed.message) {
-                showToast(parsed.message, parsed.type || 'success');
-            }
-        }
-    } catch (e) { /* Ignore storage errors. */ }
-
-    if (window.DeadHookHud && typeof window.DeadHookHud.bindSecretToggles === 'function') {
-        window.DeadHookHud.bindSecretToggles(document);
-    }
-});
-
-// Control mobile navigation drawer state and keyboard dismissal.
-(function () {
-    const btn = document.getElementById('nav-toggle');
-    const menu = document.getElementById('nav-menu');
-    if (!btn || !menu) return;
-    function isOpen() {
-        return btn.getAttribute('aria-expanded') === 'true';
-    }
-    function setOpen(open, returnFocus = false) {
-        btn.setAttribute('aria-expanded', String(open));
-        menu.classList.toggle('hidden', !open);
-        menu.classList.toggle('flex', open);
-        if (returnFocus) btn.focus();
-    }
-    btn.addEventListener('click', () => {
-        setOpen(!isOpen());
-    });
-    menu.addEventListener('click', (e) => {
-        if (e.target.closest('a')) setOpen(false);
-    });
-    document.addEventListener('click', (e) => {
-        if (isOpen() && !menu.contains(e.target) && !btn.contains(e.target)) {
-            setOpen(false);
-        }
-    });
-    document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && isOpen()) {
-            setOpen(false, true);
-        }
-    });
-    window.matchMedia('(min-width: 1024px)').addEventListener('change', (e) => {
-        if (e.matches) setOpen(false);
-    });
-})();
-
-// Dismiss help tooltips on Escape and clear state on pointer or focus exit.
-(function () {
-    const SEL = '.dh-help-btn';
-    function buttonFor(node) {
-        if (!node || !node.closest) return null;
-        return node.closest(SEL);
-    }
-    function clear(btn, next) {
-        if (btn && (!next || !btn.contains(next))) btn.removeAttribute('data-dismissed');
-    }
-    document.addEventListener('keydown', (e) => {
-        if (e.key !== 'Escape') return;
-        const btn = buttonFor(document.activeElement);
-        if (btn) btn.setAttribute('data-dismissed', '');
-    });
-    document.addEventListener('focusout', (e) => {
-        clear(buttonFor(e.target), e.relatedTarget);
-    });
-    document.addEventListener('mouseout', (e) => {
-        clear(buttonFor(e.target), e.relatedTarget);
-    });
-    document.addEventListener('focusin', (e) => {
-        const btn = buttonFor(e.target);
-        if (btn) btn.removeAttribute('data-dismissed');
-    });
-    document.addEventListener('pointerover', (e) => {
-        const btn = buttonFor(e.target);
-        if (btn) btn.removeAttribute('data-dismissed');
-    });
-})();
-
 function showToast(message, type = 'success') {
     const toast = document.getElementById('toast');
     if (!toast) return;
@@ -118,11 +34,11 @@ function showToast(message, type = 'success') {
         clearTimeout(window._toastTimer);
     }
     const isOk = type === 'success';
-    const prefix = isOk ? '[OK] ' : '[ERR] ';
-    toast.textContent = prefix + String(message || '');
-    toast.className = isOk
-        ? 'dh-hud-toast dh-hud-toast--ok dh-crosshairs translate-y-0 opacity-100'
-        : 'dh-hud-toast dh-hud-toast--err dh-crosshairs translate-y-0 opacity-100';
+    toast.textContent = (isOk ? '[OK] ' : '[ERR] ') + String(message || '');
+    toast.style.borderColor = isOk ? 'rgba(16, 185, 129, 0.5)' : 'rgba(244, 63, 94, 0.55)';
+    toast.style.color = isOk ? '#6EE7B7' : '#FDA4AF';
+    toast.classList.remove('translate-y-20', 'opacity-0', 'pointer-events-none');
+    toast.classList.add('translate-y-0', 'opacity-100');
     const duration = isOk ? 3500 : 6000;
     window._toastTimer = setTimeout(() => {
         toast.classList.remove('translate-y-0', 'opacity-100');
@@ -140,7 +56,7 @@ function reloadWithToast(message, type = 'success') {
 async function copyToClipboard(text) {
     try {
         await navigator.clipboard.writeText(text);
-        showToast('Copied to clipboard!');
+        showToast('Copied to clipboard');
     } catch (err) {
         showToast('Failed to copy', 'error');
     }
@@ -156,34 +72,17 @@ function escapeHtml(str) {
         .replace(/'/g, '&#39;');
 }
 
-// Export shared HUD utilities for scramble effects, modals, and secret masking.
+// Export shared HUD utilities, native <dialog> modals, Cmd+K palette, and slide-over inspector.
 (function () {
     const SCRAMBLE_GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/+-:#[]';
     const MASKED_TEXT = '•••••••••••••••• [MASKED]';
     const SENSITIVE_EXACT = new Set([
-        'auth',
-        'authorization',
-        'bearer',
-        'cookie',
-        'set_cookie',
-        'proxy_authorization',
-        'key',
-        'sig',
-        'x_csrf_token',
-        'x_xsrf_token',
+        'auth', 'authorization', 'bearer', 'cookie', 'set_cookie',
+        'proxy_authorization', 'key', 'sig', 'x_csrf_token', 'x_xsrf_token',
     ]);
     const SENSITIVE_PARTS = [
-        'token',
-        'secret',
-        'password',
-        'passwd',
-        'api_key',
-        'apikey',
-        'credential',
-        'signature',
-        'hmac',
-        'private_key',
-        'access_key',
+        'token', 'secret', 'password', 'passwd', 'api_key', 'apikey',
+        'credential', 'signature', 'hmac', 'private_key', 'access_key',
     ];
 
     const scrambleRafMap = new WeakMap();
@@ -194,6 +93,20 @@ function escapeHtml(str) {
             && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     }
 
+    // Fallback for browsers without <dialog closedby="any">
+    function enableLightDismissFallback(dialog) {
+        if (!dialog || ('closedBy' in HTMLDialogElement.prototype)) return;
+        let pressedOutside = false;
+        const outside = (e) => {
+            const r = dialog.getBoundingClientRect();
+            return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        dialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+        dialog.addEventListener('pointerup', (e) => {
+            if (pressedOutside && outside(e)) dialog.close('');
+        });
+    }
+
     function scramble(el, targetText, durationMs = 240) {
         if (!el) return;
         const nextText = targetText === null || targetText === undefined ? '' : String(targetText);
@@ -202,29 +115,23 @@ function escapeHtml(str) {
             window.cancelAnimationFrame(activeRaf);
             scrambleRafMap.delete(el);
         }
-
         if (prefersReducedMotion() || nextText.length === 0 || durationMs <= 0) {
             el.textContent = nextText;
             return;
         }
-
         const startMs = performance.now();
         const len = nextText.length;
-
         const tick = (nowMs) => {
             const progress = Math.max(0, Math.min(1, (nowMs - startMs) / durationMs));
             const revealed = Math.floor(progress * len);
             let out = '';
             for (let i = 0; i < len; i++) {
                 const ch = nextText[i];
-                if (ch === ' ' || i < revealed) {
-                    out += ch;
-                } else {
-                    out += SCRAMBLE_GLYPHS[(i + Math.floor(nowMs / 35)) % SCRAMBLE_GLYPHS.length];
-                }
+                out += (ch === ' ' || i < revealed)
+                    ? ch
+                    : SCRAMBLE_GLYPHS[(i + Math.floor(nowMs / 35)) % SCRAMBLE_GLYPHS.length];
             }
             el.textContent = out;
-
             if (progress < 1) {
                 scrambleRafMap.set(el, window.requestAnimationFrame(tick));
             } else {
@@ -232,7 +139,6 @@ function escapeHtml(str) {
                 el.textContent = nextText;
             }
         };
-
         scrambleRafMap.set(el, window.requestAnimationFrame(tick));
     }
 
@@ -245,127 +151,47 @@ function escapeHtml(str) {
         const tone = String(opts.tone || 'amber').toLowerCase();
 
         const toneMap = {
-            amber: { color: 'var(--dh-amber)', btnClass: 'dh-btn-amber', tag: 'STASIS // GATE' },
-            crimson: { color: 'var(--dh-crimson)', btnClass: 'dh-btn-crimson', tag: 'CRITICAL // GATE' },
-            cyan: { color: 'var(--dh-cyan)', btnClass: 'dh-btn-primary', tag: 'CONSOLE // GATE' },
-            violet: { color: 'var(--dh-violet)', btnClass: 'dh-btn-primary', tag: 'INGRESS // GATE' },
+            amber: { btnClass: 'dh-btn-amber', tag: 'STASIS // GATE' },
+            crimson: { btnClass: 'dh-btn-danger', tag: 'CRITICAL // GATE' },
+            cyan: { btnClass: 'dh-btn-primary', tag: 'CONSOLE // GATE' },
+            violet: { btnClass: 'dh-btn-primary', tag: 'INGRESS // GATE' },
         };
         const toneSpec = toneMap[tone] || toneMap.amber;
 
         return new Promise((resolve) => {
-            const previousFocus = document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null;
+            const uid = 'dh-confirm-' + Math.random().toString(36).slice(2, 8);
+            const dialog = document.createElement('dialog');
+            dialog.setAttribute('closedby', 'any');
+            dialog.setAttribute('aria-labelledby', uid + '-title');
+            dialog.setAttribute('aria-describedby', uid + '-desc');
 
-            const backdrop = document.createElement('div');
-            backdrop.className = 'dh-modal-backdrop';
+            dialog.innerHTML = `
+                <div class="dh-modal-panel">
+                    <div class="dh-hud-frame-head">
+                        <h2 id="${uid}-title" class="dh-hud-frame-title">[${escapeHtml(title)}]</h2>
+                        <span class="dh-hud-frame-status">${escapeHtml(toneSpec.tag)}</span>
+                    </div>
+                    <form method="dialog" class="p-5 space-y-5">
+                        <p id="${uid}-desc" class="text-sm text-slate-300 leading-relaxed">${escapeHtml(message)}</p>
+                        <div class="flex flex-wrap items-center justify-end gap-2.5">
+                            <button type="submit" value="cancel" autofocus class="dh-btn-ghost dh-touch">${escapeHtml(cancelLabel)}</button>
+                            <button type="submit" value="confirm" class="${toneSpec.btnClass} dh-touch">${escapeHtml(confirmLabel)}</button>
+                        </div>
+                    </form>
+                </div>
+            `;
 
-            const panel = document.createElement('div');
-            panel.className = 'dh-hud-frame dh-crosshairs dh-modal-panel';
-            panel.setAttribute('role', 'dialog');
-            panel.setAttribute('aria-modal', 'true');
-            panel.style.setProperty('--dh-card-accent', toneSpec.color);
-            panel.style.setProperty('--dh-reticle', toneSpec.color);
+            document.body.appendChild(dialog);
+            enableLightDismissFallback(dialog);
 
-            const uid = 'dh-modal-' + Math.random().toString(36).slice(2, 8);
-            const titleId = uid + '-title';
-            const descId = uid + '-desc';
-            panel.setAttribute('aria-labelledby', titleId);
-            panel.setAttribute('aria-describedby', descId);
+            dialog.addEventListener('close', () => {
+                const confirmed = dialog.returnValue === 'confirm';
+                dialog.returnValue = '';
+                dialog.remove();
+                resolve(confirmed);
+            }, { once: true });
 
-            const head = document.createElement('div');
-            head.className = 'dh-hud-frame-head';
-
-            const titleEl = document.createElement('span');
-            titleEl.id = titleId;
-            titleEl.className = 'dh-hud-frame-title';
-            titleEl.textContent = '[' + title + ']';
-
-            const statusEl = document.createElement('span');
-            statusEl.className = 'dh-hud-frame-status';
-            statusEl.textContent = toneSpec.tag;
-
-            head.appendChild(titleEl);
-            head.appendChild(statusEl);
-
-            const body = document.createElement('div');
-            body.className = 'dh-hud-frame-body';
-
-            const msgEl = document.createElement('p');
-            msgEl.id = descId;
-            msgEl.className = 'dh-modal-message';
-            msgEl.textContent = message;
-
-            const actions = document.createElement('div');
-            actions.className = 'dh-modal-actions';
-
-            const cancelBtn = document.createElement('button');
-            cancelBtn.type = 'button';
-            cancelBtn.className = 'dh-btn-ghost';
-            cancelBtn.textContent = cancelLabel;
-
-            const confirmBtn = document.createElement('button');
-            confirmBtn.type = 'button';
-            confirmBtn.className = toneSpec.btnClass;
-            confirmBtn.textContent = confirmLabel;
-
-            actions.appendChild(cancelBtn);
-            actions.appendChild(confirmBtn);
-            body.appendChild(msgEl);
-            body.appendChild(actions);
-            panel.appendChild(head);
-            panel.appendChild(body);
-            backdrop.appendChild(panel);
-            document.body.appendChild(backdrop);
-
-            let settled = false;
-            function cleanup(result) {
-                if (settled) return;
-                settled = true;
-                document.removeEventListener('keydown', onKeyDown, true);
-                backdrop.remove();
-                if (previousFocus && previousFocus.isConnected) {
-                    previousFocus.focus();
-                }
-                resolve(result);
-            }
-
-            function getFocusable() {
-                return Array.from(panel.querySelectorAll(
-                    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-                ));
-            }
-
-            function onKeyDown(e) {
-                if (e.key === 'Escape') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cleanup(false);
-                    return;
-                }
-                if (e.key === 'Tab') {
-                    const focusables = getFocusable();
-                    if (focusables.length === 0) return;
-                    const first = focusables[0];
-                    const last = focusables[focusables.length - 1];
-                    if (e.shiftKey && document.activeElement === first) {
-                        e.preventDefault();
-                        last.focus();
-                    } else if (!e.shiftKey && document.activeElement === last) {
-                        e.preventDefault();
-                        first.focus();
-                    }
-                }
-            }
-
-            document.addEventListener('keydown', onKeyDown, true);
-            backdrop.addEventListener('click', (e) => {
-                if (e.target === backdrop) cleanup(false);
-            });
-            cancelBtn.addEventListener('click', () => cleanup(false));
-            confirmBtn.addEventListener('click', () => cleanup(true));
-
-            cancelBtn.focus();
+            dialog.showModal();
         });
     }
 
@@ -380,7 +206,7 @@ function escapeHtml(str) {
             window.setTimeout(() => {
                 window.location.href = target;
                 resolve();
-            }, 220);
+            }, 140);
         });
     }
 
@@ -415,7 +241,7 @@ function escapeHtml(str) {
                     valEl.setAttribute('data-secret-state', 'revealed');
                     btn.setAttribute('aria-pressed', 'true');
                     btn.textContent = '[MASK]';
-                    scramble(valEl, rawVal, 200);
+                    scramble(valEl, rawVal, 160);
                 } else {
                     valEl.setAttribute('data-secret-state', 'masked');
                     btn.setAttribute('aria-pressed', 'false');
@@ -445,6 +271,24 @@ function escapeHtml(str) {
         });
     }
 
+    function bindPasswordToggles(root = document) {
+        const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+        scope.querySelectorAll('[data-password-toggle]').forEach((btn) => {
+            if (boundControls.has(btn)) return;
+            boundControls.add(btn);
+            btn.addEventListener('click', () => {
+                const targetId = btn.getAttribute('data-password-toggle');
+                const input = targetId ? document.getElementById(targetId) : null;
+                if (!input) return;
+                const revealing = input.type === 'password';
+                input.type = revealing ? 'text' : 'password';
+                btn.setAttribute('aria-pressed', String(revealing));
+                btn.setAttribute('aria-label', revealing ? 'Hide password' : 'Show password');
+                btn.textContent = revealing ? 'Hide' : 'Show';
+            });
+        });
+    }
+
     function setReticle(colorCss, target = 'auth-frame') {
         const el = typeof target === 'string'
             ? (document.getElementById(target) || document.querySelector(target))
@@ -465,6 +309,327 @@ function escapeHtml(str) {
         window.setTimeout(() => el.classList.remove('dh-shake'), 220);
     }
 
+    // Syntax highlight JSON safely
+    function highlightJson(rawText) {
+        let formatted = rawText || '';
+        try {
+            formatted = JSON.stringify(JSON.parse(formatted), null, 2);
+        } catch (_) { /* keep raw */ }
+        const escaped = escapeHtml(formatted);
+        return escaped.replace(
+            /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+            (match) => {
+                if (/^"/.test(match)) {
+                    if (/:$/.test(match)) return `<span class="text-cyan-300">${match}</span>`;
+                    return `<span class="text-emerald-300">${match}</span>`;
+                }
+                if (/true|false/.test(match)) return `<span class="text-violet-300">${match}</span>`;
+                if (/null/.test(match)) return `<span class="text-slate-500">${match}</span>`;
+                return `<span class="text-amber-300">${match}</span>`;
+            }
+        );
+    }
+
+    // Slide-over / Bottom-sheet Event Inspector Drawer
+    function ensureEventDrawer() {
+        let dialog = document.getElementById('dh-event-drawer');
+        if (dialog) return dialog;
+        dialog = document.createElement('dialog');
+        dialog.id = 'dh-event-drawer';
+        dialog.className = 'dh-drawer';
+        dialog.setAttribute('closedby', 'any');
+        dialog.setAttribute('aria-labelledby', 'dh-drawer-title');
+        dialog.innerHTML = `
+            <div class="dh-hud-frame-head shrink-0">
+                <div class="min-w-0 flex items-center gap-2">
+                    <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
+                    <h2 id="dh-drawer-title" class="dh-hud-frame-title truncate">EVENT INSPECTOR</h2>
+                </div>
+                <div class="flex items-center gap-2">
+                    <a id="dh-drawer-full-link" href="#" class="dh-btn-ghost dh-btn-micro dh-touch">Full View ↗</a>
+                    <button type="button" id="dh-drawer-close" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="Close inspector">Close</button>
+                </div>
+            </div>
+            <div id="dh-drawer-body" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 text-sm"></div>
+            <div id="dh-drawer-footer" class="shrink-0 border-t border-white/10 bg-[#0D1017] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                <span id="dh-drawer-meta" class="font-mono text-xs text-slate-400"></span>
+                <button type="button" id="dh-drawer-replay" class="dh-btn-primary dh-touch">Replay Event</button>
+            </div>
+        `;
+        document.body.appendChild(dialog);
+        enableLightDismissFallback(dialog);
+        dialog.querySelector('#dh-drawer-close').addEventListener('click', () => dialog.close());
+        return dialog;
+    }
+
+    async function openEventDrawer(eventId) {
+        if (!eventId) return;
+        const dialog = ensureEventDrawer();
+        const titleEl = dialog.querySelector('#dh-drawer-title');
+        const fullLink = dialog.querySelector('#dh-drawer-full-link');
+        const body = dialog.querySelector('#dh-drawer-body');
+        const meta = dialog.querySelector('#dh-drawer-meta');
+        const replayBtn = dialog.querySelector('#dh-drawer-replay');
+
+        titleEl.textContent = eventId;
+        fullLink.href = `/events/${encodeURIComponent(eventId)}`;
+        body.innerHTML = '<div class="font-mono text-xs text-slate-400 py-8 text-center">Loading event telemetry...</div>';
+        meta.textContent = 'Fetching...';
+        replayBtn.disabled = true;
+
+        if (!dialog.open) dialog.showModal();
+
+        try {
+            const res = await fetch(`/api/events/${encodeURIComponent(eventId)}`);
+            if (!res.ok) throw new Error('Event could not be loaded');
+            const evt = await res.json();
+
+            const status = String(evt.status || 'pending').toLowerCase();
+            const statusVariant = status === 'delivered' ? 'emerald'
+                : status === 'retrying' ? 'amber'
+                : status === 'dead_letter' ? 'crimson'
+                : status === 'pending' ? 'violet' : 'muted';
+
+            const headersObj = evt.headers || {};
+            const headerRows = Object.entries(headersObj).map(([k, v]) => {
+                const sensitive = isSensitiveKey(k);
+                return `
+                    <tr class="dh-kv-row">
+                        <th scope="row" class="dh-kv-key">${escapeHtml(k)}</th>
+                        <td>
+                            <div class="dh-kv-val-wrap">
+                                ${sensitive
+                                    ? `<code class="dh-secret-value" data-secret-val="${escapeHtml(v)}" data-secret-state="masked">${MASKED_TEXT}</code>`
+                                    : `<code class="dh-kv-value" data-copy-value="${escapeHtml(v)}">${escapeHtml(v)}</code>`
+                                }
+                                <div class="dh-kv-actions">
+                                    ${sensitive ? `<button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-toggle aria-pressed="false" aria-label="Reveal ${escapeHtml(k)}">[REVEAL]</button>` : ''}
+                                    <button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-copy aria-label="Copy ${escapeHtml(k)}">[COPY]</button>
+                                </div>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('') || '<tr><td colspan="2" class="text-xs text-slate-400 py-2">No headers recorded</td></tr>';
+
+            const attempts = Array.isArray(evt.attempts) ? evt.attempts : [];
+            const attemptRows = attempts.map((a) => `
+                <div class="flex items-center justify-between gap-3 py-2 border-b border-white/5 last:border-0 font-mono text-xs">
+                    <div class="flex items-center gap-2">
+                        <span class="dh-badge ${a.is_success ? 'dh-badge--emerald' : 'dh-badge--crimson'}">${a.response_status_code || 'ERR'}</span>
+                        <span class="text-slate-300">Attempt #${a.attempt_number}</span>
+                    </div>
+                    <span class="text-slate-400 tabular-nums">${a.latency_ms != null ? Math.round(a.latency_ms) + ' ms' : '—'}</span>
+                </div>
+            `).join('') || '<p class="text-xs text-slate-400 font-mono">No delivery attempts recorded yet.</p>';
+
+            const rawPayload = evt.payload_preview || evt.raw_payload || '';
+            body.innerHTML = `
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="dh-badge dh-badge--${statusVariant}">${escapeHtml(status.toUpperCase())}</span>
+                    <span class="dh-badge dh-badge--cyan">${escapeHtml((evt.provider || 'generic').toUpperCase())}</span>
+                    ${evt.event_type ? `<span class="dh-badge dh-badge--violet">${escapeHtml(evt.event_type)}</span>` : ''}
+                </div>
+                <div class="dh-card p-3.5 space-y-1.5 font-mono text-xs">
+                    <div class="flex justify-between gap-2"><span class="text-slate-400">METHOD</span><span class="text-white">${escapeHtml(evt.http_method || 'POST')}</span></div>
+                    <div class="flex justify-between gap-2"><span class="text-slate-400">ATTEMPTS</span><span class="text-white tabular-nums">${evt.attempts_count ?? 0}</span></div>
+                    ${evt.last_error ? `<div class="pt-1 text-rose-300 break-words">LAST ERROR: ${escapeHtml(evt.last_error)}</div>` : ''}
+                </div>
+                <div class="dh-code-viewer">
+                    <div class="dh-code-viewer-head">
+                        <span>RAW PAYLOAD</span>
+                        <div class="flex items-center gap-1.5">
+                            <button type="button" id="dh-drawer-wrap-btn" class="dh-btn-ghost dh-btn-micro" aria-pressed="true">[WRAP: ON]</button>
+                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro">[COPY]</button>
+                        </div>
+                    </div>
+                    <pre id="dh-drawer-payload-pre" class="dh-code-pre max-h-64" data-wrap="true">${highlightJson(rawPayload)}</pre>
+                </div>
+                <div class="dh-card overflow-hidden">
+                    <div class="dh-hud-frame-head"><span class="dh-hud-frame-title">HEADERS (AUTO-REDACTED)</span></div>
+                    <div class="overflow-x-auto">
+                        <table class="dh-table"><tbody>${headerRows}</tbody></table>
+                    </div>
+                </div>
+                <div class="dh-card p-3.5 space-y-2">
+                    <div class="font-mono text-[11px] uppercase tracking-wider text-slate-400">Attempt History</div>
+                    ${attemptRows}
+                </div>
+            `;
+
+            bindSecretToggles(body);
+
+            const wrapBtn = body.querySelector('#dh-drawer-wrap-btn');
+            const preEl = body.querySelector('#dh-drawer-payload-pre');
+            wrapBtn?.addEventListener('click', () => {
+                const next = preEl.getAttribute('data-wrap') !== 'true';
+                preEl.setAttribute('data-wrap', String(next));
+                wrapBtn.setAttribute('aria-pressed', String(next));
+                wrapBtn.textContent = next ? '[WRAP: ON]' : '[WRAP: OFF]';
+            });
+            body.querySelector('#dh-drawer-copy-payload')?.addEventListener('click', () => {
+                copyToClipboard(rawPayload);
+            });
+
+            meta.textContent = `Attempts: ${evt.attempts_count ?? 0}`;
+            replayBtn.disabled = false;
+            replayBtn.onclick = async () => {
+                if (typeof window.replayEvent === 'function') {
+                    const ok = await window.replayEvent(eventId, status === 'delivered');
+                    if (ok) dialog.close();
+                }
+            };
+        } catch (err) {
+            body.innerHTML = `<div class="dh-badge dh-badge--crimson w-full py-3">${escapeHtml(err.message || 'Failed to load event')}</div>`;
+            meta.textContent = 'Error';
+        }
+    }
+
+    // Global Cmd+K / Ctrl+K Command Palette
+    function ensureCommandPalette() {
+        let dialog = document.getElementById('dh-cmd-palette');
+        if (dialog) return dialog;
+        dialog = document.createElement('dialog');
+        dialog.id = 'dh-cmd-palette';
+        dialog.className = 'dh-cmd-palette';
+        dialog.setAttribute('closedby', 'any');
+        dialog.setAttribute('aria-label', 'Quick command palette');
+        dialog.innerHTML = `
+            <div class="p-3 border-b border-white/10 flex items-center gap-2">
+                <span class="font-mono text-xs text-cyan-400">&gt;_</span>
+                <input id="dh-cmd-input" type="search" autocomplete="off" spellcheck="false"
+                       placeholder="Jump to route, DLQ triage, endpoints, or event ID..."
+                       class="w-full bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none min-h-[36px]" />
+                <kbd class="font-mono text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400">ESC</kbd>
+            </div>
+            <div id="dh-cmd-list" class="max-h-72 overflow-y-auto p-2 space-y-1"></div>
+        `;
+        document.body.appendChild(dialog);
+        enableLightDismissFallback(dialog);
+        return dialog;
+    }
+
+    function openCommandPalette() {
+        const dialog = ensureCommandPalette();
+        const input = dialog.querySelector('#dh-cmd-input');
+        const list = dialog.querySelector('#dh-cmd-list');
+
+        const baseCommands = [
+            { label: 'Go to Live Dashboard', hint: '/dashboard', action: () => { window.location.href = '/dashboard'; } },
+            { label: 'Open DLQ Triage Queue', hint: 'status=dead_letter', action: () => { window.location.href = '/dashboard?status=dead_letter'; } },
+            { label: 'View Retrying Events', hint: 'status=retrying', action: () => { window.location.href = '/dashboard?status=retrying'; } },
+            { label: 'Manage Endpoints & API Keys', hint: '/endpoints-ui', action: () => { window.location.href = '/endpoints-ui'; } },
+            { label: 'Open Developer Guide', hint: '/guide', action: () => { window.location.href = '/guide'; } },
+        ];
+
+        // Collect visible event IDs on current page for quick jump
+        const pageEvents = Array.from(document.querySelectorAll('[data-event-id]')).slice(0, 8).map((el) => {
+            const id = el.getAttribute('data-event-id');
+            return {
+                label: `Inspect Event ${id}`,
+                hint: 'Slide-over',
+                action: () => { dialog.close(); openEventDrawer(id); },
+            };
+        });
+
+        const allItems = [...baseCommands, ...pageEvents];
+
+        function render(query) {
+            const q = (query || '').trim().toLowerCase();
+            const filtered = q
+                ? allItems.filter((item) => item.label.toLowerCase().includes(q) || item.hint.toLowerCase().includes(q))
+                : allItems;
+            list.innerHTML = '';
+            if (filtered.length === 0) {
+                list.innerHTML = '<div class="px-3 py-4 font-mono text-xs text-slate-500 text-center">No matching commands</div>';
+                return;
+            }
+            filtered.forEach((item, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'dh-cmd-item';
+                if (idx === 0) btn.setAttribute('aria-selected', 'true');
+                btn.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="text-[11px] text-slate-400">${escapeHtml(item.hint)}</span>`;
+                btn.addEventListener('click', () => {
+                    dialog.close();
+                    item.action();
+                });
+                list.appendChild(btn);
+            });
+        }
+
+        input.value = '';
+        render('');
+        input.oninput = () => render(input.value);
+        input.onkeydown = (e) => {
+            if (e.key === 'Enter') {
+                const first = list.querySelector('.dh-cmd-item');
+                if (first) {
+                    e.preventDefault();
+                    first.click();
+                }
+            }
+        };
+        if (!dialog.open) dialog.showModal();
+        input.focus();
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+            if (document.getElementById('dh-cmd-trigger')) {
+                e.preventDefault();
+                openCommandPalette();
+            }
+        }
+    });
+
+    document.addEventListener('DOMContentLoaded', () => {
+        try {
+            const raw = sessionStorage.getItem('dh_flash');
+            if (raw) {
+                sessionStorage.removeItem('dh_flash');
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.message) {
+                    showToast(parsed.message, parsed.type || 'success');
+                }
+            }
+        } catch (e) { /* Ignore storage errors. */ }
+
+        bindSecretToggles(document);
+        bindPasswordToggles(document);
+
+        document.getElementById('dh-cmd-trigger')?.addEventListener('click', openCommandPalette);
+        document.getElementById('dh-cmd-trigger-mobile')?.addEventListener('click', openCommandPalette);
+
+        document.querySelectorAll('[data-action="logout"]').forEach((btn) => {
+            btn.addEventListener('click', async (e) => {
+                e.preventDefault();
+                if (typeof window.handleLogout === 'function') {
+                    await window.handleLogout();
+                } else {
+                    await fetch('/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+                    window.location.href = '/';
+                }
+            });
+        });
+
+        // Mobile nav drawer toggle
+        const navBtn = document.getElementById('nav-toggle');
+        const navMenu = document.getElementById('nav-menu');
+        if (navBtn && navMenu) {
+            const setOpen = (open, returnFocus = false) => {
+                navBtn.setAttribute('aria-expanded', String(open));
+                navMenu.classList.toggle('hidden', !open);
+                navMenu.classList.toggle('flex', open);
+                if (returnFocus) navBtn.focus();
+            };
+            navBtn.addEventListener('click', () => setOpen(navBtn.getAttribute('aria-expanded') !== 'true'));
+            document.addEventListener('keydown', (e) => {
+                if (e.key === 'Escape' && navBtn.getAttribute('aria-expanded') === 'true') setOpen(false, true);
+            });
+        }
+    });
+
     window.DeadHookHud = {
         scramble,
         confirmModal,
@@ -473,7 +638,12 @@ function escapeHtml(str) {
         isSensitiveKey,
         maskSecret,
         bindSecretToggles,
+        bindPasswordToggles,
         setReticle,
         triggerShake,
+        openEventDrawer,
+        openCommandPalette,
+        enableLightDismissFallback,
+        highlightJson,
     };
 })();

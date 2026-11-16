@@ -98,6 +98,23 @@ async def landing_or_dashboard(
     return await render_dashboard(request, user, db)
 
 
+@router.get("/landing", response_class=HTMLResponse)
+async def landing_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Always render the public landing page (even when signed in)."""
+    return templates.TemplateResponse(
+        request=request,
+        name="landing.html",
+        context={
+            "app_name": settings.APP_NAME,
+            "base_url": settings.BASE_URL,
+            "user": user,
+        },
+    )
+
+
 @router.get("/dashboard", response_class=HTMLResponse)
 async def dashboard_view(
     request: Request,

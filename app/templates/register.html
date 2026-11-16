@@ -4,25 +4,14 @@
 {% block meta_description %}Create a free DeadHook account to buffer inbound webhooks, replay failed deliveries, and keep raw payloads safe during deployments.{% endblock %}
 
 {% block content %}
-<div class="max-w-md mx-auto py-10">
-    <section id="auth-frame" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
-        <header class="dh-hud-frame-head">
-            <span class="dh-hud-frame-title">[PROVISION // OPERATOR]</span>
-            <span class="dh-hud-frame-status">[AES-256-GCM // TLS]</span>
-        </header>
-
-        <div class="dh-hud-frame-body p-6 sm:p-8 space-y-6">
-            <div class="text-center space-y-2.5">
-                <div class="w-12 h-12 mx-auto border border-cyan-400/40 bg-[#02050a] flex items-center justify-center" aria-hidden="true">
-                    <svg width="36" height="36" viewBox="0 0 36 36" fill="none" stroke="var(--dh-cyan)" stroke-width="1.6" stroke-linecap="square" stroke-linejoin="miter">
-                        <polygon points="18,3 31,10.5 31,25.5 18,33 5,25.5 5,10.5"/>
-                        <circle cx="18" cy="11.5" r="2.2"/>
-                        <path d="M18 13.7V21.5a4 4 0 0 1-8 0"/>
-                    </svg>
-                </div>
-                <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[SECURITY // HANDSHAKE]</p>
+<div class="max-w-5xl mx-auto py-4 sm:py-10">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+        <!-- Sign Up Card -->
+        <section id="auth-frame" class="lg:col-span-6 dh-card p-6 sm:p-8 flex flex-col justify-center space-y-6">
+            <div class="space-y-2">
+                <span class="dh-badge dh-badge--cyan">FREE DEVELOPER TIER</span>
                 <h1 class="text-2xl font-bold text-white tracking-tight">Create your DeadHook account</h1>
-                <p class="text-xs text-slate-400">Stop losing webhooks during deployments in less than 2 minutes.</p>
+                <p class="text-sm text-slate-400">Stop losing webhooks during deployments in less than 2 minutes.</p>
             </div>
 
             <div id="error-alert" role="alert"
@@ -35,23 +24,22 @@
             </div>
             {% endif %}
 
-            <!-- OAuth 2.0 quick sign up buttons. -->
             {% if github_oauth_enabled or google_oauth_enabled %}
             <div class="space-y-2.5">
                 {% if github_oauth_enabled %}
-                <a href="/auth/oauth/github" class="dh-btn-ghost dh-touch w-full min-h-[44px] justify-between px-4 text-xs">
+                <a href="/auth/oauth/github" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
                     <span class="inline-flex items-center gap-2.5">
                         <svg class="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
                         </svg>
                         <span>Sign up with GitHub</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">[OAUTH // 01]</span>
+                    <span class="font-mono text-[10px] text-slate-400">OAUTH</span>
                 </a>
                 {% endif %}
 
                 {% if google_oauth_enabled %}
-                <a href="/auth/oauth/google" class="dh-btn-ghost dh-touch w-full min-h-[44px] justify-between px-4 text-xs">
+                <a href="/auth/oauth/google" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
                     <span class="inline-flex items-center gap-2.5">
                         <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -61,80 +49,130 @@
                         </svg>
                         <span>Sign up with Google</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">[OAUTH // 02]</span>
+                    <span class="font-mono text-[10px] text-slate-400">OAUTH</span>
                 </a>
                 {% endif %}
             </div>
 
             <div class="relative flex items-center justify-center">
                 <div class="border-t border-white/10 w-full"></div>
-                <span class="bg-[#050a12] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">[OR // PROVISION]</span>
+                <span class="bg-[#131722] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">OR EMAIL</span>
             </div>
             {% endif %}
 
             <form id="register-form" class="space-y-4">
                 <div>
-                    <label class="dh-label" for="full_name">[OPERATOR NAME // OPTIONAL]</label>
+                    <label class="dh-label" for="full_name">Full Name (Optional)</label>
                     <input
                         type="text"
                         id="full_name"
+                        name="full_name"
                         autocomplete="name"
+                        enterkeyhint="next"
                         placeholder="Alex Developer"
                         class="dh-input"
                     />
                 </div>
 
                 <div>
-                    <label class="dh-label" for="email">[OPERATOR EMAIL]</label>
+                    <label class="dh-label" for="email">Work Email</label>
                     <input
                         type="email"
                         id="email"
+                        name="email"
                         required
-                        autocomplete="email"
+                        autocomplete="username"
+                        spellcheck="false"
+                        enterkeyhint="next"
                         placeholder="alex@example.com"
                         class="dh-input"
                     />
                 </div>
 
                 <div>
-                    <label class="dh-label" for="password">[ACCESS CREDENTIAL // MIN 8 CHARS]</label>
+                    <div class="flex items-center justify-between mb-1.5">
+                        <label class="dh-label mb-0" for="password">Password (min 8 chars)</label>
+                        <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="Show password"
+                                class="font-mono text-[11px] text-slate-400 hover:text-cyan-300 transition min-h-[28px] px-1">
+                            Show
+                        </button>
+                    </div>
                     <input
                         type="password"
                         id="password"
+                        name="password"
                         required
                         minlength="8"
                         autocomplete="new-password"
+                        enterkeyhint="done"
                         placeholder="••••••••"
                         class="dh-input"
                     />
-                    <!-- Four-segment password entropy telemetry bar. -->
                     <div class="mt-2 space-y-1.5" aria-live="polite">
                         <div class="grid grid-cols-4 gap-1.5" role="presentation">
-                            <span data-entropy-seg="1" class="h-1.5 bg-white/10 transition-colors"></span>
-                            <span data-entropy-seg="2" class="h-1.5 bg-white/10 transition-colors"></span>
-                            <span data-entropy-seg="3" class="h-1.5 bg-white/10 transition-colors"></span>
-                            <span data-entropy-seg="4" class="h-1.5 bg-white/10 transition-colors"></span>
+                            <span data-entropy-seg="1" class="h-1.5 rounded bg-white/10 transition-colors"></span>
+                            <span data-entropy-seg="2" class="h-1.5 rounded bg-white/10 transition-colors"></span>
+                            <span data-entropy-seg="3" class="h-1.5 rounded bg-white/10 transition-colors"></span>
+                            <span data-entropy-seg="4" class="h-1.5 rounded bg-white/10 transition-colors"></span>
                         </div>
-                        <p id="entropy-status" class="font-mono text-[10px] tracking-[0.1em] uppercase text-slate-400">[ENTROPY: INSUFFICIENT]</p>
+                        <p id="entropy-status" class="font-mono text-[10px] tracking-[0.08em] uppercase text-slate-400">Entropy: Enter at least 8 characters</p>
                     </div>
                 </div>
 
-                <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full min-h-[44px]">
-                    <span id="submit-text">Create Free Account</span>
+                <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
+                    <span id="submit-text">Create Account</span>
                 </button>
             </form>
 
-            <div class="pt-4 border-t border-white/10 text-center font-mono text-xs text-slate-400">
+            <div class="pt-3 border-t border-white/[0.08] text-center font-mono text-xs text-slate-400">
                 <span>Already have an account?</span>
                 <a href="/login" class="text-cyan-300 hover:text-white font-semibold ml-1">Log in</a>
             </div>
-        </div>
-    </section>
+        </section>
+
+        <!-- Desktop Onboarding Telemetry Preview -->
+        <aside class="hidden lg:flex lg:col-span-6 dh-card flex-col justify-between overflow-hidden">
+            <div class="dh-hud-frame-head">
+                <div class="flex items-center gap-2">
+                    <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
+                    <span class="dh-hud-frame-title">PROVISIONING // EDGE INGRESS</span>
+                </div>
+                <span class="dh-badge dh-badge--cyan">READY IN &lt;60S</span>
+            </div>
+
+            <div class="p-6 space-y-5 flex-1 flex flex-col justify-center">
+                <div class="space-y-1">
+                    <div class="font-mono text-xs text-cyan-300">WHAT YOU GET ON FREE</div>
+                    <h2 class="text-xl font-bold text-white">Drop-in webhook reliability</h2>
+                    <p class="text-sm text-slate-400">Point Stripe, Shopify, GitHub, or Twilio at your DeadHook URL and forward safely to your origin.</p>
+                </div>
+
+                <ul class="space-y-2.5 font-mono text-xs text-slate-300">
+                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between">
+                        <span>01 // Timing-safe HMAC edge verification</span>
+                        <span class="dh-badge dh-badge--emerald">INCLUDED</span>
+                    </li>
+                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between">
+                        <span>02 // Exponential backoff + full jitter</span>
+                        <span class="dh-badge dh-badge--cyan">INCLUDED</span>
+                    </li>
+                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between">
+                        <span>03 // CLI WebSocket tunnel (deadhook listen)</span>
+                        <span class="dh-badge dh-badge--violet">INCLUDED</span>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-[11px] text-slate-400 flex items-center justify-between">
+                <span>NO CREDIT CARD REQUIRED</span>
+                <span class="text-cyan-300">AES-256-GCM AT REST</span>
+            </div>
+        </aside>
+    </div>
 </div>
 
 <script>
     (function () {
-        const frame = document.getElementById('auth-frame');
         const form = document.getElementById('register-form');
         const fullNameInput = document.getElementById('full_name');
         const emailInput = document.getElementById('email');
@@ -144,15 +182,7 @@
         const alertBox = document.getElementById('error-alert');
         const submitBtn = document.getElementById('submit-btn');
         const submitTextEl = document.getElementById('submit-text');
-        const DEFAULT_LABEL = 'Create Free Account';
-
-        function setReticle(colorCss) {
-            if (window.DeadHookHud) window.DeadHookHud.setReticle(colorCss, frame);
-        }
-
-        function triggerShake() {
-            if (window.DeadHookHud) window.DeadHookHud.triggerShake(frame);
-        }
+        const DEFAULT_LABEL = 'Create Account';
 
         function setControlsDisabled(disabled) {
             fullNameInput.disabled = disabled;
@@ -170,22 +200,21 @@
                 /[^A-Za-z0-9]/.test(pw),
             ];
             const score = checks.filter(Boolean).length;
-
-            let label = '[ENTROPY: INSUFFICIENT]';
+            let label = 'Entropy: Enter at least 8 characters';
             let activeColor = 'var(--dh-crimson)';
-            let textColor = 'var(--dh-crimson)';
+            let textColor = 'var(--dh-text-muted)';
 
             if (pw.length >= 8 && score >= 4) {
-                label = '[ENTROPY: HARDENED]';
-                activeColor = 'var(--dh-cyan)';
-                textColor = 'var(--dh-cyan)';
+                label = 'Entropy: Hardened';
+                activeColor = 'var(--dh-emerald)';
+                textColor = 'var(--dh-emerald)';
             } else if (pw.length >= 8 && score >= 2) {
-                label = '[ENTROPY: NOMINAL]';
+                label = 'Entropy: Nominal';
                 activeColor = 'var(--dh-amber)';
                 textColor = 'var(--dh-amber)';
-            } else if (pw.length === 0) {
-                label = '[ENTROPY: INSUFFICIENT]';
-                textColor = 'var(--dh-text-muted)';
+            } else if (pw.length > 0) {
+                label = 'Entropy: Insufficient';
+                textColor = 'var(--dh-crimson)';
             }
 
             entropySegs.forEach((seg, idx) => {
@@ -200,57 +229,35 @@
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const full_name = fullNameInput.value.trim() || null;
-            const email = emailInput.value.trim();
-            const password = passwordInput.value;
-
             alertBox.classList.add('hidden');
             setControlsDisabled(true);
-            setReticle('var(--dh-violet)');
-            if (window.DeadHookHud) {
-                window.DeadHookHud.scramble(submitTextEl, 'PROVISIONING OPERATOR...');
-            } else {
-                submitTextEl.textContent = 'PROVISIONING OPERATOR...';
-            }
+            submitTextEl.textContent = 'Provisioning...';
 
             try {
                 const res = await fetch('/auth/register', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ full_name, email, password })
+                    body: JSON.stringify({
+                        full_name: fullNameInput.value.trim() || null,
+                        email: emailInput.value.trim(),
+                        password: passwordInput.value,
+                    })
                 });
-
+                const data = await res.json();
                 if (res.ok) {
-                    setReticle('var(--dh-cyan)');
-                    if (window.DeadHookHud) {
-                        window.DeadHookHud.scramble(submitTextEl, 'HANDSHAKE ACCEPTED // MOUNTING');
-                        await window.DeadHookHud.navigate('/dashboard');
-                    } else {
-                        submitTextEl.textContent = 'HANDSHAKE ACCEPTED // MOUNTING';
-                        window.location.href = '/dashboard';
-                    }
+                    submitTextEl.textContent = 'Account Ready';
+                    window.location.href = '/dashboard';
                     return;
                 }
-
-                const data = await res.json();
-                setReticle('var(--dh-crimson)');
-                triggerShake();
-                alertBox.textContent = data.detail || 'Registration failed. Please check your details.';
+                alertBox.textContent = data.detail || 'Registration failed.';
                 alertBox.classList.remove('hidden');
             } catch (err) {
-                setReticle('var(--dh-crimson)');
-                triggerShake();
                 alertBox.textContent = 'Network error. Please try again.';
                 alertBox.classList.remove('hidden');
             }
 
             setControlsDisabled(false);
-            // Cancel the running scramble, then restore the submit label.
-            if (window.DeadHookHud) {
-                window.DeadHookHud.scramble(submitTextEl, DEFAULT_LABEL, 120);
-            } else {
-                submitTextEl.textContent = DEFAULT_LABEL;
-            }
+            submitTextEl.textContent = DEFAULT_LABEL;
         });
     })();
 </script>

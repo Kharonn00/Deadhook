@@ -2,21 +2,11 @@
   "name": "deadhook-frontend",
   "private": true,
   "scripts": {
-    "build": "npm run build:css && npm run build:scene",
+    "build": "npm run build:css",
     "build:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --minify",
-    "watch:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --watch",
-    "typecheck:scene": "tsc -p frontend/tsconfig.json --noEmit",
-    "build:scene": "tsc -p frontend/tsconfig.json --noEmit && vite build --config frontend/vite.config.ts"
-  },
-  "dependencies": {
-    "gsap": "^3.12.5",
-    "lil-gui": "^0.19.2",
-    "three": "^0.170.0"
+    "watch:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --watch"
   },
   "devDependencies": {
-    "@types/three": "^0.170.0",
-    "tailwindcss": "3.4.17",
-    "typescript": "^5.6.3",
-    "vite": "^5.4.10"
+    "tailwindcss": "3.4.17"
   }
 }
