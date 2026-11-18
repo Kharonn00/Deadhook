@@ -97,8 +97,10 @@
                         <a href="/register" class="dh-btn-primary dh-touch px-5 py-3 text-xs sm:text-sm">
                             Start Buffering Free
                         </a>
-                        <a href="#simulator" class="dh-btn-ghost dh-touch px-5 py-3 text-xs sm:text-sm">
-                            Open Sandbox
+                        <a href="#simulator" id="sim-locate-btn" class="dh-btn-ghost dh-touch px-5 py-3 text-xs sm:text-sm">
+                            <span>Interactive Sandbox</span>
+                            <span class="dh-locate-arrow dh-locate-arrow--desktop" aria-hidden="true">→</span>
+                            <span class="dh-locate-arrow dh-locate-arrow--mobile" aria-hidden="true">↓</span>
                         </a>
                     </div>
 
@@ -195,14 +197,17 @@
                                     <span class="text-cyan-300" id="sim-evt-id">evt_01JCPX9M2K8Q4V7N</span>
                                 </div>
                             </div>
-                            <pre id="sim-payload-pre" class="dh-code-pre max-h-56" data-wrap="true"></pre>
+                            <pre id="sim-payload-pre" class="dh-code-pre dh-sim-payload max-h-56" data-wrap="true"></pre>
                         </div>
 
                         <!-- Live Telemetry Event Log -->
                         <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="Simulated webhook telemetry log">
                             <div class="dh-sim-log-row">
-                                <span class="text-cyan-300 font-semibold">[READY]</span>
-                                <span class="text-slate-300 truncate flex-1">Edge verifier standby · Click Simulate 503 Failure to test DLQ recovery</span>
+                                <span class="text-cyan-300 font-semibold shrink-0">[READY]</span>
+                                <span class="text-slate-300 truncate flex-1">
+                                    <span class="dh-sr-only">Edge verifier standby · Click Simulate 503 Failure to test DLQ recovery</span>
+                                    <span id="sim-initial-log-text" data-sim-log-visual="true" aria-hidden="true">Edge verifier standby · Click Simulate 503 Failure to test DLQ recovery</span>
+                                </span>
                                 <span class="text-slate-400 tabular-nums shrink-0">0 ms</span>
                             </div>
                         </div>
@@ -407,8 +412,15 @@
             let currentProvider = 'stripe';
             let revealed = false;
             let backoffTimer = null;
+            let spotlightTimer = null;
+            let statusFlashTimer = null;
+            let savedStatusPill = null;
+            let payloadTypeRaf = null;
+            let activeLogTyping = null;
             const prefersReduced = () => typeof window.matchMedia === 'function'
                 && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const simulatorEl = document.getElementById('simulator');
+            const locateBtn = document.getElementById('sim-locate-btn');
             const simConduit = document.getElementById('sim-conduit');
             const statusPill = document.getElementById('sim-status-pill');
             const simDot = document.getElementById('sim-dot');
@@ -443,30 +455,253 @@
                 }
             }
 
+            function clearStatusFlash(restore = false) {
+                if (statusFlashTimer !== null) {
+                    window.clearTimeout(statusFlashTimer);
+                    statusFlashTimer = null;
+                }
+                if (restore && savedStatusPill && statusPill) {
+                    statusPill.className = savedStatusPill.className;
+                    statusPill.textContent = savedStatusPill.textContent;
+                }
+                savedStatusPill = null;
+            }
+
+            function stopPayloadTyping() {
+                if (payloadTypeRaf !== null) {
+                    window.cancelAnimationFrame(payloadTypeRaf);
+                    payloadTypeRaf = null;
+                }
+                if (payloadPre) payloadPre.classList.remove('dh-type-caret');
+            }
+
+            function typeHighlightedJson(el, jsonObj, durationMs = 520) {
+                if (!el) return;
+                stopPayloadTyping();
+                const rawJson = JSON.stringify(jsonObj, null, 2);
+                const highlightedHtml = window.DeadHookHud
+                    ? window.DeadHookHud.highlightJson(rawJson)
+                    : null;
+
+                if (prefersReduced() || durationMs <= 0) {
+                    if (highlightedHtml !== null) {
+                        el.innerHTML = highlightedHtml;
+                    } else {
+                        el.textContent = rawJson;
+                    }
+                    return;
+                }
+
+                const tmp = document.createElement('div');
+                if (highlightedHtml !== null) {
+                    tmp.innerHTML = highlightedHtml;
+                } else {
+                    tmp.textContent = rawJson;
+                }
+
+                const walker = document.createTreeWalker(tmp, NodeFilter.SHOW_TEXT);
+                const segments = [];
+                let totalChars = 0;
+                let node;
+                while ((node = walker.nextNode())) {
+                    const text = node.nodeValue || '';
+                    if (text.length > 0) {
+                        segments.push({ node, text });
+                        totalChars += text.length;
+                        node.nodeValue = '';
+                    }
+                }
+
+                el.replaceChildren(...tmp.childNodes);
+                if (totalChars === 0) return;
+
+                el.classList.add('dh-type-caret');
+                const startMs = performance.now();
+
+                const tick = (nowMs) => {
+                    const progress = Math.max(0, Math.min(1, (nowMs - startMs) / durationMs));
+                    const targetChars = Math.floor(progress * totalChars);
+                    let remaining = targetChars;
+
+                    for (let i = 0; i < segments.length; i++) {
+                        const seg = segments[i];
+                        if (remaining <= 0) {
+                            seg.node.nodeValue = '';
+                        } else if (remaining >= seg.text.length) {
+                            seg.node.nodeValue = seg.text;
+                            remaining -= seg.text.length;
+                        } else {
+                            seg.node.nodeValue = seg.text.slice(0, remaining);
+                            remaining = 0;
+                        }
+                    }
+
+                    if (progress < 1) {
+                        payloadTypeRaf = window.requestAnimationFrame(tick);
+                    } else {
+                        payloadTypeRaf = null;
+                        el.classList.remove('dh-type-caret');
+                    }
+                };
+
+                payloadTypeRaf = window.requestAnimationFrame(tick);
+            }
+
+            function flushActiveLogTyping() {
+                if (!activeLogTyping) return;
+                if (activeLogTyping.rafId !== null) {
+                    window.cancelAnimationFrame(activeLogTyping.rafId);
+                }
+                if (activeLogTyping.el) {
+                    activeLogTyping.el.textContent = activeLogTyping.fullText;
+                    activeLogTyping.el.classList.remove('dh-type-caret');
+                }
+                activeLogTyping = null;
+            }
+
+            function typeLogText(visualEl, fullText, durationMs = 440) {
+                if (!visualEl) return;
+                flushActiveLogTyping();
+                const text = String(fullText || '');
+                if (prefersReduced() || durationMs <= 0 || text.length === 0) {
+                    visualEl.textContent = text;
+                    visualEl.classList.remove('dh-type-caret');
+                    return;
+                }
+
+                visualEl.textContent = '';
+                visualEl.classList.add('dh-type-caret');
+                const startMs = performance.now();
+                const state = { rafId: null, el: visualEl, fullText: text };
+                activeLogTyping = state;
+
+                const tick = (nowMs) => {
+                    if (activeLogTyping !== state) return;
+                    const progress = Math.max(0, Math.min(1, (nowMs - startMs) / durationMs));
+                    const count = Math.floor(progress * text.length);
+                    visualEl.textContent = text.slice(0, count);
+                    if (progress < 1) {
+                        state.rafId = window.requestAnimationFrame(tick);
+                    } else {
+                        visualEl.textContent = text;
+                        visualEl.classList.remove('dh-type-caret');
+                        activeLogTyping = null;
+                    }
+                };
+
+                state.rafId = window.requestAnimationFrame(tick);
+            }
+
             function appendSimLog(tagText, msgText, toneClass, latencyText) {
                 if (!simLogList) return;
+                flushActiveLogTyping();
+
                 const row = document.createElement('div');
                 row.className = 'dh-sim-log-row';
                 row.style.setProperty('--dh-stagger', `${Math.min(simLogList.children.length * 40, 120)}ms`);
-                row.innerHTML = `
-                    <span class="${toneClass} font-semibold shrink-0">[${tagText}]</span>
-                    <span class="text-slate-300 truncate flex-1">${msgText}</span>
-                    <span class="text-slate-400 tabular-nums shrink-0">${latencyText}</span>
-                `;
+
+                const tagEl = document.createElement('span');
+                tagEl.className = `${toneClass} font-semibold shrink-0`;
+                tagEl.textContent = `[${tagText}]`;
+
+                const msgWrap = document.createElement('span');
+                msgWrap.className = 'text-slate-300 truncate flex-1';
+
+                const srOnly = document.createElement('span');
+                srOnly.className = 'dh-sr-only';
+                srOnly.textContent = msgText;
+
+                const visualMsg = document.createElement('span');
+                visualMsg.setAttribute('data-sim-log-visual', 'true');
+                visualMsg.setAttribute('aria-hidden', 'true');
+
+                msgWrap.append(srOnly, visualMsg);
+
+                const latencyEl = document.createElement('span');
+                latencyEl.className = 'text-slate-400 tabular-nums shrink-0';
+                latencyEl.textContent = latencyText;
+
+                row.append(tagEl, msgWrap, latencyEl);
                 simLogList.prepend(row);
                 while (simLogList.children.length > 3) {
                     simLogList.lastElementChild.remove();
                 }
+
+                typeLogText(visualMsg, msgText, 440);
             }
 
-            function renderProvider() {
+            function renderProvider(animatePayload = true) {
                 const p = PROVIDERS[currentProvider];
                 headerLabel.textContent = p.label;
                 sigKey.textContent = p.sigKey;
                 sigVal.textContent = revealed ? p.sigRaw : p.sigMasked;
-                payloadPre.innerHTML = window.DeadHookHud
-                    ? window.DeadHookHud.highlightJson(JSON.stringify(p.payload, null, 2))
-                    : JSON.stringify(p.payload, null, 2);
+                if (animatePayload) {
+                    typeHighlightedJson(payloadPre, p.payload, 520);
+                } else {
+                    stopPayloadTyping();
+                    const rawJson = JSON.stringify(p.payload, null, 2);
+                    payloadPre.innerHTML = window.DeadHookHud
+                        ? window.DeadHookHud.highlightJson(rawJson)
+                        : rawJson;
+                }
+            }
+
+            if (locateBtn && simulatorEl) {
+                const showHoverSpotlight = () => simulatorEl.classList.add('dh-sim-spotlight');
+                const hideHoverSpotlight = () => {
+                    if (spotlightTimer === null) simulatorEl.classList.remove('dh-sim-spotlight');
+                };
+
+                locateBtn.addEventListener('mouseenter', showHoverSpotlight);
+                locateBtn.addEventListener('focusin', showHoverSpotlight);
+                locateBtn.addEventListener('mouseleave', hideHoverSpotlight);
+                locateBtn.addEventListener('focusout', hideHoverSpotlight);
+
+                locateBtn.addEventListener('click', (e) => {
+                    e.preventDefault();
+                    const rect = simulatorEl.getBoundingClientRect();
+                    const headerOffset = 72;
+                    if (rect.top < headerOffset || rect.bottom > window.innerHeight) {
+                        simulatorEl.scrollIntoView({
+                            behavior: prefersReduced() ? 'auto' : 'smooth',
+                            block: 'center',
+                        });
+                    }
+
+                    if (spotlightTimer !== null) window.clearTimeout(spotlightTimer);
+                    simulatorEl.classList.remove('dh-sim-spotlight');
+                    if (!prefersReduced()) void simulatorEl.offsetWidth;
+                    simulatorEl.classList.add('dh-sim-spotlight');
+                    spotlightTimer = window.setTimeout(() => {
+                        simulatorEl.classList.remove('dh-sim-spotlight');
+                        spotlightTimer = null;
+                    }, 1400);
+
+                    if (statusPill) {
+                        if (!savedStatusPill) {
+                            savedStatusPill = {
+                                className: statusPill.className,
+                                textContent: statusPill.textContent,
+                            };
+                        }
+                        if (statusFlashTimer !== null) window.clearTimeout(statusFlashTimer);
+                        statusPill.className = 'dh-badge dh-badge--cyan';
+                        statusPill.textContent = 'SANDBOX // ACTIVE HERE';
+                        statusFlashTimer = window.setTimeout(() => {
+                            clearStatusFlash(true);
+                        }, 1400);
+                    }
+
+                    renderProvider(true);
+                    const topRow = simLogList?.querySelector('.dh-sim-log-row');
+                    const topVisual = topRow?.querySelector('[data-sim-log-visual]');
+                    const topSrText = topRow?.querySelector('.dh-sr-only')?.textContent;
+                    if (topVisual && topSrText) {
+                        typeLogText(topVisual, topSrText, 440);
+                    }
+
+                    if (triggerBtn) triggerBtn.focus({ preventScroll: true });
+                });
             }
 
             document.querySelectorAll('[data-sim-provider]').forEach((btn) => {
@@ -478,7 +713,7 @@
                         b.classList.toggle('border-cyan-400/50', active);
                         b.classList.toggle('text-cyan-300', active);
                     });
-                    renderProvider();
+                    renderProvider(true);
                 });
             });
 
@@ -486,11 +721,12 @@
                 revealed = !revealed;
                 revealBtn.setAttribute('aria-pressed', String(revealed));
                 revealBtn.textContent = revealed ? '[MASK SECRET]' : '[REVEAL SECRET]';
-                renderProvider();
+                renderProvider(false);
             });
 
             triggerBtn.addEventListener('click', () => {
                 if (backoffTimer) window.clearTimeout(backoffTimer);
+                clearStatusFlash(false);
                 resetStepTones();
                 if (simConduit) simConduit.setAttribute('data-flow-state', 'error');
                 simDot.setAttribute('data-state', 'error');
@@ -521,12 +757,13 @@
                 if (prefersReduced()) {
                     completeBuffering();
                 } else {
-                    backoffTimer = window.setTimeout(completeBuffering, 360);
+                    backoffTimer = window.setTimeout(completeBuffering, 560);
                 }
             });
 
             replayBtn.addEventListener('click', () => {
                 if (backoffTimer) window.clearTimeout(backoffTimer);
+                clearStatusFlash(false);
                 resetStepTones();
                 if (simConduit) simConduit.setAttribute('data-flow-state', 'replayed');
                 simDot.setAttribute('data-state', 'live');
@@ -635,7 +872,11 @@
                 }
             }
 
-            renderProvider();
+            renderProvider(true);
+            const initialLogEl = document.getElementById('sim-initial-log-text');
+            if (initialLogEl) {
+                typeLogText(initialLogEl, initialLogEl.textContent.trim(), 560);
+            }
         })();
     </script>
 </body>
