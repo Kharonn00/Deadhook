@@ -15,6 +15,10 @@ from app.models import User
 logger = logging.getLogger("billing")
 
 
+class BillingNotConfiguredError(RuntimeError):
+    """Raise when Stripe billing keys or price IDs are unset in non-debug mode."""
+
+
 def verify_stripe_signature(
     payload_bytes: bytes,
     sig_header: str,
@@ -72,10 +76,18 @@ async def create_checkout_session(
     
     Returns the URL where the user completes payment.
     """
-    if not settings.STRIPE_SECRET_KEY:
+    if not settings.STRIPE_SECRET_KEY or not settings.STRIPE_PRO_PRICE_ID:
+        if not settings.DEBUG:
+            raise BillingNotConfiguredError(
+                "Stripe billing is not configured on this server."
+            )
         # Development / Simulation mode: return simulated checkout URL
-        logger.info(f"No STRIPE_SECRET_KEY configured. Returning simulated checkout for user {user.id}")
-        return f"{success_url}?simulated=true&session_id=cs_sim_{user.id}"
+        logger.info(
+            "Stripe keys unset in DEBUG mode. Returning simulated checkout for user %s",
+            user.id,
+        )
+        sep = "&" if "?" in success_url else "?"
+        return f"{success_url}{sep}simulated=true&session_id=cs_sim_{user.id}"
 
     endpoint = "https://api.stripe.com/v1/checkout/sessions"
     data = {
@@ -113,10 +125,23 @@ async def create_customer_portal_session(
     return_url: str,
 ) -> str:
     """Create a Stripe Customer Portal Session for subscription management."""
-    if not settings.STRIPE_SECRET_KEY or not user.stripe_customer_id:
-        # Development / Simulation mode: return return_url
-        logger.info(f"Returning simulated portal for user {user.id}")
-        return f"{return_url}?portal=simulated"
+    if not settings.STRIPE_SECRET_KEY:
+        if not settings.DEBUG:
+            raise BillingNotConfiguredError(
+                "Stripe billing portal is not configured on this server."
+            )
+        logger.info("Stripe keys unset in DEBUG mode. Returning simulated portal for user %s", user.id)
+        sep = "&" if "?" in return_url else "?"
+        return f"{return_url}{sep}portal=simulated"
+
+    if not user.stripe_customer_id:
+        if not settings.DEBUG:
+            raise BillingNotConfiguredError(
+                "No Stripe customer record is linked to this account yet."
+            )
+        logger.info("No stripe_customer_id in DEBUG mode. Returning simulated portal for user %s", user.id)
+        sep = "&" if "?" in return_url else "?"
+        return f"{return_url}{sep}portal=simulated"
 
     endpoint = "https://api.stripe.com/v1/billing_portal/sessions"
     data = {
@@ -137,6 +162,14 @@ async def create_customer_portal_session(
 
         portal_data = response.json()
         return portal_data["url"]
+
+
+async def _commit_plan_change(db: AsyncSession, user_id: str) -> None:
+    """Commit a plan change and drop stale cached endpoints for that user."""
+    await db.commit()
+    from app.routers.ingest import invalidate_user_endpoint_cache
+
+    invalidate_user_endpoint_cache(user_id)
 
 
 async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) -> None:
@@ -161,7 +194,7 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                     user.stripe_customer_id = customer_id
                 if subscription_id:
                     user.stripe_subscription_id = subscription_id
-                await db.commit()
+                await _commit_plan_change(db, user.id)
                 logger.info(f"User {user.id} upgraded to Pro plan successfully.")
 
     elif event_type in ("customer.subscription.updated", "customer.subscription.created"):
@@ -177,7 +210,9 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 user.stripe_subscription_id = sub_id
                 if sub_status in ("active", "trialing"):
                     user.plan = "pro"
-                await db.commit()
+                elif sub_status in ("canceled", "unpaid", "incomplete_expired"):
+                    user.plan = "free"
+                await _commit_plan_change(db, user.id)
                 logger.info(f"User {user.id} subscription updated to status: {sub_status}")
 
     elif event_type == "customer.subscription.deleted":
@@ -188,5 +223,5 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             if user:
                 user.plan = "free"
                 user.subscription_status = "canceled"
-                await db.commit()
+                await _commit_plan_change(db, user.id)
                 logger.info(f"User {user.id} downgraded to Free plan.")

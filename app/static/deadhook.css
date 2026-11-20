@@ -181,6 +181,11 @@ img, video {
   white-space: nowrap;
 }
 
+/* Keep HTML hidden elements hidden even when paired with flex or component display classes */
+[hidden]:not([hidden="until-found"]) {
+  display: none !important;
+}
+
 /* Interactive Control Minimum Hit Targets */
 :where(button, select, textarea, input:not([type="checkbox"], [type="radio"]), [role="button"], nav a) {
   min-block-size: var(--dh-target-size);
@@ -480,6 +485,11 @@ img, video {
   white-space: normal;
   border-radius: var(--dh-radius-sm);
   line-height: 1.45;
+}
+
+.dh-badge.hidden,
+.dh-alert-banner.hidden {
+  display: none;
 }
 
 /* KPI Cards */

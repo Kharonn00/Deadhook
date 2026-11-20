@@ -102,7 +102,10 @@
             </form>
 
             <div class="flex flex-col sm:flex-row items-center justify-between gap-2 pt-3 border-t border-white/[0.08] font-mono text-xs text-slate-400">
-                <a href="/auth/otp" class="text-cyan-300 hover:text-white transition py-2">Email PIN login →</a>
+                <div class="flex items-center gap-4">
+                    <a href="/auth/otp" class="text-cyan-300 hover:text-white transition py-2">Email PIN login →</a>
+                    <a href="/auth/forgot-password" class="text-slate-300 hover:text-cyan-300 transition py-2">Forgot password?</a>
+                </div>
                 <span>No account? <a href="/register" class="text-cyan-300 hover:text-white font-semibold">Sign up free</a></span>
             </div>
         </section>

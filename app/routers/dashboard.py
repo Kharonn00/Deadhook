@@ -13,6 +13,7 @@ from pathlib import Path
 from app.database import get_db
 from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, PayloadSchemaDrift, utcnow
 from app.services.auth import get_optional_user
+from app.services.email import is_email_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
 from app.services.redaction import redact_query_params
@@ -41,6 +42,22 @@ def _static_version(relative_path: str) -> str:
 templates.env.globals["static_url"] = lambda name: f"/static/{name}?v={_static_version(name)}"
 
 
+def _common_context() -> dict:
+    """Return shared brand, retention, quota, and email flags for templates."""
+    return {
+        "app_name": settings.APP_NAME,
+        "base_url": settings.BASE_URL.rstrip("/"),
+        "support_email": (settings.SUPPORT_EMAIL or "").strip() or None,
+        "email_configured": is_email_configured(),
+        "free_delivered_days": settings.RETENTION_FREE_DELIVERED_DAYS,
+        "free_dlq_days": settings.RETENTION_FREE_DEAD_LETTER_DAYS,
+        "pro_delivered_days": settings.RETENTION_DEFAULT_DELIVERED_DAYS,
+        "pro_dlq_days": settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS,
+        "free_daily_quota": settings.INGEST_DAILY_QUOTA_FREE,
+        "pro_daily_quota": settings.INGEST_DAILY_QUOTA_PRO,
+    }
+
+
 @router.get("/robots.txt", response_class=PlainTextResponse)
 async def robots_txt():
     """Return robots.txt instructions for search engine crawlers."""
@@ -60,7 +77,7 @@ async def sitemap_xml():
     base = settings.BASE_URL.rstrip("/")
     # No <lastmod>: on Render every checkout file has the deploy time, so the
     # value would claim that every page changed on every deploy. Omit it.
-    routes = ["/", "/privacy", "/register"]
+    routes = ["/", "/privacy", "/terms", "/register"]
     urls = "".join(f"<url><loc>{base}{r}</loc></url>" for r in routes)
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -90,8 +107,7 @@ async def landing_or_dashboard(
             request=request,
             name="landing.html",
             context={
-                "app_name": settings.APP_NAME,
-                "base_url": settings.BASE_URL,
+                **_common_context(),
                 "user": None,
             },
         )
@@ -108,8 +124,7 @@ async def landing_page(
         request=request,
         name="landing.html",
         context={
-            "app_name": settings.APP_NAME,
-            "base_url": settings.BASE_URL,
+            **_common_context(),
             "user": user,
         },
     )
@@ -193,8 +208,7 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
         request=request,
         name="index.html",
         context={
-            "app_name": settings.APP_NAME,
-            "base_url": settings.BASE_URL,
+            **_common_context(),
             "user": user,
             "stats": {
                 "total": total_events,
@@ -228,7 +242,7 @@ async def login_page(
         request=request,
         name="login.html",
         context={
-            "app_name": settings.APP_NAME,
+            **_common_context(),
             "user": None,
             "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
             "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
@@ -250,7 +264,7 @@ async def register_page(
         request=request,
         name="register.html",
         context={
-            "app_name": settings.APP_NAME,
+            **_common_context(),
             "user": None,
             "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
             "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
@@ -270,7 +284,7 @@ async def two_factor_challenge_page(
     return templates.TemplateResponse(
         request=request,
         name="two_factor.html",
-        context={"app_name": settings.APP_NAME, "user": None},
+        context={**_common_context(), "user": None},
     )
 
 
@@ -285,7 +299,56 @@ async def otp_login_page(
     return templates.TemplateResponse(
         request=request,
         name="otp_login.html",
-        context={"app_name": settings.APP_NAME, "user": None},
+        context={**_common_context(), "user": None},
+    )
+
+
+@router.get("/auth/forgot-password", response_class=HTMLResponse)
+async def forgot_password_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the password reset request screen."""
+    if user:
+        return RedirectResponse(url="/dashboard")
+    return templates.TemplateResponse(
+        request=request,
+        name="forgot_password.html",
+        context={**_common_context(), "user": None},
+    )
+
+
+@router.get("/auth/reset-password", response_class=HTMLResponse)
+async def reset_password_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the password reset confirmation form without consuming the token on GET."""
+    return templates.TemplateResponse(
+        request=request,
+        name="reset_password.html",
+        context={
+            **_common_context(),
+            "user": user,
+            "token": (request.query_params.get("token") or "").strip(),
+        },
+    )
+
+
+@router.get("/auth/verify-email", response_class=HTMLResponse)
+async def verify_email_page(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Render the email verification confirmation page without consuming the token on GET."""
+    return templates.TemplateResponse(
+        request=request,
+        name="verify_email.html",
+        context={
+            **_common_context(),
+            "user": user,
+            "token": (request.query_params.get("token") or "").strip(),
+        },
     )
 
 
@@ -336,7 +399,7 @@ async def event_detail_page(
         request=request,
         name="event_detail.html",
         context={
-            "app_name": settings.APP_NAME,
+            **_common_context(),
             "user": user,
             "event": event,
             "transformed_payload_text": transformed_payload_text,
@@ -395,8 +458,7 @@ async def endpoints_page(
         request=request,
         name="endpoints.html",
         context={
-            "app_name": settings.APP_NAME,
-            "base_url": settings.BASE_URL,
+            **_common_context(),
             "user": user,
             "endpoints": endpoints,
             "endpoint_event_counts": endpoint_event_counts,
@@ -418,8 +480,23 @@ async def privacy_policy(
         request=request,
         name="privacy.html",
         context={
-            "app_name": settings.APP_NAME,
-            "base_url": settings.BASE_URL,
+            **_common_context(),
+            "user": user,
+        },
+    )
+
+
+@router.get("/terms", response_class=HTMLResponse)
+async def terms_of_service(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Public terms of service describing acceptable use, quotas, and billing."""
+    return templates.TemplateResponse(
+        request=request,
+        name="terms.html",
+        context={
+            **_common_context(),
             "user": user,
         },
     )
@@ -438,8 +515,7 @@ async def guide_page(
         request=request,
         name="guide.html",
         context={
-            "app_name": settings.APP_NAME,
-            "base_url": settings.BASE_URL,
+            **_common_context(),
             "user": user,
             "nav_active": "guide",
         },

@@ -382,6 +382,10 @@ class SystemStatsResponse(BaseModel):
     success_rate_percent: float
     avg_latency_ms: float
     total_endpoints: int
+    plan: str = "free"
+    daily_ingest_used: int = 0
+    daily_ingest_limit: int = 1000
+    daily_quota_resets_at: Optional[datetime] = None
 
 
 # --- User & Auth Schemas ---
@@ -402,6 +406,7 @@ class UserResponse(BaseModel):
 
     id: Optional[str] = None
     email: Optional[str] = None
+    email_verified: bool = False
     full_name: Optional[str] = None
     plan: Optional[str] = None
     subscription_status: Optional[str] = None
@@ -494,6 +499,19 @@ class OtpRequest(BaseModel):
 class OtpVerifyRequest(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
+
+
+class EmailVerifyRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(..., min_length=16, max_length=256)
+    new_password: str = Field(..., min_length=8, max_length=128)
 
 
 # --- Circuit Breaker Schemas (Track 18) ---

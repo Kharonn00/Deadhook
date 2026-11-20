@@ -50,6 +50,7 @@ from app.services.audit import record_audit_event, AuditEventType
 from app.services.tunnel import tunnel_manager
 from app.services.limiter import TokenBucketLimiter, limiter
 from app.services.queue import get_queue_broker
+from app.services.quota import daily_quota
 from app.services.metrics import record_batch_replay
 from urllib.parse import urlparse, urlunparse
 from app.services.ssrf import (
@@ -268,6 +269,9 @@ async def get_system_stats(
     ep_res = await db.execute(endpoints_stmt)
     total_endpoints = ep_res.scalar() or 0
 
+    user_plan = (getattr(user, "plan", "free") or "free").lower()
+    quota_usage = await daily_quota.get_usage(db, user_id=user.id, plan=user_plan)
+
     return SystemStatsResponse(
         total_events=total_events,
         delivered_events=delivered,
@@ -278,6 +282,10 @@ async def get_system_stats(
         success_rate_percent=round(success_rate, 1),
         avg_latency_ms=round(avg_latency, 1),
         total_endpoints=total_endpoints,
+        plan=user_plan,
+        daily_ingest_used=quota_usage.used,
+        daily_ingest_limit=quota_usage.limit,
+        daily_quota_resets_at=quota_usage.reset_at,
     )
 
 
@@ -291,6 +299,12 @@ async def create_endpoint(
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new destination endpoint and generates a unique webhook ingress URL."""
+    if settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS and not user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email address before creating endpoints.",
+        )
+
     # SSRF protection (F-5: async DNS resolution)
     try:
         await resolve_and_validate_target_url(payload.target_url)

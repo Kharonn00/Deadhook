@@ -8,8 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models import User
+from app.routers.ingest import invalidate_user_endpoint_cache
 from app.services.auth import get_current_user
 from app.services.billing import (
+    BillingNotConfiguredError,
     create_checkout_session,
     create_customer_portal_session,
     process_billing_event,
@@ -38,6 +40,11 @@ async def create_checkout(
             cancel_url=cancel_url,
         )
         return {"checkout_url": checkout_url}
+    except BillingNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
     except Exception as exc:
         logger.error(f"Error creating checkout session: {exc}")
         raise HTTPException(
@@ -61,6 +68,11 @@ async def create_portal(
             return_url=return_url,
         )
         return {"portal_url": portal_url}
+    except BillingNotConfiguredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        )
     except Exception as exc:
         logger.error(f"Error creating customer portal session: {exc}")
         raise HTTPException(
@@ -92,6 +104,7 @@ async def simulate_plan_toggle(
 
     await db.commit()
     await db.refresh(user)
+    invalidate_user_endpoint_cache(user.id)
     return {"message": msg, "plan": user.plan, "subscription_status": user.subscription_status}
 
 
@@ -109,7 +122,7 @@ async def stripe_billing_webhook(
         try:
             if int(content_length) > MAX_BILLING_PAYLOAD_BYTES:
                 raise HTTPException(
-                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                     detail=f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)",
                 )
         except ValueError:
@@ -120,7 +133,7 @@ async def stripe_billing_webhook(
         body_buffer.extend(chunk)
         if len(body_buffer) > MAX_BILLING_PAYLOAD_BYTES:
             raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                 detail=f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)",
             )
     raw_payload = bytes(body_buffer)

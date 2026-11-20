@@ -118,3 +118,27 @@ async def test_tailwind_classes_are_compiled():
         "Found missing custom dh-* CSS rules in app/static/deadhook.css.\n"
         + "\n".join(dh_error_report)
     )
+
+
+def test_hidden_state_rules_in_deadhook_css():
+    """Verify deadhook.css keeps HTML hidden elements and hidden alert badges concealed."""
+    repo_root = Path(__file__).resolve().parent.parent
+    deadhook_css = (repo_root / "app" / "static" / "deadhook.css").read_text(encoding="utf-8")
+
+    hidden_attr_match = re.search(
+        r'\[hidden\]:not\(\[hidden="until-found"\]\)\s*\{([^}]*)\}',
+        deadhook_css,
+    )
+    assert hidden_attr_match is not None, "Missing [hidden]:not([hidden=\"until-found\"]) rule in deadhook.css."
+    assert re.search(r"display:\s*none\s*!important\s*;", hidden_attr_match.group(1)), (
+        "[hidden]:not([hidden=\"until-found\"]) must set display: none !important."
+    )
+
+    badge_hidden_match = re.search(
+        r"\.dh-badge\.hidden\s*,\s*\.dh-alert-banner\.hidden\s*\{([^}]*)\}",
+        deadhook_css,
+    )
+    assert badge_hidden_match is not None, "Missing .dh-badge.hidden, .dh-alert-banner.hidden rule in deadhook.css."
+    assert re.search(r"display:\s*none\s*;", badge_hidden_match.group(1)), (
+        ".dh-badge.hidden, .dh-alert-banner.hidden must set display: none."
+    )

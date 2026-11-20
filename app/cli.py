@@ -219,8 +219,24 @@ async def ping_server(server_url: str) -> bool:
         return False
 
 
+def _resolve_default_port() -> int:
+    """Return the default listen port from PORT, APP_PORT, or 8000."""
+    for env_name in ("PORT", "APP_PORT"):
+        raw = os.getenv(env_name, "").strip()
+        if not raw:
+            continue
+        try:
+            port = int(raw)
+            if 1 <= port <= 65535:
+                return port
+        except ValueError:
+            continue
+    return 8000
+
+
 def build_cli_parser() -> argparse.ArgumentParser:
     """Build and return the DeadHook command-line interface argument parser."""
+    default_port = _resolve_default_port()
     parser = argparse.ArgumentParser(
         prog="deadhook",
         description="DeadHook Developer CLI: Tunnel live webhooks to localhost.",
@@ -251,14 +267,14 @@ def build_cli_parser() -> argparse.ArgumentParser:
     # Subcommand: server
     server_p = subparsers.add_parser("server", help="Start the DeadHook API and web console server (unified mode).")
     server_p.add_argument("-H", "--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0).")
-    server_p.add_argument("-p", "--port", type=int, default=8000, help="Port to bind (default: 8000).")
+    server_p.add_argument("-p", "--port", type=int, default=default_port, help="Port to bind (default: PORT, APP_PORT, or 8000).")
     server_p.add_argument("-r", "--reload", action="store_true", help="Enable automatic file reload.")
     server_p.add_argument("-w", "--workers", type=int, default=1, help="Number of worker processes (default: 1).")
 
     # Subcommand: api
     api_p = subparsers.add_parser("api", help="Start the DeadHook API and ingest server (decoupled, no background workers).")
     api_p.add_argument("-H", "--host", default="0.0.0.0", help="Host interface to bind (default: 0.0.0.0).")
-    api_p.add_argument("-p", "--port", type=int, default=8000, help="Port to bind (default: 8000).")
+    api_p.add_argument("-p", "--port", type=int, default=default_port, help="Port to bind (default: PORT, APP_PORT, or 8000).")
     api_p.add_argument("-r", "--reload", action="store_true", help="Enable automatic file reload.")
     api_p.add_argument("-w", "--workers", type=int, default=1, help="Number of web concurrency processes (default: 1).")
 

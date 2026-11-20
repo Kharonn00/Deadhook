@@ -1,0 +1,45 @@
+# Stage 1: Build minified Tailwind CSS without adding Node.js to the final image.
+FROM node:22-slim AS css-builder
+
+WORKDIR /build
+
+COPY package.json package-lock.json ./
+RUN npm ci
+
+COPY tailwind.config.js ./
+COPY app/templates ./app/templates
+COPY app/static/js ./app/static/js
+COPY app/static/tailwind.src.css ./app/static/tailwind.src.css
+RUN npm run build
+
+# Stage 2: Run the DeadHook Python application as a non-root user.
+FROM python:3.12-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PORT=8000
+
+WORKDIR /app
+
+RUN groupadd --gid 10001 appgroup \
+    && useradd --uid 10001 --gid appgroup --shell /usr/sbin/nologin --create-home appuser
+
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY pyproject.toml README.md alembic.ini ./
+COPY alembic ./alembic
+COPY app ./app
+COPY --from=css-builder /build/app/static/tailwind.css ./app/static/tailwind.css
+
+# Editable install keeps app/ in /app so Alembic finds /app/alembic.ini.
+RUN pip install --no-cache-dir --no-deps -e . \
+    && chown -R appuser:appgroup /app
+
+USER appuser
+
+EXPOSE 8000
+
+# Dispatch to worker mode when PROCESS_MODE=worker, else serve HTTP on $PORT.
+CMD ["sh", "-c", "mode=$(printf '%s' \"${PROCESS_MODE:-server}\" | tr '[:upper:]' '[:lower:]'); if [ \"$mode\" = \"worker\" ]; then exec deadhook worker; else exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\"; fi"]

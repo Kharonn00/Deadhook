@@ -361,8 +361,14 @@
                     window.refreshDashboardStats();
                 }
             };
-            ws.onclose = () => {
+            ws.onclose = (event) => {
                 if (dot) dot.setAttribute('data-state', 'error');
+                if (event && event.code === 1008) {
+                    const banner = document.getElementById('session-banner');
+                    if (banner) banner.hidden = false;
+                    if (statusText) statusText.textContent = 'Session expired — live stream paused';
+                    return;
+                }
                 if (statusText) statusText.textContent = 'Stream disconnected — reconnecting...';
                 window.setTimeout(connectWebSocket, 4000);
             };

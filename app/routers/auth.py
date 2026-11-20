@@ -27,6 +27,9 @@ from app.schemas import (
     TwoFactorDisableRequest,
     OtpRequest,
     OtpVerifyRequest,
+    EmailVerifyRequest,
+    PasswordResetRequest,
+    PasswordResetConfirmRequest,
 )
 from app.services.auth import (
     _peppered_hash,
@@ -38,13 +41,24 @@ from app.services.auth import (
     verify_totp_code,
     generate_backup_codes,
     verify_and_consume_backup_code,
+    create_email_otp,
     verify_email_otp,
+    create_email_action_token,
+    consume_email_action_token,
+    invalidate_email_otps,
     generate_api_key,
     get_current_user,
     get_optional_user,
     hash_password,
     verify_password,
     validate_csrf_request,
+)
+from app.services.email import (
+    EmailDeliveryError,
+    is_email_configured,
+    send_otp_email,
+    send_password_reset_email,
+    send_verification_email,
 )
 from app.services.oauth import (
     is_oauth_configured,
@@ -74,6 +88,60 @@ def _enforce_csrf(request: Request) -> None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF protection: X-Requested-With header required for state-changing requests.",
+        )
+
+
+async def _enforce_rate_limit(
+    bucket_key: str,
+    *,
+    rate_per_minute: int,
+    burst: int,
+    detail_prefix: str,
+) -> None:
+    """Reject requests exceeding the token bucket with HTTP 429 and Retry-After."""
+    allowed, retry_after = await auth_limiter.acquire(
+        bucket_key,
+        rate_per_minute=rate_per_minute,
+        burst=burst,
+    )
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"{detail_prefix} Please wait {wait_sec} seconds.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
+
+async def _dispatch_verification_email(
+    db: AsyncSession,
+    user: User,
+    *,
+    fail_hard: bool,
+) -> None:
+    """Create a 24h verification token and email the verification link."""
+    verify_token = await create_email_action_token(
+        db,
+        user_id=user.id,
+        email=user.email,
+        purpose="verify_email",
+        ttl_minutes=24 * 60,
+    )
+    verify_url = (
+        f"{settings.BASE_URL.rstrip('/')}/auth/verify-email"
+        f"?token={quote(verify_token, safe='')}"
+    )
+    try:
+        await send_verification_email(user.email, verify_url, ttl_hours=24)
+    except EmailDeliveryError:
+        await invalidate_email_otps(db, email=user.email, purpose="verify_email")
+        if fail_hard:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send verification email right now. Please try again later.",
+            )
+        logger.warning(
+            "Verification email delivery failed for new user %s.", user.id
         )
 
 
@@ -126,6 +194,9 @@ async def register(
         samesite="lax",
         secure=settings.cookie_secure,
     )
+
+    if is_email_configured():
+        await _dispatch_verification_email(db, user, fail_hard=False)
 
     return user
 
@@ -331,6 +402,219 @@ async def verify_2fa_challenge(
     return user
 
 
+# --- Email Verification & Password Reset ---
+
+@router.post("/auth/verify-email")
+async def verify_email_address(
+    payload: EmailVerifyRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Confirm email ownership from a single-use verification link token."""
+    _enforce_csrf(request)
+    client_ip = get_client_ip(request)
+    await _enforce_rate_limit(
+        f"verify_email:{client_ip}",
+        rate_per_minute=15,
+        burst=10,
+        detail_prefix="Too many verification attempts.",
+    )
+
+    user = await consume_email_action_token(
+        db,
+        token=payload.token,
+        purpose="verify_email",
+    )
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired verification link.",
+        )
+
+    user.email_verified = True
+    await db.commit()
+
+    record_audit_event(
+        event_type=AuditEventType.EMAIL_VERIFIED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=client_ip,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    return {
+        "message": "Email address verified successfully.",
+        "email_verified": True,
+    }
+
+
+@router.post("/auth/verify-email/resend")
+async def resend_verification_email(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Send a fresh verification email to the signed-in user."""
+    if user.email_verified:
+        return {
+            "message": "Email address is already verified.",
+            "email_verified": True,
+        }
+
+    if not is_email_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email delivery is not configured.",
+        )
+
+    client_ip = get_client_ip(request)
+    await _enforce_rate_limit(
+        f"verify_resend_user:{user.id}",
+        rate_per_minute=2,
+        burst=2,
+        detail_prefix="Too many verification requests.",
+    )
+    await _enforce_rate_limit(
+        f"verify_resend_ip:{client_ip}",
+        rate_per_minute=5,
+        burst=3,
+        detail_prefix="Too many verification requests.",
+    )
+
+    await _dispatch_verification_email(db, user, fail_hard=True)
+
+    return {"message": "Verification email sent. Check your inbox."}
+
+
+@router.post("/auth/password-reset/request")
+async def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Issue and email a single-use password reset link when configured."""
+    _enforce_csrf(request)
+    if not is_email_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Password reset email delivery is not configured.",
+        )
+
+    client_ip = get_client_ip(request)
+    clean_email = payload.email.lower().strip()
+    await _enforce_rate_limit(
+        f"pw_reset_ip:{client_ip}",
+        rate_per_minute=5,
+        burst=3,
+        detail_prefix="Too many password reset requests.",
+    )
+    await _enforce_rate_limit(
+        f"pw_reset_email:{clean_email}",
+        rate_per_minute=2,
+        burst=2,
+        detail_prefix="Too many password reset requests for this address.",
+    )
+
+    res = await db.execute(
+        select(User).where(User.email == clean_email, User.is_active.is_(True))
+    )
+    user = res.scalar_one_or_none()
+    if user:
+        reset_token = await create_email_action_token(
+            db,
+            user_id=user.id,
+            email=user.email,
+            purpose="password_reset",
+            ttl_minutes=30,
+        )
+        reset_url = (
+            f"{settings.BASE_URL.rstrip('/')}/auth/reset-password"
+            f"?token={quote(reset_token, safe='')}"
+        )
+        try:
+            await send_password_reset_email(user.email, reset_url, ttl_minutes=30)
+        except EmailDeliveryError:
+            await invalidate_email_otps(db, email=user.email, purpose="password_reset")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send password reset email right now. Please try again later.",
+            )
+
+        record_audit_event(
+            event_type=AuditEventType.PASSWORD_RESET_REQUESTED,
+            actor_user_id=user.id,
+            actor_email=user.email,
+            actor_ip=client_ip,
+            resource_type="user",
+            resource_id=user.id,
+        )
+
+    return {
+        "message": "If an account exists for that email, a password reset link has been sent."
+    }
+
+
+@router.post("/auth/password-reset/confirm")
+async def confirm_password_reset(
+    payload: PasswordResetConfirmRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Set a new password from a valid single-use reset token and revoke active sessions."""
+    _enforce_csrf(request)
+    client_ip = get_client_ip(request)
+    await _enforce_rate_limit(
+        f"pw_reset_confirm:{client_ip}",
+        rate_per_minute=10,
+        burst=5,
+        detail_prefix="Too many password reset attempts.",
+    )
+
+    user = await consume_email_action_token(
+        db,
+        token=payload.token,
+        purpose="password_reset",
+    )
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or expired password reset link.",
+        )
+
+    user.hashed_password = hash_password(payload.new_password)
+    user.email_verified = True
+    user.session_version = (user.session_version or 1) + 1
+    await db.commit()
+
+    response.delete_cookie(
+        key=settings.SESSION_COOKIE_NAME,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+    response.delete_cookie(
+        key="deadhook_2fa_pending",
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+
+    record_audit_event(
+        event_type=AuditEventType.PASSWORD_RESET_COMPLETED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=client_ip,
+        resource_type="user",
+        resource_id=user.id,
+    )
+    return {
+        "message": "Password updated successfully. You can now sign in with your new password."
+    }
+
+
 @router.post("/api/auth/2fa/setup", response_model=TwoFactorSetupResponse)
 async def setup_two_factor(
     response: Response = None,
@@ -489,16 +773,53 @@ async def request_email_otp(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Fail closed until an outbound email transport is configured.
-
-    No transport exists in this repository, so no code can be delivered. A 503
-    is honest. The previous 200 response claimed a dispatch that never happened.
-    """
+    """Issue and email a 6-digit login PIN when outbound email is configured."""
     _enforce_csrf(request)
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Email OTP delivery is not configured.",
+    if not is_email_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email OTP delivery is not configured.",
+        )
+
+    client_ip = get_client_ip(request)
+    clean_email = payload.email.lower().strip()
+    await _enforce_rate_limit(
+        f"otp_req:{client_ip}",
+        rate_per_minute=5,
+        burst=3,
+        detail_prefix="Too many PIN requests.",
     )
+    await _enforce_rate_limit(
+        f"otp_req_email:{clean_email}",
+        rate_per_minute=2,
+        burst=2,
+        detail_prefix="Too many PIN requests for this address.",
+    )
+
+    res = await db.execute(
+        select(User).where(User.email == clean_email, User.is_active.is_(True))
+    )
+    user = res.scalar_one_or_none()
+    if user:
+        code = await create_email_otp(
+            db,
+            email=clean_email,
+            user_id=user.id,
+            purpose="login",
+            ttl_minutes=5,
+        )
+        try:
+            await send_otp_email(clean_email, code, ttl_minutes=5)
+        except EmailDeliveryError:
+            await invalidate_email_otps(db, email=clean_email, purpose="login")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Unable to send verification email right now. Please try again later.",
+            )
+
+    return {
+        "message": "If an account exists for that email, a 6-digit PIN has been sent."
+    }
 
 
 @router.post("/auth/otp/verify", response_model=UserResponse)

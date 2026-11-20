@@ -332,7 +332,7 @@
                             </div>
                             <p class="text-sm text-slate-300">Full HMAC verification, AES-256-GCM buffering, and manual DLQ replay for side projects and staging.</p>
                             <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
-                                <li>• 24h delivered retention · 7d DLQ retention</li>
+                                <li>• {{ "{:,}".format(free_daily_quota | default(1000)) }} webhooks/day · {{ (free_delivered_days | default(1)) * 24 }}h delivered · {{ free_dlq_days | default(7) }}d DLQ</li>
                                 <li>• All provider verifiers + CLI tunnel</li>
                                 <li>• Payload inspector &amp; secret masking</li>
                             </ul>
@@ -349,7 +349,7 @@
                             </div>
                             <p class="text-sm text-slate-300">Extended retention, multi-destination fan-out, declarative transforms, and mTLS / egress proxy support.</p>
                             <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
-                                <li>• 7d delivered retention · 30d DLQ retention</li>
+                                <li>• {{ "{:,}".format(pro_daily_quota | default(50000)) }} webhooks/day · {{ pro_delivered_days | default(14) }}d delivered · {{ pro_dlq_days | default(90) }}d DLQ</li>
                                 <li>• Multi-destination fan-out &amp; transforms</li>
                                 <li>• Schema drift alerts &amp; priority worker pool</li>
                             </ul>
@@ -367,6 +367,7 @@
             <span>DEADHOOK // PRECISION WEBHOOK BUFFER &amp; DLQ</span>
             <div class="flex items-center gap-4">
                 <a href="/privacy" class="hover:text-cyan-300 transition">Privacy</a>
+                <a href="/terms" class="hover:text-cyan-300 transition">Terms</a>
                 <a href="/login" class="hover:text-cyan-300 transition">Log in</a>
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">API Docs ↗</a>

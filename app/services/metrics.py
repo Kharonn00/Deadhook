@@ -35,6 +35,12 @@ INGEST_PAYLOAD_BYTES = Histogram(
     buckets=(128, 512, 1024, 4096, 16384, 65536, 262144, 1048576),
 )
 
+INGEST_QUOTA_EXCEEDED_TOTAL = Counter(
+    "deadhook_ingest_quota_exceeded_total",
+    "Total incoming webhook requests rejected by the daily per-user ingest quota.",
+    ["plan"],
+)
+
 # --- Delivery & Dispatcher Metrics ---
 
 DELIVERY_ATTEMPTS_TOTAL = Counter(
@@ -184,6 +190,17 @@ def record_ingest(
         INGEST_PAYLOAD_BYTES.labels(provider=norm_provider).observe(payload_bytes)
     except Exception as exc:
         logger.debug(f"Failed to record ingest metric: {exc}")
+
+
+def record_quota_exceeded(plan: Optional[str]) -> None:
+    """Record a webhook request that the daily ingest quota rejects."""
+    if not settings.METRICS_ENABLED:
+        return
+    try:
+        norm_plan = "pro" if (plan or "").lower() == "pro" else "free"
+        INGEST_QUOTA_EXCEEDED_TOTAL.labels(plan=norm_plan).inc()
+    except Exception as exc:
+        logger.debug(f"Failed to record quota exceeded metric: {exc}")
 
 
 def record_delivery_attempt(

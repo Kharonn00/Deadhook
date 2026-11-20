@@ -1,0 +1,13 @@
+# Railway service configuration for DeadHook.
+# Leave startCommand unset so Railway uses the Dockerfile CMD for server, api, and worker modes.
+# For a separate worker service (PROCESS_MODE=worker), clear the healthcheck path in Railway service settings.
+
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+healthcheckPath = "/readyz"
+healthcheckTimeout = 100
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10

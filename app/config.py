@@ -1,18 +1,37 @@
 import os
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from typing import Any, Optional, Union
 
 INSECURE_DEFAULT_SECRET_KEY = "deadhook_insecure_default_secret_key_change_in_production"
 
-# Render gives the public URL to a web service at runtime. Use it when BASE_URL
-# is not set, so canonical links, og:image, and the sitemap do not point at
-# localhost in production.
-_RENDER_ORIGIN = (
-    os.getenv("RENDER_EXTERNAL_URL", "").strip()
-    or (f"https://{os.getenv('RENDER_EXTERNAL_HOSTNAME', '').strip()}"
-        if os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip() else "")
-)
+# Render and Railway supply the public host at runtime.
+# Use that host when BASE_URL is unset so links and sitemaps do not use localhost.
+def _resolve_platform_origin() -> str:
+    """Return the public origin from Render or Railway environment variables.
+
+    Priority order:
+    1. RENDER_EXTERNAL_URL
+    2. RENDER_EXTERNAL_HOSTNAME
+    3. RAILWAY_PUBLIC_DOMAIN
+    """
+    render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    if render_url:
+        return render_url
+
+    render_host = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip().rstrip("/")
+    if render_host:
+        if render_host.startswith(("http://", "https://")):
+            return render_host
+        return f"https://{render_host}"
+
+    railway_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip().rstrip("/")
+    if railway_domain:
+        if railway_domain.startswith(("http://", "https://")):
+            return railway_domain
+        return f"https://{railway_domain}"
+
+    return ""
 
 
 class Settings(BaseSettings):
@@ -26,7 +45,19 @@ class Settings(BaseSettings):
     # Server configuration
     APP_HOST: str = "0.0.0.0"
     APP_PORT: int = 8000
-    BASE_URL: str = _RENDER_ORIGIN or "http://localhost:8000"
+    BASE_URL: str = Field(
+        default_factory=lambda: _resolve_platform_origin() or "http://localhost:8000"
+    )
+
+    @field_validator("BASE_URL", mode="before")
+    @classmethod
+    def resolve_default_base_url(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            val = v.strip().rstrip("/")
+            if val:
+                return val
+            return _resolve_platform_origin() or "http://localhost:8000"
+        return v
 
     # Database: Async SQLite for development/testing, or async PostgreSQL for production (Track 26)
     DATABASE_URL: str = "sqlite+aiosqlite:///./deadhook.db"
@@ -184,6 +215,11 @@ class Settings(BaseSettings):
     # Request Body Governance (F-1)
     MAX_BODY_BYTES: int = 2 * 1024 * 1024  # 2 MB default cap for API and control-plane bodies
 
+    # Daily Per-User Ingest Quota
+    INGEST_QUOTA_ENABLED: bool = True
+    INGEST_DAILY_QUOTA_FREE: int = 1000
+    INGEST_DAILY_QUOTA_PRO: int = 50000
+
     # Optional alerting for Dead Letter events (Discord, Slack, or generic webhook)
     ALERT_WEBHOOK_URL: Optional[str] = None
 
@@ -292,14 +328,51 @@ class Settings(BaseSettings):
     AUDIT_LOG_ENABLED: bool = True
     AUDIT_LOG_FILE: Optional[str] = None
 
+    # Public Brand & Support Metadata
+    SUPPORT_EMAIL: Optional[str] = None
+
+    # Transactional Email Transport (Resend HTTP API)
+    EMAIL_PROVIDER: str = "none"  # "none" or "resend"
+    RESEND_API_KEY: Optional[str] = None
+    EMAIL_FROM: str = "DeadHook <onboarding@resend.dev>"
+    EMAIL_HTTP_TIMEOUT_SEC: float = 10.0
+    REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS: bool = False
+
+    @field_validator("EMAIL_PROVIDER", mode="before")
+    @classmethod
+    def validate_email_provider(cls, v: Any) -> str:
+        if isinstance(v, str):
+            val = v.strip().lower()
+            if val in ("none", "resend"):
+                return val
+        raise ValueError("EMAIL_PROVIDER must be one of: 'none', 'resend'.")
+
     @model_validator(mode="after")
     def validate_production_secrets(self) -> "Settings":
         if self.MAX_BODY_BYTES > 10 * 1024 * 1024:
             raise ValueError(
                 "MAX_BODY_BYTES must not exceed 10 MB (10485760 bytes)."
             )
+        if self.INGEST_DAILY_QUOTA_FREE < 1:
+            raise ValueError("INGEST_DAILY_QUOTA_FREE must be at least 1.")
+        if self.INGEST_DAILY_QUOTA_PRO < 1:
+            raise ValueError("INGEST_DAILY_QUOTA_PRO must be at least 1.")
         if self.STATE_BACKEND.lower() not in ("memory", "redis"):
             raise ValueError("STATE_BACKEND must be either 'memory' or 'redis'.")
+        if self.EMAIL_PROVIDER == "resend":
+            if not (self.RESEND_API_KEY or "").strip():
+                raise ValueError("RESEND_API_KEY must be set when EMAIL_PROVIDER='resend'.")
+            if not (self.EMAIL_FROM or "").strip():
+                raise ValueError("EMAIL_FROM must be set when EMAIL_PROVIDER='resend'.")
+            if (
+                self.ENVIRONMENT == "production"
+                and "onboarding@resend.dev" in self.EMAIL_FROM.lower()
+            ):
+                raise ValueError(
+                    "Refusing to start in production environment with "
+                    "EMAIL_FROM='onboarding@resend.dev'. Verify a custom sending "
+                    "domain in Resend first."
+                )
         if self.ENVIRONMENT == "production" and self.DEBUG:
             raise ValueError(
                 "Refusing to start in production environment with DEBUG=True. "

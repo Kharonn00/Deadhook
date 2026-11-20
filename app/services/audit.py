@@ -59,6 +59,9 @@ class AuditEventType(str, Enum):
     TWO_FACTOR_DISABLED = "auth.2fa_disabled"
     TWO_FACTOR_VERIFIED = "auth.2fa_verified"
     TWO_FACTOR_FAILED = "auth.2fa_failed"
+    EMAIL_VERIFIED = "auth.email_verified"
+    PASSWORD_RESET_REQUESTED = "auth.password_reset_requested"
+    PASSWORD_RESET_COMPLETED = "auth.password_reset_completed"
     PAYLOAD_ARCHIVE_ACCESSED = "payload.archive_accessed"
 
 

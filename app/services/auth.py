@@ -588,3 +588,131 @@ async def verify_email_otp(
             otp_record.is_used = True
         await session.commit()
         return False, None, uniform_error
+
+
+async def invalidate_email_otps(
+    session: AsyncSession,
+    *,
+    email: str,
+    purpose: str,
+) -> None:
+    """Mark unused OTP or action-token rows for an email and purpose as used."""
+    await session.execute(
+        update(EmailOtp)
+        .where(
+            EmailOtp.email == email,
+            EmailOtp.purpose == purpose,
+            EmailOtp.is_used.is_(False),
+        )
+        .values(is_used=True)
+    )
+    await session.commit()
+
+
+async def create_email_action_token(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    email: str,
+    purpose: str,
+    ttl_minutes: int,
+) -> str:
+    """Create a high-entropy single-use token stored hashed in email_otps."""
+    await session.execute(
+        update(EmailOtp)
+        .where(
+            EmailOtp.email == email,
+            EmailOtp.purpose == purpose,
+            EmailOtp.is_used.is_(False),
+        )
+        .values(is_used=True)
+    )
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _peppered_hash(raw_token)
+    expires_at = utcnow() + timedelta(minutes=ttl_minutes)
+
+    record = EmailOtp(
+        user_id=user_id,
+        email=email,
+        code_hash=token_hash,
+        attempts_count=0,
+        max_attempts=1,
+        purpose=purpose,
+        expires_at=expires_at,
+        is_used=False,
+    )
+    session.add(record)
+    await session.commit()
+
+    masked_email = (email[:2] + "***@" + email.split("@", 1)[-1]) if "@" in email else "***"
+    logger.info(
+        "[EMAIL TOKEN] Issued otp_id=%s for %s (purpose=%s, ttl=%sm)",
+        record.id,
+        masked_email,
+        purpose,
+        ttl_minutes,
+    )
+    return raw_token
+
+
+async def consume_email_action_token(
+    session: AsyncSession,
+    *,
+    token: str,
+    purpose: str,
+) -> Optional[User]:
+    """Claim a single-use action token atomically and return its active User."""
+    cleaned = token.strip()
+    if not cleaned or len(cleaned) > 256:
+        return None
+
+    token_hash = _peppered_hash(cleaned)
+    query = (
+        select(EmailOtp)
+        .where(
+            EmailOtp.code_hash == token_hash,
+            EmailOtp.purpose == purpose,
+            EmailOtp.is_used.is_(False),
+        )
+        .order_by(EmailOtp.created_at.desc())
+    )
+    res = await session.execute(query)
+    record = res.scalars().first()
+    if not record:
+        return None
+
+    expires_at = record.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if utcnow() > expires_at:
+        record.is_used = True
+        await session.commit()
+        return None
+
+    claim_stmt = (
+        update(EmailOtp)
+        .where(
+            EmailOtp.id == record.id,
+            EmailOtp.is_used.is_(False),
+        )
+        .values(
+            is_used=True,
+            attempts_count=EmailOtp.attempts_count + 1,
+        )
+    )
+    claim_res = await session.execute(claim_stmt)
+    if claim_res.rowcount == 0:
+        return None
+
+    if not record.user_id:
+        await session.commit()
+        return None
+
+    user = await session.get(User, record.user_id)
+    if not user or not user.is_active:
+        await session.commit()
+        return None
+
+    return user

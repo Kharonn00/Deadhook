@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block robots %}noindex,nofollow{% endblock %}
+
+{% block title %}Verify Email — {{ app_name or 'DeadHook' }}{% endblock %}
+
+{% block content %}
+<div class="max-w-md mx-auto py-8 sm:py-12">
+    <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
+        <div class="space-y-2">
+            <span class="dh-badge dh-badge--cyan">EMAIL VERIFICATION</span>
+            <h1 class="text-2xl font-bold text-white tracking-tight">Confirm your email address</h1>
+            <p class="text-sm text-slate-400">Select the button below to finish verifying your {{ app_name or 'DeadHook' }} email address.</p>
+        </div>
+
+        <div id="error-alert" role="alert"
+             class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
+        <div id="info-alert" role="status"
+             class="hidden w-full dh-badge dh-badge--emerald dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
+
+        {% if not token %}
+        <div role="alert" class="w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs">
+            Missing verification token. Open the full link from your verification email.
+        </div>
+        {% else %}
+        <form id="verify-email-form" class="space-y-4">
+            <input type="hidden" id="verify-token" value="{{ token }}" />
+            <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
+                <span id="submit-text">Verify Email Address</span>
+            </button>
+        </form>
+        {% endif %}
+
+        <div id="done-actions" class="{% if token %}hidden {% endif %}pt-2">
+            {% if user %}
+            <a href="/dashboard" class="dh-btn-primary dh-touch w-full">Return to Dashboard</a>
+            {% else %}
+            <a href="/login" class="dh-btn-primary dh-touch w-full">Sign In</a>
+            {% endif %}
+        </div>
+    </section>
+</div>
+
+{% if token %}
+<script>
+    (function () {
+        const form = document.getElementById('verify-email-form');
+        const tokenInput = document.getElementById('verify-token');
+        const alertBox = document.getElementById('error-alert');
+        const infoBox = document.getElementById('info-alert');
+        const submitBtn = document.getElementById('submit-btn');
+        const submitTextEl = document.getElementById('submit-text');
+        const doneActions = document.getElementById('done-actions');
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            alertBox.classList.add('hidden');
+            infoBox.classList.add('hidden');
+            submitBtn.disabled = true;
+            submitTextEl.textContent = 'Verifying...';
+
+            try {
+                const res = await fetch('/auth/verify-email', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ token: tokenInput.value }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    form.classList.add('hidden');
+                    infoBox.textContent = data.message || 'Email address verified.';
+                    infoBox.classList.remove('hidden');
+                    doneActions.classList.remove('hidden');
+                    return;
+                }
+                alertBox.textContent = data.detail || 'Invalid or expired verification link.';
+                alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
+            } catch (err) {
+                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
+            }
+
+            submitBtn.disabled = false;
+            submitTextEl.textContent = 'Verify Email Address';
+        });
+    })();
+</script>
+{% endif %}
+{% endblock %}

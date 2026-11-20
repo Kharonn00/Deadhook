@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+
+{% block title %}Terms of Service — {{ app_name or 'DeadHook' }}{% endblock %}
+{% block meta_description %}Terms of Service for {{ app_name or 'DeadHook' }} governing account access, acceptable use, daily webhook quotas, billing, and data retention.{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto py-8 space-y-6">
+    <header class="border-b border-white/15 pb-5 space-y-2">
+        <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[GOVERNANCE // TERMS OF SERVICE]</p>
+        <h1 class="text-3xl font-extrabold text-white tracking-tight">Terms of Service</h1>
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
+            <span>Effective Date: November 20, 2026 · {{ app_name or 'DeadHook' }} Service Agreement</span>
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span class="dh-badge dh-badge--cyan">WEBHOOK PROXY</span>
+                <span class="dh-badge dh-badge--cyan">BOUNDED RETENTION</span>
+            </div>
+        </div>
+    </header>
+
+    <div class="space-y-6 text-slate-300 text-sm leading-relaxed">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <header class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[01 // SERVICE SCOPE]</span>
+                <span class="dh-hud-frame-status">AGREEMENT</span>
+            </header>
+            <div class="dh-hud-frame-body p-6 space-y-3">
+                <h2 class="text-lg font-bold text-white">1. Service Scope</h2>
+                <p>
+                    {{ app_name or 'DeadHook' }} provides an asynchronous webhook buffer, verification proxy, and dead-letter queue (DLQ).
+                    By creating an account or sending traffic through an endpoint URL, you agree to these Terms of Service and our
+                    <a href="/privacy" class="text-cyan-300 hover:text-white underline">Privacy Policy</a>.
+                </p>
+            </div>
+        </section>
+
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <header class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[02 // ACCOUNTS &amp; CREDENTIALS]</span>
+                <span class="dh-hud-frame-status">SECURITY</span>
+            </header>
+            <div class="dh-hud-frame-body p-6 space-y-3">
+                <h2 class="text-lg font-bold text-white">2. Accounts and API Keys</h2>
+                <p>
+                    You must provide accurate account information and keep your passwords, API keys, and endpoint signing secrets private.
+                    You are responsible for all webhook traffic and API requests sent with your credentials.
+                </p>
+            </div>
+        </section>
+
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+            <header class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[03 // ACCEPTABLE USE]</span>
+                <span class="dh-hud-frame-status">SAFETY</span>
+            </header>
+            <div class="dh-hud-frame-body p-6 space-y-3">
+                <h2 class="text-lg font-bold text-white">3. Acceptable Use</h2>
+                <p>You may not use {{ app_name or 'DeadHook' }} to:</p>
+                <ul class="list-disc list-inside space-y-2 text-slate-300">
+                    <li>Attack, overload, or probe third-party servers without permission.</li>
+                    <li>Bypass SSRF network restrictions or target internal cloud metadata services.</li>
+                    <li>Relay unlawful, abusive, or malware-bearing payloads.</li>
+                </ul>
+                <p>
+                    We may suspend endpoints or accounts that harm service stability or violate these rules.
+                </p>
+            </div>
+        </section>
+
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+            <header class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[04 // PLANS, QUOTAS &amp; BILLING]</span>
+                <span class="dh-hud-frame-status">SUBSCRIPTIONS</span>
+            </header>
+            <div class="dh-hud-frame-body p-6 space-y-3">
+                <h2 class="text-lg font-bold text-white">4. Plan Limits and Billing</h2>
+                <ul class="list-disc list-inside space-y-2 text-slate-300">
+                    <li><strong class="text-white">Free Plan:</strong> Includes up to {{ "{:,}".format(free_daily_quota | default(1000)) }} inbound webhooks per UTC day and up to 3 active endpoints (10 total endpoints).</li>
+                    <li><strong class="text-white">Pro Plan ($19/month):</strong> Includes up to {{ "{:,}".format(pro_daily_quota | default(50000)) }} inbound webhooks per UTC day, multi-destination fan-out, and payload transforms.</li>
+                    <li><strong class="text-white">Quota Enforcement:</strong> Requests above your daily plan limit return HTTP 429 until the next UTC day.</li>
+                    <li><strong class="text-white">Billing &amp; Cancellation:</strong> Stripe processes Pro subscriptions. You can cancel or manage billing anytime through the Stripe Customer Portal, and paid access continues until the end of the current billing period.</li>
+                </ul>
+            </div>
+        </section>
+
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+            <header class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[05 // DATA RETENTION]</span>
+                <span class="dh-hud-frame-status">LIFECYCLE</span>
+            </header>
+            <div class="dh-hud-frame-body p-6 space-y-3">
+                <h2 class="text-lg font-bold text-white">5. Data Retention and Deletion</h2>
+                <p>
+                    Buffered webhook records expire automatically after {{ free_delivered_days | default(1) }} day ({{ (free_delivered_days | default(1)) * 24 }} hours) for delivered/filtered events and {{ free_dlq_days | default(7) }} days for DLQ events on Free accounts, or {{ pro_delivered_days | default(14) }} days delivered/filtered and {{ pro_dlq_days | default(90) }} days DLQ on Pro accounts.
+                </p>
+            </div>
+        </section>
+
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <header class="dh-hud-frame-head">
+                <span class="dh-hud-frame-title">[06 // LIABILITY &amp; CONTACT]</span>
+                <span class="dh-hud-frame-status">VERIFIED ROUTE</span>
+            </header>
+            <div class="dh-hud-frame-body p-6 space-y-4">
+                <h2 class="text-lg font-bold text-white">6. Disclaimers and Contact</h2>
+                <p>
+                    {{ app_name or 'DeadHook' }} is provided "as is" without warranties of uninterrupted delivery when downstream target servers are unreachable or misconfigured. To the extent allowed by law, our aggregate liability is limited to the fees you paid during the prior 3 months.
+                </p>
+                {% if support_email %}
+                <p>
+                    For billing or legal questions, contact <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>.
+                </p>
+                {% else %}
+                <p>
+                    For billing or legal questions, contact the service operator via the published site support address.
+                </p>
+                {% endif %}
+                <div class="pt-1 flex flex-wrap items-center gap-3">
+                    {% if user %}
+                    <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">Return to Dashboard</a>
+                    {% else %}
+                    <a href="/" class="dh-btn-primary dh-touch min-h-[44px]">Return Home</a>
+                    {% endif %}
+                    <a href="/privacy" class="dh-btn-ghost dh-touch min-h-[44px]">Privacy Policy</a>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+{% endblock %}

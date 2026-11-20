@@ -19,7 +19,8 @@ from app.services.crypto import encrypt_payload
 from app.services.limiter import limiter, TokenBucketLimiter
 from app.services.provider import verify_provider_signature, extract_event_type
 from app.services.deduplication import extract_idempotency_key, deduplication_store
-from app.services.metrics import record_ingest, record_event_duplicate
+from app.services.metrics import record_ingest, record_event_duplicate, record_quota_exceeded
+from app.services.quota import daily_quota
 from app.services.queue import get_queue_broker
 from app.services.broadcaster import broadcaster
 from app.services.tracing import extract_or_generate_trace_context, Span, otlp_exporter
@@ -54,6 +55,7 @@ class CachedEndpoint:
     provider_secret_configured: bool = False
     is_active: bool = True
     user_id: Optional[str] = None
+    user_plan: str = "free"
     name: str = ""
     max_retries: int = 5
     rate_limit_per_minute: int = 60
@@ -100,6 +102,10 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         for d in dests_raw
         if getattr(d, "is_active", True)
     )
+    user_plan = "free"
+    if "user" in attributes.instance_state(endpoint).dict and endpoint.user is not None:
+        user_plan = (endpoint.user.plan or "free").lower()
+
     cached_ep = CachedEndpoint(
         id=endpoint.id,
         slug=endpoint.slug,
@@ -109,6 +115,7 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         provider_secret_configured=endpoint.provider_secret_configured,
         is_active=endpoint.is_active,
         user_id=endpoint.user_id,
+        user_plan=user_plan,
         name=endpoint.name or "",
         max_retries=getattr(endpoint, "max_retries", 5) or 5,
         rate_limit_per_minute=getattr(endpoint, "rate_limit_per_minute", 60) or 60,
@@ -136,6 +143,15 @@ def invalidate_endpoint_cache(slug: Optional[str] = None, secret_token: Optional
         _ENDPOINT_CACHE.pop(secret_token, None)
     if not slug and not secret_token:
         _ENDPOINT_CACHE.clear()
+
+
+def invalidate_user_endpoint_cache(user_id: str) -> None:
+    """Remove all cached endpoints that belong to one user."""
+    if not user_id:
+        return
+    for key, (cached_ep, _) in list(_ENDPOINT_CACHE.items()):
+        if cached_ep.user_id == user_id:
+            _ENDPOINT_CACHE.pop(key, None)
 
 
 @router.api_route("/wh/{token_or_slug}", methods=["POST", "PUT", "PATCH", "DELETE"])
@@ -212,7 +228,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     Endpoint.slug == token_or_slug,
                 )
             )
-            .options(selectinload(Endpoint.destinations))
+            .options(selectinload(Endpoint.destinations), selectinload(Endpoint.user))
         )
         res = await db.execute(
             stmt.order_by(Endpoint.created_at.asc(), Endpoint.id.asc()).limit(2)
@@ -324,6 +340,31 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             headers={"Retry-After": str(wait_sec)},
         )
 
+    # Daily per-user ingest quota check (after auth and burst limits, before storage writes)
+    quota_result = await daily_quota.consume(
+        db,
+        user_id=endpoint.user_id,
+        endpoint_id=endpoint.id,
+        plan=endpoint.user_plan,
+    )
+    quota_headers = {
+        "X-DeadHook-Quota-Limit": str(quota_result.limit),
+        "X-DeadHook-Quota-Remaining": str(quota_result.remaining),
+        "X-DeadHook-Quota-Reset": str(int(quota_result.reset_at.timestamp())),
+    }
+    if not quota_result.allowed:
+        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
+        record_quota_exceeded(endpoint.user_plan)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Daily ingest quota exceeded ({quota_result.limit} events/day on "
+                f"{endpoint.user_plan} plan). Resets at "
+                f"{quota_result.reset_at.strftime('%Y-%m-%d %H:%M:%S UTC')}."
+            ),
+            headers={"Retry-After": str(quota_result.retry_after_sec), **quota_headers},
+        )
+
     # Redact sensitive bearer secrets before persisting headers and query parameters
     sensitive_ingest_headers = {
         "authorization",
@@ -405,7 +446,16 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     last_error=f"Duplicate webhook ignored (idempotency key: {idempotency_key})",
                 )
                 db.add(dup_event)
-                await db.commit()
+                try:
+                    await db.commit()
+                except Exception:
+                    if quota_result.consumed:
+                        await daily_quota.release(
+                            user_id=endpoint.user_id,
+                            endpoint_id=endpoint.id,
+                            day_key=quota_result.day_key,
+                        )
+                    raise
 
                 extracted_event_type = extract_event_type(provider_name, stored_headers, raw_payload)
                 await broadcaster.broadcast_event(
@@ -443,6 +493,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     headers={
                         "X-DeadHook-Duplicate": "true",
                         "traceparent": trace_ctx.to_traceparent(),
+                        **quota_headers,
                     },
                     content={
                         "status": "accepted",
@@ -504,9 +555,13 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     try:
         await db.commit()
     except Exception:
-        # The event was not stored. Release the idempotency reservation so a
-        # provider retry is accepted instead of being rejected as a duplicate
-        # of an event that does not exist.
+        # Return reserved idempotency and quota units when event storage fails.
+        if quota_result.consumed:
+            await daily_quota.release(
+                user_id=endpoint.user_id,
+                endpoint_id=endpoint.id,
+                day_key=quota_result.day_key,
+            )
         if idempotency_key:
             await deduplication_store.release(endpoint.id, idempotency_key, event_id)
         raise
@@ -584,6 +639,6 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     return JSONResponse(
         status_code=status.HTTP_202_ACCEPTED,
-        headers={"traceparent": trace_ctx.to_traceparent()},
+        headers={"traceparent": trace_ctx.to_traceparent(), **quota_headers},
         content=resp_content,
     )

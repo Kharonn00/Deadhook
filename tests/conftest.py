@@ -6,6 +6,8 @@ import os
 # otherwise inherit DEBUG from the developer's .env file. Explicit kwarg values
 # in individual tests still take precedence over this environment variable.
 os.environ["DEBUG"] = "true"
+os.environ["EMAIL_PROVIDER"] = "none"
+os.environ["REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS"] = "false"
 
 import pytest
 import pytest_asyncio
@@ -64,8 +66,12 @@ async def setup_test_db():
 
     from app.services.limiter import limiter
     from app.routers.auth import auth_limiter
+    from app.services.quota import daily_quota
+    from app.routers.ingest import invalidate_endpoint_cache
     await limiter.clear()
     await auth_limiter.clear()
+    await daily_quota.clear()
+    invalidate_endpoint_cache()
 
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

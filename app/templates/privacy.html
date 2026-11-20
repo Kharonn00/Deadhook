@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}Privacy Policy &amp; Data Handling — DeadHook{% endblock %}
-{% block meta_description %}Learn how DeadHook encrypts webhook payloads at rest using AES-256-GCM, enforces strict retention, and guarantees tenant data isolation.{% endblock %}
+{% block title %}Privacy Policy &amp; Data Handling — {{ app_name or 'DeadHook' }}{% endblock %}
+{% block meta_description %}Learn how {{ app_name or 'DeadHook' }} encrypts webhook payloads at rest using AES-256-GCM, enforces strict retention, and guarantees tenant data isolation.{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto py-8 space-y-6">
@@ -28,13 +28,13 @@
             <div class="dh-hud-frame-body p-6 space-y-3">
                 <h2 class="text-lg font-bold text-white">1. Webhook Buffering &amp; Data Processor Role</h2>
                 <p>
-                    DeadHook functions as an asynchronous, resilient webhook buffer, proxy, and dead-letter queue (DLQ).
-                    In this architecture, DeadHook acts as a transient data processor between third-party webhook emitters
+                    {{ app_name or 'DeadHook' }} functions as an asynchronous, resilient webhook buffer, proxy, and dead-letter queue (DLQ).
+                    In this architecture, {{ app_name or 'DeadHook' }} acts as a transient data processor between third-party webhook emitters
                     (such as Stripe, Shopify, GitHub, and Twilio) and downstream application servers configured by our users.
                 </p>
                 <p>
                     Webhook payloads received on ingestion endpoints may contain personal data, customer records, or financial transaction
-                    identifiers emitted by upstream services. DeadHook does not sell, profile, or monetize webhook contents.
+                    identifiers emitted by upstream services. {{ app_name or 'DeadHook' }} does not sell, profile, or monetize webhook contents.
                 </p>
             </div>
         </section>
@@ -75,10 +75,11 @@
                 </div>
                 <p>Webhook data is retained only for the duration necessary to guarantee delivery reliability:</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">Successfully Delivered Webhooks:</strong> Retained for 7 days by default (or 24 hours on the Free plan) before automated purge.</li>
-                    <li><strong class="text-white">Dead-Letter Queue (DLQ):</strong> Permanently exhausted or rejected webhooks are retained for 7 days on Free plans and 30 days on Pro plans to facilitate inspection and replay.</li>
+                    <li><strong class="text-white">Successfully Delivered &amp; Filtered Webhooks:</strong> Retained for {{ pro_delivered_days | default(14) }} days on Pro plans (or {{ free_delivered_days | default(1) }} day / {{ (free_delivered_days | default(1)) * 24 }} hours on the Free plan) before automated purge.</li>
+                    <li><strong class="text-white">Dead-Letter Queue (DLQ):</strong> Permanently exhausted or rejected webhooks are retained for {{ free_dlq_days | default(7) }} days on Free plans and {{ pro_dlq_days | default(90) }} days on Pro plans to facilitate inspection and replay.</li>
                     <li><strong class="text-white">In-Flight Safety:</strong> Webhooks currently pending or retrying are never deleted during retention sweeps.</li>
                     <li><strong class="text-white">Cold Storage Exports:</strong> If enabled, archived records are written to restricted files with owner-only filesystem permissions (0700/0600).</li>
+                    <li><strong class="text-white">Infrastructure Subprocessors:</strong> Core service operations rely on our managed PostgreSQL database host, Resend (transactional account authentication emails), Stripe (subscription billing), and optional GitHub or Google OAuth sign-in when chosen by the user.</li>
                 </ul>
             </div>
         </section>
@@ -106,10 +107,17 @@
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
                 <h2 class="text-lg font-bold text-white">5. Inquiries &amp; Security Contact</h2>
+                {% if support_email %}
                 <p>
                     For questions regarding data processing, security controls, or GDPR/CCPA data subject requests,
-                    contact our security team or review our API documentation.
+                    contact <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a> or review our <a href="/terms" class="text-cyan-300 hover:text-white underline">Terms of Service</a>.
                 </p>
+                {% else %}
+                <p>
+                    For questions regarding data processing, security controls, or GDPR/CCPA data subject requests,
+                    contact the service operator or review our <a href="/terms" class="text-cyan-300 hover:text-white underline">Terms of Service</a>.
+                </p>
+                {% endif %}
                 <div class="pt-1 flex flex-wrap items-center gap-3">
                     {% if user %}
                     <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">
@@ -117,9 +125,10 @@
                     </a>
                     {% else %}
                     <a href="/" class="dh-btn-primary dh-touch min-h-[44px]">
-                        Return to DeadHook
+                        Return to {{ app_name or 'DeadHook' }}
                     </a>
                     {% endif %}
+                    <a href="/terms" class="dh-btn-ghost dh-touch min-h-[44px]">Terms of Service</a>
                     {% if docs_enabled %}
                     <a href="/docs" target="_blank" rel="noopener" class="dh-btn-ghost dh-touch min-h-[44px]">
                         API Docs ↗
