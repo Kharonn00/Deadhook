@@ -157,20 +157,20 @@ async def test_server_side_session_revocation_on_logout(client):
     assert cookie_val is not None
 
     # Call /auth/me with valid session cookie
-    me_res = await client.get("/auth/me", cookies={"deadhook_session": cookie_val})
+    auth_cookie_header = {"Cookie": f"deadhook_session={cookie_val}"}
+    me_res = await client.get("/auth/me", headers=auth_cookie_header)
     assert me_res.status_code == 200
     assert me_res.json()["email"] == "logout_test@example.com"
 
     # Log out
     logout_res = await client.post(
         "/auth/logout",
-        cookies={"deadhook_session": cookie_val},
-        headers={"X-Requested-With": "XMLHttpRequest"},
+        headers={**auth_cookie_header, "X-Requested-With": "XMLHttpRequest"},
     )
     assert logout_res.status_code == 200
 
     # Attempt to reuse the old session cookie after logout
-    recheck_res = await client.get("/auth/me", cookies={"deadhook_session": cookie_val})
+    recheck_res = await client.get("/auth/me", headers=auth_cookie_header)
     assert recheck_res.status_code == 401
     assert "Authentication required" in recheck_res.json()["detail"]
 
@@ -179,7 +179,7 @@ async def test_server_side_session_revocation_on_logout(client):
 async def test_csrf_protection_on_cookie_authenticated_requests(auth_user, client):
     """Verify that state-changing requests authenticated via cookies require X-Requested-With."""
     token = create_session_token(auth_user.id, session_version=auth_user.session_version)
-    cookies = {"deadhook_session": token}
+    cookie_header = f"deadhook_session={token}"
 
     # 1. State-changing request without X-Requested-With or valid Origin is rejected with 403
     rejected_res = await client.post(
@@ -189,8 +189,7 @@ async def test_csrf_protection_on_cookie_authenticated_requests(auth_user, clien
             "slug": "csrf-attack-ep",
             "target_url": "https://attacker.com/sink",
         },
-        cookies=cookies,
-        headers={"X-Requested-With": ""},
+        headers={"Cookie": cookie_header, "X-Requested-With": ""},
     )
     assert rejected_res.status_code == 403
     assert "CSRF protection" in rejected_res.json()["detail"]
@@ -203,8 +202,7 @@ async def test_csrf_protection_on_cookie_authenticated_requests(auth_user, clien
             "slug": "legit-csrf-protected-ep",
             "target_url": "https://example.com/target",
         },
-        cookies=cookies,
-        headers={"X-Requested-With": "XMLHttpRequest"},
+        headers={"Cookie": cookie_header, "X-Requested-With": "XMLHttpRequest"},
     )
     assert allowed_res.status_code == 201
 
@@ -243,16 +241,14 @@ def test_websocket_cswsh_origin_validation(auth_user):
     with pytest.raises(Exception):
         with sync_client.websocket_connect(
             "/api/ws/events",
-            cookies={"deadhook_session": token},
-            headers={"Origin": "https://malicious-cross-origin.com"},
+            headers={"Cookie": f"deadhook_session={token}", "Origin": "https://malicious-cross-origin.com"},
         ) as ws:
             ws.receive_text()
 
     # 2. Local origin is accepted
     with sync_client.websocket_connect(
         "/api/ws/events",
-        cookies={"deadhook_session": token},
-        headers={"Origin": "http://localhost:8000"},
+        headers={"Cookie": f"deadhook_session={token}", "Origin": "http://localhost:8000"},
     ) as ws:
         frame = json.loads(ws.receive_text())
         assert frame["type"] == "stream_connected"
@@ -388,8 +384,7 @@ async def test_logout_emits_pending_2fa_cookie_deletion(client):
 
     logout_res = await client.post(
         "/auth/logout",
-        cookies={"deadhook_session": cookie_val},
-        headers={"X-Requested-With": "XMLHttpRequest"},
+        headers={"Cookie": f"deadhook_session={cookie_val}", "X-Requested-With": "XMLHttpRequest"},
     )
     assert logout_res.status_code == 200
     set_cookie_headers = logout_res.headers.get_list("set-cookie")

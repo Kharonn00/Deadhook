@@ -39,21 +39,21 @@
                         <div>
                             <label for="ep-name" class="dh-label">
                                 [ENDPOINT NAME]
-                                {{ help_tip('input-ep-name', 'Friendly label for this webhook stream in alerts and dashboards. Click to open guide.') }}
+                                {{ help_tip('input-ep-name', 'A nickname for this connection so you can spot it fast in your dashboard and alerts.') }}
                             </label>
                             <input type="text" id="ep-name" required placeholder="e.g. Stripe Hoodie Payments" class="dh-input">
                         </div>
                         <div>
                             <label for="ep-slug" class="dh-label">
                                 [SLUG IDENTIFIER]
-                                {{ help_tip('input-ep-slug', 'Unique path for public URL /wh/{slug}. Alphanumeric, dash, underscore. Click to open guide.') }}
+                                {{ help_tip('input-ep-slug', 'The ending of your DeadHook web link (/wh/your-name). Use only letters, numbers, - or _.') }}
                             </label>
                             <input type="text" id="ep-slug" required placeholder="e.g. stripe-hoodies" pattern="^[a-zA-Z0-9_-]+$" class="dh-input">
                         </div>
                         <div class="sm:col-span-2 lg:col-span-1">
                             <label for="ep-provider" class="dh-label">
                                 [PROVIDER PRESET]
-                                {{ help_tip('input-ep-provider', 'Selects cryptographic signature verification rules and algorithms. Click to open guide.') }}
+                                {{ help_tip('input-ep-provider', 'Pick the app sending the data (like Stripe or GitHub) so DeadHook knows how to check it is real.') }}
                             </label>
                             <select id="ep-provider" class="dh-input">
                                 <option value="generic">GENERIC WEBHOOK</option>
@@ -69,14 +69,14 @@
                         <div>
                             <label for="ep-target" class="dh-label">
                                 [DOWNSTREAM TARGET URL]
-                                {{ help_tip('input-ep-target', 'Target URL where DeadHook forwards payloads. SSRF protection applies. Click to open guide.') }}
+                                {{ help_tip('input-ep-target', 'The public web address of your app where DeadHook sends the messages. Local private links are blocked.') }}
                             </label>
                             <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="dh-input">
                         </div>
                         <div>
                             <label for="ep-provider-secret" class="dh-label">
                                 [PROVIDER SIGNING SECRET]
-                                {{ help_tip('input-ep-provider-secret', 'Shared secret for validating incoming HMAC digests. Encrypted with AES-256-GCM. Click to open guide.') }}
+                                {{ help_tip('input-ep-provider-secret', 'The secret password from your sender app so DeadHook can prove messages are not fake. Saved encrypted.') }}
                             </label>
                             <input type="password" id="ep-provider-secret" placeholder="whsec_... (optional, encrypted at rest)" class="dh-input">
                         </div>
@@ -92,28 +92,28 @@
                             <div>
                                 <label for="ep-retries" class="dh-label">
                                     [MAX RETRIES]
-                                    {{ help_tip('input-ep-retries', 'Redelivery attempts (0-20) before routing to Dead-Letter Queue. Click to open guide.') }}
+                                    {{ help_tip('input-ep-retries', 'How many times (0-20) to try sending again if your app fails before giving up and saving it for later.') }}
                                 </label>
                                 <input type="number" id="ep-retries" value="5" min="0" max="20" class="dh-input">
                             </div>
                             <div>
                                 <label for="ep-timeout" class="dh-label">
                                     [TIMEOUT (SEC)]
-                                    {{ help_tip('input-ep-timeout', 'Max wait time (1-120s) for downstream target response. Click to open guide.') }}
+                                    {{ help_tip('input-ep-timeout', 'How many seconds (1-120) DeadHook waits for your app to reply before calling it a failed try.') }}
                                 </label>
                                 <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="dh-input">
                             </div>
                             <div>
                                 <label for="ep-rate-limit" class="dh-label">
                                     [RATE LIMIT (/MIN)]
-                                    {{ help_tip('input-ep-rate-limit', 'Token bucket delivery rate cap toward downstream target. Click to open guide.') }}
+                                    {{ help_tip('input-ep-rate-limit', 'The max number of messages per minute DeadHook can send to your app so it does not get overloaded.') }}
                                 </label>
                                 <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="dh-input">
                             </div>
                             <div>
                                 <label for="ep-burst" class="dh-label">
                                     [BURST CAPACITY]
-                                    {{ help_tip('input-ep-burst', 'Max instantaneous tokens allowed above steady rate limit. Click to open guide.') }}
+                                    {{ help_tip('input-ep-burst', 'How many messages can be sent all at once in a quick spike before the speed limit slows them down.') }}
                                 </label>
                                 <input type="number" id="ep-burst" value="10" min="1" max="1000" class="dh-input">
                             </div>
@@ -131,14 +131,14 @@
                                 <div>
                                     <label for="ep-filter-include" class="dh-label">
                                         [INCLUDE PATTERNS]
-                                        {{ help_tip('input-ep-filter-include', 'Glob patterns to forward. Non-matching events are marked filtered. Click to open guide.') }}
+                                        {{ help_tip('input-ep-filter-include', 'Only send events matching these names (use * as a wildcard). Everything else gets skipped.') }}
                                     </label>
                                     <input type="text" id="ep-filter-include" placeholder="e.g. payment_intent.*, orders/create" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-filter-exclude" class="dh-label">
                                         [EXCLUDE PATTERNS]
-                                        {{ help_tip('input-ep-filter-exclude', 'Glob patterns to drop without dispatching. Overrides include patterns. Click to open guide.') }}
+                                        {{ help_tip('input-ep-filter-exclude', 'Never send events matching these names (use * as a wildcard). This beats the Include list.') }}
                                     </label>
                                     <input type="text" id="ep-filter-exclude" placeholder="e.g. charge.updated, ping" class="dh-input">
                                 </div>
@@ -148,14 +148,14 @@
                                 <div>
                                     <label for="ep-retention-delivered" class="dh-label">
                                         [DELIVERED DAYS]
-                                        {{ help_tip('input-ep-retention-delivered', 'Days to store delivered events before automated purging. Click to open guide.') }}
+                                        {{ help_tip('input-ep-retention-delivered', 'How many days to keep successfully sent messages before DeadHook deletes them.') }}
                                     </label>
                                     <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else 3650 }}" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-retention-dead-letter" class="dh-label">
                                         [DLQ DAYS]
-                                        {{ help_tip('input-ep-retention-dead-letter', 'Days to store failed/dead-lettered events before purging. Click to open guide.') }}
+                                        {{ help_tip('input-ep-retention-dead-letter', 'How many days to keep messages that failed all retries before DeadHook deletes them.') }}
                                     </label>
                                     <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else 3650 }}" class="dh-input">
                                 </div>
@@ -163,7 +163,7 @@
                                     <label for="ep-archive-storage" class="dh-check-row">
                                         <input type="checkbox" id="ep-archive-storage" checked class="dh-checkbox">
                                         <span>Export to encrypted JSONL archive prior to deletion</span>
-                                        {{ help_tip('input-ep-archive-storage', 'Appends purged events to encrypted JSONL cold export files. Click to open guide.') }}
+                                        {{ help_tip('input-ep-archive-storage', 'Save old messages into a locked backup file before deleting them (Pro plan only).') }}
                                     </label>
                                 </div>
                             </div>
@@ -185,7 +185,7 @@
                             <div>
                                 <label for="ep-custom-headers" class="dh-label">
                                     [CUSTOM HEADERS (JSON OBJECT)]
-                                    {{ help_tip('input-ep-custom-headers', 'Injected into outbound requests. Encrypted at rest. Hop-by-hop headers blocked. Click to open guide.') }}
+                                    {{ help_tip('input-ep-custom-headers', 'Extra info (like an API key) added to every message sent to your app. Saved encrypted.') }}
                                 </label>
                                 <textarea id="ep-custom-headers" rows="2" aria-describedby="ep-custom-headers-err" placeholder='{"Authorization": "Bearer your_secret_token"}' class="dh-input"></textarea>
                                 <p id="ep-custom-headers-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
@@ -194,7 +194,7 @@
                             <div>
                                 <label for="ep-transform-rules" class="dh-label">
                                     [TRANSFORMATION RULES (JSON ARRAY)]
-                                    {{ help_tip('input-ep-transform-rules', 'Declarative mutations: rename, remove, mask, set, or extract_root. Click to open guide.') }}
+                                    {{ help_tip('input-ep-transform-rules', 'Rules to edit the message before sending it—like hiding private data, renaming fields, or removing them.') }}
                                 </label>
                                 <textarea id="ep-transform-rules" rows="2" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="dh-input"></textarea>
                                 <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
@@ -203,7 +203,7 @@
                             <div>
                                 <label for="ep-egress-proxy" class="dh-label">
                                     [STATIC EGRESS PROXY URL]
-                                    {{ help_tip('input-ep-egress-proxy', 'Routes dispatches through a static proxy gateway. Encrypted at rest. Click to open guide.') }}
+                                    {{ help_tip('input-ep-egress-proxy', 'Send messages through another middleman server first (useful for fixed IP allowlists). Saved encrypted.') }}
                                 </label>
                                 <input type="url" id="ep-egress-proxy" placeholder="http://proxy-user:password@egress-proxy.internal:8080" class="dh-input">
                             </div>
@@ -220,22 +220,31 @@
                             <label for="ep-mtls-enabled" class="dh-check-row">
                                 <input type="checkbox" id="ep-mtls-enabled" class="dh-checkbox">
                                 <span>Enable Mutual TLS (mTLS) client certificate presentation</span>
-                                {{ help_tip('input-ep-mtls', 'Presents X.509 client certificate to destination during TLS handshake. Click to open guide.') }}
+                                {{ help_tip('input-ep-mtls', 'Show a special digital ID card (certificate) to your server so it knows the request came from DeadHook.') }}
                             </label>
 
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <label for="ep-mtls-cert" class="dh-label">[CLIENT CERTIFICATE PEM]</label>
+                                    <label for="ep-mtls-cert" class="dh-label">
+                                        [CLIENT CERTIFICATE PEM]
+                                        {{ help_tip('input-ep-mtls', 'Paste the public ID certificate from your server here so DeadHook can show who it is.') }}
+                                    </label>
                                     <textarea id="ep-mtls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
                                 </div>
                                 <div>
-                                    <label for="ep-mtls-key" class="dh-label">[CLIENT PRIVATE KEY PEM (ENCRYPTED)]</label>
+                                    <label for="ep-mtls-key" class="dh-label">
+                                        [CLIENT PRIVATE KEY PEM (ENCRYPTED)]
+                                        {{ help_tip('input-ep-mtls', 'Paste the matching secret key for your certificate here. DeadHook locks and saves it encrypted.') }}
+                                    </label>
                                     <textarea id="ep-mtls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="dh-input"></textarea>
                                 </div>
                             </div>
 
                             <div>
-                                <label for="ep-mtls-ca" class="dh-label">[CUSTOM CA BUNDLE PEM (OPTIONAL)]</label>
+                                <label for="ep-mtls-ca" class="dh-label">
+                                    [CUSTOM CA BUNDLE PEM (OPTIONAL)]
+                                    {{ help_tip('input-ep-mtls', 'Optional trusted root certificate if your server uses its own private security certificate.') }}
+                                </label>
                                 <textarea id="ep-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
                             </div>
 
@@ -258,20 +267,29 @@
                             <label for="ep-dedup-enabled" class="dh-check-row">
                                 <input type="checkbox" id="ep-dedup-enabled" class="dh-checkbox">
                                 <span>Enable inbound webhook deduplication within sliding window</span>
-                                {{ help_tip('input-ep-dedup', 'Rejects duplicate webhook deliveries inside a configured time window. Click to open guide.') }}
+                                {{ help_tip('input-ep-dedup', 'Stop the same message from being handled twice if the sender sends a repeat within your chosen time.') }}
                             </label>
 
                             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                 <div>
-                                    <label for="ep-dedup-window" class="dh-label">[SLIDING WINDOW (SEC)]</label>
+                                    <label for="ep-dedup-window" class="dh-label">
+                                        [SLIDING WINDOW (SEC)]
+                                        {{ help_tip('input-ep-dedup', 'How many seconds (1-86400) DeadHook remembers a message ID so repeats get blocked.') }}
+                                    </label>
                                     <input type="number" id="ep-dedup-window" value="300" min="1" max="86400" class="dh-input">
                                 </div>
                                 <div>
-                                    <label for="ep-dedup-header" class="dh-label">[IDEMPOTENCY HEADER]</label>
+                                    <label for="ep-dedup-header" class="dh-label">
+                                        [IDEMPOTENCY HEADER]
+                                        {{ help_tip('input-ep-dedup', 'The name of the message header that holds a unique ID for each event (like Idempotency-Key).') }}
+                                    </label>
                                     <input type="text" id="ep-dedup-header" placeholder="e.g. Idempotency-Key" class="dh-input">
                                 </div>
                                 <div class="sm:col-span-2 lg:col-span-1">
-                                    <label for="ep-dedup-json-path" class="dh-label">[JSON KEY PATH]</label>
+                                    <label for="ep-dedup-json-path" class="dh-label">
+                                        [JSON KEY PATH]
+                                        {{ help_tip('input-ep-dedup', 'Where inside the JSON message to look for a unique ID (like data.object.id) to spot repeats.') }}
+                                    </label>
                                     <input type="text" id="ep-dedup-json-path" placeholder="e.g. data.object.id" class="dh-input">
                                 </div>
                             </div>
@@ -279,6 +297,7 @@
                             <label for="ep-dedup-payload-hash" class="dh-check-row">
                                 <input type="checkbox" id="ep-dedup-payload-hash" class="dh-checkbox">
                                 <span>Fallback to SHA-256 payload digest when no header or JSON key matches</span>
+                                {{ help_tip('input-ep-dedup', 'If there is no ID header or JSON field, make a digital fingerprint of the whole message to spot repeats.') }}
                             </label>
                         </div>
                     </details>
@@ -502,7 +521,10 @@
                         </div>
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/5 text-slate-400">
                             <div class="flex items-center gap-2 flex-wrap">
-                                <label for="cli-target-{{ ep.id }}" class="font-mono text-[11px] text-slate-400">LOCAL TARGET:</label>
+                                <label for="cli-target-{{ ep.id }}" class="font-mono text-[11px] text-slate-400">
+                                    LOCAL TARGET:
+                                    {{ help_tip('section-4', 'The local web address on your computer where the DeadHook CLI tool will forward test webhooks.') }}
+                                </label>
                                 <input id="cli-target-{{ ep.id }}" type="url" value="http://localhost:3000/webhook"
                                     data-ep-id="{{ ep.id }}"
                                     data-ep-slug="{{ ep.slug }}"
@@ -559,7 +581,10 @@
             </div>
             <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 shrink-0">
                 <div>
-                    <label for="retention-ep-select" class="dh-label">[SWEEP SCOPE]</label>
+                    <label for="retention-ep-select" class="dh-label">
+                        [SWEEP SCOPE]
+                        {{ help_tip('input-ep-retention-delivered', 'Pick one connection or all connections to clean up expired old messages right now.') }}
+                    </label>
                     <select id="retention-ep-select" class="dh-input sm:w-56">
                         <option value="">All endpoints</option>
                         {% for ep in endpoints %}
@@ -704,7 +729,10 @@
             <p class="font-mono text-xs text-slate-400 mb-4">Assign a label to track this credential (e.g., CLI Tunnel, CI Pipeline).</p>
             <div class="space-y-3">
                 <div>
-                    <label for="new-key-name" class="dh-label">[KEY NAME]</label>
+                    <label for="new-key-name" class="dh-label">
+                        [KEY NAME]
+                        {{ help_tip('section-4', 'A nickname to help you remember what app or script uses this API key.') }}
+                    </label>
                     <input type="text" id="new-key-name" placeholder="e.g. Production Pipeline" class="dh-input">
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
@@ -771,14 +799,14 @@
             <div>
                 <label for="dest-name" class="dh-label">
                     [TARGET NAME]
-                    {{ help_tip('input-ep-name', 'Descriptive label for this fan-out downstream target. Click to open guide.') }}
+                    {{ help_tip('input-ep-name', 'A nickname for this extra server that will also get a copy of each message.') }}
                 </label>
                 <input type="text" id="dest-name" required placeholder="e.g. Analytics Pipeline" class="dh-input">
             </div>
             <div>
                 <label for="dest-target-url" class="dh-label">
                     [TARGET URL]
-                    {{ help_tip('input-ep-target', 'Downstream server URL to receive fan-out webhook copies. Click to open guide.') }}
+                    {{ help_tip('input-ep-target', 'The web address of the extra server where DeadHook will send a copy of each message.') }}
                 </label>
                 <input type="url" id="dest-target-url" required placeholder="https://analytics.example.com/webhooks" class="dh-input">
             </div>
@@ -792,17 +820,27 @@
                     <label for="dest-mtls-enabled" class="dh-check-row">
                         <input type="checkbox" id="dest-mtls-enabled" class="dh-checkbox">
                         <span>Enable Mutual TLS for this fan-out destination</span>
+                        {{ help_tip('input-ep-mtls', 'Show a special digital ID card (certificate) when sending copies to this extra server.') }}
                     </label>
                     <div>
-                        <label for="dest-mtls-cert" class="dh-label">[CLIENT CERTIFICATE PEM]</label>
+                        <label for="dest-mtls-cert" class="dh-label">
+                            [CLIENT CERTIFICATE PEM]
+                            {{ help_tip('input-ep-mtls', 'Paste the public ID certificate for this extra server so DeadHook can prove who it is.') }}
+                        </label>
                         <textarea id="dest-mtls-cert" rows="2" placeholder="-----BEGIN CERTIFICATE-----" class="dh-input"></textarea>
                     </div>
                     <div>
-                        <label for="dest-mtls-key" class="dh-label">[CLIENT PRIVATE KEY PEM]</label>
+                        <label for="dest-mtls-key" class="dh-label">
+                            [CLIENT PRIVATE KEY PEM]
+                            {{ help_tip('input-ep-mtls', 'Paste the matching secret key for this extra server certificate. Saved encrypted.') }}
+                        </label>
                         <textarea id="dest-mtls-key" rows="2" placeholder="-----BEGIN PRIVATE KEY-----" class="dh-input"></textarea>
                     </div>
                     <div>
-                        <label for="dest-mtls-ca" class="dh-label">[CUSTOM CA BUNDLE PEM (OPTIONAL)]</label>
+                        <label for="dest-mtls-ca" class="dh-label">
+                            [CUSTOM CA BUNDLE PEM (OPTIONAL)]
+                            {{ help_tip('input-ep-mtls', 'Optional trusted root certificate if this extra server uses a private security certificate.') }}
+                        </label>
                         <textarea id="dest-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----" class="dh-input"></textarea>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
@@ -835,7 +873,10 @@
 
         <div>
             <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
-                <label for="transform-rules-input" class="dh-label mb-0">[TRANSFORMATION RULES (JSON ARRAY)]</label>
+                <label for="transform-rules-input" class="dh-label mb-0">
+                    [TRANSFORMATION RULES (JSON ARRAY)]
+                    {{ help_tip('section-5', 'A list of JSON rules that change, rename, hide, or delete fields before forwarding.') }}
+                </label>
                 <span class="font-mono text-[11px] text-slate-400">Actions: rename, remove, set, mask, extract_root</span>
             </div>
             <textarea id="transform-rules-input" rows="6" class="dh-input"></textarea>
@@ -852,7 +893,10 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                     <div class="flex items-center justify-between mb-1">
-                        <label for="transform-sample-input" class="dh-label mb-0">[SAMPLE INBOUND JSON]</label>
+                        <label for="transform-sample-input" class="dh-label mb-0">
+                            [SAMPLE INBOUND JSON]
+                            {{ help_tip('section-5', 'Paste an example webhook message here to safely preview how your rules will edit it.') }}
+                        </label>
                         <button type="button" onclick="loadLatestEventSample()" class="font-mono text-[11px] text-cyan-300 hover:underline">
                             Load latest event
                         </button>
