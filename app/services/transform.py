@@ -91,16 +91,22 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
     for i, token in enumerate(path_tokens[:-1]):
         next_token = path_tokens[i + 1]
         if isinstance(token, str):
+            if not isinstance(curr, dict):
+                return data
             if token not in curr or not isinstance(curr[token], (dict, list)):
                 curr[token] = [] if isinstance(next_token, int) else {}
             curr = curr[token]
         elif isinstance(token, int):
+            if not isinstance(curr, list):
+                return data
             if token < 0 or token > MAX_PATH_INDEX:
                 raise ValueError(f"Path index {token} exceeds maximum of {MAX_PATH_INDEX}")
             # Extend list if index is beyond current bounds
             while len(curr) <= token:
                 curr.append({} if isinstance(next_token, str) else [])
             curr = curr[token]
+        else:
+            return data
 
     last_token = path_tokens[-1]
     if isinstance(last_token, str) and isinstance(curr, dict):
@@ -234,7 +240,10 @@ def apply_transformations(
                 found, val = get_path(data, tokens)
                 if found and val is not None:
                     val_str = str(val)
-                    keep_last = int(rule.get("keep_last", 0) or 0)
+                    try:
+                        keep_last = max(0, int(rule.get("keep_last", 0) or 0))
+                    except (ValueError, TypeError):
+                        keep_last = 0
                     mask_char = str(rule.get("mask_char", "*") or "*")[0]
                     if keep_last > 0 and len(val_str) > keep_last:
                         masked = (mask_char * (len(val_str) - keep_last)) + val_str[-keep_last:]

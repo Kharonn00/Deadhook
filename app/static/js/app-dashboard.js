@@ -68,38 +68,6 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
     }
 }
 
-async function batchReplayDLQ() {
-    if (typeof window.openDlqDialog === 'function') {
-        window.openDlqDialog();
-        return;
-    }
-    const confirmed = window.DeadHookHud && typeof window.DeadHookHud.confirmModal === 'function'
-        ? await window.DeadHookHud.confirmModal({
-            title: 'RELEASE DEAD-LETTER QUEUE',
-            message: 'Are you sure you want to replay all Dead-Letter webhooks?',
-            confirmLabel: 'RELEASE DLQ',
-            cancelLabel: 'ABORT',
-            tone: 'amber',
-        })
-        : false;
-    if (!confirmed) return;
-    try {
-        const res = await fetch('/api/events/batch-replay', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ status: 'dead_letter' })
-        });
-        const data = await res.json();
-        if (res.ok) {
-            reloadWithToast(data.message);
-        } else {
-            showToast(data.detail || "Batch replay failed", "error");
-        }
-    } catch (err) {
-        showToast("Error executing batch replay", "error");
-    }
-}
-
 async function handleLogout() {
     try {
         const res = await fetch('/auth/logout', {
@@ -149,18 +117,6 @@ async function openPortal() {
         }
     } catch (err) {
         showToast("Network error opening billing portal", "error");
-    }
-}
-
-async function simulatePlanToggle() {
-    try {
-        const res = await fetch('/api/billing/simulate-upgrade', { method: 'POST' });
-        if (res.ok) {
-            const data = await res.json();
-            reloadWithToast(data.message);
-        }
-    } catch (err) {
-        showToast("Error toggling plan", "error");
     }
 }
 

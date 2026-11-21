@@ -27,7 +27,10 @@ def _derive_key() -> bytes:
     if settings.PAYLOAD_ENCRYPTION_KEY:
         custom_key = settings.PAYLOAD_ENCRYPTION_KEY.strip()
         if len(custom_key) == 64:  # Hex-encoded 32-byte key
-            return bytes.fromhex(custom_key)
+            try:
+                return bytes.fromhex(custom_key)
+            except ValueError:
+                return hashlib.sha256(custom_key.encode("utf-8")).digest()
         key_bytes = custom_key.encode("utf-8")
         if len(key_bytes) == 32:
             return key_bytes
@@ -98,6 +101,9 @@ def decrypt_payload(payload: bytes) -> bytes:
     # Check if this blob has the DeadHook GCM envelope
     min_length = len(MAGIC_PREFIX) + NONCE_LENGTH + TAG_LENGTH
     if payload.startswith(MAGIC_PREFIX):
+        if not settings.ENCRYPT_PAYLOADS_AT_REST and not _is_authentic_envelope(payload):
+            # Encryption disabled: a DHG1-looking plaintext body is not an envelope.
+            return payload
         if len(payload) < min_length:
             raise PayloadIntegrityError("Payload integrity check failed (truncated ciphertext envelope)")
         try:
@@ -124,6 +130,9 @@ def encrypt_value(value: Optional[str]) -> Optional[str]:
     val_str = value.strip()
     if not val_str:
         return None
+    if not settings.ENCRYPT_PAYLOADS_AT_REST:
+        # Stored as plaintext; decrypt_value returns non-envelope strings unchanged.
+        return val_str
     encrypted_bytes = encrypt_payload(val_str.encode("utf-8"))
     return encrypted_bytes.hex()
 
@@ -151,10 +160,8 @@ def decrypt_value(value: Optional[Union[str, bytes]]) -> Optional[str]:
             except ValueError as exc:
                 raise PayloadIntegrityError(f"Corrupted hex encoding in encrypted envelope: {exc}") from exc
         else:
-            try:
-                raw_bytes = bytes.fromhex(val_str)
-            except ValueError:
-                raw_bytes = val_str.encode("utf-8")
+            # Legacy plaintext (even if it happens to look like hex): unchanged.
+            return val_str
     else:
         raise PayloadIntegrityError(f"Unsupported value type for decryption: {type(value)}")
 

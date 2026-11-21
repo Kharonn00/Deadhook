@@ -4,12 +4,12 @@ import os
 import uuid
 from datetime import timedelta
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, desc, delete, update
 from sqlalchemy.orm import selectinload
 
-from app.database import get_db, AsyncSessionLocal
+from app.database import get_db
 from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, EndpointDestination, PayloadSchemaField, PayloadSchemaDrift, utcnow
 from app.schemas import (
     EndpointCreate,
@@ -45,6 +45,7 @@ from app.services.circuit_breaker import circuit_breaker, CircuitState
 from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager, validate_mtls_credentials
 from app.services.auth import get_current_user
+from app.services.client_ip import get_client_ip
 from app.services.archival import execute_retention_sweep
 from app.services.audit import record_audit_event, AuditEventType
 from app.services.tunnel import tunnel_manager
@@ -289,21 +290,33 @@ async def get_system_stats(
     )
 
 
+def _require_verified_email(user: User) -> None:
+    """Raises 403 if email verification is required for endpoint/replay mutations."""
+    if settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS and not user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email address before performing this action.",
+        )
+
+
+async def _lock_user_for_plan_check(db: AsyncSession, user_id: str) -> Optional[User]:
+    """Locks the parent User row with FOR UPDATE to serialize concurrent plan-limit checks."""
+    res = await db.execute(select(User).where(User.id == user_id).with_for_update())
+    return res.scalar_one_or_none()
+
+
 # --- Endpoint CRUD ---
 
 @router.post("/endpoints", response_model=EndpointResponse, status_code=status.HTTP_201_CREATED)
 async def create_endpoint(
     payload: EndpointCreate,
+    request: Request,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a new destination endpoint and generates a unique webhook ingress URL."""
-    if settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS and not user.email_verified:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Verify your email address before creating endpoints.",
-        )
+    _require_verified_email(user)
 
     # SSRF protection (F-5: async DNS resolution)
     try:
@@ -333,7 +346,9 @@ async def create_endpoint(
         )
 
     # Free tier limit: max 10 total endpoints, max 3 active endpoints (F-13)
-    if getattr(user, "plan", "free") == "free":
+    locked_user = await _lock_user_for_plan_check(db, user.id)
+    is_free = getattr(locked_user or user, "plan", "free") == "free"
+    if is_free:
         total_count_stmt = select(func.count(Endpoint.id)).where(Endpoint.user_id == user.id)
         total_count_res = await db.execute(total_count_stmt)
         total_count = total_count_res.scalar() or 0
@@ -356,6 +371,8 @@ async def create_endpoint(
                     detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
                 )
 
+    archive_cold_storage = False if is_free else payload.archive_cold_storage
+
     endpoint = Endpoint(
         user_id=user.id,
         name=payload.name,
@@ -373,7 +390,7 @@ async def create_endpoint(
         filter_events_exclude=payload.filter_events_exclude,
         retention_days_delivered=payload.retention_days_delivered,
         retention_days_dead_letter=payload.retention_days_dead_letter,
-        archive_cold_storage=payload.archive_cold_storage,
+        archive_cold_storage=archive_cold_storage,
         mtls_enabled=payload.mtls_enabled,
         mtls_certificate_pem=payload.mtls_certificate_pem,
         mtls_ca_cert_pem=payload.mtls_ca_cert_pem,
@@ -401,6 +418,7 @@ async def create_endpoint(
         event_type=AuditEventType.ENDPOINT_CREATED,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=get_client_ip(request),
         resource_type="endpoint",
         resource_id=endpoint.id,
         resource_name=endpoint.name,
@@ -470,11 +488,14 @@ async def get_endpoint(
 async def update_endpoint(
     id_or_slug: str,
     payload: EndpointUpdate,
+    request: Request,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Updates configuration for an existing endpoint with authorization check."""
+    _require_verified_email(user)
+
     stmt = (
         select(Endpoint)
         .where(
@@ -492,6 +513,17 @@ async def update_endpoint(
     old_secret = endpoint.secret_token
 
     update_data = payload.model_dump(exclude_unset=True)
+    secret_fields_changed = [
+        field
+        for field in (
+            "signing_secret",
+            "provider_secret",
+            "custom_headers",
+            "mtls_private_key",
+            "egress_proxy_url",
+        )
+        if field in update_data
+    ]
 
     if "target_url" in update_data and update_data["target_url"]:
         try:
@@ -500,8 +532,11 @@ async def update_endpoint(
             raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
 
     # Free tier limit on reactivation: max 3 active endpoints
+    is_free = getattr(user, "plan", "free") == "free"
     if update_data.get("is_active") is True and not endpoint.is_active:
-        if getattr(user, "plan", "free") == "free":
+        locked_user = await _lock_user_for_plan_check(db, user.id)
+        is_free = getattr(locked_user or user, "plan", "free") == "free"
+        if is_free:
             ep_count_stmt = select(func.count(Endpoint.id)).where(
                 Endpoint.user_id == user.id,
                 Endpoint.is_active == True,
@@ -513,6 +548,9 @@ async def update_endpoint(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
                 )
+
+    if is_free and "archive_cold_storage" in update_data:
+        update_data["archive_cold_storage"] = False
 
     if "custom_headers" in update_data:
         custom_hdrs = update_data.pop("custom_headers")
@@ -541,10 +579,12 @@ async def update_endpoint(
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
 
+    client_ip = get_client_ip(request)
     record_audit_event(
         event_type=AuditEventType.ENDPOINT_UPDATED,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=client_ip,
         resource_type="endpoint",
         resource_id=endpoint.id,
         resource_name=endpoint.name,
@@ -557,22 +597,12 @@ async def update_endpoint(
 
     # Audit REP-1: secret-mutating PUT changes get a distinct audit record.
     # Field NAMES only; values are never logged.
-    secret_fields_changed = [
-        field
-        for field in (
-            "signing_secret",
-            "provider_secret",
-            "custom_headers",
-            "mtls_private_key",
-            "egress_proxy_url",
-        )
-        if field in update_data
-    ]
     if secret_fields_changed:
         record_audit_event(
             event_type=AuditEventType.ENDPOINT_SECRETS_UPDATED,
             actor_user_id=user.id,
             actor_email=user.email,
+            actor_ip=client_ip,
             resource_type="endpoint",
             resource_id=endpoint.id,
             resource_name=endpoint.name,
@@ -595,6 +625,7 @@ async def update_endpoint(
 @router.delete("/endpoints/{id_or_slug}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_endpoint(
     id_or_slug: str,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -634,6 +665,7 @@ async def delete_endpoint(
         event_type=AuditEventType.ENDPOINT_DELETED,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=get_client_ip(request),
         resource_type="endpoint",
         resource_id=ep_id,
         resource_name=endpoint.name,
@@ -773,6 +805,7 @@ async def list_endpoint_schema_drifts(
 )
 async def reset_endpoint_schema(
     id_or_slug: str,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -789,6 +822,7 @@ async def reset_endpoint_schema(
         event_type=AuditEventType.SCHEMA_BASELINE_RESET,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=get_client_ip(request),
         resource_type="endpoint",
         resource_id=endpoint.id,
         resource_name=endpoint.name,
@@ -833,6 +867,8 @@ async def get_endpoint_circuit(
         success_threshold=ep_status["success_threshold"],
         cooldown_remaining_sec=ep_status["cooldown_remaining_sec"],
         is_active=endpoint.is_active,
+        flap_count=ep_status.get("flap_count", 0),
+        is_flapping=ep_status.get("is_flapping", False),
     )
 
     destinations_cb = []
@@ -851,6 +887,8 @@ async def get_endpoint_circuit(
                 success_threshold=dst_status["success_threshold"],
                 cooldown_remaining_sec=dst_status["cooldown_remaining_sec"],
                 is_active=dst.is_active,
+                flap_count=dst_status.get("flap_count", 0),
+                is_flapping=dst_status.get("is_flapping", False),
             )
         )
 
@@ -958,6 +996,7 @@ async def reset_endpoint_circuit(
 @router.post("/endpoints/{id_or_slug}/rotate-signing-secret", response_model=EndpointResponse)
 async def rotate_endpoint_signing_secret(
     id_or_slug: str,
+    request: Request,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -984,6 +1023,7 @@ async def rotate_endpoint_signing_secret(
         event_type=AuditEventType.SIGNING_SECRET_ROTATED,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=get_client_ip(request),
         resource_type="endpoint",
         resource_id=endpoint.id,
         resource_name=endpoint.name,
@@ -1030,11 +1070,14 @@ async def list_destinations(
 async def create_destination(
     endpoint_id: str,
     payload: DestinationCreate,
+    request: Request,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Creates a secondary fan-out destination for an endpoint."""
+    _require_verified_email(user)
+
     stmt = select(Endpoint).where(
         or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
         Endpoint.user_id == user.id,
@@ -1051,7 +1094,8 @@ async def create_destination(
         raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
 
     # Plan limit enforcement on fan-out destinations (M-06 & F-13)
-    is_free = getattr(user, "plan", "free") == "free"
+    locked_user = await _lock_user_for_plan_check(db, user.id)
+    is_free = getattr(locked_user or user, "plan", "free") == "free"
     if is_free:
         total_dest_stmt = select(func.count(EndpointDestination.id)).where(
             EndpointDestination.endpoint_id == endpoint.id,
@@ -1104,6 +1148,21 @@ async def create_destination(
     await db.commit()
     await db.refresh(dest)
 
+    record_audit_event(
+        event_type=AuditEventType.DESTINATION_CREATED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=get_client_ip(request),
+        resource_type="destination",
+        resource_id=dest.id,
+        resource_name=dest.name,
+        details={
+            "endpoint_id": endpoint.id,
+            "endpoint_slug": endpoint.slug,
+            "target_url": dest.target_url,
+        },
+    )
+
     # Invalidate cached endpoint in memory so ingress picks up new destinations
     invalidate_endpoint_cache(endpoint.slug, endpoint.secret_token)
 
@@ -1118,11 +1177,14 @@ async def update_destination(
     endpoint_id: str,
     destination_id: str,
     payload: DestinationUpdate,
+    request: Request,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Updates a secondary fan-out destination."""
+    _require_verified_email(user)
+
     stmt = (
         select(EndpointDestination)
         .join(Endpoint, EndpointDestination.endpoint_id == Endpoint.id)
@@ -1149,7 +1211,8 @@ async def update_destination(
         dest.name = payload.name
     if payload.is_active is not None:
         if payload.is_active is True and not dest.is_active:
-            is_free = getattr(user, "plan", "free") == "free"
+            locked_user = await _lock_user_for_plan_check(db, user.id)
+            is_free = getattr(locked_user or user, "plan", "free") == "free"
             max_destinations = 1 if is_free else 10
             dest_count_stmt = select(func.count(EndpointDestination.id)).where(
                 EndpointDestination.endpoint_id == dest.endpoint_id,
@@ -1186,6 +1249,21 @@ async def update_destination(
     await db.commit()
     await db.refresh(dest)
 
+    record_audit_event(
+        event_type=AuditEventType.DESTINATION_UPDATED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=get_client_ip(request),
+        resource_type="destination",
+        resource_id=dest.id,
+        resource_name=dest.name,
+        details={
+            "endpoint_id": dest.endpoint_id,
+            "target_url": dest.target_url,
+            "is_active": dest.is_active,
+        },
+    )
+
     invalidate_endpoint_cache(dest.endpoint.slug, dest.endpoint.secret_token)
     mtls_manager.invalidate(f"dst_{dest.id}")
 
@@ -1199,6 +1277,7 @@ async def update_destination(
 async def delete_destination(
     endpoint_id: str,
     destination_id: str,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1221,9 +1300,22 @@ async def delete_destination(
     slug = dest.endpoint.slug
     token = dest.endpoint.secret_token
     dst_id = dest.id
+    dst_name = dest.name
+    ep_id = dest.endpoint_id
 
     await db.delete(dest)
     await db.commit()
+
+    record_audit_event(
+        event_type=AuditEventType.DESTINATION_DELETED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=get_client_ip(request),
+        resource_type="destination",
+        resource_id=dst_id,
+        resource_name=dst_name,
+        details={"endpoint_id": ep_id, "endpoint_slug": slug},
+    )
 
     invalidate_endpoint_cache(slug, token)
     mtls_manager.invalidate(f"dst_{dst_id}")
@@ -1264,6 +1356,7 @@ async def list_events(
 @router.get("/events/{event_id}", response_model=EventDetailResponse)
 async def get_event_detail(
     event_id: str,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1278,9 +1371,13 @@ async def get_event_detail(
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
 
+    response.headers["Cache-Control"] = "no-store"
     return EventDetailResponse(
         id=event.id,
         endpoint_id=event.endpoint_id,
+        destination_id=event.destination_id,
+        destination_name=event.destination_name,
+        parent_event_id=event.parent_event_id,
         http_method=event.http_method,
         content_type=event.content_type,
         status=event.status,
@@ -1315,6 +1412,7 @@ async def replay_single_event(
     db: AsyncSession = Depends(get_db),
 ):
     """1-Click Replay: Atomically claims and re-queues a webhook event for delivery."""
+    _require_verified_email(user)
     allowed, retry_after = await replay_limiter.acquire(f"user_replay:{user.id}", rate_per_minute=60, burst=15)
     if not allowed:
         wait_sec = int(retry_after) + 1
@@ -1415,6 +1513,7 @@ async def batch_replay_events(
     db: AsyncSession = Depends(get_db),
 ):
     """Replays dead-lettered webhooks with tenant scoping, time window filtering, and rate pacing."""
+    _require_verified_email(user)
     allowed, retry_after = await replay_limiter.acquire(f"user_batch_replay:{user.id}", rate_per_minute=10, burst=2)
     if not allowed:
         wait_sec = int(retry_after) + 1
@@ -1448,6 +1547,7 @@ async def batch_replay_events(
         .where(
             WebhookEvent.status == target_status,
             WebhookEvent.endpoint_id.in_(user_ep_subquery),
+            WebhookEvent.is_duplicate.is_(False),
         )
     )
 
@@ -1458,12 +1558,10 @@ async def batch_replay_events(
         stmt = stmt.where(WebhookEvent.destination_id == payload.destination_id)
 
     if payload.from_date:
-        from_val = payload.from_date.replace(tzinfo=None) if payload.from_date.tzinfo else payload.from_date
-        stmt = stmt.where(WebhookEvent.created_at >= from_val)
+        stmt = stmt.where(WebhookEvent.created_at >= payload.from_date)
 
     if payload.to_date:
-        to_val = payload.to_date.replace(tzinfo=None) if payload.to_date.tzinfo else payload.to_date
-        stmt = stmt.where(WebhookEvent.created_at <= to_val)
+        stmt = stmt.where(WebhookEvent.created_at <= payload.to_date)
 
     safe_limit = min(payload.limit, getattr(settings, "BATCH_REPLAY_MAX_LIMIT", 1000))
     stmt = stmt.order_by(WebhookEvent.created_at.asc()).limit(safe_limit)
@@ -1598,6 +1696,15 @@ async def test_transformations(
     user: User = Depends(get_current_user),
 ):
     """Tests declarative transformation rules on a sample JSON payload without persistence."""
+    allowed, retry_after = await limiter.acquire(f"sandbox:{user.id}", rate_per_minute=30, burst=10)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Sandbox rate limit exceeded. Retry after {wait_sec}s.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
     import json
     import time
     from app.services.transform import apply_transformations
@@ -1646,7 +1753,17 @@ async def validate_mtls(
     user: User = Depends(get_current_user),
 ):
     """Validate client certificate and private key pairing and format without persistence."""
-    is_valid, err = validate_mtls_credentials(
+    allowed, retry_after = await limiter.acquire(f"sandbox:{user.id}", rate_per_minute=30, burst=10)
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Sandbox rate limit exceeded. Retry after {wait_sec}s.",
+            headers={"Retry-After": str(wait_sec)},
+        )
+
+    is_valid, err = await asyncio.to_thread(
+        validate_mtls_credentials,
         cert_pem=payload.certificate_pem,
         key_pem=payload.private_key_pem,
         ca_pem=payload.ca_cert_pem,

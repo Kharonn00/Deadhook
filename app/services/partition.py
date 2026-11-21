@@ -16,6 +16,7 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 PARTITION_NAME_PATTERN = re.compile(r"^webhook_events_y(\d{4})m(\d{2})$")
+_PARTITION_ADVISORY_LOCK_KEY = 421087349102348102
 
 
 def is_partitioning_supported(session: AsyncSession) -> bool:
@@ -59,33 +60,40 @@ async def ensure_monthly_partitions(
     year = now.year
     month = now.month
 
-    for _ in range(ahead + 1):
-        partition_name = get_partition_name(year, month)
-        start_dt, end_dt = get_month_bounds(year, month)
-        start_iso = start_dt.isoformat()
-        end_iso = end_dt.isoformat()
+    await session.execute(text(f"SELECT pg_advisory_lock({_PARTITION_ADVISORY_LOCK_KEY})"))
+    try:
+        for _ in range(ahead + 1):
+            partition_name = get_partition_name(year, month)
+            start_dt, end_dt = get_month_bounds(year, month)
+            start_iso = start_dt.isoformat()
+            end_iso = end_dt.isoformat()
 
-        ddl = (
-            f"CREATE TABLE IF NOT EXISTS {partition_name} "
-            f"PARTITION OF webhook_events "
-            f"FOR VALUES FROM ('{start_iso}') TO ('{end_iso}');"
-        )
+            ddl = (
+                f"CREATE TABLE IF NOT EXISTS {partition_name} "
+                f"PARTITION OF webhook_events "
+                f"FOR VALUES FROM ('{start_iso}') TO ('{end_iso}');"
+            )
+            try:
+                await session.execute(text(ddl))
+                await session.commit()
+                ensured.append(partition_name)
+            except Exception as exc:
+                # A failed DDL statement aborts the PostgreSQL transaction, so
+                # roll back before the next partition is attempted.
+                await session.rollback()
+                logger.error(f"Failed to create partition {partition_name}: {exc}")
+
+            # Advance to next month
+            if month == 12:
+                year += 1
+                month = 1
+            else:
+                month += 1
+    finally:
         try:
-            await session.execute(text(ddl))
-            await session.commit()
-            ensured.append(partition_name)
-        except Exception as exc:
-            # A failed DDL statement aborts the PostgreSQL transaction, so
-            # roll back before the next partition is attempted.
-            await session.rollback()
-            logger.error(f"Failed to create partition {partition_name}: {exc}")
-
-        # Advance to next month
-        if month == 12:
-            year += 1
-            month = 1
-        else:
-            month += 1
+            await session.execute(text(f"SELECT pg_advisory_unlock({_PARTITION_ADVISORY_LOCK_KEY})"))
+        except Exception:
+            logger.warning("Failed to release PostgreSQL partition advisory lock.", exc_info=True)
 
     return ensured
 
@@ -121,15 +129,18 @@ async def drop_expired_partitions(
 
         year = int(match.group(1))
         month = int(match.group(2))
-        _, end_dt = get_month_bounds(year, month)
+        start_dt, end_dt = get_month_bounds(year, month)
 
         if end_dt < cutoff_dt:
             logger.info(f"Partition {tbl_name} is older than retention cutoff ({cutoff_dt.isoformat()}). Purging.")
             try:
-                # 1. Delete matching delivery attempts to prevent foreign key violation
+                # 1. Delete matching delivery attempts bounded to this partition's month
                 await session.execute(
-                    text("DELETE FROM delivery_attempts WHERE event_created_at < :cutoff"),
-                    {"cutoff": end_dt},
+                    text(
+                        "DELETE FROM delivery_attempts "
+                        "WHERE event_created_at >= :start_dt AND event_created_at < :end_dt"
+                    ),
+                    {"start_dt": start_dt, "end_dt": end_dt},
                 )
                 # 2. Detach partition
                 await session.execute(

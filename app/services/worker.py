@@ -13,6 +13,7 @@ from app.models import WebhookEvent, EventStatus, Endpoint, PayloadSchemaDrift, 
 from app.services.dispatcher import dispatch_event
 from app.services.queue import get_queue_broker
 from app.services.metrics import (
+    record_dead_letter,
     record_worker_sweep,
     record_payload_schema_analysis,
     record_payload_schema_drift,
@@ -222,6 +223,23 @@ class RetryWorker:
                 f"Payload schema analysis failed for event {event_id}: {exc}",
                 exc_info=True,
             )
+            try:
+                async with AsyncSessionLocal() as mark_session:
+                    async with mark_session.begin():
+                        await mark_session.execute(
+                            update(WebhookEvent)
+                            .where(
+                                WebhookEvent.id == event_id,
+                                WebhookEvent.created_at == created_at,
+                                WebhookEvent.schema_analyzed_at.is_(None),
+                            )
+                            .values(schema_analyzed_at=utcnow())
+                        )
+            except Exception as mark_exc:
+                logger.error(
+                    f"Failed to mark schema_analyzed_at after error for event {event_id}: {mark_exc}",
+                    exc_info=True,
+                )
 
     async def _claim_lease(
         self, event_id: str, allow_missing: bool = False
@@ -289,7 +307,7 @@ class RetryWorker:
         now = utcnow()
         lease_duration = lease_duration_sec()
         lease_expiry = now + timedelta(seconds=lease_duration)
-        stale_cutoff = now - timedelta(seconds=lease_duration)
+        unclaimed_pending_cutoff = now - timedelta(seconds=15.0)
 
         where_clause = or_(
             and_(
@@ -300,10 +318,10 @@ class RetryWorker:
                 WebhookEvent.status == EventStatus.PENDING,
                 or_(
                     WebhookEvent.manual_replay_count > 0,
-                    WebhookEvent.created_at <= stale_cutoff,
-                ),
-                or_(
-                    WebhookEvent.next_retry_at.is_(None),
+                    and_(
+                        WebhookEvent.next_retry_at.is_(None),
+                        WebhookEvent.created_at <= unclaimed_pending_cutoff,
+                    ),
                     WebhookEvent.next_retry_at <= now,
                 ),
             ),
@@ -316,9 +334,12 @@ class RetryWorker:
             # Audit CHN-1: force-reject rows the sweeper would otherwise pick
             # up again forever. Mirrors the normal dead-letter transition
             # (status + next_retry_at=None) with an explicit age reason.
+            # Manually replayed events keep their original created_at, so
+            # exclude rows with manual_replay_count > 0.
             age_cutoff = now - timedelta(seconds=settings.MAX_EVENT_RETRY_AGE_SEC)
             aging_clause = and_(
                 WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
+                WebhookEvent.manual_replay_count == 0,
                 WebhookEvent.created_at <= age_cutoff,
                 or_(
                     WebhookEvent.next_retry_at.is_(None),
@@ -341,6 +362,8 @@ class RetryWorker:
                     "Sweeper force-rejected %d event(s) older than MAX_EVENT_RETRY_AGE_SEC.",
                     aging_rowcount,
                 )
+                for _ in range(aging_rowcount):
+                    record_dead_letter(reason="max_retry_age_exceeded")
                 await session.commit()
 
             if dialect_name == "postgresql":
@@ -361,7 +384,7 @@ class RetryWorker:
                         .values(next_retry_at=lease_expiry)
                     )
                     await session.execute(update_stmt)
-                    await session.commit()
+                await session.commit()
                 return claimed_ids
 
             else:
@@ -373,6 +396,7 @@ class RetryWorker:
                 )
                 result = await session.execute(stmt)
                 candidate_ids = list(result.scalars().all())
+                await session.commit()
 
         if not candidate_ids:
             return []

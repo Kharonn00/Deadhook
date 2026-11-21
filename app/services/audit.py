@@ -42,6 +42,10 @@ _SENSITIVE_FIELD_PATTERNS = {
     "private_key",
     "authorization",
     "cookie",
+    "credential",
+    "bearer",
+    "proxy_url",
+    "egress_proxy",
 }
 
 
@@ -52,6 +56,9 @@ class AuditEventType(str, Enum):
     ENDPOINT_CREATED = "endpoint.created"
     ENDPOINT_UPDATED = "endpoint.updated"
     ENDPOINT_DELETED = "endpoint.deleted"
+    DESTINATION_CREATED = "destination.created"
+    DESTINATION_UPDATED = "destination.updated"
+    DESTINATION_DELETED = "destination.deleted"
     SIGNING_SECRET_ROTATED = "endpoint.signing_secret_rotated"
     ENDPOINT_SECRETS_UPDATED = "endpoint.secrets_updated"
     SCHEMA_BASELINE_RESET = "endpoint.schema_baseline_reset"

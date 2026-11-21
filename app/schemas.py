@@ -1,3 +1,4 @@
+import json
 import re
 from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_serializer, field_validator, model_validator
 from typing import Annotated, Dict, Any, List, Optional, Literal
@@ -25,7 +26,18 @@ _HEADER_CONTROL_CHARS_REGEX = re.compile(r"[\r\n\x00-\x1f]")
 def _validate_custom_headers(v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
     if not v:
         return v
-    disallowed = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade", "te", "trailers"}
+    disallowed = {
+        "host",
+        "content-length",
+        "connection",
+        "keep-alive",
+        "transfer-encoding",
+        "upgrade",
+        "te",
+        "trailers",
+        "proxy-authorization",
+        "proxy-authenticate",
+    }
     cleaned_headers: Dict[str, str] = {}
     for key, value in v.items():
         if not isinstance(key, str) or not isinstance(value, str):
@@ -108,9 +120,9 @@ class EndpointBase(BaseModel):
         description="Declarative payload transformation rules applied before dispatch",
     )
     mtls_enabled: bool = Field(default=False, description="Enable Mutual TLS client certificate presentation")
-    mtls_certificate_pem: Optional[str] = Field(default=None, description="Client X.509 certificate chain (PEM format)")
-    mtls_private_key: Optional[str] = Field(default=None, description="Client private key (PEM format)")
-    mtls_ca_cert_pem: Optional[str] = Field(default=None, description="Optional custom CA certificate bundle (PEM format)")
+    mtls_certificate_pem: Optional[str] = Field(default=None, max_length=65536, description="Client X.509 certificate chain (PEM format)")
+    mtls_private_key: Optional[str] = Field(default=None, max_length=65536, description="Client private key (PEM format)")
+    mtls_ca_cert_pem: Optional[str] = Field(default=None, max_length=65536, description="Optional custom CA certificate bundle (PEM format)")
     egress_proxy_url: Optional[str] = Field(
         default=None,
         max_length=2048,
@@ -134,7 +146,28 @@ class EndpointBase(BaseModel):
 
 
 class EndpointCreate(EndpointBase):
-    pass
+    signing_secret: Optional[str] = Field(
+        None,
+        min_length=32,
+        max_length=64,
+        description="Outbound signature signing secret",
+    )
+
+
+_ENDPOINT_NON_NULLABLE_FIELDS = {
+    "name",
+    "target_url",
+    "is_active",
+    "max_retries",
+    "timeout_sec",
+    "rate_limit_per_minute",
+    "rate_limit_burst",
+    "provider",
+    "mtls_enabled",
+    "deduplication_enabled",
+    "deduplication_window_sec",
+    "deduplication_use_payload_hash",
+}
 
 
 class EndpointUpdate(BaseModel):
@@ -157,9 +190,9 @@ class EndpointUpdate(BaseModel):
     custom_headers: Optional[Dict[str, str]] = None
     transformation_rules: Optional[List[Dict[str, Any]]] = None
     mtls_enabled: Optional[bool] = None
-    mtls_certificate_pem: Optional[str] = None
-    mtls_private_key: Optional[str] = None
-    mtls_ca_cert_pem: Optional[str] = None
+    mtls_certificate_pem: Optional[str] = Field(None, max_length=65536)
+    mtls_private_key: Optional[str] = Field(None, max_length=65536)
+    mtls_ca_cert_pem: Optional[str] = Field(None, max_length=65536)
     egress_proxy_url: Optional[str] = Field(None, max_length=2048, description="Encrypted static egress proxy URL")
     deduplication_enabled: Optional[bool] = None
     deduplication_window_sec: Optional[int] = Field(None, ge=1, le=86400)
@@ -176,6 +209,13 @@ class EndpointUpdate(BaseModel):
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
         return _validate_transformation_rules(v)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "EndpointUpdate":
+        for field in _ENDPOINT_NON_NULLABLE_FIELDS:
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"Field '{field}' cannot be null")
+        return self
 
 
 class EndpointResponse(EndpointBase):
@@ -210,9 +250,9 @@ class DestinationBase(BaseModel):
         description="Optional per-destination payload transformation rules applied before dispatch",
     )
     mtls_enabled: bool = Field(default=False, description="Enable Mutual TLS client certificate presentation")
-    mtls_certificate_pem: Optional[str] = Field(default=None, description="Client X.509 certificate chain (PEM format)")
-    mtls_private_key: Optional[str] = Field(default=None, description="Client private key (PEM format)")
-    mtls_ca_cert_pem: Optional[str] = Field(default=None, description="Optional custom CA certificate bundle (PEM format)")
+    mtls_certificate_pem: Optional[str] = Field(default=None, max_length=65536, description="Client X.509 certificate chain (PEM format)")
+    mtls_private_key: Optional[str] = Field(default=None, max_length=65536, description="Client private key (PEM format)")
+    mtls_ca_cert_pem: Optional[str] = Field(default=None, max_length=65536, description="Optional custom CA certificate bundle (PEM format)")
 
     @field_validator("custom_headers")
     @classmethod
@@ -229,6 +269,9 @@ class DestinationCreate(DestinationBase):
     pass
 
 
+_DESTINATION_NON_NULLABLE_FIELDS = {"name", "target_url", "is_active", "mtls_enabled"}
+
+
 class DestinationUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     target_url: Optional[str] = None
@@ -236,9 +279,9 @@ class DestinationUpdate(BaseModel):
     custom_headers: Optional[Dict[str, str]] = None
     transformation_rules: Optional[List[Dict[str, Any]]] = None
     mtls_enabled: Optional[bool] = None
-    mtls_certificate_pem: Optional[str] = None
-    mtls_private_key: Optional[str] = None
-    mtls_ca_cert_pem: Optional[str] = None
+    mtls_certificate_pem: Optional[str] = Field(None, max_length=65536)
+    mtls_private_key: Optional[str] = Field(None, max_length=65536)
+    mtls_ca_cert_pem: Optional[str] = Field(None, max_length=65536)
 
     @field_validator("custom_headers")
     @classmethod
@@ -249,6 +292,13 @@ class DestinationUpdate(BaseModel):
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
         return _validate_transformation_rules(v)
+
+    @model_validator(mode="after")
+    def reject_null_required_fields(self) -> "DestinationUpdate":
+        for field in _DESTINATION_NON_NULLABLE_FIELDS:
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"Field '{field}' cannot be null")
+        return self
 
 
 class DestinationResponse(DestinationBase):
@@ -454,6 +504,17 @@ class TransformTestRequest(BaseModel):
     payload: Any = Field(..., description="Sample JSON payload (object, array, or string)")
     rules: List[Dict[str, Any]] = Field(..., description="List of declarative transformation rules")
 
+    @field_validator("payload")
+    @classmethod
+    def validate_payload_size(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            raw_len = len(v.encode("utf-8"))
+        else:
+            raw_len = len(json.dumps(v).encode("utf-8"))
+        if raw_len > 262144:
+            raise ValueError("Transform test payload exceeds maximum size of 256 KB (262144 bytes)")
+        return v
+
     @field_validator("rules")
     @classmethod
     def validate_rules(cls, v: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -480,7 +541,6 @@ class TwoFactorEnableRequest(BaseModel):
     secret: Optional[str] = Field(None, min_length=16, max_length=64)
     code: str = Field(..., min_length=6, max_length=6)
     password: Optional[str] = None
-    backup_codes: List[str] = Field(default_factory=list)
 
 
 class TwoFactorVerifyRequest(BaseModel):
@@ -572,9 +632,9 @@ class EndpointLatencyResponse(BaseModel):
 # --- Mutual TLS (mTLS) Schemas (Track 19) ---
 
 class MTLSValidateRequest(BaseModel):
-    certificate_pem: str = Field(..., description="Client X.509 certificate PEM")
-    private_key_pem: str = Field(..., description="Client private key PEM")
-    ca_cert_pem: Optional[str] = Field(None, description="Optional custom CA certificate PEM")
+    certificate_pem: str = Field(..., max_length=65536, description="Client X.509 certificate PEM")
+    private_key_pem: str = Field(..., max_length=65536, description="Client private key PEM")
+    ca_cert_pem: Optional[str] = Field(None, max_length=65536, description="Optional custom CA certificate PEM")
 
 
 class MTLSValidateResponse(BaseModel):

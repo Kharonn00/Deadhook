@@ -18,6 +18,8 @@ _SENSITIVE_KEYS = {
     "bearer",
     "cookie",
     "key",
+    "proxy_authorization",
+    "set_cookie",
     "sig",
 }
 
@@ -53,4 +55,14 @@ def redact_query_params(params: Mapping[str, Any] | None) -> dict[str, Any]:
     return {
         str(key): (REDACTED if is_sensitive_key(str(key)) else value)
         for key, value in params.items()
+    }
+
+
+def redact_headers(headers: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Return a copy of HTTP headers with sensitive values masked."""
+    if not headers:
+        return {}
+    return {
+        str(key): (REDACTED if is_sensitive_key(str(key)) else value)
+        for key, value in headers.items()
     }

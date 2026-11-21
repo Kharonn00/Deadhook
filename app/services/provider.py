@@ -188,19 +188,21 @@ def verify_provider_signature(
 
 
 def extract_event_type(
-    provider: str,
+    provider: Optional[str],
     headers: Dict[str, Any],
     payload: bytes,
 ) -> Optional[str]:
     """Extracts human-readable event type based on provider standards."""
-    if provider == PROVIDER_STRIPE:
+    norm_provider = (provider or PROVIDER_GENERIC).lower()
+
+    if norm_provider == PROVIDER_STRIPE:
         try:
             data = json.loads(payload.decode("utf-8"))
             return data.get("type")
         except Exception:
             return "stripe.event"
 
-    elif provider == PROVIDER_SHOPIFY:
+    elif norm_provider == PROVIDER_SHOPIFY:
         topic = _get_header(headers, "x-shopify-topic")
         if topic:
             return topic
@@ -210,7 +212,7 @@ def extract_event_type(
         except Exception:
             return "shopify.event"
 
-    elif provider == PROVIDER_GITHUB:
+    elif norm_provider == PROVIDER_GITHUB:
         event = _get_header(headers, "x-github-event")
         if event:
             action = None
@@ -222,7 +224,7 @@ def extract_event_type(
             return f"{event}.{action}" if action else event
         return "github.event"
 
-    elif provider == PROVIDER_TWILIO:
+    elif norm_provider == PROVIDER_TWILIO:
         try:
             if payload:
                 from urllib.parse import parse_qs
@@ -234,11 +236,19 @@ def extract_event_type(
             pass
         return "twilio.webhook"
 
+    # Generic event headers
+    for hdr in ("x-event-type", "x-webhook-event", "x-event"):
+        hdr_val = _get_header(headers, hdr)
+        if hdr_val:
+            return hdr_val
+
     # Generic fallback: inspect JSON payload
     try:
         data = json.loads(payload.decode("utf-8"))
         if isinstance(data, dict):
-            return data.get("event") or data.get("type") or data.get("action")
+            event_name = data.get("event") or data.get("type") or data.get("action")
+            if event_name and isinstance(event_name, str):
+                return event_name
     except Exception:
         pass
 

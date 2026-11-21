@@ -11,12 +11,22 @@ from app.config import settings
 import app.database as db_module
 from app.models import ApiKey, Endpoint, User
 from app.services.auth import hash_api_key, verify_session_token, is_allowed_host
+from app.services.client_ip import _is_trusted_proxy
 from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Tunnel"])
+
+
+def _origin_parts(url: str) -> tuple[str, str, int]:
+    from urllib.parse import urlparse
+    parsed = urlparse(url.rstrip("/").lower())
+    scheme = parsed.scheme
+    host = (parsed.hostname or "").lower()
+    port = parsed.port or (443 if scheme == "https" else 80)
+    return (scheme, host, port)
 
 
 def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
@@ -34,12 +44,25 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
 
     from urllib.parse import urlparse
     parsed = urlparse(origin_clean)
-    host_header = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host")
+    origin_tuple = _origin_parts(origin_clean)
+    base_tuple = _origin_parts(base_clean)
+
+    if not settings.DEBUG and origin_tuple == base_tuple:
+        return True
+
+    host_header = None
+    peer_host = websocket.client.host if websocket.client else ""
+    if settings.TRUST_PROXY_HEADERS and peer_host and _is_trusted_proxy(peer_host):
+        host_header = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host")
+    else:
+        host_header = websocket.headers.get("host")
+
     if host_header:
         req_host = host_header.split(":")[0].lower()
         if is_allowed_host(req_host):
             if parsed.hostname and parsed.hostname.lower() == req_host:
-                return True
+                if settings.DEBUG or origin_tuple[0] == base_tuple[0]:
+                    return True
 
     if settings.DEBUG:
         if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
@@ -151,11 +174,19 @@ async def websocket_tunnel_endpoint(
         endpoint_slug = endpoint.slug
 
     # Register client with in-memory tunnel manager
-    client_id = await tunnel_manager.register_client(
-        endpoint_id=endpoint_id,
-        websocket=websocket,
-        mode=mode,
-    )
+    try:
+        client_id = await tunnel_manager.register_client(
+            endpoint_id=endpoint_id,
+            websocket=websocket,
+            mode=mode,
+            user_id=user.id,
+        )
+    except ValueError as exc:
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION,
+            reason=str(exc),
+        )
+        return
 
     # Send confirmation frame
     connected_frame = {
@@ -213,7 +244,14 @@ async def websocket_dashboard_events(websocket: WebSocket):
             return
         user_id = user.id
 
-    client_id = await broadcaster.register(user_id, websocket)
+    try:
+        client_id = await broadcaster.register(user_id, websocket)
+    except ValueError as exc:
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION,
+            reason=str(exc),
+        )
+        return
 
     # Send handshake confirmation frame
     connected_frame = {

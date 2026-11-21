@@ -25,7 +25,7 @@ def test_pyproject_toml_structure():
     # Project metadata
     project = data["project"]
     assert project["name"] == "deadhook"
-    assert project["version"] == "0.1.0"
+    assert project["version"] == "1.0.0"
     assert project["requires-python"] == ">=3.10"
 
     # Console script entry point
@@ -51,7 +51,7 @@ def test_pyproject_toml_structure():
 def test_app_version_defined():
     """Verify app package exposes version attribute matching packaging."""
     assert hasattr(app, "__version__")
-    assert app.__version__ == "0.1.0"
+    assert app.__version__ == "1.0.0"
 
 
 def test_cli_version_flag(capsys):
@@ -60,7 +60,7 @@ def test_cli_version_flag(capsys):
         main(["--version"])
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
-    assert "deadhook 0.1.0" in captured.out or "deadhook 0.1.0" in captured.err
+    assert "deadhook 1.0.0" in captured.out or "deadhook 1.0.0" in captured.err
 
 
 def test_cli_missing_command():

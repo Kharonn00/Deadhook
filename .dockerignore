@@ -2,7 +2,7 @@
 .gitignore
 .dockerignore
 .env
-.env.*
+.env*
 .venv
 __pycache__
 *.py[cod]
@@ -19,7 +19,13 @@ gemini.md
 GEMINI.md
 .pytest_cache/
 *.db
+*.db-wal
+*.db-shm
+*.db-*
 *.log
+archives/
+*.jsonl
+*.copy
 
 # Local Node packages and temporary files
 node_modules/

@@ -103,6 +103,19 @@ def parse_traceparent(header_val: Optional[str]) -> Optional[TraceContext]:
     )
 
 
+_MAX_TRACESTATE_LEN = 512
+
+
+def _sanitize_tracestate(raw: Optional[str]) -> Optional[str]:
+    """Keep printable ASCII tracestate bounded to <=512 chars; return None if empty."""
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = "".join(ch for ch in raw.strip() if 0x20 <= ord(ch) <= 0x7E)
+    if not cleaned:
+        return None
+    return cleaned[:_MAX_TRACESTATE_LEN]
+
+
 def extract_or_generate_trace_context(
     headers: Mapping[str, Any],
 ) -> Tuple[TraceContext, bool]:
@@ -128,7 +141,7 @@ def extract_or_generate_trace_context(
             span_id=new_span_id,
             parent_id=parsed.span_id,
             sampled=parsed.sampled,
-            tracestate=tracestate,
+            tracestate=_sanitize_tracestate(tracestate),
         )
         return ctx, False
 
@@ -137,7 +150,7 @@ def extract_or_generate_trace_context(
         span_id=generate_span_id(),
         parent_id=None,
         sampled=True,
-        tracestate=tracestate,
+        tracestate=None,
     )
     return root_ctx, True
 
@@ -330,7 +343,7 @@ class OTLPExporter:
                     },
                     "scopeSpans": [
                         {
-                            "scope": {"name": "deadhook", "version": "0.1.0"},
+                            "scope": {"name": "deadhook", "version": "1.0.0"},
                             "spans": [span.to_otlp_dict() for span in spans],
                         }
                     ],

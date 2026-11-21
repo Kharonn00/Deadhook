@@ -7,17 +7,27 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 from fastapi import WebSocket
+from app.config import settings
 
 logger = logging.getLogger(__name__)
+
+MAX_WS_CONNECTIONS_PER_USER = 10
 
 
 class TunnelClient:
     """Represents a connected developer CLI client session."""
 
-    def __init__(self, client_id: str, websocket: WebSocket, mode: str = "forward"):
+    def __init__(
+        self,
+        client_id: str,
+        websocket: WebSocket,
+        mode: str = "forward",
+        user_id: Optional[str] = None,
+    ):
         self.client_id = client_id
         self.websocket = websocket
         self.mode = mode  # "forward" or "monitor"
+        self.user_id = user_id
         self.connected_at = datetime.now(timezone.utc)
         self.last_ping_at = datetime.now(timezone.utc)
 
@@ -33,18 +43,39 @@ class TunnelManager:
         # delivery_id -> client_id
         self._delivery_clients: Dict[str, str] = {}
         self._lock = asyncio.Lock()
+        if settings.PROCESS_MODE != "server" or settings.STATE_BACKEND == "redis":
+            logger.warning(
+                "TunnelManager is process-local and does not bridge across split processes "
+                "(PROCESS_MODE=%s, STATE_BACKEND=%s). tunnel:// targets will return a retryable error "
+                "when no local forwarder is connected.",
+                settings.PROCESS_MODE,
+                settings.STATE_BACKEND,
+            )
 
     async def register_client(
         self,
         endpoint_id: str,
         websocket: WebSocket,
         mode: str = "forward",
+        user_id: Optional[str] = None,
     ) -> str:
         """Register a new tunnel client connection for an endpoint."""
         client_id = f"tun_{uuid.uuid4().hex[:12]}"
-        client = TunnelClient(client_id, websocket, mode)
+        client = TunnelClient(client_id, websocket, mode, user_id=user_id)
 
         async with self._lock:
+            if user_id:
+                user_count = sum(
+                    1
+                    for ep_clients in self._clients.values()
+                    for c in ep_clients.values()
+                    if c.user_id == user_id
+                )
+                if user_count >= MAX_WS_CONNECTIONS_PER_USER:
+                    raise ValueError(
+                        f"Maximum concurrent tunnel connections ({MAX_WS_CONNECTIONS_PER_USER}) reached"
+                    )
+
             if endpoint_id not in self._clients:
                 self._clients[endpoint_id] = {}
 
@@ -65,6 +96,40 @@ class TunnelManager:
 
         logger.info(f"Tunnel client {client_id} registered for endpoint {endpoint_id} (mode={mode})")
         return client_id
+
+    async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
+        """Close and unregister all active tunnel sockets for a user."""
+        if not user_id:
+            return 0
+        removed: list[TunnelClient] = []
+        async with self._lock:
+            empty_eps = []
+            for ep_id, ep_clients in self._clients.items():
+                matching_ids = [cid for cid, c in ep_clients.items() if c.user_id == user_id]
+                for cid in matching_ids:
+                    removed.append(ep_clients.pop(cid))
+                if not ep_clients:
+                    empty_eps.append(ep_id)
+            for ep_id in empty_eps:
+                self._clients.pop(ep_id, None)
+
+            removed_ids = {c.client_id for c in removed}
+            abandoned = [
+                del_id for del_id, cid in self._delivery_clients.items()
+                if cid in removed_ids
+            ]
+            for del_id in abandoned:
+                fut = self._pending_deliveries.pop(del_id, None)
+                self._delivery_clients.pop(del_id, None)
+                if fut and not fut.done():
+                    fut.set_exception(ConnectionResetError("Tunnel client disconnected"))
+
+        for client in removed:
+            try:
+                await client.websocket.close(code=code, reason="Session terminated")
+            except Exception:
+                pass
+        return len(removed)
 
     async def unregister_client(self, endpoint_id: str, client_id: str):
         """Unregister a disconnected tunnel client and fail in-flight deliveries."""

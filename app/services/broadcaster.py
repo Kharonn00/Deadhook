@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Frames held per client before the oldest frame is dropped.
 CLIENT_QUEUE_MAX_SIZE = 100
+MAX_WS_CONNECTIONS_PER_USER = 10
 
 
 class _Client:
@@ -112,19 +113,40 @@ class DashboardBroadcaster:
         """Register a new dashboard client connection and start its drain task."""
         client_id = f"dash_{uuid.uuid4().hex[:12]}"
         queue: "asyncio.Queue[str]" = asyncio.Queue(maxsize=CLIENT_QUEUE_MAX_SIZE)
-        task = asyncio.create_task(self._drain(user_id, client_id, websocket, queue))
-        client = _Client(websocket, queue, task)
 
         async with self._lock:
             if user_id:
+                existing = self._connections.get(user_id, {})
+                if len(existing) >= MAX_WS_CONNECTIONS_PER_USER:
+                    raise ValueError(
+                        f"Maximum concurrent dashboard connections ({MAX_WS_CONNECTIONS_PER_USER}) reached"
+                    )
                 if user_id not in self._connections:
                     self._connections[user_id] = {}
-                self._connections[user_id][client_id] = client
+                task = asyncio.create_task(self._drain(user_id, client_id, websocket, queue))
+                self._connections[user_id][client_id] = _Client(websocket, queue, task)
             else:
-                self._anon_connections[client_id] = client
+                task = asyncio.create_task(self._drain(user_id, client_id, websocket, queue))
+                self._anon_connections[client_id] = _Client(websocket, queue, task)
 
         logger.debug(f"Dashboard client {client_id} connected (user={user_id})")
         return client_id
+
+    async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
+        """Close and unregister all active dashboard sockets for a user."""
+        if not user_id:
+            return 0
+        async with self._lock:
+            clients = list(self._connections.pop(user_id, {}).values())
+
+        for client in clients:
+            if not client.task.done():
+                client.task.cancel()
+            try:
+                await client.websocket.close(code=code, reason="Session terminated")
+            except Exception:
+                pass
+        return len(clients)
 
     async def unregister(self, user_id: Optional[str], client_id: str) -> None:
         """Unregister a disconnected dashboard client and stop its drain task."""

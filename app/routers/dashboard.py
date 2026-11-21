@@ -1,7 +1,10 @@
+import asyncio
 import hashlib
 from datetime import timedelta
 from functools import lru_cache
 from typing import Optional
+from urllib.parse import quote
+from xml.sax.saxutils import escape as xml_escape
 from fastapi import APIRouter, Request, Depends, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response, FileResponse
 from fastapi.templating import Jinja2Templates
@@ -11,7 +14,7 @@ from sqlalchemy.orm import selectinload
 from pathlib import Path
 
 from app.database import get_db
-from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, PayloadSchemaDrift, utcnow
+from app.models import Endpoint, WebhookEvent, EventStatus, User, PayloadSchemaDrift, utcnow
 from app.services.auth import get_optional_user
 from app.services.email import is_email_configured
 from app.services.tunnel import tunnel_manager
@@ -25,8 +28,6 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
 templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
-# Interactive API docs exist only in DEBUG (main.py docs_url). Hide their links otherwise.
-templates.env.globals["docs_enabled"] = bool(settings.DEBUG)
 
 
 @lru_cache(maxsize=64)
@@ -47,6 +48,7 @@ def _common_context() -> dict:
     return {
         "app_name": settings.APP_NAME,
         "base_url": settings.BASE_URL.rstrip("/"),
+        "docs_enabled": bool(settings.DEBUG),
         "support_email": (settings.SUPPORT_EMAIL or "").strip() or None,
         "email_configured": is_email_configured(),
         "free_delivered_days": settings.RETENTION_FREE_DELIVERED_DAYS,
@@ -78,7 +80,7 @@ async def sitemap_xml():
     # No <lastmod>: on Render every checkout file has the deploy time, so the
     # value would claim that every page changed on every deploy. Omit it.
     routes = ["/", "/privacy", "/terms", "/register"]
-    urls = "".join(f"<url><loc>{base}{r}</loc></url>" for r in routes)
+    urls = "".join(f"<url><loc>{xml_escape(f'{base}{r}')}</loc></url>" for r in routes)
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
@@ -138,7 +140,8 @@ async def dashboard_view(
 ):
     """Direct route for the live dashboard console."""
     if user is None:
-        return RedirectResponse(url="/login")
+        next_param = quote(request.url.path, safe="")
+        return RedirectResponse(url=f"/login?next={next_param}")
     return await render_dashboard(request, user, db)
 
 
@@ -187,7 +190,8 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     if filter_endpoint_id:
         events_stmt = events_stmt.where(WebhookEvent.endpoint_id == filter_endpoint_id)
     if filter_q:
-        events_stmt = events_stmt.where(WebhookEvent.id.ilike(f"%{filter_q}%"))
+        escaped_q = filter_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        events_stmt = events_stmt.where(WebhookEvent.id.ilike(f"%{escaped_q}%", escape="\\"))
 
     events_res = await db.execute(events_stmt)
     events = events_res.scalars().all()
@@ -199,10 +203,6 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
 
     ep_res = await db.execute(endpoints_stmt)
     endpoints = ep_res.scalars().all()
-
-    endpoint_circuit_status: dict[str, dict] = {}
-    for ep in endpoints:
-        endpoint_circuit_status[ep.id] = await circuit_breaker.get_status(f"ep_{ep.id}")
 
     return templates.TemplateResponse(
         request=request,
@@ -221,7 +221,6 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
             },
             "events": events,
             "endpoints": endpoints,
-            "endpoint_circuit_status": endpoint_circuit_status,
             "filter_status": filter_status,
             "filter_endpoint_id": filter_endpoint_id,
             "filter_q": filter_q,
@@ -360,7 +359,8 @@ async def event_detail_page(
     db: AsyncSession = Depends(get_db),
 ):
     if user is None:
-        return RedirectResponse(url="/login")
+        next_param = quote(request.url.path, safe="")
+        return RedirectResponse(url=f"/login?next={next_param}")
 
     stmt = (
         select(WebhookEvent)
@@ -415,7 +415,8 @@ async def endpoints_page(
     db: AsyncSession = Depends(get_db),
 ):
     if user is None:
-        return RedirectResponse(url="/login")
+        next_param = quote(request.url.path, safe="")
+        return RedirectResponse(url=f"/login?next={next_param}")
 
     endpoints_stmt = (
         select(Endpoint)
@@ -451,8 +452,11 @@ async def endpoints_page(
         schema_drift_counts = dict(drift_res.all())
 
     endpoint_circuit_status: dict[str, dict] = {}
-    for ep in endpoints:
-        endpoint_circuit_status[ep.id] = await circuit_breaker.get_status(f"ep_{ep.id}")
+    if endpoints:
+        statuses = await asyncio.gather(
+            *(circuit_breaker.get_status(f"ep_{ep.id}") for ep in endpoints)
+        )
+        endpoint_circuit_status = {ep.id: st for ep, st in zip(endpoints, statuses)}
 
     return templates.TemplateResponse(
         request=request,

@@ -18,6 +18,7 @@ from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
 from app.services.egress import egress_guard
 from app.services.crypto import decrypt_payload, decrypt_value, PayloadIntegrityError
+from app.services.redaction import redact_headers
 from app.services.ssrf import resolve_and_validate, resolve_and_validate_proxy
 from app.services.filter import evaluate_event_filter
 from app.services.queue import get_queue_broker
@@ -91,6 +92,82 @@ def calculate_next_backoff(
     return round(final_delay, 2)
 
 
+_SENSITIVE_REDIRECT_HEADERS = {
+    "authorization",
+    "x-deadhook-signature",
+    "stripe-signature",
+    "x-shopify-hmac-sha256",
+    "x-hub-signature-256",
+    "x-hub-signature",
+    "x-twilio-signature",
+}
+
+
+def _origin_tuple(url: str) -> Tuple[str, str, int]:
+    """Return (scheme, hostname, effective_port) for origin/downgrade comparison."""
+    parts = urlsplit(url)
+    scheme = parts.scheme.lower()
+    host = (parts.hostname or "").lower()
+    port = parts.port or (443 if scheme == "https" else 80)
+    return (scheme, host, port)
+
+
+async def _fail_closed_dead_letter(
+    session: AsyncSession,
+    event: WebhookEvent,
+    endpoint: Endpoint,
+    started_at: datetime,
+    perf_start: float,
+    error_msg: str,
+    reason: str,
+    effective_manual_replay: bool,
+    attempt_number: Optional[int] = None,
+) -> Tuple[bool, str]:
+    """Record a failed attempt, move event to DEAD_LETTER, and emit alert."""
+    perf_end = time.perf_counter()
+    finished_at = utcnow()
+    latency_ms = round((perf_end - perf_start) * 1000, 2)
+    logger.critical(f"Aborting delivery of event {event.id}: {error_msg}")
+
+    event.status = EventStatus.DEAD_LETTER
+    event.next_retry_at = None
+    event.last_error = error_msg
+
+    attempt = DeliveryAttempt(
+        event_id=event.id,
+        event_created_at=event.created_at,
+        attempt_number=attempt_number if attempt_number is not None else (event.attempts_count + 1),
+        target_url=endpoint.target_url,
+        started_at=started_at,
+        finished_at=finished_at,
+        latency_ms=latency_ms,
+        response_status_code=None,
+        response_headers=None,
+        response_body=None,
+        error_message=error_msg,
+        is_success=False,
+        is_manual_replay=effective_manual_replay,
+    )
+    session.add(attempt)
+    await session.commit()
+    record_delivery_attempt(
+        status_code_class="integrity_error",
+        is_success=False,
+        is_manual_replay=effective_manual_replay,
+        latency_sec=latency_ms / 1000.0,
+    )
+    record_dead_letter(reason=reason)
+    await send_dead_letter_alert(
+        event.id,
+        endpoint.name,
+        endpoint.target_url,
+        attempt.attempt_number,
+        None,
+        error_msg,
+    )
+    return False, error_msg
+
+
 def prepare_forward_headers(
     original_headers: Dict[str, Any],
     event_id: str,
@@ -101,22 +178,26 @@ def prepare_forward_headers(
 ) -> Dict[str, str]:
     """Prepares sanitized headers for forwarding, preserving provider webhook signatures
     and injecting configured outbound custom authentication headers."""
-    clean_headers = {}
+    headers_by_lower: Dict[str, Tuple[str, str]] = {}
+
+    def _set_header(k: str, v: str) -> None:
+        headers_by_lower[k.lower()] = (k, v)
+
     for key, value in original_headers.items():
         k_lower = key.lower()
         if k_lower not in DISALLOWED_FORWARD_HEADERS and not k_lower.startswith("x-deadhook-"):
-            clean_headers[key] = str(value)
+            _set_header(key, str(value))
 
     # Attach DeadHook tracing headers
-    clean_headers["X-DeadHook-Event-ID"] = event_id
-    clean_headers["X-DeadHook-Attempt"] = str(attempt_number)
-    clean_headers["X-DeadHook-Delivery"] = "manual_replay" if is_manual_replay else "live"
+    _set_header("X-DeadHook-Event-ID", event_id)
+    _set_header("X-DeadHook-Attempt", str(attempt_number))
+    _set_header("X-DeadHook-Delivery", "manual_replay" if is_manual_replay else "live")
 
     # W3C Distributed Tracing header propagation (Track 28)
     if trace_context:
-        clean_headers["traceparent"] = trace_context.to_traceparent()
+        _set_header("traceparent", trace_context.to_traceparent())
         if trace_context.tracestate:
-            clean_headers["tracestate"] = trace_context.tracestate
+            _set_header("tracestate", trace_context.tracestate)
 
     # Inject configured outbound custom headers (tokens, api keys, environment tags)
     if custom_headers:
@@ -125,6 +206,8 @@ def prepare_forward_headers(
             "content-length",
             "connection",
             "keep-alive",
+            "proxy-authenticate",
+            "proxy-authorization",
             "transfer-encoding",
             "upgrade",
             "te",
@@ -132,9 +215,9 @@ def prepare_forward_headers(
         }
         for k, v in custom_headers.items():
             if k.lower() not in disallowed_custom and not k.lower().startswith("x-deadhook-"):
-                clean_headers[k] = str(v)
+                _set_header(k, str(v))
 
-    return clean_headers
+    return {k: v for k, v in headers_by_lower.values()}
 
 
 async def dispatch_event(
@@ -325,13 +408,26 @@ async def dispatch_event(
         return False, f"Rate limited: retry in {retry_after:.1f}s"
 
     # Resolve target URL and custom headers (destination overrides endpoint defaults if fan-out event)
-    if event.destination:
-        target_url = event.destination.target_url
-        dest_custom_headers = event.destination.custom_headers
-        merged_custom_headers = {**endpoint.custom_headers, **dest_custom_headers} if dest_custom_headers else endpoint.custom_headers
-    else:
-        target_url = endpoint.target_url
-        merged_custom_headers = endpoint.custom_headers
+    try:
+        ep_custom_headers = endpoint.decrypt_custom_headers_strict()
+        if event.destination:
+            target_url = event.destination.target_url
+            dest_custom_headers = event.destination.decrypt_custom_headers_strict()
+            merged_custom_headers = {**ep_custom_headers, **dest_custom_headers} if dest_custom_headers else ep_custom_headers
+        else:
+            target_url = endpoint.target_url
+            merged_custom_headers = ep_custom_headers
+    except PayloadIntegrityError as pie:
+        return await _fail_closed_dead_letter(
+            session=session,
+            event=event,
+            endpoint=endpoint,
+            started_at=started_at,
+            perf_start=perf_start,
+            error_msg=f"Custom headers decryption failed: {pie}",
+            reason="custom_headers_integrity_error",
+            effective_manual_replay=effective_manual_replay,
+        )
 
     is_tunnel_target = (target_url == "tunnel" or target_url.startswith("tunnel://"))
     has_forwarder = tunnel_manager.has_active_forwarder(endpoint.id)
@@ -404,9 +500,25 @@ async def dispatch_event(
     was_transformed = False
     if active_rules:
         from app.services.transform import apply_transformations
+        has_sensitive_rules = any(
+            isinstance(r, dict) and str(r.get("action", "")).lower().strip() in ("remove", "delete", "mask")
+            for r in active_rules
+        )
         try:
             dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
         except Exception as exc:
+            if has_sensitive_rules:
+                return await _fail_closed_dead_letter(
+                    session=session,
+                    event=event,
+                    endpoint=endpoint,
+                    started_at=started_at,
+                    perf_start=perf_start,
+                    error_msg=f"Transformation failed (fail-closed for remove/mask rule): {exc}",
+                    reason="transform_error",
+                    effective_manual_replay=effective_manual_replay,
+                    attempt_number=attempt_num,
+                )
             dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
         if transform_err:
             logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
@@ -438,6 +550,9 @@ async def dispatch_event(
         trace_context=delivery_trace_ctx,
     )
     if was_transformed:
+        forward_headers = {
+            k: v for k, v in forward_headers.items() if k.lower() != "content-type"
+        }
         forward_headers["X-DeadHook-Transformed"] = "true"
         forward_headers["Content-Type"] = "application/json"
 
@@ -471,7 +586,13 @@ async def dispatch_event(
             finished_at = utcnow()
             latency_ms = round((perf_end - perf_start) * 1000, 2)
             status_code = 503
-            error_msg = "No active developer tunnel connected for endpoint"
+            if settings.PROCESS_MODE != "server" or settings.STATE_BACKEND == "redis":
+                error_msg = (
+                    "Developer tunnel unavailable: TunnelManager is process-local and cannot route "
+                    "across split processes or Redis state backend"
+                )
+            else:
+                error_msg = "No active developer tunnel connected for endpoint"
         else:
             try:
                 status_code, resp_body_snippet, error_msg, latency_ms = await tunnel_manager.dispatch_to_tunnel(
@@ -508,9 +629,11 @@ async def dispatch_event(
             current_target = target_url
             max_hops = settings.MAX_REDIRECT_HOPS
 
-            # Mutual TLS (mTLS) Resolution (Track 19)
+            # Mutual TLS (mTLS) Resolution (Track 19) - fail closed if enabled but context is None
             ssl_ctx = None
+            mtls_required = False
             if event.destination and event.destination.mtls_enabled:
+                mtls_required = True
                 ssl_ctx = mtls_manager.get_ssl_context(
                     target_key=f"dst_{event.destination.id}",
                     cert_pem=event.destination.mtls_certificate_pem,
@@ -518,11 +641,25 @@ async def dispatch_event(
                     ca_pem=event.destination.mtls_ca_cert_pem,
                 )
             elif endpoint.mtls_enabled:
+                mtls_required = True
                 ssl_ctx = mtls_manager.get_ssl_context(
                     target_key=f"ep_{endpoint.id}",
                     cert_pem=endpoint.mtls_certificate_pem,
                     key_pem=endpoint.mtls_private_key,
                     ca_pem=endpoint.mtls_ca_cert_pem,
+                )
+
+            if mtls_required and ssl_ctx is None:
+                return await _fail_closed_dead_letter(
+                    session=session,
+                    event=event,
+                    endpoint=endpoint,
+                    started_at=started_at,
+                    perf_start=perf_start,
+                    error_msg="mTLS is enabled but client certificate or private key is missing or could not be decrypted",
+                    reason="mtls_config_error",
+                    effective_manual_replay=effective_manual_replay,
+                    attempt_number=attempt_num,
                 )
 
             client_verify = ssl_ctx if ssl_ctx is not None else True
@@ -538,9 +675,11 @@ async def dispatch_event(
                 pinned_proxy_url = await resolve_and_validate_proxy(proxy_url)
                 client_kwargs["proxy"] = pinned_proxy_url
 
-            guard_domain = target_domain if getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True) else ""
-            guard_ctx = egress_guard.guard(guard_domain) if guard_domain else nullcontext(True)
-            async with guard_ctx as slot_acquired:
+            throttling_enabled = getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True)
+            guard_domain = target_domain if throttling_enabled else ""
+            acquired_domains: list[str] = []
+            if guard_domain:
+                slot_acquired = await egress_guard.acquire(guard_domain)
                 if not slot_acquired:
                     event.attempts_count = max(0, event.attempts_count - 1)
                     event.status = EventStatus.RETRYING
@@ -551,7 +690,9 @@ async def dispatch_event(
                         f"Destination domain '{target_domain}' concurrency cap reached. Rescheduled event {event_id} in 1.5s."
                     )
                     return False, f"Domain concurrency cap reached for '{target_domain}'"
+                acquired_domains.append(guard_domain)
 
+            try:
                 async with httpx.AsyncClient(**client_kwargs) as client:
                     for hop in range(max_hops + 1):
                         if (attempt_deadline - time.monotonic()) <= 0:
@@ -561,7 +702,13 @@ async def dispatch_event(
                         hop_headers = forward_headers
                         hop_extensions: Dict[str, Any] = {}
                         if proxy_url:
-                            connect_url = current_target
+                            # For http:// targets under an egress proxy, use the pinned IP URL with Host header.
+                            # Residual risk: https:// targets over proxy keep hostname for CONNECT/TLS SNI.
+                            if resolved.pinned and urlsplit(current_target).scheme.lower() == "http":
+                                connect_url = resolved.connect_url
+                                hop_headers = {**forward_headers, "host": resolved.host_header}
+                            else:
+                                connect_url = current_target
                         else:
                             connect_url = resolved.connect_url
                             if resolved.pinned:
@@ -603,9 +750,9 @@ async def dispatch_event(
                             location = response.headers["location"]
                             next_target = urljoin(current_target, location)
 
-                            # Enforce domain rate limit on redirect target domain
+                            # Enforce domain rate limit and concurrency guard on redirect target domain
                             next_domain = (urlsplit(next_target).hostname or "").lower()
-                            if next_domain and getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True):
+                            if next_domain and throttling_enabled:
                                 egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
                                 egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
                                 domain_allowed, domain_retry_after = await limiter.acquire(
@@ -615,20 +762,19 @@ async def dispatch_event(
                                     record_egress_domain_rate_limit(next_domain)
                                     error_msg = f"Redirect target domain '{next_domain}' egress rate limit exceeded ({egress_rpm} req/min)"
                                     break
+                                if next_domain not in acquired_domains:
+                                    if not await egress_guard.acquire(next_domain):
+                                        error_msg = f"Redirect target domain '{next_domain}' concurrent connection cap reached"
+                                        break
+                                    acquired_domains.append(next_domain)
 
-                            # Credential Leakage Guardrail: Strip auth and signature headers on cross-origin redirects
-                            orig_host = urlsplit(current_target).netloc.lower()
-                            next_host = urlsplit(next_target).netloc.lower()
-                            if orig_host != next_host:
-                                sensitive_keys = {
-                                    "authorization",
-                                    "x-deadhook-signature",
-                                    "stripe-signature",
-                                    "x-shopify-hmac-sha256",
-                                    "x-hub-signature-256",
-                                    "x-hub-signature",
-                                    "x-twilio-signature",
-                                }
+                            # Credential Leakage Guardrail: Strip auth and signature headers on
+                            # cross-origin redirects or any https->http downgrade.
+                            orig_origin = _origin_tuple(current_target)
+                            next_origin = _origin_tuple(next_target)
+                            is_downgrade = orig_origin[0] == "https" and next_origin[0] == "http"
+                            if orig_origin != next_origin or is_downgrade:
+                                sensitive_keys = set(_SENSITIVE_REDIRECT_HEADERS)
                                 if merged_custom_headers:
                                     sensitive_keys.update(k.lower() for k in merged_custom_headers.keys())
                                 forward_headers = {
@@ -648,6 +794,9 @@ async def dispatch_event(
                     perf_end = time.perf_counter()
                     finished_at = utcnow()
                     latency_ms = round((perf_end - perf_start) * 1000, 2)
+            finally:
+                for dom in acquired_domains:
+                    egress_guard.release(dom)
 
         except ValueError as val_err:
             perf_end = time.perf_counter()
@@ -688,7 +837,7 @@ async def dispatch_event(
         finished_at=finished_at,
         latency_ms=latency_ms,
         response_status_code=status_code,
-        response_headers=resp_headers,
+        response_headers=redact_headers(resp_headers) if resp_headers is not None else None,
         response_body=resp_body_snippet,
         error_message=error_msg,
         is_success=is_success,

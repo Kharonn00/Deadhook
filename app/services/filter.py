@@ -5,11 +5,11 @@ Operates as a non-mutating drop gate to preserve cryptographic HMAC signatures.
 """
 
 import fnmatch
-import json
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.models import Endpoint
+from app.services.provider import extract_event_type
 
 logger = logging.getLogger(__name__)
 
@@ -28,48 +28,6 @@ def pattern_matches(event_type: str, patterns: List[str]) -> bool:
         if fnmatch.fnmatchcase(normalized_type, pattern):
             return True
     return False
-
-
-def extract_event_type(
-    provider: Optional[str],
-    headers: Dict[str, Any],
-    payload: bytes,
-) -> Optional[str]:
-    """Extract the event type name from HTTP headers or JSON payload.
-
-    Uses header fast-paths where available to avoid JSON parsing overhead.
-    """
-    clean_headers = {k.lower(): str(v) for k, v in headers.items()}
-    norm_provider = (provider or "generic").lower()
-
-    # Provider specific header fast-paths
-    if norm_provider == "github":
-        gh_event = clean_headers.get("x-github-event")
-        if gh_event:
-            return gh_event
-
-    elif norm_provider == "shopify":
-        shopify_topic = clean_headers.get("x-shopify-topic")
-        if shopify_topic:
-            return shopify_topic
-
-    # Generic event headers
-    for hdr in ("x-event-type", "x-webhook-event", "x-event"):
-        if hdr in clean_headers:
-            return clean_headers[hdr]
-
-    # JSON body inspection (e.g. Stripe {"type": "payment_intent.succeeded"})
-    if payload:
-        try:
-            data = json.loads(payload)
-            if isinstance(data, dict):
-                event_name = data.get("type") or data.get("event") or data.get("action")
-                if event_name and isinstance(event_name, str):
-                    return event_name
-        except Exception:
-            logger.debug("Failed to parse JSON body for event type extraction")
-
-    return None
 
 
 def evaluate_event_filter(
@@ -101,8 +59,14 @@ def evaluate_event_filter(
     if exclude_patterns and pattern_matches(event_type, exclude_patterns):
         return True, f"Event dropped: '{event_type}' matched exclude rule"
 
-    # Include rules: drop if does not match any include pattern
-    if include_patterns and not pattern_matches(event_type, include_patterns):
-        return True, f"Event dropped: '{event_type}' did not match include rule"
+    # Include rules: for GitHub, match against both '{event}' and '{event}.{action}'
+    if include_patterns:
+        include_candidates = [event_type]
+        if (endpoint.provider or "").lower() == "github" and "." in event_type and event_type != "github.event":
+            base_event = event_type.split(".", 1)[0]
+            if base_event:
+                include_candidates.append(base_event)
+        if not any(pattern_matches(cand, include_patterns) for cand in include_candidates):
+            return True, f"Event dropped: '{event_type}' did not match include rule"
 
     return False, None

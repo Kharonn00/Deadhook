@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 import app.database as db_module
 from app.models import Endpoint, WebhookEvent, EventStatus, utcnow, PayloadSchemaField, PayloadSchemaDrift
-from app.services.redaction import redact_query_params
+from app.services.redaction import redact_headers, redact_query_params
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ async def export_events_to_jsonl(
             "endpoint_id": event.endpoint_id,
             "endpoint_slug": clean_slug,
             "http_method": event.http_method,
-            "headers": event.headers,
+            "headers": redact_headers(event.headers),
             "query_params": redact_query_params(event.query_params),
             "source_ip": event.source_ip,
             "status": event.status.value if hasattr(event.status, "value") else str(event.status),
@@ -149,8 +149,9 @@ async def execute_retention_sweep(
 
     for ep in endpoints:
         user_plan = getattr(ep.user, "plan", None) if ep.user else None
-        if user_plan == "free":
-            # Free tier: strictly capped to 1 day delivered (24h), 7 days dead letter
+        is_pro = user_plan == "pro"
+        if not is_pro:
+            # Free tier or unassociated endpoint: strictly capped to Free limits; no cold-storage archival
             delivered_days = (
                 min(ep.retention_days_delivered, settings.RETENTION_FREE_DELIVERED_DAYS)
                 if ep.retention_days_delivered is not None
@@ -161,23 +162,24 @@ async def execute_retention_sweep(
                 if ep.retention_days_dead_letter is not None
                 else settings.RETENTION_FREE_DEAD_LETTER_DAYS
             )
+            should_archive = False
         else:
-            # Pro tier or unassociated: user-configured or defaults to 7 days delivered, 30 days dead letter
+            # Pro tier: user-configured or defaults, clamped to Pro maximums
             delivered_days = (
-                ep.retention_days_delivered
+                min(ep.retention_days_delivered, settings.RETENTION_DEFAULT_DELIVERED_DAYS)
                 if ep.retention_days_delivered is not None
                 else settings.RETENTION_DEFAULT_DELIVERED_DAYS
             )
             dead_letter_days = (
-                ep.retention_days_dead_letter
+                min(ep.retention_days_dead_letter, settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS)
                 if ep.retention_days_dead_letter is not None
                 else settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS
             )
-        should_archive = (
-            ep.archive_cold_storage
-            if ep.archive_cold_storage is not None
-            else settings.RETENTION_ARCHIVE_COLD_STORAGE
-        )
+            should_archive = (
+                ep.archive_cold_storage
+                if ep.archive_cold_storage is not None
+                else settings.RETENTION_ARCHIVE_COLD_STORAGE
+            )
 
         conditions = []
         if delivered_days and delivered_days > 0:
@@ -239,9 +241,16 @@ async def execute_retention_sweep(
                 if path_str not in summary.archive_files:
                     summary.archive_files.append(path_str)
 
-            # 3. Delete the processed batch
+            # 3. Delete the processed batch (with created_at bounds for PG partition pruning)
             target_ids = [evt.id for evt in events_batch]
+            created_ats = [evt.created_at for evt in events_batch if evt.created_at is not None]
             delete_stmt = delete(WebhookEvent).where(WebhookEvent.id.in_(target_ids))
+            if created_ats:
+                delete_stmt = delete_stmt.where(
+                    WebhookEvent.created_at >= min(created_ats),
+                    WebhookEvent.created_at <= max(created_ats),
+                )
+            delete_stmt = delete_stmt.execution_options(synchronize_session=False)
             del_result = await session.execute(delete_stmt)
             await session.commit()
 

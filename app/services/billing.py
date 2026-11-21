@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import hashlib
 import hmac
 import logging
@@ -11,8 +12,43 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import User
+from app.services.provider import PROVIDER_STRIPE, verify_provider_signature
 
 logger = logging.getLogger("billing")
+
+_EVENT_IDEMPOTENCY_MAX_SIZE = 2048
+_EVENT_IDEMPOTENCY_TTL_SEC = 3600.0
+_processed_stripe_events: OrderedDict[str, float] = OrderedDict()
+
+
+def _prune_processed_events(now: float) -> None:
+    """Evict expired or excess entries from the in-memory Stripe event idempotency cache."""
+    while _processed_stripe_events:
+        oldest_id, expires_at = next(iter(_processed_stripe_events.items()))
+        if expires_at <= now or len(_processed_stripe_events) > _EVENT_IDEMPOTENCY_MAX_SIZE:
+            _processed_stripe_events.pop(oldest_id)
+        else:
+            break
+
+
+def _is_duplicate_stripe_event(event_id: Optional[str]) -> bool:
+    """Return True if event_id has already been processed within the TTL window."""
+    if not event_id or not isinstance(event_id, str):
+        return False
+    now = time.monotonic()
+    _prune_processed_events(now)
+    expires_at = _processed_stripe_events.get(event_id)
+    return expires_at is not None and expires_at > now
+
+
+def _mark_stripe_event_processed(event_id: Optional[str]) -> None:
+    """Record a Stripe event id in the bounded TTL idempotency cache."""
+    if not event_id or not isinstance(event_id, str):
+        return
+    now = time.monotonic()
+    _processed_stripe_events[event_id] = now + _EVENT_IDEMPOTENCY_TTL_SEC
+    _processed_stripe_events.move_to_end(event_id)
+    _prune_processed_events(now)
 
 
 class BillingNotConfiguredError(RuntimeError):
@@ -28,6 +64,14 @@ def verify_stripe_signature(
     """Verify that a Stripe webhook request has a valid HMAC-SHA256 signature."""
     if not sig_header or not secret:
         return False
+
+    if tolerance_seconds == 300:
+        return verify_provider_signature(
+            PROVIDER_STRIPE,
+            payload_bytes,
+            {"stripe-signature": sig_header},
+            secret,
+        )
 
     try:
         elements = sig_header.split(",")
@@ -174,12 +218,25 @@ async def _commit_plan_change(db: AsyncSession, user_id: str) -> None:
 
 async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) -> None:
     """Process verified Stripe webhook events and update user subscription status."""
+    event_id = event_data.get("id")
+    if _is_duplicate_stripe_event(event_id):
+        logger.info("Ignoring duplicate Stripe billing event: %s", event_id)
+        return
+
     event_type = event_data.get("type")
     data_obj = event_data.get("data", {}).get("object", {})
 
     logger.info(f"Processing billing event: {event_type}")
 
     if event_type == "checkout.session.completed":
+        if "payment_status" in data_obj and data_obj["payment_status"] not in ("paid", "no_payment_required"):
+            logger.info(
+                "Ignoring checkout.session.completed with unpaid payment_status=%s",
+                data_obj.get("payment_status"),
+            )
+            _mark_stripe_event_processed(event_id)
+            return
+
         user_id = data_obj.get("client_reference_id") or data_obj.get("metadata", {}).get("user_id")
         customer_id = data_obj.get("customer")
         subscription_id = data_obj.get("subscription")
@@ -206,6 +263,21 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user:
+                if (
+                    event_type == "customer.subscription.updated"
+                    and user.stripe_subscription_id
+                    and sub_id
+                    and sub_id != user.stripe_subscription_id
+                ):
+                    logger.info(
+                        "Ignoring stale subscription.updated %s for user %s (active=%s)",
+                        sub_id,
+                        user.id,
+                        user.stripe_subscription_id,
+                    )
+                    _mark_stripe_event_processed(event_id)
+                    return
+
                 user.subscription_status = sub_status
                 user.stripe_subscription_id = sub_id
                 if sub_status in ("active", "trialing"):
@@ -217,11 +289,24 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
 
     elif event_type == "customer.subscription.deleted":
         customer_id = data_obj.get("customer")
+        sub_id = data_obj.get("id")
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user:
+                if user.stripe_subscription_id and sub_id and sub_id != user.stripe_subscription_id:
+                    logger.info(
+                        "Ignoring stale subscription.deleted %s for user %s (active=%s)",
+                        sub_id,
+                        user.id,
+                        user.stripe_subscription_id,
+                    )
+                    _mark_stripe_event_processed(event_id)
+                    return
+
                 user.plan = "free"
                 user.subscription_status = "canceled"
                 await _commit_plan_change(db, user.id)
                 logger.info(f"User {user.id} downgraded to Free plan.")
+
+    _mark_stripe_event_processed(event_id)

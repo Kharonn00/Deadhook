@@ -5,10 +5,11 @@ import json
 import logging
 import os
 import signal
+import ssl
 import sys
 import time
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 import websockets
@@ -129,11 +130,12 @@ async def run_tunnel(
     verify_tls: bool = True,
 ):
     """Establish and maintain the developer tunnel connection."""
-    # Convert HTTP(S) URL to WS(S) URL
+    # Convert HTTP(S)/WS(S) URL to WS(S) URL
     parsed = urlparse(server_url)
-    ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+    ws_scheme = "wss" if parsed.scheme in ("https", "wss") else "ws"
     ws_netloc = parsed.netloc or parsed.path
-    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{endpoint}?mode={mode}"
+    encoded_endpoint = quote(endpoint, safe="")
+    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{encoded_endpoint}?mode={mode}"
 
     print_banner(server_url, endpoint, forward_to, mode)
     print(f"Connecting to DeadHook tunnel stream...")
@@ -141,15 +143,24 @@ async def run_tunnel(
     reconnect_delay = 1.0
     max_reconnect_delay = 15.0
 
+    ws_connect_kwargs: dict = {
+        "additional_headers": {"X-API-Key": api_key},
+        "ping_interval": 20,
+        "ping_timeout": 20,
+        "open_timeout": 10,
+    }
+    if ws_scheme == "wss" and not verify_tls:
+        ssl_ctx = ssl.create_default_context()
+        ssl_ctx.check_hostname = False
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+        ws_connect_kwargs["ssl"] = ssl_ctx
+
     async with httpx.AsyncClient(verify=verify_tls) as http_client:
         while True:
             try:
                 async with websockets.connect(
                     ws_url,
-                    additional_headers={"X-API-Key": api_key},
-                    ping_interval=20,
-                    ping_timeout=20,
-                    open_timeout=10,
+                    **ws_connect_kwargs,
                 ) as ws:
                     reconnect_delay = 1.0  # Reset on successful connection
                     print(f"{CLR_GREEN}✓ Connected successfully!{CLR_RESET} Waiting for webhooks... (Press Ctrl+C to quit)\n")
@@ -192,6 +203,11 @@ async def run_tunnel(
                     return
                 print(f"{CLR_YELLOW}Connection rejected (HTTP {err.status_code}). Retrying in {reconnect_delay:.1f}s...{CLR_RESET}")
             except (websockets.exceptions.ConnectionClosedError, ConnectionResetError) as err:
+                if isinstance(err, websockets.exceptions.ConnectionClosedError) and getattr(err, "rcvd", None) and err.rcvd.code == 1008:
+                    reason = err.rcvd.reason or "Policy violation / authentication failed"
+                    print(f"\n{CLR_RED}Authentication or Policy Error (WS 1008): {reason}{CLR_RESET}")
+                    print("Check your DeadHook API key and endpoint slug.")
+                    return
                 print(f"{CLR_YELLOW}Tunnel connection lost. Reconnecting in {reconnect_delay:.1f}s...{CLR_RESET}")
             except Exception as exc:
                 print(f"{CLR_YELLOW}Tunnel disconnected ({exc}). Reconnecting in {reconnect_delay:.1f}s...{CLR_RESET}")
@@ -263,6 +279,7 @@ def build_cli_parser() -> argparse.ArgumentParser:
     tail_p.add_argument("-e", "--endpoint", required=True, help="Endpoint slug or ID.")
     tail_p.add_argument("-k", "--key", default=os.getenv("DEADHOOK_API_KEY"), help="API Key (or env DEADHOOK_API_KEY).")
     tail_p.add_argument("-s", "--server", default=os.getenv("DEADHOOK_SERVER_URL", "http://localhost:8000"), help="DeadHook Server URL.")
+    tail_p.add_argument("--insecure", action="store_true", help="Allow untrusted or self-signed TLS certificates.")
 
     # Subcommand: server
     server_p = subparsers.add_parser("server", help="Start the DeadHook API and web console server (unified mode).")

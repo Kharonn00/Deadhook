@@ -142,6 +142,7 @@ async def _count_today_events(
             .where(
                 Endpoint.user_id == user_id,
                 WebhookEvent.parent_event_id.is_(None),
+                WebhookEvent.is_duplicate.is_(False),
                 WebhookEvent.created_at >= day_start,
                 WebhookEvent.created_at < day_end,
             )
@@ -150,6 +151,7 @@ async def _count_today_events(
         stmt = select(func.count(WebhookEvent.id)).where(
             WebhookEvent.endpoint_id == endpoint_id,
             WebhookEvent.parent_event_id.is_(None),
+            WebhookEvent.is_duplicate.is_(False),
             WebhookEvent.created_at >= day_start,
             WebhookEvent.created_at < day_end,
         )
@@ -302,7 +304,7 @@ class DailyIngestQuota:
             redis_key = self._redis_key(scope_key, day_str)
             ttl_sec = seconds_until_reset + 3600
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     res = await client.eval(
                         _LUA_CONSUME_QUOTA,
@@ -344,6 +346,9 @@ class DailyIngestQuota:
                         day_key=day_str,
                         consumed=allowed,
                     )
+                if not settings.DEBUG:
+                    # AUD-01: no Redis client outside DEBUG -> fail closed, no memory fallthrough.
+                    raise RuntimeError("Redis client unavailable")
             except Exception as exc:
                 logger.error("Redis error in daily_quota.consume for %s: %s", scope_key, exc)
                 if not settings.DEBUG:
@@ -396,7 +401,7 @@ class DailyIngestQuota:
 
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     await client.eval(
                         _LUA_RELEASE_QUOTA,
@@ -430,7 +435,7 @@ class DailyIngestQuota:
             redis_key = self._redis_key(scope_key, day_str)
             ttl_sec = seconds_until_reset + 3600
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     raw = await client.get(redis_key)
                     if raw is not None:
@@ -451,6 +456,8 @@ class DailyIngestQuota:
                     return _build_usage_result(
                         used, limit, day_end, day_str, seconds_until_reset
                     )
+                if not settings.DEBUG:
+                    raise RuntimeError("Redis client unavailable")  # DB count below
             except Exception as exc:
                 logger.error("Redis error in daily_quota.get_usage for %s: %s", scope_key, exc)
                 if not settings.DEBUG:
@@ -496,7 +503,7 @@ class DailyIngestQuota:
         """Clear all quota counters in memory and Redis."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     keys = []
                     async for key in client.scan_iter(f"deadhook:{self._prefix}:*"):

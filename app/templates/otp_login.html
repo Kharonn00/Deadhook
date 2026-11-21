@@ -88,9 +88,6 @@
         const verifyTextEl = document.getElementById('verify-text');
         const countdownEl = document.getElementById('otp-countdown');
         const attemptsBadge = document.getElementById('otp-attempts-badge');
-        const params = new URLSearchParams(window.location.search);
-        const rawNext = params.get('next');
-        const safeNext = (rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/\\')) ? rawNext : '/dashboard';
 
         let activeEmail = '';
         let remainingSec = 300;
@@ -174,6 +171,10 @@
                 });
                 const data = await res.json();
                 if (res.ok) {
+                    const rawNext = new URLSearchParams(window.location.search).get('next');
+                    const safeNext = window.DeadHookHud?.sanitizeNextPath
+                        ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')
+                        : '/dashboard';
                     const target2fa = safeNext !== '/dashboard' ? `/auth/2fa?next=${encodeURIComponent(safeNext)}` : '/auth/2fa';
                     window.location.href = data.requires_2fa ? target2fa : safeNext;
                     return;

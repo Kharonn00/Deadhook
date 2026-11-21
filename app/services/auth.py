@@ -7,7 +7,7 @@ import secrets
 import struct
 import time
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Tuple, List, Dict, Any
+from typing import Optional, Tuple, List
 from urllib.parse import quote
 
 from fastapi import Depends, HTTPException, Request, status
@@ -188,12 +188,18 @@ def validate_csrf_request(request: Request) -> bool:
 
     origin = request.headers.get("origin")
     if origin:
+        from urllib.parse import urlparse
+
         origin_clean = origin.rstrip("/").lower()
+        parsed = urlparse(origin_clean)
+        if parsed.scheme not in ("http", "https"):
+            return False
+        if (settings.cookie_secure or not settings.DEBUG) and parsed.scheme != "https":
+            return False
+
         base_clean = settings.BASE_URL.rstrip("/").lower()
         if origin_clean == base_clean:
             return True
-        from urllib.parse import urlparse
-        parsed = urlparse(origin_clean)
         host_header = request.headers.get("host")
         if host_header:
             req_host = host_header.split(":")[0].lower()
@@ -214,6 +220,8 @@ async def get_optional_user(
     
     Returns None when unauthenticated.
     """
+    # Dual-auth precedence: API key headers intentionally take precedence over a
+    # session cookie so programmatic/CLI callers are not blocked by CSRF checks.
     # 1. Check session cookie
     session_cookie = request.cookies.get(settings.SESSION_COOKIE_NAME)
     has_api_key = bool(
@@ -569,7 +577,18 @@ async def verify_email_otp(
     await session.refresh(otp_record)
 
     if secrets.compare_digest(otp_record.code_hash, input_hash):
-        otp_record.is_used = True
+        claim_res = await session.execute(
+            update(EmailOtp)
+            .where(
+                EmailOtp.id == otp_record.id,
+                EmailOtp.is_used.is_(False),
+            )
+            .values(is_used=True)
+        )
+        if claim_res.rowcount != 1:
+            await session.rollback()
+            return False, None, uniform_error
+
         user = None
         if otp_record.user_id:
             user = await session.get(User, otp_record.user_id)
@@ -578,7 +597,11 @@ async def verify_email_otp(
             u_res = await session.execute(u_query)
             user = u_res.scalar_one_or_none()
 
-        if user and not user.email_verified:
+        if not user or not user.is_active:
+            await session.commit()
+            return False, None, uniform_error
+
+        if not user.email_verified:
             user.email_verified = True
 
         await session.commit()

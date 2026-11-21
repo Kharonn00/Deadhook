@@ -1,27 +1,44 @@
 // Shared client behavior for all DeadHook pages.
 // Top-level function declarations stay global for inline template handlers.
 
-// Add X-Requested-With to fetch calls and show session banner on 401.
+// Add X-Requested-With to same-origin fetch calls and show session banner on 401.
 (function () {
     const originalFetch = window.fetch;
     window.fetch = async function (url, options = {}) {
-        options = options || {};
-        options.headers = options.headers || {};
-        if (options.headers instanceof Headers) {
-            if (!options.headers.has('X-Requested-With')) {
-                options.headers.set('X-Requested-With', 'XMLHttpRequest');
-            }
-        } else if (Array.isArray(options.headers)) {
-            options.headers.push(['X-Requested-With', 'XMLHttpRequest']);
-        } else {
-            options.headers['X-Requested-With'] = 'XMLHttpRequest';
+        const opts = options || {};
+        const rawUrl = (url instanceof Request) ? url.url : String(url);
+        let isSameOrigin = false;
+        try {
+            isSameOrigin = new URL(rawUrl, window.location.origin).origin === window.location.origin;
+        } catch (_) {
+            isSameOrigin = false;
         }
-        const res = await originalFetch(url, options);
+
+        const nextOptions = Object.assign({}, opts);
+        if (isSameOrigin) {
+            const headers = new Headers(opts.headers || (url instanceof Request ? url.headers : undefined));
+            if (!headers.has('X-Requested-With')) {
+                headers.set('X-Requested-With', 'XMLHttpRequest');
+            }
+            nextOptions.headers = headers;
+        }
+
+        const res = await originalFetch(url, nextOptions);
         const path = window.location.pathname;
-        const isAuthPage = path === '/login' || path === '/register' || path.startsWith('/auth/');
+        const isAuthPage = path === '/login'
+            || path === '/register'
+            || path === '/signup'
+            || path.startsWith('/auth/')
+            || path.startsWith('/forgot-password')
+            || path.startsWith('/reset-password')
+            || path.startsWith('/verify-email');
         if (!isAuthPage && (res.status === 401 || (res.redirected && res.url && res.url.includes('/login')))) {
-            const banner = document.getElementById('session-banner');
-            if (banner) banner.hidden = false;
+            if (window.DeadHookHud && typeof window.DeadHookHud.showSessionBanner === 'function') {
+                window.DeadHookHud.showSessionBanner();
+            } else {
+                const banner = document.getElementById('session-banner');
+                if (banner) banner.hidden = false;
+            }
         }
         return res;
     };
@@ -81,8 +98,8 @@ function escapeHtml(str) {
         'proxy_authorization', 'key', 'sig', 'x_csrf_token', 'x_xsrf_token',
     ]);
     const SENSITIVE_PARTS = [
-        'token', 'secret', 'password', 'passwd', 'api_key', 'apikey',
-        'credential', 'signature', 'hmac', 'private_key', 'access_key',
+        'auth', 'bearer', 'cookie', 'token', 'secret', 'password', 'passwd',
+        'api_key', 'apikey', 'credential', 'signature', 'hmac', 'private_key', 'access_key',
     ];
 
     const scrambleRafMap = new WeakMap();
@@ -195,23 +212,34 @@ function escapeHtml(str) {
         });
     }
 
-    function navigate(url) {
-        if (!url) return Promise.resolve();
-        const target = String(url);
-        if (prefersReducedMotion()) {
-            window.location.href = target;
-            return Promise.resolve();
+    function sanitizeNextPath(raw, fallback = '/dashboard') {
+        if (typeof raw !== 'string' || !raw) return fallback;
+        if (/[\x00-\x1f\x7f\\]/.test(raw)) return fallback;
+        try {
+            if (/[\x00-\x1f\x7f\\]/.test(decodeURIComponent(raw))) return fallback;
+        } catch (_) {
+            return fallback;
         }
-        return new Promise((resolve) => {
-            window.setTimeout(() => {
-                window.location.href = target;
-                resolve();
-            }, 140);
-        });
+        if (!raw.startsWith('/') || raw.startsWith('//')) return fallback;
+        try {
+            const parsed = new URL(raw, window.location.origin);
+            if (parsed.origin !== window.location.origin) return fallback;
+            if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return fallback;
+            return parsed.pathname + parsed.search + parsed.hash;
+        } catch (_) {
+            return fallback;
+        }
     }
 
-    function navigateWithTransition(url) {
-        return navigate(url);
+    function showSessionBanner() {
+        const banner = document.getElementById('session-banner');
+        if (!banner) return;
+        const loginLink = banner.querySelector('a[href^="/login"]');
+        if (loginLink) {
+            const nextTarget = window.location.pathname + window.location.search;
+            loginLink.setAttribute('href', `/login?next=${encodeURIComponent(nextTarget)}`);
+        }
+        banner.hidden = false;
     }
 
     function isSensitiveKey(keyName) {
@@ -289,15 +317,6 @@ function escapeHtml(str) {
         });
     }
 
-    function setReticle(colorCss, target = 'auth-frame') {
-        const el = typeof target === 'string'
-            ? (document.getElementById(target) || document.querySelector(target))
-            : target;
-        if (!el) return;
-        el.style.setProperty('--dh-reticle', colorCss);
-        el.style.setProperty('--dh-card-accent', colorCss);
-    }
-
     function triggerShake(target = 'auth-frame') {
         const el = typeof target === 'string'
             ? (document.getElementById(target) || document.querySelector(target))
@@ -309,25 +328,43 @@ function escapeHtml(str) {
         window.setTimeout(() => el.classList.remove('dh-shake'), 220);
     }
 
-    // Syntax highlight JSON safely
-    function highlightJson(rawText) {
-        let formatted = rawText || '';
-        try {
-            formatted = JSON.stringify(JSON.parse(formatted), null, 2);
-        } catch (_) { /* keep raw */ }
-        const escaped = escapeHtml(formatted);
-        return escaped.replace(
-            /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
-            (match) => {
-                if (/^"/.test(match)) {
-                    if (/:$/.test(match)) return `<span class="text-cyan-300">${match}</span>`;
-                    return `<span class="text-emerald-300">${match}</span>`;
-                }
-                if (/true|false/.test(match)) return `<span class="text-violet-300">${match}</span>`;
-                if (/null/.test(match)) return `<span class="text-slate-500">${match}</span>`;
-                return `<span class="text-amber-300">${match}</span>`;
+    // Syntax highlight JSON safely by tokenizing raw text before HTML-escaping.
+    function highlightJson(rawText, pretty = true) {
+        let formatted = rawText === null || rawText === undefined ? '' : String(rawText);
+        if (pretty) {
+            try {
+                formatted = JSON.stringify(JSON.parse(formatted), null, 2);
+            } catch (_) { /* keep raw */ }
+        }
+        const tokenRe = /("(?:\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g;
+        let out = '';
+        let lastIdx = 0;
+        let match;
+        while ((match = tokenRe.exec(formatted)) !== null) {
+            if (match.index > lastIdx) {
+                out += escapeHtml(formatted.slice(lastIdx, match.index));
             }
-        );
+            const tok = match[0];
+            if (tok.startsWith('"')) {
+                if (match[2]) {
+                    const colonIdx = tok.lastIndexOf('"') + 1;
+                    out += `<span class="dh-tok-key">${escapeHtml(tok.slice(0, colonIdx))}</span>${escapeHtml(tok.slice(colonIdx))}`;
+                } else {
+                    out += `<span class="dh-tok-str">${escapeHtml(tok)}</span>`;
+                }
+            } else if (tok === 'true' || tok === 'false') {
+                out += `<span class="dh-tok-bool">${escapeHtml(tok)}</span>`;
+            } else if (tok === 'null') {
+                out += `<span class="dh-tok-null">${escapeHtml(tok)}</span>`;
+            } else {
+                out += `<span class="dh-tok-num">${escapeHtml(tok)}</span>`;
+            }
+            lastIdx = tokenRe.lastIndex;
+        }
+        if (lastIdx < formatted.length) {
+            out += escapeHtml(formatted.slice(lastIdx));
+        }
+        return out;
     }
 
     // Slide-over / Bottom-sheet Event Inspector Drawer
@@ -662,34 +699,17 @@ function escapeHtml(str) {
                 }
             });
         });
-
-        // Mobile nav drawer toggle
-        const navBtn = document.getElementById('nav-toggle');
-        const navMenu = document.getElementById('nav-menu');
-        if (navBtn && navMenu) {
-            const setOpen = (open, returnFocus = false) => {
-                navBtn.setAttribute('aria-expanded', String(open));
-                navMenu.classList.toggle('hidden', !open);
-                navMenu.classList.toggle('flex', open);
-                if (returnFocus) navBtn.focus();
-            };
-            navBtn.addEventListener('click', () => setOpen(navBtn.getAttribute('aria-expanded') !== 'true'));
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape' && navBtn.getAttribute('aria-expanded') === 'true') setOpen(false, true);
-            });
-        }
     });
 
     window.DeadHookHud = {
         scramble,
         confirmModal,
-        navigate,
-        navigateWithTransition,
+        sanitizeNextPath,
+        showSessionBanner,
         isSensitiveKey,
         maskSecret,
         bindSecretToggles,
         bindPasswordToggles,
-        setReticle,
         triggerShake,
         openEventDrawer,
         openCommandPalette,

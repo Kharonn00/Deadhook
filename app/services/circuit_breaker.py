@@ -2,10 +2,10 @@ import asyncio
 import enum
 import logging
 import time
-from typing import Dict, Optional, Tuple, Any
+from typing import Dict, Tuple, Any
 
 from app.config import settings
-from app.services.redis_client import get_redis_client, get_redis_time
+from app.services.redis_client import get_redis_client
 
 logger = logging.getLogger(__name__)
 
@@ -311,7 +311,7 @@ class CircuitBreaker:
 
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     now = time.time()
                     res = await client.eval(
@@ -403,7 +403,7 @@ class CircuitBreaker:
 
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     now = time.time()
                     await client.eval(
@@ -513,7 +513,7 @@ class CircuitBreaker:
         """Release probe flag if unexpected exception aborted dispatch."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     await client.eval(_LUA_RELEASE_PROBE, 1, self._redis_key(key))
                     return
@@ -532,7 +532,7 @@ class CircuitBreaker:
         """Manually close the circuit and reset all failure counts."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     now = time.time()
                     await client.eval(
@@ -570,7 +570,7 @@ class CircuitBreaker:
         """Return the current circuit status for a target."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     now = time.time()
                     raw = await client.hgetall(self._redis_key(key))
@@ -694,7 +694,7 @@ class CircuitBreaker:
         """Clear all circuit breaker records."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     keys = []
                     async for k in client.scan_iter("deadhook:cb:*"):

@@ -24,8 +24,10 @@ import argparse
 import asyncio
 import datetime as dt
 import json
+import os
 import pathlib
 import shutil
+import ssl
 import urllib.parse as up
 from graphlib import CycleError, TopologicalSorter
 
@@ -55,6 +57,46 @@ def strip_sslmode(dsn: str) -> tuple[str, str]:
     sslmode = (query.pop("sslmode", ["require"]) or ["require"])[0]
     cleaned = up.urlunparse(parts._replace(query=up.urlencode(query, doseq=True)))
     return cleaned, sslmode
+
+
+INSECURE_SSLMODES = ("disable", "allow", "prefer")
+
+
+def resolve_ssl_option(sslmode: str, *, allow_insecure_tls: bool = False):
+    """Map PostgreSQL sslmode to an asyncpg ssl parameter with fail-closed defaults."""
+    mode = (sslmode or "require").strip().lower()
+    if mode in INSECURE_SSLMODES:
+        if not allow_insecure_tls:
+            raise ValueError(
+                f"refusing insecure sslmode={mode!r} without --allow-insecure-tls"
+            )
+        print(f"WARNING: allowing insecure sslmode={mode!r} due to --allow-insecure-tls")
+        return None if mode == "disable" else mode
+    if mode == "require":
+        print(
+            "WARNING: sslmode='require' encrypts the connection without verifying "
+            "the server certificate; prefer sslmode='verify-full'."
+        )
+        return "require"
+    if mode == "verify-ca":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    if mode == "verify-full":
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = True
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return ctx
+    raise ValueError(f"unsupported sslmode={mode!r}")
+
+
+def _chmod_best_effort(path: pathlib.Path, mode: int) -> None:
+    """Apply restrictive POSIX permissions (best effort on Windows)."""
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
 
 
 def mask_dsn(dsn: str) -> str:
@@ -104,30 +146,37 @@ def _prune_old_backups(out_dir: pathlib.Path, keep: int) -> None:
         print("pruned:", stale.name)
 
 
-async def run_backup(dsn_path: pathlib.Path, out_dir: pathlib.Path, keep: int) -> int:
+async def run_backup(
+    dsn_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    keep: int,
+    *,
+    allow_insecure_tls: bool = False,
+) -> int:
     if not dsn_path.exists():
         print("MISSING_FILE", dsn_path)
         return 2
 
     try:
         dsn = normalize_dsn(dsn_path.read_text(encoding="utf-8"))
+        dsn, sslmode = strip_sslmode(dsn)
+        ssl_option = resolve_ssl_option(sslmode, allow_insecure_tls=allow_insecure_tls)
     except ValueError as exc:
         print("REFUSED:", exc)
         return 2
-    dsn, sslmode = strip_sslmode(dsn)
     print("target:", mask_dsn(dsn))
 
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     target = out_dir / f"prod-{stamp}"
     try:
         target.mkdir(parents=True, exist_ok=False)
+        _chmod_best_effort(out_dir, 0o700)
+        _chmod_best_effort(target, 0o700)
     except FileExistsError:
         print("REFUSED: backup directory already exists:", target.name)
         return 2
 
-    conn = await asyncpg.connect(
-        dsn, ssl=None if sslmode == "disable" else sslmode, timeout=30
-    )
+    conn = await asyncpg.connect(dsn, ssl=ssl_option, timeout=30)
     manifest_tables: dict[str, dict] = {}
     revision = None
     try:
@@ -174,6 +223,7 @@ async def run_backup(dsn_path: pathlib.Path, out_dir: pathlib.Path, keep: int) -
                     await conn.copy_from_query(
                         f'SELECT * FROM "{table}"', output=fh, format="text"
                     )
+                _chmod_best_effort(dest, 0o600)
                 # Identifier comes from pg_catalog, not user input; quoting is safe.
                 rows = await conn.fetchval(f'SELECT count(*) FROM "{table}"')
                 manifest_tables[table] = {
@@ -199,9 +249,11 @@ async def run_backup(dsn_path: pathlib.Path, out_dir: pathlib.Path, keep: int) -
         ],
         "tables": manifest_tables,
     }
-    (target / "manifest.json").write_text(
+    manifest_path = target / "manifest.json"
+    manifest_path.write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
+    _chmod_best_effort(manifest_path, 0o600)
     print("backup complete:", target)
     _prune_old_backups(out_dir, keep)
     return 0
@@ -221,8 +273,20 @@ def main() -> int:
     parser.add_argument(
         "--keep", type=int, default=DEFAULT_KEEP, help="Backups to retain."
     )
+    parser.add_argument(
+        "--allow-insecure-tls",
+        action="store_true",
+        help="Allow insecure sslmode values (disable, allow, prefer).",
+    )
     args = parser.parse_args()
-    return asyncio.run(run_backup(args.dsn_file, args.out_dir, args.keep))
+    return asyncio.run(
+        run_backup(
+            args.dsn_file,
+            args.out_dir,
+            args.keep,
+            allow_insecure_tls=args.allow_insecure_tls,
+        )
+    )
 
 
 if __name__ == "__main__":

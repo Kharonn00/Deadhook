@@ -123,7 +123,7 @@
                     <!-- Collapsible Section 2: Event Filtering & Retention Policy -->
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
-                            <span>[FILTER &amp; RETENTION] <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}Free: 1d delivered · 7d DLQ{% else %}defaults: 7d delivered · 30d DLQ{% endif %})</span></span>
+                            <span>[FILTER &amp; RETENTION] <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}Free: {{ free_delivered_days }}d delivered · {{ free_dlq_days }}d DLQ{% else %}defaults: {{ pro_delivered_days }}d delivered · {{ pro_dlq_days }}d DLQ{% endif %})</span></span>
                             <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
@@ -150,14 +150,14 @@
                                         [DELIVERED DAYS]
                                         {{ help_tip('input-ep-retention-delivered', 'Days to store delivered events before automated purging. Click to open guide.') }}
                                     </label>
-                                    <input type="number" id="ep-retention-delivered" value="{{ 1 if user.plan == 'free' else 7 }}" min="1" max="{{ 1 if user.plan == 'free' else 3650 }}" class="dh-input">
+                                    <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else 3650 }}" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-retention-dead-letter" class="dh-label">
                                         [DLQ DAYS]
                                         {{ help_tip('input-ep-retention-dead-letter', 'Days to store failed/dead-lettered events before purging. Click to open guide.') }}
                                     </label>
-                                    <input type="number" id="ep-retention-dead-letter" value="{{ 7 if user.plan == 'free' else 30 }}" min="1" max="{{ 7 if user.plan == 'free' else 3650 }}" class="dh-input">
+                                    <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else 3650 }}" class="dh-input">
                                 </div>
                                 <div class="sm:col-span-2">
                                     <label for="ep-archive-storage" class="dh-check-row">
@@ -169,7 +169,7 @@
                             </div>
                             {% if user.plan == 'free' %}
                             <p class="font-mono text-xs text-amber-300">
-                                Free tier caps retention at 1d (delivered) and 7d (DLQ). Upgrade to Pro for up to 3,650 days.
+                                Free tier caps retention at {{ free_delivered_days }}d (delivered) and {{ free_dlq_days }}d (DLQ). Upgrade to Pro for up to 3,650 days.
                             </p>
                             {% endif %}
                         </div>
@@ -301,8 +301,8 @@
 
             <div class="divide-y divide-white/10">
                 {% for ep in endpoints %}
-                {% set eff_del = [ep.retention_days_delivered or 7, 1]|min if user.plan == 'free' else (ep.retention_days_delivered or 7) %}
-                {% set eff_dlq = [ep.retention_days_dead_letter or 30, 7]|min if user.plan == 'free' else (ep.retention_days_dead_letter or 30) %}
+                {% set eff_del = [ep.retention_days_delivered or pro_delivered_days, free_delivered_days]|min if user.plan == 'free' else (ep.retention_days_delivered or pro_delivered_days) %}
+                {% set eff_dlq = [ep.retention_days_dead_letter or pro_dlq_days, free_dlq_days]|min if user.plan == 'free' else (ep.retention_days_dead_letter or pro_dlq_days) %}
                 <article class="p-5 sm:p-6 space-y-4" data-endpoint-card="{{ ep.id }}">
                     <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
                         <div class="space-y-2 min-w-0">
@@ -671,7 +671,7 @@
 </div>
 
 <!-- Dialog for One-Time Outbound Signing Secret Reveal -->
-<dialog id="signing-secret-modal" closedby="any" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+<dialog id="signing-secret-modal" closedby="closerequest" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
         <span id="signing-secret-title" class="dh-hud-frame-title">[ROTATED // X-DEADHOOK-SIGNATURE SECRET]</span>
         <button type="button" onclick="closeDialogEl(document.getElementById('signing-secret-modal'))" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -694,7 +694,7 @@
 </dialog>
 
 <!-- Dialog for Creating API Key -->
-<dialog id="key-modal" closedby="any" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
+<dialog id="key-modal" closedby="closerequest" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="key-modal-title" class="dh-hud-frame-title">[API KEY // GENERATE]</span>
         <button type="button" onclick="closeCreateKeyModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
@@ -957,14 +957,24 @@
             });
         }
 
-        ['key-modal', 'delete-ep-modal', 'dest-modal', 'transform-modal', 'schema-modal', 'signing-secret-modal'].forEach((id) => {
+        ['delete-ep-modal', 'dest-modal', 'transform-modal', 'schema-modal'].forEach((id) => {
             const dlg = document.getElementById(id);
             if (dlg) {
                 window.DeadHookHud?.enableLightDismissFallback(dlg);
-                dlg.addEventListener('click', (e) => {
-                    if (e.target === dlg) closeDialogEl(dlg);
-                });
             }
+        });
+
+        ['key-modal', 'signing-secret-modal'].forEach((id) => {
+            const dlg = document.getElementById(id);
+            if (!dlg) return;
+            let mouseDownOnBackdrop = false;
+            dlg.addEventListener('mousedown', (e) => {
+                mouseDownOnBackdrop = (e.target === dlg);
+            });
+            dlg.addEventListener('click', (e) => {
+                if (mouseDownOnBackdrop && e.target === dlg) closeDialogEl(dlg);
+                mouseDownOnBackdrop = false;
+            });
         });
 
         const delInput = document.getElementById('delete-ep-confirm-input');

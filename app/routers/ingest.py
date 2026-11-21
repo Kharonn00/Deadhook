@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
-from app.services.client_ip import get_client_ip
+from app.services.client_ip import get_client_ip, _is_trusted_proxy
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
 from app.services.limiter import limiter, TokenBucketLimiter
@@ -29,6 +29,40 @@ import app.database as db_module
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Ingest Gateway"])
+
+
+def _sanitize_forwarded_component(raw_value: Optional[str]) -> Optional[str]:
+    """Return the first comma-separated value if free of delimiters/whitespace."""
+    if not raw_value:
+        return None
+    first = raw_value.split(",")[0].strip()
+    if not first:
+        return None
+    if any(ch in first for ch in ("/", "?", "#")) or any(ch.isspace() for ch in first):
+        return None
+    return first
+
+
+def _build_effective_url(request: Request) -> str:
+    """Build the effective URL for Twilio signature verification.
+
+    Honors X-Forwarded-Proto and X-Forwarded-Host only when
+    TRUST_PROXY_HEADERS is True and the direct peer is in TRUSTED_PROXY_CIDRS.
+    """
+    effective_url = str(request.url)
+    peer = request.client.host if request.client else ""
+    if not (settings.TRUST_PROXY_HEADERS and _is_trusted_proxy(peer)):
+        return effective_url
+
+    fwd_proto = _sanitize_forwarded_component(request.headers.get("x-forwarded-proto"))
+    fwd_host = _sanitize_forwarded_component(request.headers.get("x-forwarded-host"))
+    if fwd_proto or fwd_host:
+        scheme = fwd_proto or request.url.scheme
+        host = fwd_host or request.url.netloc
+        effective_url = f"{scheme}://{host}{request.url.path}"
+        if request.url.query:
+            effective_url = f"{effective_url}?{request.url.query}"
+    return effective_url
 
 
 MAX_BODY_BYTES = 1048576  # 1 MB maximum ingestion payload
@@ -277,6 +311,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         )
 
     # Address verification: generic endpoints without provider_secret require secret_token
+    used_debug_query_token = False
     if not endpoint_secret:
         provided_token = None
         if token_or_slug == endpoint.secret_token:
@@ -285,6 +320,8 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             provided_token = request.headers.get("x-deadhook-secret")
             if not provided_token and settings.DEBUG:
                 provided_token = request.query_params.get("token")
+                if provided_token is not None:
+                    used_debug_query_token = True
 
         if not provided_token or not secrets.compare_digest(provided_token, endpoint.secret_token):
             record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)
@@ -298,15 +335,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     # Cryptographic signature gate: verify provider HMAC if provider_secret is configured
     if endpoint_secret:
-        effective_url = str(request.url)
-        fwd_proto = request.headers.get("x-forwarded-proto")
-        fwd_host = request.headers.get("x-forwarded-host")
-        if fwd_proto or fwd_host:
-            scheme = fwd_proto or request.url.scheme
-            host = fwd_host or request.url.netloc
-            effective_url = f"{scheme}://{host}{request.url.path}"
-            if request.url.query:
-                effective_url = f"{effective_url}?{request.url.query}"
+        effective_url = _build_effective_url(request)
 
         is_valid = verify_provider_signature(
             provider=endpoint.provider,
@@ -379,10 +408,14 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         k: ("[redacted]" if k.lower() in sensitive_ingest_headers else v)
         for k, v in headers_dict.items()
     }
-    stored_query_params = {
-        k: ("[redacted]" if k.lower() in ("token", "api_key") else v)
-        for k, v in query_params_dict.items()
-    }
+    if used_debug_query_token:
+        stored_query_params = {
+            k: v
+            for k, v in query_params_dict.items()
+            if not (k == "token" and secrets.compare_digest(v, endpoint.secret_token))
+        }
+    else:
+        stored_query_params = dict(query_params_dict)
 
     # Distributed OpenTelemetry tracing context (Track 28)
     trace_ctx, is_new_root = extract_or_generate_trace_context(headers_dict)
@@ -456,6 +489,17 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                             day_key=quota_result.day_key,
                         )
                     raise
+
+                # Duplicate requests must not burn daily quota.
+                if quota_result.consumed:
+                    await daily_quota.release(
+                        user_id=endpoint.user_id,
+                        endpoint_id=endpoint.id,
+                        day_key=quota_result.day_key,
+                    )
+                    quota_headers["X-DeadHook-Quota-Remaining"] = str(
+                        min(quota_result.limit, quota_result.remaining + 1)
+                    )
 
                 extracted_event_type = extract_event_type(provider_name, stored_headers, raw_payload)
                 await broadcaster.broadcast_event(

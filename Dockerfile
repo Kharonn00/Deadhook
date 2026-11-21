@@ -34,8 +34,10 @@ COPY app ./app
 COPY --from=css-builder /build/app/static/tailwind.css ./app/static/tailwind.css
 
 # Editable install keeps app/ in /app so Alembic finds /app/alembic.ini.
+# Keep /app owned by root (world-readable) and grant appuser ownership only on runtime-writable dirs.
 RUN pip install --no-cache-dir --no-deps -e . \
-    && chown -R appuser:appgroup /app
+    && mkdir -p /app/archives \
+    && chown -R appuser:appgroup /app/archives
 
 USER appuser
 

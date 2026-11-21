@@ -53,7 +53,7 @@ async def _get_dedup_redis_client():
 
     try:
         from app.services.redis_client import get_redis_client
-        client = await get_redis_client()
+        client = get_redis_client()
         if client is not None:
             return client
     except Exception:

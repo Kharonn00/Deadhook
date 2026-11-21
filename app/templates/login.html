@@ -169,9 +169,6 @@
         const submitBtn = document.getElementById('submit-btn');
         const submitTextEl = document.getElementById('submit-text');
         const DEFAULT_LABEL = 'Sign In';
-        const params = new URLSearchParams(window.location.search);
-        const rawNext = params.get('next');
-        const safeNext = (rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/\\')) ? rawNext : '/dashboard';
 
         function setControlsDisabled(disabled) {
             emailInput.disabled = disabled;
@@ -197,6 +194,10 @@
                 const data = await res.json();
                 if (res.ok) {
                     submitTextEl.textContent = 'Authenticated';
+                    const rawNext = new URLSearchParams(window.location.search).get('next');
+                    const safeNext = window.DeadHookHud?.sanitizeNextPath
+                        ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')
+                        : '/dashboard';
                     const target2fa = safeNext !== '/dashboard' ? `/auth/2fa?next=${encodeURIComponent(safeNext)}` : '/auth/2fa';
                     window.location.href = data.requires_2fa ? target2fa : safeNext;
                     return;

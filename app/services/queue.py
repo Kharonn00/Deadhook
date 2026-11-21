@@ -98,6 +98,8 @@ class _BoundedTaskSpawner:
         self._tasks.discard(task)
         if self._pending > 0:
             self._pending -= 1
+        if self._pending < self._ceiling:
+            self._refusal_logged = False
 
     async def wait_idle(self) -> None:
         """Waits until every spawned task completes (tests and shutdown)."""

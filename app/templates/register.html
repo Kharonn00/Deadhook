@@ -246,7 +246,11 @@
                 const data = await res.json();
                 if (res.ok) {
                     submitTextEl.textContent = 'Account Ready';
-                    window.location.href = '/dashboard';
+                    const rawNext = new URLSearchParams(window.location.search).get('next');
+                    const safeNext = window.DeadHookHud?.sanitizeNextPath
+                        ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')
+                        : '/dashboard';
+                    window.location.href = safeNext;
                     return;
                 }
                 alertBox.textContent = data.detail || 'Registration failed.';

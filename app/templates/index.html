@@ -169,10 +169,16 @@
                             <button type="button" onclick="DeadHookHud.openEventDrawer('{{ evt.id }}')" class="dh-btn-ghost dh-btn-micro dh-touch">
                                 Inspect
                             </button>
+                            {% if evt.is_duplicate %}
+                            <button type="button" disabled title="Duplicate stub" class="dh-btn-amber dh-btn-micro dh-touch">
+                                Replay
+                            </button>
+                            {% else %}
                             <button type="button" onclick="replayEvent('{{ evt.id }}', {{ 'true' if evt.status.value == 'delivered' else 'false' }})"
                                     class="dh-btn-amber dh-btn-micro dh-touch">
                                 Replay
                             </button>
+                            {% endif %}
                         </div>
                     </td>
                 </tr>
@@ -364,9 +370,13 @@
             ws.onclose = (event) => {
                 if (dot) dot.setAttribute('data-state', 'error');
                 if (event && event.code === 1008) {
-                    const banner = document.getElementById('session-banner');
-                    if (banner) banner.hidden = false;
-                    if (statusText) statusText.textContent = 'Session expired — live stream paused';
+                    if (window.DeadHookHud && typeof window.DeadHookHud.showSessionBanner === 'function') {
+                        window.DeadHookHud.showSessionBanner();
+                    } else {
+                        const banner = document.getElementById('session-banner');
+                        if (banner) banner.hidden = false;
+                    }
+                    if (statusText) statusText.textContent = 'Stream disconnected — session expired';
                     return;
                 }
                 if (statusText) statusText.textContent = 'Stream disconnected — reconnecting...';

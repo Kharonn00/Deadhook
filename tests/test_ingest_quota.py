@@ -392,7 +392,7 @@ async def test_redis_outage_fails_closed_in_production(monkeypatch):
     async with TestSessionLocal() as session:
         with patch(
             "app.services.quota.get_redis_client",
-            new=AsyncMock(side_effect=ConnectionError("redis down")),
+            new=MagicMock(side_effect=ConnectionError("redis down")),
         ):
             res = await daily_quota.consume(
                 session,

@@ -2,8 +2,33 @@ import logging
 import httpx
 from typing import Optional
 from app.config import settings
+from app.services.ssrf import resolve_and_validate_target_url
 
 logger = logging.getLogger(__name__)
+
+
+async def _post_alert_webhook(payload: dict, alert_label: str) -> bool:
+    """Validate ALERT_WEBHOOK_URL against SSRF and POST the alert payload."""
+    webhook_url = settings.ALERT_WEBHOOK_URL
+    if not webhook_url:
+        return False
+
+    try:
+        validated_url = await resolve_and_validate_target_url(webhook_url)
+    except ValueError as exc:
+        logger.warning(f"Skipping {alert_label} alert: invalid ALERT_WEBHOOK_URL ({exc})")
+        return False
+
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.post(validated_url, json=payload)
+            if resp.status_code >= 400:
+                logger.warning(f"Failed to send {alert_label} alert: HTTP {resp.status_code}")
+                return False
+            return True
+    except Exception as exc:
+        logger.error(f"Error sending {alert_label} alert: {exc}", exc_info=True)
+        return False
 
 
 async def send_dead_letter_alert(
@@ -41,13 +66,7 @@ async def send_dead_letter_alert(
         ],
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(settings.ALERT_WEBHOOK_URL, json=payload)
-            if resp.status_code >= 400:
-                logger.warning(f"Failed to send DLQ alert: HTTP {resp.status_code}")
-    except Exception as e:
-        logger.error(f"Error sending DLQ alert: {e}", exc_info=True)
+    await _post_alert_webhook(payload, "DLQ")
 
 
 async def send_latency_sla_alert(
@@ -90,13 +109,7 @@ async def send_latency_sla_alert(
         ],
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(settings.ALERT_WEBHOOK_URL, json=payload)
-            if resp.status_code >= 400:
-                logger.warning(f"Failed to send latency SLA alert: HTTP {resp.status_code}")
-    except Exception as e:
-        logger.error(f"Error sending latency SLA alert: {e}", exc_info=True)
+    await _post_alert_webhook(payload, "latency SLA")
 
 
 async def send_schema_drift_alert(
@@ -147,13 +160,4 @@ async def send_schema_drift_alert(
         ],
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(settings.ALERT_WEBHOOK_URL, json=payload)
-            if resp.status_code >= 400:
-                logger.warning(f"Failed to send schema drift alert: HTTP {resp.status_code}")
-                return False
-            return True
-    except Exception as e:
-        logger.error(f"Error sending schema drift alert: {e}", exc_info=True)
-        return False
+    return await _post_alert_webhook(payload, "schema drift")

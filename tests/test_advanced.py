@@ -22,7 +22,7 @@ async def test_dashboard_pages(auth_client, client, auth_user, setup_test_db):
     # Unauthenticated dashboard redirects to login
     r_redir = await client.get("/endpoints-ui")
     assert r_redir.status_code == 307
-    assert r_redir.headers["location"] == "/login"
+    assert r_redir.headers["location"] == "/login?next=%2Fendpoints-ui"
 
     # 2. Seed data owned by authenticated test user
     async with database.AsyncSessionLocal() as session:

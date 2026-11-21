@@ -155,7 +155,7 @@ class LatencySlaMonitor:
         if getattr(settings, "STATE_BACKEND", "memory").lower() == "redis":
             try:
                 from app.services.redis_client import get_redis_client
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     samples_key = f"deadhook:sla:samples:{key}"
                     cooldown_key = f"deadhook:sla:cooldown:{key}"
@@ -277,7 +277,7 @@ class LatencySlaMonitor:
         if getattr(settings, "STATE_BACKEND", "memory").lower() == "redis":
             try:
                 from app.services.redis_client import get_redis_client
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     samples_key = f"deadhook:sla:samples:{key}"
                     cooldown_key = f"deadhook:sla:cooldown:{key}"
@@ -335,7 +335,7 @@ class LatencySlaMonitor:
         if getattr(settings, "STATE_BACKEND", "memory").lower() == "redis":
             try:
                 from app.services.redis_client import get_redis_client
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     if key is None:
                         keys = []

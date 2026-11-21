@@ -61,8 +61,8 @@ class Settings(BaseSettings):
 
     # Database: Async SQLite for development/testing, or async PostgreSQL for production (Track 26)
     DATABASE_URL: str = "sqlite+aiosqlite:///./deadhook.db"
-    DB_POOL_SIZE: int = 20
-    DB_MAX_OVERFLOW: int = 40
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 10
     DB_POOL_TIMEOUT: float = 30.0
     DB_POOL_RECYCLE: int = 300
     DB_POOL_PRE_PING: bool = True
@@ -114,6 +114,18 @@ class Settings(BaseSettings):
 
     # Process Execution Mode (Track 25: "server" unified, "api" ingest-only, or "worker" delivery daemon)
     PROCESS_MODE: str = "server"
+    WEB_CONCURRENCY: int = 1
+
+    @field_validator("WEB_CONCURRENCY", mode="before")
+    @classmethod
+    def parse_web_concurrency(cls, v: Any) -> int:
+        if v is None or v == "":
+            return 1
+        try:
+            parsed = int(str(v).strip())
+            return parsed if parsed >= 1 else 1
+        except (ValueError, TypeError):
+            return 1
 
     @field_validator("PROCESS_MODE", mode="before")
     @classmethod
@@ -359,20 +371,6 @@ class Settings(BaseSettings):
             raise ValueError("INGEST_DAILY_QUOTA_PRO must be at least 1.")
         if self.STATE_BACKEND.lower() not in ("memory", "redis"):
             raise ValueError("STATE_BACKEND must be either 'memory' or 'redis'.")
-        if self.EMAIL_PROVIDER == "resend":
-            if not (self.RESEND_API_KEY or "").strip():
-                raise ValueError("RESEND_API_KEY must be set when EMAIL_PROVIDER='resend'.")
-            if not (self.EMAIL_FROM or "").strip():
-                raise ValueError("EMAIL_FROM must be set when EMAIL_PROVIDER='resend'.")
-            if (
-                self.ENVIRONMENT == "production"
-                and "onboarding@resend.dev" in self.EMAIL_FROM.lower()
-            ):
-                raise ValueError(
-                    "Refusing to start in production environment with "
-                    "EMAIL_FROM='onboarding@resend.dev'. Verify a custom sending "
-                    "domain in Resend first."
-                )
         if self.ENVIRONMENT == "production" and self.DEBUG:
             raise ValueError(
                 "Refusing to start in production environment with DEBUG=True. "
@@ -385,6 +383,17 @@ class Settings(BaseSettings):
         is_production = (self.ENVIRONMENT == "production") or (
             not self.DEBUG and self.ENVIRONMENT != "test"
         )
+        if self.EMAIL_PROVIDER == "resend":
+            if not (self.RESEND_API_KEY or "").strip():
+                raise ValueError("RESEND_API_KEY must be set when EMAIL_PROVIDER='resend'.")
+            if not (self.EMAIL_FROM or "").strip():
+                raise ValueError("EMAIL_FROM must be set when EMAIL_PROVIDER='resend'.")
+            if is_production and "onboarding@resend.dev" in self.EMAIL_FROM.lower():
+                raise ValueError(
+                    "Refusing to start in production environment with "
+                    "EMAIL_FROM='onboarding@resend.dev'. Verify a custom sending "
+                    "domain in Resend first."
+                )
         if is_production and "sqlite" in self.DATABASE_URL.lower():
             raise ValueError(
                 "Refusing to start in production environment with SQLite database. "
@@ -398,7 +407,7 @@ class Settings(BaseSettings):
                     "Refusing to start with DEBUG=False: COOKIE_SECURE=false removes the "
                     "Secure flag from session cookies. Unset COOKIE_SECURE to default to Secure."
                 )
-            if self.ENVIRONMENT == "production" and self.ALLOWED_HOSTS == ["*"]:
+            if is_production and self.ALLOWED_HOSTS == ["*"]:
                 raise ValueError(
                     "Refusing to start in production environment with wildcard ALLOWED_HOSTS=['*']. "
                     "Explicitly configure your production domain(s) in ALLOWED_HOSTS."
@@ -407,6 +416,10 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Refusing to start with DEBUG=False: REDIS_URL must be set when STATE_BACKEND='redis'."
                 )
+            if self.QUEUE_BACKEND.lower() == "redis" and not self.REDIS_URL:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: REDIS_URL must be set when QUEUE_BACKEND='redis'."
+                )
             if (
                 self.SECRET_KEY == INSECURE_DEFAULT_SECRET_KEY
                 or len(self.SECRET_KEY) < 32
@@ -414,7 +427,11 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Refusing to start with DEBUG=False: SECRET_KEY must be overridden with a random string of at least 32 characters."
                 )
-            if self.ENCRYPT_PAYLOADS_AT_REST and not self.PAYLOAD_ENCRYPTION_KEY:
+            if not self.ENCRYPT_PAYLOADS_AT_REST:
+                raise ValueError(
+                    "Refusing to start with DEBUG=False: ENCRYPT_PAYLOADS_AT_REST must be True in production."
+                )
+            if not self.PAYLOAD_ENCRYPTION_KEY:
                 raise ValueError(
                     "Refusing to start with DEBUG=False: PAYLOAD_ENCRYPTION_KEY must be explicitly set when ENCRYPT_PAYLOADS_AT_REST=True."
                 )

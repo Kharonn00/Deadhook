@@ -22,7 +22,6 @@
   /* Precision Obsidian & Slate Surface Hierarchy */
   --dh-void: #090A0F;
   --dh-well: #0D1017;
-  --dh-surface-0: #0D1017;
   --dh-surface-1: #131722;
   --dh-surface-2: #181D2B;
   --dh-surface-elevated: #1C2233;
@@ -30,27 +29,13 @@
   /* 1px Structural Hairlines */
   --dh-hairline: rgba(255, 255, 255, 0.08);
   --dh-hairline-strong: rgba(255, 255, 255, 0.16);
-  --dh-border-cyan: rgba(34, 211, 238, 0.35);
-  --dh-border-cyan-strong: rgba(34, 211, 238, 0.72);
 
   /* Semantic Signal Accents */
   --dh-cyan: #22D3EE;
-  --dh-cyan-dim: rgba(34, 211, 238, 0.12);
   --dh-emerald: #10B981;
-  --dh-emerald-dim: rgba(16, 185, 129, 0.12);
   --dh-amber: #F59E0B;
-  --dh-amber-dim: rgba(245, 158, 11, 0.12);
   --dh-crimson: #F43F5E;
-  --dh-crimson-dim: rgba(244, 63, 94, 0.14);
   --dh-violet: #A78BFA;
-  --dh-violet-dim: rgba(167, 139, 250, 0.12);
-
-  /* Provider Signal Colors */
-  --dh-prov-stripe: #8B5CF6;
-  --dh-prov-shopify: #10B981;
-  --dh-prov-github: #E2E8F0;
-  --dh-prov-twilio: #F43F5E;
-  --dh-prov-generic: #22D3EE;
 
   /* Typography & Ink */
   --dh-text: #F1F5F9;
@@ -67,12 +52,9 @@
 
   /* Strict Z-Index Layering Scale */
   --dh-z-bg: 0;
-  --dh-z-content: 10;
   --dh-z-sticky: 30;
   --dh-z-nav: 40;
   --dh-z-tooltip: 45;
-  --dh-z-drawer: 50;
-  --dh-z-modal: 60;
   --dh-z-toast: 70;
   --dh-z-skip: 100;
 }
@@ -129,11 +111,6 @@ img, video {
 
 :where(a, code, pre) {
   overflow-wrap: anywhere;
-}
-
-.dh-mono {
-  font-family: var(--dh-font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .tabular-nums {
@@ -336,7 +313,6 @@ img, video {
 }
 
 /* Buttons */
-.dh-btn,
 .dh-btn-primary,
 .dh-btn-ghost,
 .dh-btn-amber,
@@ -408,13 +384,12 @@ img, video {
   font-size: 0.6875rem;
 }
 
-:is(.dh-btn, .dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson):disabled {
+:is(.dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson):disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
 @media (pointer: coarse) {
-  .dh-btn,
   .dh-btn-primary,
   .dh-btn-ghost,
   .dh-btn-amber,
@@ -438,8 +413,7 @@ img, video {
 }
 
 .dh-input,
-.dh-select,
-.dh-textarea {
+.dh-select {
   display: block;
   inline-size: 100%;
   min-block-size: 44px;
@@ -455,28 +429,24 @@ img, video {
 
 @media (pointer: coarse) {
   .dh-input,
-  .dh-select,
-  .dh-textarea {
+  .dh-select {
     min-block-size: 50px;
   }
 }
 
-.dh-input::placeholder,
-.dh-textarea::placeholder {
+.dh-input::placeholder {
   color: var(--dh-text-muted);
 }
 
 .dh-input:focus,
-.dh-select:focus,
-.dh-textarea:focus {
+.dh-select:focus {
   border-color: var(--dh-cyan);
   box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.14);
   outline: none;
 }
 
 .dh-input:user-invalid,
-.dh-select:user-invalid,
-.dh-textarea:user-invalid {
+.dh-select:user-invalid {
   border-color: var(--dh-crimson);
   box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.14);
 }

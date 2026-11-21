@@ -87,7 +87,7 @@ def extract_payload_schema(
     if is_json:
         try:
             parsed_json = json.loads(text)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             return None
     elif is_form:
         try:
@@ -101,7 +101,7 @@ def extract_payload_schema(
         try:
             parsed_json = json.loads(text)
             is_json = True
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, RecursionError):
             if "=" in text:
                 try:
                     parsed_form = urllib.parse.parse_qs(text, keep_blank_values=True)

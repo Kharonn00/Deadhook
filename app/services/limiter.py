@@ -96,7 +96,7 @@ class TokenBucketLimiter:
 
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     now = time.time()
                     ttl_sec = int(max(self._idle_ttl, math.ceil(safe_burst / refill_rate) + 60))
@@ -157,7 +157,7 @@ class TokenBucketLimiter:
         """Reset the bucket for a given identifier."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     await client.delete(self._redis_key(endpoint_id))
             except Exception as e:
@@ -170,7 +170,7 @@ class TokenBucketLimiter:
         """Clear all rate limiting buckets in this namespace."""
         if settings.STATE_BACKEND == "redis":
             try:
-                client = await get_redis_client()
+                client = get_redis_client()
                 if client is not None:
                     keys = []
                     async for k in client.scan_iter(f"deadhook:{self._prefix}:*"):

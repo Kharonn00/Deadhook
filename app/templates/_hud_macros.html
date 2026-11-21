@@ -1,29 +1,5 @@
 {# Reusable Optical Obsidian HUD Jinja2 macros. #}
 
-{# Render a framed HUD module with corner crosshairs and a 36px header strip. #}
-{% macro hud_frame(title, status_text='', accent='cyan', id='', extra_class='') %}
-{%- set accent_map = {
-  'cyan': 'var(--dh-cyan)',
-  'violet': 'var(--dh-violet)',
-  'amber': 'var(--dh-amber)',
-  'crimson': 'var(--dh-crimson)',
-  'muted': 'var(--dh-hairline)'
-} -%}
-{%- set accent_css = accent_map.get(accent, 'var(--dh-cyan)') -%}
-{%- set reticle_css = 'var(--dh-text-muted)' if accent == 'muted' else accent_css -%}
-<section{% if id %} id="{{ id }}"{% endif %} class="dh-hud-frame dh-crosshairs{% if extra_class %} {{ extra_class }}{% endif %}" style="--dh-card-accent: {{ accent_css }}; --dh-reticle: {{ reticle_css }};">
-  <header class="dh-hud-frame-head">
-    <span class="dh-hud-frame-title">[{{ title }}]</span>
-    {% if status_text %}
-    <span class="dh-hud-frame-status">{{ status_text }}</span>
-    {% endif %}
-  </header>
-  <div class="dh-hud-frame-body">
-    {{ caller() }}
-  </div>
-</section>
-{% endmacro %}
-
 {# Render a monospace telemetry status badge. #}
 {% macro telemetry_badge(label, variant='cyan', extra_class='') %}
 {%- set valid_variants = ['cyan', 'violet', 'amber', 'crimson', 'muted'] -%}
@@ -67,7 +43,7 @@
 {%- set key_str = key | string -%}
 {%- set norm_key = key_str | trim | lower | replace('-', '_') -%}
 {%- set exact_keys = ['auth', 'authorization', 'bearer', 'cookie', 'set_cookie', 'proxy_authorization', 'key', 'sig', 'x_csrf_token', 'x_xsrf_token'] -%}
-{%- set part_keys = ['token', 'secret', 'password', 'passwd', 'api_key', 'apikey', 'credential', 'signature', 'hmac', 'private_key', 'access_key'] -%}
+{%- set part_keys = ['auth', 'bearer', 'cookie', 'token', 'secret', 'password', 'passwd', 'api_key', 'apikey', 'credential', 'signature', 'hmac', 'private_key', 'access_key'] -%}
 {%- set ns = namespace(sensitive=force_mask or (norm_key in exact_keys)) -%}
 {%- if not ns.sensitive -%}
   {%- for part in part_keys -%}

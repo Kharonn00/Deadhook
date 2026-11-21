@@ -165,7 +165,7 @@ async def test_active_otp_flow_rate_limit_and_provider_rollback(client, auth_use
 
 @pytest.mark.asyncio
 async def test_otp_provider_failure_revokes_otp(client, auth_user, monkeypatch):
-    """If Resend fails, /auth/otp/request returns 503 and invalidates the issued OTP row."""
+    """If Resend fails, /auth/otp/request returns uniform 200 and invalidates the issued OTP row."""
     _enable_resend(monkeypatch)
 
     async def broken_send(self, message):
@@ -174,7 +174,8 @@ async def test_otp_provider_failure_revokes_otp(client, auth_user, monkeypatch):
     monkeypatch.setattr(ResendEmailTransport, "send", broken_send)
 
     fail_res = await client.post("/auth/otp/request", json={"email": auth_user.email})
-    assert fail_res.status_code == 503
+    assert fail_res.status_code == 200
+    assert "If an account exists" in fail_res.json()["message"]
 
     async with TestSessionLocal() as db:
         otp_rows = (

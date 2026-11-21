@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlite3 import Connection as SQLite3Connection
 from typing import AsyncGenerator
 import logging
@@ -72,7 +72,35 @@ def _run_alembic_upgrade(sync_conn) -> None:
     command.upgrade(alembic_cfg, "head")
 
 
+_INIT_DB_ADVISORY_LOCK_KEY = 421087349102348101
+
+
 async def init_db() -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(_run_alembic_upgrade)
+    async with engine.connect() as conn:
+        is_pg = conn.dialect.name == "postgresql"
+        if is_pg:
+            await conn.execute(
+                text("SELECT pg_advisory_lock(:key)"),
+                {"key": _INIT_DB_ADVISORY_LOCK_KEY},
+            )
+            await conn.commit()
+        try:
+            await conn.run_sync(_run_alembic_upgrade)
+            await conn.commit()
+        except Exception:
+            await conn.rollback()
+            raise
+        finally:
+            if is_pg:
+                try:
+                    await conn.execute(
+                        text("SELECT pg_advisory_unlock(:key)"),
+                        {"key": _INIT_DB_ADVISORY_LOCK_KEY},
+                    )
+                    await conn.commit()
+                except Exception:
+                    logger.warning(
+                        "Failed to release PostgreSQL advisory lock in init_db.",
+                        exc_info=True,
+                    )
     logger.info("Database tables and Alembic migrations initialized successfully.")

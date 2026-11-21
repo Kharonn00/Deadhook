@@ -32,11 +32,6 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
-# A positive DNS answer is cached for a short period.
-# The cached IP is the address that the validator approved. A cache hit keeps the
-# check and the connection on the same address.
-RESOLUTION_CACHE_TTL_SEC = 30.0
-
 _resolution_cache: Dict[Tuple[str, int], Tuple[float, str]] = {}
 
 
@@ -356,9 +351,7 @@ async def resolve_and_validate(url: str, allow_private: bool = False) -> Resolve
     )
 
 
-def clear_resolution_cache() -> None:
-    """Clears the pinned DNS cache. Use it in tests and after a DNS change."""
-    _resolution_cache.clear()
+clear_resolution_cache = clear_dns_cache
 
 
 def validate_proxy_url(url: str, allow_private: bool = False) -> str:
@@ -455,8 +448,12 @@ async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> s
     port = parsed.port or DEFAULT_PORTS[parsed.scheme]
     pinned_ip = await _resolve_public_ip(hostname, port)
 
+    if parsed.scheme == "https":
+        # Keep hostname for TLS certificate verification; all resolved IPs were validated above.
+        return url_str
+
     # Reconstruct URL with pinned IP to prevent proxy DNS rebinding
-    netloc = f"{pinned_ip}:{port}"
+    netloc = _format_netloc(pinned_ip, port, parsed.scheme)
     if parsed.username or parsed.password:
         user_info = ""
         if parsed.username:

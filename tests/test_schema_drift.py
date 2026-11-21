@@ -213,3 +213,70 @@ def test_postgres_webhook_events_has_composite_primary_key() -> None:
         f"PostgreSQL webhook_events primary key is {columns!r}, expected "
         "['id', 'created_at']."
     )
+
+
+def test_migrated_schema_indexes_match_models(migrated_inspector) -> None:
+    """Every model index (name + columns) must exist in the migrated SQLite schema.
+
+    Exemption: ``delivery_attempts.ix_delivery_attempts_event_created_at`` is
+    restored on PostgreSQL only by migration 0016; SQLite keeps the composite
+    ``idx_delivery_attempts_event`` index from migration 0012.
+    """
+    dialect = migrated_inspector.bind.dialect.name
+    missing: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    for table in Base.metadata.sorted_tables:
+        live = {
+            (idx["name"], tuple(idx["column_names"]))
+            for idx in migrated_inspector.get_indexes(table.name)
+            if idx.get("name") and not idx["name"].startswith("sqlite_autoindex_")
+        }
+        expected = {
+            (idx.name, tuple(col.name for col in idx.columns))
+            for idx in table.indexes
+            if idx.name
+        }
+        if dialect != "postgresql" and table.name == "delivery_attempts":
+            expected.discard(("ix_delivery_attempts_event_created_at", ("event_created_at",)))
+        gap = sorted(expected - live)
+        if gap:
+            missing[table.name] = gap
+
+    assert not missing, f"Model indexes missing from migrated SQLite schema: {missing}"
+
+
+def test_migrated_schema_foreign_keys_match_models(migrated_inspector) -> None:
+    """Every model foreign key must exist in the migrated SQLite schema.
+
+    Exemption: on SQLite, ``webhook_events`` keeps single-column ``PRIMARY KEY (id)``,
+    so ``delivery_attempts`` keeps ``(event_id) -> webhook_events(id)`` instead of
+    the PostgreSQL composite FK ``(event_id, event_created_at) -> (id, created_at)``.
+    """
+    dialect = migrated_inspector.bind.dialect.name
+    missing: dict[str, list[tuple[str, tuple[str, ...], tuple[str, ...]]]] = {}
+    for table in Base.metadata.sorted_tables:
+        live = {
+            (
+                fk["referred_table"],
+                tuple(fk["constrained_columns"]),
+                tuple(fk["referred_columns"]),
+            )
+            for fk in migrated_inspector.get_foreign_keys(table.name)
+        }
+        expected = {
+            (
+                fk.referred_table.name,
+                tuple(fk.column_keys),
+                tuple(el.column.name for el in fk.elements),
+            )
+            for fk in table.foreign_key_constraints
+        }
+        if dialect != "postgresql" and table.name == "delivery_attempts":
+            expected.discard(
+                ("webhook_events", ("event_id", "event_created_at"), ("id", "created_at"))
+            )
+            expected.add(("webhook_events", ("event_id",), ("id",)))
+        gap = sorted(expected - live)
+        if gap:
+            missing[table.name] = gap
+
+    assert not missing, f"Model foreign keys missing from migrated SQLite schema: {missing}"

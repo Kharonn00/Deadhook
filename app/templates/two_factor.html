@@ -57,9 +57,6 @@
         const alertBox = document.getElementById('error-alert');
         const submitBtn = document.getElementById('submit-btn');
         const submitTextEl = document.getElementById('submit-text');
-        const params = new URLSearchParams(window.location.search);
-        const rawNext = params.get('next');
-        const safeNext = (rawNext && rawNext.startsWith('/') && !rawNext.startsWith('//') && !rawNext.startsWith('/\\')) ? rawNext : '/dashboard';
         let recoveryMode = false;
 
         toggleBtn.addEventListener('click', () => {
@@ -99,6 +96,10 @@
                 const data = await res.json();
                 if (res.ok) {
                     submitTextEl.textContent = 'Authenticated';
+                    const rawNext = new URLSearchParams(window.location.search).get('next');
+                    const safeNext = window.DeadHookHud?.sanitizeNextPath
+                        ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')
+                        : '/dashboard';
                     window.location.href = safeNext;
                     return;
                 }

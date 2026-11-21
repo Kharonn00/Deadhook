@@ -6,7 +6,7 @@ import logging
 import secrets
 import time
 from typing import Optional, Dict, Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -30,10 +30,15 @@ def sanitize_redirect_path(target: Optional[str]) -> str:
     """Allow only same-origin relative paths starting with a single slash."""
     if not target or not isinstance(target, str):
         return "/dashboard"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in target) or "\\" in target:
+        return "/dashboard"
     cleaned = target.strip()
     if not cleaned.startswith("/") or cleaned.startswith("//"):
         return "/dashboard"
-    if "\\" in cleaned or ":" in cleaned.split("/", 2)[1]:
+    if ":" in cleaned.split("/", 2)[1]:
+        return "/dashboard"
+    parsed = urlsplit(cleaned)
+    if parsed.scheme or parsed.netloc:
         return "/dashboard"
     return cleaned
 

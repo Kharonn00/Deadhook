@@ -74,12 +74,12 @@ def build_ssl_context(
     key_path = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".pem", encoding="utf-8") as f_cert:
-            f_cert.write(cert_pem.strip())
             cert_path = f_cert.name
+            f_cert.write(cert_pem.strip())
 
         with tempfile.NamedTemporaryFile(mode="w", delete=False, suffix=".key", encoding="utf-8") as f_key:
-            f_key.write(key_pem.strip())
             key_path = f_key.name
+            f_key.write(key_pem.strip())
 
         if os.name != "nt":
             try:

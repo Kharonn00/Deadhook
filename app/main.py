@@ -3,6 +3,7 @@ import logging
 import mimetypes
 import os
 from contextlib import asynccontextmanager
+from urllib.parse import urlparse
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -57,7 +58,7 @@ async def ensure_partitions_on_startup() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    web_concurrency = int(os.environ.get("WEB_CONCURRENCY", "1"))
+    web_concurrency = settings.WEB_CONCURRENCY
     if web_concurrency > 1 and (settings.QUEUE_BACKEND == "builtin" or settings.STATE_BACKEND == "memory"):
         message = (
             f"WEB_CONCURRENCY={web_concurrency} with process-local memory settings. "
@@ -190,14 +191,23 @@ class RequestBodyLimitMiddleware:
                     raise _BodyTooLargeException()
             return message
 
+        response_started = False
+
+        async def tracked_send(message):
+            nonlocal response_started
+            if message.get("type") == "http.response.start":
+                response_started = True
+            await send(message)
+
         try:
-            await self.app(scope, metered_receive, send)
+            await self.app(scope, metered_receive, tracked_send)
         except _BodyTooLargeException:
-            response = JSONResponse(
-                status_code=413,
-                content={"detail": f"Request body exceeds maximum allowed size of {self.max_body_bytes} bytes."},
-            )
-            await response(scope, receive, send)
+            if not response_started:
+                response = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body exceeds maximum allowed size of {self.max_body_bytes} bytes."},
+                )
+                await response(scope, receive, send)
 
 
 app.add_middleware(
@@ -226,7 +236,7 @@ class HostHeaderValidationMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
-        if scope["type"] != "http" or scope.get("path") in ("/healthz", "/readyz"):
+        if scope["type"] not in ("http", "websocket") or scope.get("path") in ("/healthz", "/readyz"):
             await self.app(scope, receive, send)
             return
 
@@ -237,6 +247,9 @@ class HostHeaderValidationMiddleware:
                 break
 
         if not is_allowed_host(host):
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008, "reason": "Invalid Host header"})
+                return
             response = JSONResponse(
                 status_code=400,
                 content={"detail": "Invalid Host header"},
@@ -250,12 +263,25 @@ class HostHeaderValidationMiddleware:
 app.add_middleware(HostHeaderValidationMiddleware)
 
 
+def _ws_connect_sources() -> str:
+    sources = ["'self'"]
+    parsed = urlparse(settings.BASE_URL)
+    if parsed.netloc:
+        ws_scheme = "wss" if parsed.scheme == "https" else "ws"
+        sources.append(f"{ws_scheme}://{parsed.netloc}")
+    if settings.DEBUG:
+        sources.append("ws:")
+    return " ".join(sources)
+
+
 @app.middleware("http")
 async def add_security_headers(request, call_next):
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    connect_src = _ws_connect_sources()
     if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/auth/")) or request.url.path in ("/docs", "/redoc", "/openapi.json"):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if request.url.path in ("/docs", "/redoc", "/openapi.json"):
@@ -265,7 +291,7 @@ async def add_security_headers(request, call_next):
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data: https: https://fastapi.tiangolo.com; "
-            "connect-src 'self' ws: wss:; "
+            f"connect-src {connect_src}; "
             "object-src 'none'; "
             "base-uri 'self'; "
             "frame-ancestors 'none';"
@@ -278,7 +304,7 @@ async def add_security_headers(request, call_next):
             "font-src 'self'; "
             "img-src 'self' data: https:; "
             "media-src 'self'; "
-            "connect-src 'self' ws: wss:; "
+            f"connect-src {connect_src}; "
             "object-src 'none'; "
             "base-uri 'self'; "
             "form-action 'self'; "

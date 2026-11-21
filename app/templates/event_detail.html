@@ -16,9 +16,15 @@
             <span class="text-cyan-300 font-semibold break-all" aria-current="page">{{ event.id }}</span>
         </nav>
         <div class="flex flex-wrap items-center gap-2.5">
+            {% if event.is_duplicate %}
+            <button type="button" disabled title="Duplicate stub" class="dh-btn-primary dh-touch">
+                [↺ REPLAY WEBHOOK]
+            </button>
+            {% else %}
             <button type="button" onclick="replayEvent('{{ event.id }}', {{ 'true' if event.status.value == 'delivered' else 'false' }})" class="dh-btn-primary dh-touch">
                 [↺ REPLAY WEBHOOK]
             </button>
+            {% endif %}
             <a href="/" class="dh-btn-ghost dh-touch">
                 [← STREAM]
             </a>
@@ -299,9 +305,7 @@
                             <table class="dh-kv-table w-full text-left font-mono text-xs">
                                 <tbody>
                                     {% for hk, hv in att.response_headers.items() %}
-                                    {% set hk_norm = (hk | string | trim | lower | replace('-', '_')) %}
-                                    {% set h_extra = ('cookie' in hk_norm) or ('auth' in hk_norm) or ('bearer' in hk_norm) or ('hmac' in hk_norm) %}
-                                    {{ masked_kv_row(hk, hv, force_mask=h_extra, copyable=True) }}
+                                    {{ masked_kv_row(hk, hv, copyable=True) }}
                                     {% endfor %}
                                 </tbody>
                             </table>
@@ -407,16 +411,6 @@
             return ops;
         }
 
-        function highlightJsonLine(line) {
-            const escaped = escapeHtml(line);
-            return escaped
-                .replace(/(&quot;[^&]*?&quot;)(\s*:)/g, '<span class="dh-tok-key">$1</span>$2')
-                .replace(/:\s*(&quot;.*?&quot;)/g, ': <span class="dh-tok-str">$1</span>')
-                .replace(/\b(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/g, '<span class="dh-tok-num">$1</span>')
-                .replace(/\b(true|false)\b/g, '<span class="dh-tok-bool">$1</span>')
-                .replace(/\b(null)\b/g, '<span class="dh-tok-null">$1</span>');
-        }
-
         function renderLineTable(text, useJsonTokens) {
             if (!linesTbody) return;
             const lines = String(text || '').split('\n');
@@ -429,7 +423,10 @@
                 const tdCode = document.createElement('td');
                 tdCode.className = 'dh-line-code';
                 if (useJsonTokens) {
-                    tdCode.innerHTML = highlightJsonLine(line) || ' ';
+                    const highlighted = window.DeadHookHud?.highlightJson
+                        ? window.DeadHookHud.highlightJson(line, false)
+                        : escapeHtml(line);
+                    tdCode.innerHTML = highlighted || ' ';
                 } else {
                     tdCode.textContent = line || ' ';
                 }

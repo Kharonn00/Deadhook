@@ -1,4 +1,3 @@
-import hashlib
 import logging
 import secrets
 from typing import List, Optional
@@ -6,7 +5,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -32,7 +31,6 @@ from app.schemas import (
     PasswordResetConfirmRequest,
 )
 from app.services.auth import (
-    _peppered_hash,
     create_session_token,
     create_2fa_pending_token,
     verify_2fa_pending_token,
@@ -89,6 +87,49 @@ def _enforce_csrf(request: Request) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="CSRF protection: X-Requested-With header required for state-changing requests.",
         )
+
+
+def _reissue_session_cookie_if_cookie_auth(
+    request: Optional[Request],
+    response: Optional[Response],
+    user: User,
+) -> None:
+    """Re-issue the session cookie after session_version bumps for cookie-auth callers."""
+    if request is None or response is None:
+        return
+    has_api_key = bool(
+        request.headers.get("x-api-key")
+        or (request.headers.get("authorization") or "").lower().startswith("bearer ")
+    )
+    if request.cookies.get(settings.SESSION_COOKIE_NAME) and not has_api_key:
+        token = create_session_token(user.id, session_version=user.session_version)
+        response.set_cookie(
+            key=settings.SESSION_COOKIE_NAME,
+            value=token,
+            max_age=settings.SESSION_EXPIRY_SECONDS,
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
+async def _disconnect_user_sockets(user_id: str, code: int = 1008) -> None:
+    """Best-effort close of active dashboard/tunnel WebSockets on revocation."""
+    try:
+        from app.services.broadcaster import broadcaster
+
+        if hasattr(broadcaster, "disconnect_user"):
+            await broadcaster.disconnect_user(user_id, code=code)
+    except Exception as exc:
+        logger.warning("Failed to disconnect dashboard sockets for user %s: %s", user_id, exc)
+
+    try:
+        from app.services.tunnel import tunnel_manager
+
+        if hasattr(tunnel_manager, "disconnect_user"):
+            await tunnel_manager.disconnect_user(user_id, code=code)
+    except Exception as exc:
+        logger.warning("Failed to disconnect tunnel sockets for user %s: %s", user_id, exc)
 
 
 async def _enforce_rate_limit(
@@ -335,23 +376,49 @@ async def verify_2fa_challenge(
             detail="Two-factor authentication challenge has expired. Please log in again.",
         )
 
-    # 1. Try TOTP code verification
+    # 1. Try TOTP code verification (atomic step advance prevents concurrent replay)
     is_valid = False
     if user.totp_secret:
-        is_valid, matched_step = verify_totp_code(
+        totp_ok, matched_step = verify_totp_code(
             user.totp_secret,
             payload.code,
             last_used_step=user.totp_last_used_step,
         )
-        if is_valid and matched_step is not None:
-            user.totp_last_used_step = matched_step
-            await db.commit()
+        if totp_ok and matched_step is not None:
+            step_res = await db.execute(
+                update(User)
+                .where(
+                    User.id == user.id,
+                    or_(
+                        User.totp_last_used_step.is_(None),
+                        User.totp_last_used_step < matched_step,
+                    ),
+                )
+                .values(totp_last_used_step=matched_step)
+            )
+            if step_res.rowcount == 1:
+                await db.commit()
+                await db.refresh(user)
+                is_valid = True
 
-    # 2. Try backup recovery code if TOTP failed
+    # 2. Try backup recovery code if TOTP failed (optimistic compare on blob)
     if not is_valid:
-        is_valid = verify_and_consume_backup_code(user, payload.code)
-        if is_valid:
-            await db.commit()
+        prev_backup_blob = user.backup_codes_encrypted
+        if prev_backup_blob is not None and verify_and_consume_backup_code(user, payload.code):
+            new_backup_blob = user.backup_codes_encrypted
+            user.backup_codes_encrypted = prev_backup_blob
+            backup_res = await db.execute(
+                update(User)
+                .where(
+                    User.id == user.id,
+                    User.backup_codes_encrypted == prev_backup_blob,
+                )
+                .values(backup_codes_encrypted=new_backup_blob)
+            )
+            if backup_res.rowcount == 1:
+                await db.commit()
+                await db.refresh(user)
+                is_valid = True
 
     if not is_valid:
         record_audit_event(
@@ -533,12 +600,12 @@ async def request_password_reset(
         )
         try:
             await send_password_reset_email(user.email, reset_url, ttl_minutes=30)
-        except EmailDeliveryError:
+        except EmailDeliveryError as exc:
             await invalidate_email_otps(db, email=user.email, purpose="password_reset")
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Unable to send password reset email right now. Please try again later.",
-            )
+            logger.warning("Password reset email delivery failed for user %s: %s", user.id, exc)
+            return {
+                "message": "If an account exists for that email, a password reset link has been sent."
+            }
 
         record_audit_event(
             event_type=AuditEventType.PASSWORD_RESET_REQUESTED,
@@ -586,6 +653,9 @@ async def confirm_password_reset(
     user.email_verified = True
     user.session_version = (user.session_version or 1) + 1
     await db.commit()
+    await invalidate_email_otps(db, email=user.email, purpose="login")
+    await invalidate_email_otps(db, email=user.email, purpose="verify_email")
+    await _disconnect_user_sockets(user.id)
 
     response.delete_cookie(
         key=settings.SESSION_COOKIE_NAME,
@@ -617,11 +687,26 @@ async def confirm_password_reset(
 
 @router.post("/api/auth/2fa/setup", response_model=TwoFactorSetupResponse)
 async def setup_two_factor(
+    request: Request,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TwoFactorSetupResponse:
     """Generate and persist a pending TOTP secret and recovery codes for 2FA setup."""
+    client_ip = get_client_ip(request)
+    await _enforce_rate_limit(
+        f"2fa_setup_user:{user.id}",
+        rate_per_minute=10,
+        burst=5,
+        detail_prefix="Too many two-factor setup attempts.",
+    )
+    await _enforce_rate_limit(
+        f"2fa_setup_ip:{client_ip}",
+        rate_per_minute=10,
+        burst=5,
+        detail_prefix="Too many two-factor setup attempts.",
+    )
+
     secret = generate_totp_secret()
     uri = get_totp_uri(secret, user.email)
     plaintext_codes, hashed_codes = generate_backup_codes(8)
@@ -649,12 +734,19 @@ async def enable_two_factor(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Verify code against the server-stored pending secret and activate 2FA on the user account."""
-    if user.hashed_password:
-        if not payload.password or not verify_password(payload.password, user.hashed_password):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Password confirmation is required to enable two-factor authentication.",
-            )
+    client_ip = get_client_ip(request) if request else "unknown"
+    await _enforce_rate_limit(
+        f"2fa_enable_user:{user.id}",
+        rate_per_minute=10,
+        burst=5,
+        detail_prefix="Too many two-factor verification attempts.",
+    )
+    await _enforce_rate_limit(
+        f"2fa_enable_ip:{client_ip}",
+        rate_per_minute=10,
+        burst=5,
+        detail_prefix="Too many two-factor verification attempts.",
+    )
 
     pending_secret = user.totp_secret_pending
     if not pending_secret:
@@ -662,6 +754,13 @@ async def enable_two_factor(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No pending two-factor setup found. Call /api/auth/2fa/setup first.",
         )
+
+    if user.hashed_password:
+        if not payload.password or not verify_password(payload.password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Password confirmation is required to enable two-factor authentication.",
+            )
 
     if payload.secret and not secrets.compare_digest(payload.secret.strip(), pending_secret):
         raise HTTPException(
@@ -684,6 +783,8 @@ async def enable_two_factor(
     user.is_totp_enabled = True
     user.session_version = (user.session_version or 1) + 1
     await db.commit()
+    await _disconnect_user_sockets(user.id)
+    _reissue_session_cookie_if_cookie_auth(request, response, user)
 
     record_audit_event(
         event_type=AuditEventType.TWO_FACTOR_ENABLED,
@@ -705,6 +806,7 @@ async def enable_two_factor(
 async def disable_two_factor(
     payload: TwoFactorDisableRequest,
     request: Request,
+    response: Response,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -752,6 +854,8 @@ async def disable_two_factor(
     user.set_pending_backup_codes(None)
     user.session_version = (user.session_version or 1) + 1
     await db.commit()
+    await _disconnect_user_sockets(user.id)
+    _reissue_session_cookie_if_cookie_auth(request, response, user)
 
     record_audit_event(
         event_type=AuditEventType.TWO_FACTOR_DISABLED,
@@ -810,12 +914,9 @@ async def request_email_otp(
         )
         try:
             await send_otp_email(clean_email, code, ttl_minutes=5)
-        except EmailDeliveryError:
+        except EmailDeliveryError as exc:
             await invalidate_email_otps(db, email=clean_email, purpose="login")
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Unable to send verification email right now. Please try again later.",
-            )
+            logger.warning("OTP email delivery failed for user %s: %s", user.id, exc)
 
     return {
         "message": "If an account exists for that email, a 6-digit PIN has been sent."
@@ -844,10 +945,10 @@ async def verify_email_otp_login(
     clean_email = payload.email.lower().strip()
     success, user, msg = await verify_email_otp(db, email=clean_email, code=payload.code, purpose="login")
 
-    if not success or not user:
+    if not success or not user or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=msg,
+            detail=msg if not success else "Invalid or expired verification code.",
         )
 
     # Check if Two-Factor Authentication is enabled
@@ -890,9 +991,11 @@ async def logout(
     db: AsyncSession = Depends(get_db),
 ):
     """Clear the session cookie and revoke the server-side session."""
+    _enforce_csrf(request)
     if user:
         user.session_version = (user.session_version or 1) + 1
         await db.commit()
+        await _disconnect_user_sockets(user.id)
 
     response.delete_cookie(
         key=settings.SESSION_COOKIE_NAME,
@@ -1004,6 +1107,7 @@ async def revoke_api_key(
 
     api_key.is_active = False
     await db.commit()
+    await _disconnect_user_sockets(user.id)
 
     record_audit_event(
         event_type=AuditEventType.API_KEY_REVOKED,
@@ -1133,15 +1237,30 @@ async def oauth_callback(
         existing_user = u_res.scalar_one_or_none()
 
         if existing_user:
-            # Prevent account pre-hijacking: never auto-link an OAuth provider to a
-            # password-registered account that has not proven ownership of the email address.
             if existing_user.hashed_password and not existing_user.email_verified:
+                # Reclaim an unverified local squatter account when a verified
+                # OAuth provider proves ownership of the email address.
+                # Leave endpoints intact; only deactivate API keys created by
+                # the unverified account.
+                existing_user.hashed_password = None
+                existing_user.session_version = (existing_user.session_version or 1) + 1
+                existing_user.email_verified = True
+                await db.execute(
+                    update(ApiKey)
+                    .where(ApiKey.user_id == existing_user.id, ApiKey.is_active.is_(True))
+                    .values(is_active=False)
+                )
+                user = existing_user
+            elif existing_user.hashed_password and existing_user.email_verified:
+                # Pre-hijack protection: refuse to auto-link an OAuth provider to
+                # a verified password-registered account without explicit sign-in.
                 return RedirectResponse(
                     url="/login?error=An+account+with+this+email+already+exists.+Sign+in+with+your+password+to+link+this+provider.",
                     status_code=status.HTTP_302_FOUND,
                 )
-            existing_user.email_verified = True
-            user = existing_user
+            else:
+                existing_user.email_verified = True
+                user = existing_user
         else:
             # Create a new user without password (provider asserted verified email)
             user = User(

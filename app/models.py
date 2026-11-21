@@ -123,6 +123,21 @@ class _OutboundTargetMixin:
         )
         return data if data is not None else {}
 
+    def decrypt_custom_headers_strict(self) -> Dict[str, str]:
+        """Decrypt custom_headers, raising PayloadIntegrityError if non-empty blob fails to decrypt."""
+        if not self.custom_headers_encrypted:
+            return {}
+        data = _decrypt_json(
+            self.custom_headers_encrypted,
+            what=f"Custom headers for {type(self).__name__} {self.id}",
+        )
+        if data is None or not isinstance(data, dict):
+            from app.services.crypto import PayloadIntegrityError
+            raise PayloadIntegrityError(
+                f"Custom headers for {type(self).__name__} {self.id} failed integrity check"
+            )
+        return data
+
     def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
         """Encrypts and stores custom headers dictionary."""
         if not headers:

@@ -22,7 +22,17 @@ async def test_retention_sweep_delivered_and_in_flight_safety(tmp_path):
     now = utcnow()
 
     async with TestSessionLocal() as session:
+        pro_user = User(
+            email="archival_pro@example.com",
+            hashed_password=hash_password("TestPass123!"),
+            plan="pro",
+        )
+        session.add(pro_user)
+        await session.commit()
+        await session.refresh(pro_user)
+
         endpoint = Endpoint(
+            user_id=pro_user.id,
             name="Test Endpoint",
             slug="test-ep",
             target_url="http://localhost:9999/webhook",

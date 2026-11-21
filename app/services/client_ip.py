@@ -46,7 +46,7 @@ def get_client_ip(request: Request) -> str:
     if not _is_trusted_proxy(peer):
         return peer
 
-    forwarded = request.headers.get("x-forwarded-for", "")
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
     hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
     for hop in reversed(hops):
         address = _parse_ip(hop)
