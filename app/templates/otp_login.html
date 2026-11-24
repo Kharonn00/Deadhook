@@ -126,8 +126,8 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ email })
                 });
-                const data = await res.json();
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     activeEmail = email;
                     infoBox.textContent = data.message || 'Check your inbox for the 6-digit PIN.';
                     infoBox.classList.remove('hidden');
@@ -137,7 +137,7 @@
                     startCountdown();
                     return;
                 }
-                alertBox.textContent = data.detail || 'Could not dispatch PIN.';
+                alertBox.textContent = await readApiError(res, 'Could not dispatch PIN.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
@@ -169,8 +169,8 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ email: activeEmail, code })
                 });
-                const data = await res.json();
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
                         ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')
@@ -181,7 +181,7 @@
                 }
                 remainingAttempts = Math.max(0, remainingAttempts - 1);
                 attemptsBadge.textContent = `${remainingAttempts}/3 ATTEMPTS`;
-                alertBox.textContent = data.detail || 'Invalid or expired PIN.';
+                alertBox.textContent = await readApiError(res, 'Invalid or expired PIN.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {

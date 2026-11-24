@@ -44,6 +44,76 @@
     };
 })();
 
+function extractErrorMessage(data, fallback = 'Request failed.') {
+    if (data === null || data === undefined) return fallback;
+    if (typeof data === 'string') return data.trim() || fallback;
+    if (typeof data === 'object') {
+        if (Array.isArray(data)) {
+            return extractErrorMessage({ detail: data }, fallback);
+        }
+        const detail = (data.detail !== undefined && data.detail !== null)
+            ? data.detail
+            : ((data.error !== undefined && data.error !== null)
+                ? data.error
+                : data.message);
+        if (typeof detail === 'string') {
+            return detail.trim() || fallback;
+        }
+        if (Array.isArray(detail)) {
+            const wrappers = new Set(['body', 'query', 'path', 'header', 'cookie']);
+            const parts = [];
+            const seen = new Set();
+            for (const item of detail) {
+                let entry = '';
+                if (typeof item === 'string') {
+                    entry = item.trim();
+                } else if (item && typeof item === 'object') {
+                    const rawMsg = typeof item.msg === 'string'
+                        ? item.msg.trim()
+                        : (typeof item.message === 'string' ? item.message.trim() : '');
+                    if (!rawMsg) continue;
+                    const cleanMsg = rawMsg.replace(/^Value error,\s*/i, '');
+                    const rawLoc = Array.isArray(item.loc) ? item.loc.map((seg) => String(seg)) : [];
+                    const locParts = (rawLoc.length > 0 && wrappers.has(rawLoc[0]))
+                        ? rawLoc.slice(1)
+                        : rawLoc;
+                    const field = locParts.join('.');
+                    entry = field ? `${field}: ${cleanMsg}` : cleanMsg;
+                }
+                if (entry && !seen.has(entry)) {
+                    seen.add(entry);
+                    parts.push(entry);
+                }
+            }
+            return parts.length > 0 ? parts.join('; ') : fallback;
+        }
+        if (detail && typeof detail === 'object') {
+            if (typeof detail.msg === 'string' && detail.msg.trim()) return detail.msg.trim();
+            if (typeof detail.message === 'string' && detail.message.trim()) return detail.message.trim();
+            return fallback;
+        }
+    }
+    return fallback;
+}
+
+async function readApiError(res, fallback = 'Request failed.') {
+    let rawText = '';
+    try {
+        rawText = await res.text();
+    } catch (_) {
+        return fallback;
+    }
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed) return fallback;
+    try {
+        const parsed = JSON.parse(trimmed);
+        return extractErrorMessage(parsed, fallback);
+    } catch (_) {
+        if (trimmed.startsWith('<')) return fallback;
+        return trimmed.length > 240 ? `${trimmed.slice(0, 240)}...` : trimmed;
+    }
+}
+
 function showToast(message, type = 'success') {
     const toast = document.getElementById('toast');
     if (!toast) return;
@@ -51,7 +121,10 @@ function showToast(message, type = 'success') {
         clearTimeout(window._toastTimer);
     }
     const isOk = type === 'success';
-    toast.textContent = (isOk ? '[OK] ' : '[ERR] ') + String(message || '');
+    const text = (message && typeof message === 'object')
+        ? extractErrorMessage(message, isOk ? 'Done' : 'Request failed.')
+        : String(message || '');
+    toast.textContent = (isOk ? '[OK] ' : '[ERR] ') + text;
     toast.style.borderColor = isOk ? 'rgba(16, 185, 129, 0.5)' : 'rgba(244, 63, 94, 0.55)';
     toast.style.color = isOk ? '#6EE7B7' : '#FDA4AF';
     toast.classList.remove('translate-y-20', 'opacity-0', 'pointer-events-none');
@@ -435,7 +508,7 @@ function escapeHtml(str) {
                 return `
                     <tr class="dh-kv-row">
                         <th scope="row" class="dh-kv-key">${escapeHtml(k)}</th>
-                        <td>
+                        <td class="dh-kv-val-cell">
                             <div class="dh-kv-val-wrap">
                                 ${sensitive
                                     ? `<code class="dh-secret-value" data-secret-val="${escapeHtml(v)}" data-secret-state="masked">${MASKED_TEXT}</code>`
@@ -487,7 +560,7 @@ function escapeHtml(str) {
                 <div class="dh-card overflow-hidden">
                     <div class="dh-hud-frame-head"><span class="dh-hud-frame-title">HEADERS (AUTO-REDACTED)</span></div>
                     <div class="overflow-x-auto">
-                        <table class="dh-table"><tbody>${headerRows}</tbody></table>
+                        <table class="dh-kv-table"><tbody>${headerRows}</tbody></table>
                     </div>
                 </div>
                 <div class="dh-card p-3.5 space-y-2">
@@ -702,6 +775,8 @@ function escapeHtml(str) {
     });
 
     window.DeadHookHud = {
+        extractErrorMessage,
+        readApiError,
         scramble,
         confirmModal,
         sanitizeNextPath,

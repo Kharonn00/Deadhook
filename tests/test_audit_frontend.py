@@ -264,3 +264,247 @@ console.log('NODE_OK');
     proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node check failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
     assert "NODE_OK" in proc.stdout
+
+
+def test_app_core_error_extractor_and_toast():
+    """F-01: extractErrorMessage, readApiError, and showToast handle strings, 422 arrays, and non-JSON errors."""
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node not available")
+
+    script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const code = fs.readFileSync({json.dumps(str(APP_CORE_JS))}, 'utf8');
+
+const toastEl = {{
+  textContent: '',
+  style: {{}},
+  classList: {{ remove: () => {{}}, add: () => {{}} }},
+}};
+const sandbox = {{
+  window: {{
+    location: {{ origin: 'https://deadhook.example', pathname: '/register', search: '' }},
+    fetch: async () => ({{ status: 200, ok: true }}),
+    matchMedia: () => ({{ matches: false }}),
+    addEventListener: () => {{}},
+    setTimeout: () => 1,
+    clearTimeout: () => {{}},
+  }},
+  document: {{
+    addEventListener: () => {{}},
+    querySelectorAll: () => [],
+    getElementById: (id) => (id === 'toast' ? toastEl : null),
+  }},
+  Headers: Headers,
+  Request: Request,
+  URL: URL,
+  URLSearchParams: URLSearchParams,
+  WeakMap: WeakMap,
+  WeakSet: WeakSet,
+  Set: Set,
+  setTimeout: () => 1,
+  clearTimeout: () => {{}},
+  console: console,
+}};
+sandbox.window.window = sandbox.window;
+vm.runInNewContext(code, sandbox);
+
+const {{ extractErrorMessage, readApiError }} = sandbox.window.DeadHookHud;
+if (typeof extractErrorMessage !== 'function' || typeof readApiError !== 'function') {{
+  throw new Error('Missing extractErrorMessage or readApiError export');
+}}
+
+const assertEq = (got, expected, label) => {{
+  if (got !== expected) throw new Error(`${{label}}: expected ${{JSON.stringify(expected)}}, got ${{JSON.stringify(got)}}`);
+}};
+
+// 1. Plain string detail (403 plan-limit, 400 SSRF)
+assertEq(
+  extractErrorMessage({{ detail: 'Free plan is limited to 3 active endpoints.' }}, 'Fallback'),
+  'Free plan is limited to 3 active endpoints.',
+  'string detail'
+);
+
+// 2. FastAPI 422 validation array
+const slugErr = extractErrorMessage({{
+  detail: [{{
+    type: 'string_pattern_mismatch',
+    loc: ['body', 'slug'],
+    msg: "String should match pattern '^[a-zA-Z0-9_-]+$'",
+    input: '   ',
+  }}],
+}}, 'Fallback');
+if (!slugErr.includes("String should match pattern '^[a-zA-Z0-9_-]+$'") || slugErr.includes('[object Object]')) {{
+  throw new Error('Unexpected slug error formatting: ' + slugErr);
+}}
+
+// 3. Multi-field array & Pydantic "Value error, " stripping
+const multiErr = extractErrorMessage({{
+  detail: [
+    {{ loc: ['body', 'email'], msg: 'Value error, Invalid email address format' }},
+    {{ loc: ['body', 'password'], msg: 'String should have at least 8 characters' }},
+  ],
+}}, 'Fallback');
+assertEq(
+  multiErr,
+  'email: Invalid email address format; password: String should have at least 8 characters',
+  'multi-field 422 array'
+);
+
+// 4. Unusable object detail falls back cleanly (never [object Object])
+assertEq(
+  extractErrorMessage({{ detail: {{ nested: 123 }} }}, 'Fallback message'),
+  'Fallback message',
+  'unusable object detail'
+);
+
+// 5. showToast coerces objects safely
+sandbox.showToast({{ detail: [{{ loc: ['body', 'slug'], msg: 'Bad slug' }}] }}, 'error');
+if (toastEl.textContent.includes('[object Object]') || !toastEl.textContent.includes('Bad slug')) {{
+  throw new Error('showToast rendered unsafe text: ' + toastEl.textContent);
+}}
+
+// 6. readApiError handles JSON 422, plain text, HTML gateway page, and empty body
+(async () => {{
+  const mkRes = (body) => ({{ text: async () => body }});
+  const from422 = await readApiError(mkRes(JSON.stringify({{
+    detail: [{{ loc: ['body', 'password'], msg: 'String should have at least 8 characters' }}],
+  }})), 'Fallback');
+  assertEq(from422, 'password: String should have at least 8 characters', 'readApiError 422');
+
+  const fromHtml = await readApiError(mkRes('<html><body>502 Bad Gateway</body></html>'), 'Gateway error');
+  assertEq(fromHtml, 'Gateway error', 'readApiError HTML');
+
+  const fromText = await readApiError(mkRes('Upstream rate limited'), 'Fallback');
+  assertEq(fromText, 'Upstream rate limited', 'readApiError text');
+
+  const fromEmpty = await readApiError(mkRes('   '), 'Empty fallback');
+  assertEq(fromEmpty, 'Empty fallback', 'readApiError empty');
+
+  console.log('ERR_HELPERS_OK');
+}})().catch((err) => {{
+  console.error(err);
+  process.exit(1);
+}});
+"""
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Node check failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    assert "ERR_HELPERS_OK" in proc.stdout
+
+
+@pytest.mark.asyncio
+async def test_templates_use_centralized_error_helper(client, auth_client):
+    """F-01: Auth, dashboard, and endpoints templates use readApiError rather than raw detail interpolation."""
+    for route in ("/register", "/login"):
+        res = await client.get(route)
+        assert res.status_code == 200
+        assert "readApiError(" in res.text
+        assert "data.detail" not in res.text
+
+    for route in ("/dashboard", "/endpoints-ui"):
+        res = await auth_client.get(route)
+        assert res.status_code == 200
+        assert "readApiError(" in res.text
+        assert "err.detail" not in res.text
+        assert "data.detail" not in res.text
+
+
+@pytest.mark.asyncio
+async def test_endpoints_ui_hides_ingest_token_and_hardens_dialogs(auth_client, auth_user):
+    """F-02, F-03, F-04: Masked ingest URL has no full secret in DOM; modals clear secrets; delete confirm is case-insensitive."""
+    full_token = "b96f527663694f75a4646e263d25a33a"
+    async with TestSessionLocal() as session:
+        ep = Endpoint(
+            id="ep_dom_mask",
+            user_id=auth_user.id,
+            name="Masked Token Endpoint",
+            slug="limit-three",
+            secret_token=full_token,
+            target_url="https://example.com/hook",
+        )
+        session.add(ep)
+        await session.commit()
+
+    res = await auth_client.get("/endpoints-ui")
+    assert res.status_code == 200
+
+    # F-02: Full secret token must never appear in HTML markup pre-reveal.
+    assert full_token not in res.text
+    assert "data-full=" not in res.text
+    assert "copyToClipboard('http" not in res.text or f"/wh/{full_token}" not in res.text
+    assert f"/wh/{full_token[:6]}...{full_token[-4:]}" in res.text
+    assert f'data-secret-url-toggle="{ep.id}"' in res.text
+    assert f'data-secret-url-copy="{ep.id}"' in res.text
+
+    # F-03: Key & rotated signing secret modals clear inputs on open/close.
+    assert "clearKeyModalSecrets()" in res.text
+    assert "keyModal.addEventListener('close'" in res.text
+    assert "signingModal.addEventListener('close'" in res.text
+
+    # F-04: Typed delete confirmation compares case-insensitively.
+    assert "delInput.value.trim().toLowerCase() !== expectedSlug" in res.text
+
+
+@pytest.mark.asyncio
+async def test_dashboard_refresh_preserves_search_and_empty_state_copy(auth_client, auth_user):
+    """F-05 & F-06: Refresh preserves #filter-q, and filtered-empty copy distinguishes 0-total vs filtered-out."""
+    res_zero = await auth_client.get("/dashboard")
+    assert res_zero.status_code == 200
+    assert "Waiting for inbound webhooks" in res_zero.text
+    assert "NO EVENTS MATCHING FILTER" not in res_zero.text
+
+    async with TestSessionLocal() as session:
+        ep = Endpoint(
+            id="ep_dash_filter",
+            user_id=auth_user.id,
+            name="Filter Test EP",
+            slug="filter-test-ep",
+            target_url="https://example.com/hook",
+        )
+        session.add(ep)
+        session.add_all([
+            WebhookEvent(
+                id="evt_filter_keep_1",
+                endpoint_id=ep.id,
+                http_method="POST",
+                headers={},
+                raw_payload=b"{}",
+                status=EventStatus.DELIVERED,
+            ),
+            WebhookEvent(
+                id="evt_filter_keep_2",
+                endpoint_id=ep.id,
+                http_method="POST",
+                headers={},
+                raw_payload=b"{}",
+                status=EventStatus.DELIVERED,
+            ),
+        ])
+        await session.commit()
+
+    # F-05: Search query round-trips into #filter-q and Refresh uses refreshDashboard().
+    res_search = await auth_client.get("/dashboard", params={"q": "evt_filter_keep_1", "status": "delivered"})
+    assert res_search.status_code == 200
+    assert 'onclick="refreshDashboard()"' in res_search.text
+    assert 'onclick="window.location.reload()"' not in res_search.text
+    assert 'id="filter-q" name="q" type="search" value="evt_filter_keep_1"' in res_search.text
+
+    # F-06: With 2 delivered events and status=dead_letter, filtered empty copy is shown.
+    res_empty_dlq = await auth_client.get("/dashboard", params={"status": "dead_letter"})
+    assert res_empty_dlq.status_code == 200
+    assert "NO EVENTS MATCHING FILTER" in res_empty_dlq.text
+    assert "No events match the current filter" in res_empty_dlq.text
+    assert "Clear filters to see all 2 events." in res_empty_dlq.text
+    assert "Waiting for inbound webhooks" not in res_empty_dlq.text
+
+
+def test_mobile_drawer_header_labels_keep_nowrap():
+    """F-07: Drawer headers table uses dh-kv-table and dh-kv-key enforces white-space: nowrap."""
+    deadhook_css = (REPO_ROOT / "app" / "static" / "deadhook.css").read_text(encoding="utf-8")
+    app_core_js = APP_CORE_JS.read_text(encoding="utf-8")
+
+    assert '<table class="dh-kv-table"><tbody>${headerRows}</tbody></table>' in app_core_js
+    assert '<td class="dh-kv-val-cell">' in app_core_js
+    assert "white-space: nowrap;" in deadhook_css
+    assert "width: 32%;" not in deadhook_css

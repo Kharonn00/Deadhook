@@ -67,15 +67,15 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ token: tokenInput.value }),
                 });
-                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     form.classList.add('hidden');
                     infoBox.textContent = data.message || 'Email address verified.';
                     infoBox.classList.remove('hidden');
                     doneActions.classList.remove('hidden');
                     return;
                 }
-                alertBox.textContent = data.detail || 'Invalid or expired verification link.';
+                alertBox.textContent = await readApiError(res, 'Invalid or expired verification link.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {

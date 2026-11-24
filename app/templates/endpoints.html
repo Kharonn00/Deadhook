@@ -487,14 +487,14 @@
                         <div class="bg-[#02050a] p-3 border border-white/10 space-y-1 min-w-0">
                             <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">[SECRET INGEST URL (RECOMMENDED)]</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
+                                {% set masked_ingest = endpoint_masked_ingest_urls[ep.id] if endpoint_masked_ingest_urls is defined and ep.id in endpoint_masked_ingest_urls else (base_url ~ '/wh/••••••••') %}
                                 <code id="secret-url-{{ ep.id }}"
-                                      data-masked="{{ base_url }}/wh/••••••••{{ ep.secret_token[-4:] if ep.secret_token else '' }}"
-                                      data-full="{{ base_url }}/wh/{{ ep.secret_token }}"
+                                      data-masked="{{ masked_ingest }}"
                                       data-revealed="false"
-                                      class="font-mono text-cyan-300 truncate min-w-0 flex-1">{{ base_url }}/wh/••••••••{{ ep.secret_token[-4:] if ep.secret_token else '' }}</code>
+                                      class="font-mono text-cyan-300 truncate min-w-0 flex-1">{{ masked_ingest }}</code>
                                 <div class="flex items-center gap-1.5 shrink-0">
-                                    <button type="button" onclick="toggleSecretUrl('{{ ep.id }}', this)" class="dh-btn-ghost dh-btn-micro dh-touch">[REVEAL]</button>
-                                    <button type="button" onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.secret_token }}')" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY]</button>
+                                    <button type="button" data-secret-url-toggle="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">[REVEAL]</button>
+                                    <button type="button" data-secret-url-copy="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY]</button>
                                 </div>
                             </div>
                         </div>
@@ -1021,11 +1021,34 @@
             });
         });
 
+        const keyModal = document.getElementById('key-modal');
+        if (keyModal) {
+            keyModal.addEventListener('close', () => {
+                if (keyModal.open) return;
+                clearKeyModalSecrets();
+                document.getElementById('key-revealed-view')?.classList.add('hidden');
+                document.getElementById('key-create-form-view')?.classList.remove('hidden');
+            });
+        }
+
+        const signingModal = document.getElementById('signing-secret-modal');
+        if (signingModal) {
+            signingModal.addEventListener('close', () => {
+                if (signingModal.open) return;
+                const valEl = document.getElementById('rotated-signing-secret-val');
+                if (valEl) {
+                    valEl.value = '';
+                    valEl.removeAttribute('value');
+                }
+            });
+        }
+
         const delInput = document.getElementById('delete-ep-confirm-input');
         const delBtn = document.getElementById('delete-ep-confirm-btn');
         if (delInput && delBtn) {
             delInput.addEventListener('input', () => {
-                delBtn.disabled = delInput.value.trim() !== pendingDeleteEndpoint.slug;
+                const expectedSlug = String(pendingDeleteEndpoint.slug || '').trim().toLowerCase();
+                delBtn.disabled = !expectedSlug || delInput.value.trim().toLowerCase() !== expectedSlug;
             });
         }
 
@@ -1115,11 +1138,16 @@
                     ca_cert_pem: caPem,
                 }),
             });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok && data.valid) {
-                outEl.innerHTML = '<span class="dh-badge dh-badge--cyan">[VALID X.509 KEYPAIR]</span>';
+            if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                if (data.valid) {
+                    outEl.innerHTML = '<span class="dh-badge dh-badge--cyan">[VALID X.509 KEYPAIR]</span>';
+                } else {
+                    const errText = extractErrorMessage(data, 'Validation failed');
+                    outEl.innerHTML = `<span class="dh-badge dh-badge--crimson">${escapeHtml(errText)}</span>`;
+                }
             } else {
-                const errText = data.error || data.detail || data.message || 'Validation failed';
+                const errText = await readApiError(res, 'Validation failed');
                 outEl.innerHTML = `<span class="dh-badge dh-badge--crimson">${escapeHtml(errText)}</span>`;
             }
         } catch (err) {
@@ -1141,15 +1169,19 @@
             const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}/rotate-signing-secret`, {
                 method: 'POST',
             });
-            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                showToast(data.detail || 'Failed to rotate signing secret', 'error');
+                showToast(await readApiError(res, 'Failed to rotate signing secret'), 'error');
                 return;
             }
+            const data = await res.json().catch(() => ({}));
             const nameEl = document.getElementById('rotated-ep-name');
             const valEl = document.getElementById('rotated-signing-secret-val');
             if (nameEl) nameEl.textContent = epName;
-            if (valEl) valEl.value = data.signing_secret || '';
+            if (valEl) {
+                valEl.value = '';
+                valEl.removeAttribute('value');
+                valEl.value = data.signing_secret || '';
+            }
             openDialogEl(document.getElementById('signing-secret-modal'));
             if (valEl) {
                 valEl.focus();
@@ -1168,11 +1200,11 @@
         if (btn) btn.disabled = true;
         try {
             const res = await fetch('/api/auth/2fa/setup', { method: 'POST' });
-            const data = await res.json().catch(() => ({}));
             if (!res.ok) {
-                showToast(data.detail || 'Failed to initiate 2FA setup', 'error');
+                showToast(await readApiError(res, 'Failed to initiate 2FA setup'), 'error');
                 return;
             }
+            const data = await res.json().catch(() => ({}));
             pendingTwoFactorSetup = {
                 secret: data.secret || '',
                 backupCodes: Array.isArray(data.backup_codes) ? data.backup_codes : [],
@@ -1226,11 +1258,11 @@
                     backup_codes: pendingTwoFactorSetup.backupCodes,
                 }),
             });
-            const data = await res.json().catch(() => ({}));
             if (res.ok) {
+                const data = await res.json().catch(() => ({}));
                 reloadWithToast(data.message || 'Two-factor authentication enabled');
             } else {
-                showToast(data.detail || 'Failed to enable 2FA', 'error');
+                showToast(await readApiError(res, 'Failed to enable 2FA'), 'error');
             }
         } catch (err) {
             showToast('Network error activating 2FA', 'error');
@@ -1258,11 +1290,11 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ password, code }),
             });
-            const data = await res.json().catch(() => ({}));
             if (res.ok) {
+                const data = await res.json().catch(() => ({}));
                 reloadWithToast(data.message || 'Two-factor authentication disabled');
             } else {
-                showToast(data.detail || 'Failed to disable 2FA', 'error');
+                showToast(await readApiError(res, 'Failed to disable 2FA'), 'error');
             }
         } catch (err) {
             showToast('Network error disabling 2FA', 'error');
@@ -1323,14 +1355,25 @@
         }
     }
 
+    function clearKeyModalSecrets() {
+        const revealedInput = document.getElementById('revealed-secret-key');
+        if (revealedInput) {
+            revealedInput.value = '';
+            revealedInput.removeAttribute('value');
+        }
+        const nameInput = document.getElementById('new-key-name');
+        if (nameInput) nameInput.value = '';
+    }
+
     function openCreateKeyModal() {
-        document.getElementById('new-key-name').value = '';
+        clearKeyModalSecrets();
         document.getElementById('key-create-form-view').classList.remove('hidden');
         document.getElementById('key-revealed-view').classList.add('hidden');
         openDialogEl(document.getElementById('key-modal'));
     }
 
     function closeCreateKeyModal() {
+        clearKeyModalSecrets();
         closeDialogEl(document.getElementById('key-modal'));
     }
 
@@ -1358,8 +1401,7 @@
                 }
                 loadApiKeys();
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Error generating key', 'error');
+                showToast(await readApiError(res, 'Error generating key'), 'error');
             }
         } catch (err) {
             showToast('Network error generating API key', 'error');
@@ -1386,7 +1428,7 @@
                 showToast('API key revoked');
                 loadApiKeys();
             } else {
-                showToast('Failed to revoke API key', 'error');
+                showToast(await readApiError(res, 'Failed to revoke API key'), 'error');
             }
         } catch (err) {
             showToast('Network error revoking API key', 'error');
@@ -1503,8 +1545,7 @@
             if (res.ok) {
                 reloadWithToast('Endpoint created successfully!');
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Error creating endpoint', 'error');
+                showToast(await readApiError(res, 'Error creating endpoint'), 'error');
             }
         } catch (err) {
             showToast('Network error creating endpoint', 'error');
@@ -1539,7 +1580,7 @@
             if (res.ok) {
                 reloadWithToast('Endpoint deleted');
             } else {
-                showToast('Failed to delete endpoint', 'error');
+                showToast(await readApiError(res, 'Failed to delete endpoint'), 'error');
             }
         } catch (err) {
             showToast('Network error deleting endpoint', 'error');
@@ -1555,8 +1596,7 @@
                 const data = await res.json();
                 reloadWithToast(data.message);
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Sweep failed', 'error');
+                showToast(await readApiError(res, 'Sweep failed'), 'error');
             }
         } catch (err) {
             showToast('Network error running retention sweep', 'error');
@@ -1609,22 +1649,94 @@
                 closeAddDestinationModal();
                 reloadWithToast('Fan-out target added successfully!');
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Error adding target', 'error');
+                showToast(await readApiError(res, 'Error adding target'), 'error');
             }
         } catch (err) {
             showToast('Network error adding target', 'error');
         }
     }
 
-    function toggleSecretUrl(epId, btnEl) {
-        const codeEl = document.getElementById(`secret-url-${epId}`);
-        if (!codeEl) return;
-        const isRevealed = codeEl.dataset.revealed === 'true';
-        codeEl.textContent = isRevealed ? codeEl.dataset.masked : codeEl.dataset.full;
-        codeEl.dataset.revealed = String(!isRevealed);
-        if (btnEl) btnEl.textContent = isRevealed ? '[REVEAL]' : '[HIDE]';
-    }
+    (function () {
+        const revealedIngestUrls = new Map();
+
+        async function resolveSecretIngestUrl(epId) {
+            if (revealedIngestUrls.has(epId)) {
+                return revealedIngestUrls.get(epId);
+            }
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}?reveal=true`, {
+                cache: 'no-store',
+            });
+            if (!res.ok) {
+                throw new Error(await readApiError(res, 'Failed to load ingest URL'));
+            }
+            const data = await res.json().catch(() => ({}));
+            if (!data || !data.ingest_url) {
+                throw new Error('Ingest URL missing in response');
+            }
+            revealedIngestUrls.set(epId, data.ingest_url);
+            return data.ingest_url;
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            document.querySelectorAll('[data-secret-url-toggle]').forEach((btnEl) => {
+                btnEl.addEventListener('click', async () => {
+                    const epId = btnEl.getAttribute('data-secret-url-toggle');
+                    const codeEl = document.getElementById(`secret-url-${epId}`);
+                    if (!epId || !codeEl) return;
+
+                    if (codeEl.dataset.revealed === 'true') {
+                        codeEl.textContent = codeEl.dataset.masked || '';
+                        codeEl.dataset.revealed = 'false';
+                        btnEl.textContent = '[REVEAL]';
+                        return;
+                    }
+
+                    btnEl.disabled = true;
+                    try {
+                        const fullUrl = await resolveSecretIngestUrl(epId);
+                        codeEl.textContent = fullUrl;
+                        codeEl.dataset.revealed = 'true';
+                        btnEl.textContent = '[HIDE]';
+                    } catch (err) {
+                        showToast(err?.message || 'Failed to load ingest URL', 'error');
+                    } finally {
+                        btnEl.disabled = false;
+                    }
+                });
+            });
+
+            document.querySelectorAll('[data-secret-url-copy]').forEach((btnEl) => {
+                btnEl.addEventListener('click', async () => {
+                    const epId = btnEl.getAttribute('data-secret-url-copy');
+                    if (!epId) return;
+                    try {
+                        if (revealedIngestUrls.has(epId)) {
+                            await copyToClipboard(revealedIngestUrls.get(epId));
+                            return;
+                        }
+                        const urlPromise = resolveSecretIngestUrl(epId);
+                        if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.write === 'function') {
+                            try {
+                                await navigator.clipboard.write([
+                                    new ClipboardItem({
+                                        'text/plain': urlPromise.then((u) => new Blob([u], { type: 'text/plain' })),
+                                    }),
+                                ]);
+                                showToast('Copied to clipboard');
+                                return;
+                            } catch (_) {
+                                // Fall back to writeText below using the already-started urlPromise.
+                            }
+                        }
+                        const fullUrl = await urlPromise;
+                        await copyToClipboard(fullUrl);
+                    } catch (err) {
+                        showToast(err?.message || 'Failed to copy ingest URL', 'error');
+                    }
+                });
+            });
+        });
+    })();
 
     async function toggleDestination(epId, destId, newActiveState) {
         try {
@@ -1636,8 +1748,7 @@
             if (res.ok) {
                 reloadWithToast(newActiveState ? 'Fan-out destination resumed' : 'Fan-out destination paused');
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Failed to update destination', 'error');
+                showToast(await readApiError(res, 'Failed to update destination'), 'error');
             }
         } catch (err) {
             showToast('Network error updating destination', 'error');
@@ -1660,8 +1771,7 @@
             if (res.ok) {
                 reloadWithToast('Fan-out destination removed');
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Failed to remove destination', 'error');
+                showToast(await readApiError(res, 'Failed to remove destination'), 'error');
             }
         } catch (err) {
             showToast('Network error removing destination', 'error');
@@ -1678,8 +1788,7 @@
                 const data = await res.json();
                 reloadWithToast(data.message || 'Circuit breaker reset to CLOSED');
             } else {
-                const err = await res.json().catch(() => ({}));
-                showToast(err.detail || 'Failed to reset circuit breaker', 'error');
+                showToast(await readApiError(res, 'Failed to reset circuit breaker'), 'error');
             }
         } catch (err) {
             showToast('Network error resetting circuit breaker', 'error');
@@ -1795,13 +1904,18 @@
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ payload: sample, rules }),
             });
+            if (!res.ok) {
+                statusEl.textContent = '[ERR] ' + await readApiError(res, 'Transformation test failed');
+                statusEl.className = 'font-mono text-xs text-rose-400';
+                return;
+            }
             const data = await res.json();
             if (data.success) {
                 outputEl.value = JSON.stringify(data.transformed_payload, null, 2);
                 statusEl.textContent = `[OK] Executed in ${data.latency_ms}ms (Modified: ${data.was_modified ? 'YES' : 'NO'})`;
                 statusEl.className = 'font-mono text-xs text-cyan-300';
             } else {
-                statusEl.textContent = `[ERR] ${data.error || 'Unknown error'}`;
+                statusEl.textContent = `[ERR] ${extractErrorMessage(data, 'Unknown error')}`;
                 statusEl.className = 'font-mono text-xs text-rose-400';
             }
         } catch (err) {
@@ -1833,8 +1947,7 @@
                 closeTransformModal();
                 reloadWithToast('Transformation rules saved successfully!');
             } else {
-                const err = await res.json();
-                showToast(err.detail || 'Error saving rules', 'error');
+                showToast(await readApiError(res, 'Error saving rules'), 'error');
             }
         } catch (err) {
             showToast('Network error saving rules', 'error');
@@ -1983,8 +2096,7 @@
                 showToast('Schema baseline reset');
                 await loadSchemaData(currentSchemaEndpoint);
             } else {
-                const err = await res.json().catch(() => ({}));
-                showToast(err.detail || 'Failed to reset schema baseline', 'error');
+                showToast(await readApiError(res, 'Failed to reset schema baseline'), 'error');
             }
         } catch (err) {
             showToast('Network error resetting schema baseline', 'error');

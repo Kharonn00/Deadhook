@@ -191,8 +191,8 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ email, password })
                 });
-                const data = await res.json();
                 if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
                     submitTextEl.textContent = 'Authenticated';
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
@@ -202,7 +202,7 @@
                     window.location.href = data.requires_2fa ? target2fa : safeNext;
                     return;
                 }
-                alertBox.textContent = data.detail || 'Invalid email or password.';
+                alertBox.textContent = await readApiError(res, 'Invalid email or password.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {

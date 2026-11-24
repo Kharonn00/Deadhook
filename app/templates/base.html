@@ -150,11 +150,14 @@
                             btn.textContent = 'Sending...';
                             try {
                                 const res = await fetch('/auth/verify-email/resend', { method: 'POST' });
-                                const data = await res.json().catch(() => ({}));
                                 if (res.ok) {
+                                    const data = await res.json().catch(() => ({}));
                                     window.showToast?.(data.message || 'Verification email sent.');
                                 } else {
-                                    window.showToast?.(data.detail || 'Could not send verification email.', 'error');
+                                    const errMsg = window.readApiError
+                                        ? await window.readApiError(res, 'Could not send verification email.')
+                                        : 'Could not send verification email.';
+                                    window.showToast?.(errMsg, 'error');
                                 }
                             } catch (err) {
                                 window.showToast?.('Network error. Please try again.', 'error');

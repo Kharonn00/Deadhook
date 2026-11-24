@@ -20,6 +20,7 @@ from app.services.email import is_email_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
 from app.services.redaction import redact_query_params
+from app.routers.api import _format_endpoint
 from app.config import settings
 
 router = APIRouter(include_in_schema=False)
@@ -458,6 +459,11 @@ async def endpoints_page(
         )
         endpoint_circuit_status = {ep.id: st for ep, st in zip(endpoints, statuses)}
 
+    endpoint_masked_ingest_urls = {
+        ep.id: _format_endpoint(ep, mask_secret=True).ingest_url
+        for ep in endpoints
+    }
+
     return templates.TemplateResponse(
         request=request,
         name="endpoints.html",
@@ -467,6 +473,7 @@ async def endpoints_page(
             "endpoints": endpoints,
             "endpoint_event_counts": endpoint_event_counts,
             "endpoint_circuit_status": endpoint_circuit_status,
+            "endpoint_masked_ingest_urls": endpoint_masked_ingest_urls,
             "schema_drift_counts": schema_drift_counts,
             "tunnel_manager": tunnel_manager,
             "nav_active": "endpoints",

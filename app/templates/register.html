@@ -243,7 +243,6 @@
                         password: passwordInput.value,
                     })
                 });
-                const data = await res.json();
                 if (res.ok) {
                     submitTextEl.textContent = 'Account Ready';
                     const rawNext = new URLSearchParams(window.location.search).get('next');
@@ -253,7 +252,7 @@
                     window.location.href = safeNext;
                     return;
                 }
-                alertBox.textContent = data.detail || 'Registration failed.';
+                alertBox.textContent = await readApiError(res, 'Registration failed.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {

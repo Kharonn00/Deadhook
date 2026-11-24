@@ -93,7 +93,6 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ code })
                 });
-                const data = await res.json();
                 if (res.ok) {
                     submitTextEl.textContent = 'Authenticated';
                     const rawNext = new URLSearchParams(window.location.search).get('next');
@@ -103,7 +102,7 @@
                     window.location.href = safeNext;
                     return;
                 }
-                alertBox.textContent = data.detail || 'Invalid 2FA code.';
+                alertBox.textContent = await readApiError(res, 'Invalid 2FA code.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {

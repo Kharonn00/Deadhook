@@ -58,8 +58,7 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
             }
             return true;
         } else {
-            const data = await res.json();
-            showToast(data.detail || "Replay failed", "error");
+            showToast(await readApiError(res, "Replay failed"), "error");
             return false;
         }
     } catch (err) {
@@ -94,8 +93,7 @@ async function startCheckout() {
                 window.location.href = data.checkout_url;
             }
         } else {
-            const err = await res.json();
-            showToast(err.detail || "Checkout error", "error");
+            showToast(await readApiError(res, "Checkout error"), "error");
         }
     } catch (err) {
         showToast("Network error starting checkout", "error");
@@ -112,8 +110,7 @@ async function openPortal() {
                 window.location.href = data.portal_url;
             }
         } else {
-            const err = await res.json();
-            showToast(err.detail || "Billing portal error", "error");
+            showToast(await readApiError(res, "Billing portal error"), "error");
         }
     } catch (err) {
         showToast("Network error opening billing portal", "error");

@@ -952,6 +952,7 @@ dialog.dh-cmd-palette {
 .dh-kv-table {
   width: 100%;
   border-collapse: collapse;
+  text-align: left;
 }
 
 .dh-kv-row td,
@@ -971,12 +972,20 @@ dialog.dh-cmd-palette {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--dh-text-secondary);
-  width: 32%;
-  word-break: break-word;
+  width: 1%;
+  white-space: nowrap;
+  text-align: left;
 }
 
 .dh-kv-val-cell {
   min-width: 0;
+}
+
+@media (max-width: 639px) {
+  .dh-kv-row td,
+  .dh-kv-row th {
+    padding: 0.5rem 0.625rem;
+  }
 }
 
 .dh-kv-val-wrap {

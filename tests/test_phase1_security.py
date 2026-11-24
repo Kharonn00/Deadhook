@@ -1,3 +1,7 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 import pytest
 import pytest_asyncio
@@ -79,6 +83,79 @@ def test_metrics_token_required_when_not_debug():
             **{**PROD_KWARGS, "METRICS_SECRET_TOKEN": None},
         )
     assert "METRICS_SECRET_TOKEN must be set" in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_production_docs_disabled_and_metrics_gated(client, auth_client, monkeypatch):
+    """F-09: Production config unmounts /docs, /redoc, /openapi.json and gates /metrics behind Bearer token."""
+    repo_root = Path(__file__).resolve().parent.parent
+    prod_env = dict(os.environ)
+    prod_env.update({
+        "DEBUG": "false",
+        "ENVIRONMENT": "production",
+        "DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/deadhook",
+        "SECRET_KEY": "s" * 40,
+        "PAYLOAD_ENCRYPTION_KEY": "k" * 40,
+        "ALLOWED_HOSTS": "prod.deadhook.test",
+        "METRICS_SECRET_TOKEN": "prod_metrics_secret_123",
+        "ALLOW_PRIVATE_TARGETS": "false",
+        "COOKIE_SECURE": "true",
+        "ENCRYPT_PAYLOADS_AT_REST": "true",
+        "EMAIL_PROVIDER": "none",
+        "QUEUE_BACKEND": "builtin",
+        "STATE_BACKEND": "memory",
+        "PROCESS_MODE": "server",
+        "WEB_CONCURRENCY": "1",
+    })
+    probe_script = (
+        "from starlette.testclient import TestClient\n"
+        "from app.main import app\n"
+        "c = TestClient(app)\n"
+        "hdrs = {'Host': 'prod.deadhook.test'}\n"
+        "for p in ('/docs', '/redoc', '/openapi.json'):\n"
+        "    r = c.get(p, headers=hdrs)\n"
+        "    assert r.status_code == 404, f'{p} -> {r.status_code}'\n"
+        "assert c.get('/metrics', headers=hdrs).status_code == 401\n"
+        "assert c.get('/metrics?token=prod_metrics_secret_123', headers=hdrs).status_code == 401\n"
+        "assert c.get('/metrics', headers={**hdrs, 'Authorization': 'Bearer wrong'}).status_code == 401\n"
+        "ok = c.get('/metrics', headers={**hdrs, 'Authorization': 'Bearer prod_metrics_secret_123'})\n"
+        "assert ok.status_code == 200, ok.text\n"
+        "print('PROD_GATE_OK')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_script],
+        cwd=str(repo_root),
+        env=prod_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Subprocess failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    assert "PROD_GATE_OK" in proc.stdout
+
+    # Also verify template docs_enabled gating and /metrics token / fail-closed behavior in-process.
+    monkeypatch.setattr(settings, "DEBUG", False)
+
+    home_res = await client.get("/")
+    assert home_res.status_code == 200
+    assert 'href="/docs"' not in home_res.text
+
+    dash_res = await auth_client.get("/dashboard")
+    assert dash_res.status_code == 200
+    assert 'href="/docs"' not in dash_res.text
+
+    monkeypatch.setattr(settings, "METRICS_SECRET_TOKEN", None)
+    assert (await client.get("/metrics")).status_code == 503
+
+    monkeypatch.setattr(settings, "METRICS_SECRET_TOKEN", "prod_metrics_secret_123")
+    assert (await client.get("/metrics")).status_code == 401
+    assert (await client.get("/metrics?token=prod_metrics_secret_123")).status_code == 401
+    assert (
+        await client.get("/metrics", headers={"Authorization": "Bearer wrong"})
+    ).status_code == 401
+    assert (
+        await client.get("/metrics", headers={"Authorization": "Bearer prod_metrics_secret_123"})
+    ).status_code == 200
 
 
 def test_ssrf_ipv6_and_unspecified_blocking():
