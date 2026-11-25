@@ -416,6 +416,8 @@ img, video {
 .dh-select {
   display: block;
   inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
   min-block-size: 44px;
   padding: 0.625rem 0.875rem;
   background: var(--dh-well);
@@ -425,6 +427,11 @@ img, video {
   font-family: var(--dh-font-display);
   font-size: max(1rem, 0.875rem);
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.dh-select {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (pointer: coarse) {

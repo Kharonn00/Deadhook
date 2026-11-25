@@ -135,12 +135,12 @@ async def test_duplicate_stub_disables_replay_button_in_dashboard_and_detail(aut
     dup_detail = await auth_client.get("/events/evt_dup_stub_1")
     assert dup_detail.status_code == 200
     assert 'disabled title="Duplicate stub"' in dup_detail.text
-    assert "replayEvent('evt_dup_stub_1'" not in dup_detail.text
+    assert 'data-event-id="evt_dup_stub_1"' not in dup_detail.text
 
     norm_detail = await auth_client.get("/events/evt_normal_1")
     assert norm_detail.status_code == 200
     assert 'title="Duplicate stub"' not in norm_detail.text
-    assert "replayEvent('evt_normal_1'" in norm_detail.text
+    assert 'data-action="replay-event" data-event-id="evt_normal_1"' in norm_detail.text
 
 
 @pytest.mark.asyncio
@@ -486,7 +486,9 @@ async def test_dashboard_refresh_preserves_search_and_empty_state_copy(auth_clie
     # F-05: Search query round-trips into #filter-q and Refresh uses refreshDashboard().
     res_search = await auth_client.get("/dashboard", params={"q": "evt_filter_keep_1", "status": "delivered"})
     assert res_search.status_code == 200
-    assert 'onclick="refreshDashboard()"' in res_search.text
+    assert 'id="dashboard-refresh-btn"' in res_search.text
+    assert 'data-action="refresh-dashboard"' in res_search.text
+    assert "window.refreshDashboard" in res_search.text
     assert 'onclick="window.location.reload()"' not in res_search.text
     assert 'id="filter-q" name="q" type="search" value="evt_filter_keep_1"' in res_search.text
 
@@ -508,3 +510,114 @@ def test_mobile_drawer_header_labels_keep_nowrap():
     assert '<td class="dh-kv-val-cell">' in app_core_js
     assert "white-space: nowrap;" in deadhook_css
     assert "width: 32%;" not in deadhook_css
+
+
+@pytest.mark.asyncio
+async def test_whitespace_only_names_rejected_and_trimmed(auth_client):
+    """ISSUE-001: Whitespace-only endpoint, destination, and API key names return 422."""
+    ep_bad = await auth_client.post(
+        "/api/endpoints",
+        json={"name": "   ", "slug": "ws-reject-ep", "target_url": "https://example.com/hook"},
+    )
+    assert ep_bad.status_code == 422
+
+    ep_ok = await auth_client.post(
+        "/api/endpoints",
+        json={"name": "  Trimmed EP  ", "slug": "trimmed-ep-01", "target_url": "https://example.com/hook"},
+    )
+    assert ep_ok.status_code == 201
+    ep_id = ep_ok.json()["id"]
+    assert ep_ok.json()["name"] == "Trimmed EP"
+
+    ep_put_bad = await auth_client.put(f"/api/endpoints/{ep_id}", json={"name": "   "})
+    assert ep_put_bad.status_code == 422
+
+    dest_bad = await auth_client.post(
+        f"/api/endpoints/{ep_id}/destinations",
+        json={"name": "   ", "target_url": "https://example.com/dest"},
+    )
+    assert dest_bad.status_code == 422
+
+    key_bad = await auth_client.post("/api/keys", json={"name": "   "})
+    assert key_bad.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_authenticated_pages_send_no_store_and_bfcache_guard(client, auth_client):
+    """ISSUE-002: Authenticated HTML routes emit Cache-Control: no-store; unauth / does not."""
+    unauth_home = await client.get("/")
+    assert unauth_home.status_code == 200
+    assert unauth_home.headers.get("cache-control") != "no-store"
+
+    ep_res = await auth_client.post(
+        "/api/endpoints",
+        json={"name": "NoStore EP", "slug": "nostore-ep-1", "target_url": "https://example.com/hook"},
+    )
+    assert ep_res.status_code == 201
+    ep_id = ep_res.json()["id"]
+
+    async with TestSessionLocal() as session:
+        evt = WebhookEvent(
+            id="evt_nostore_1",
+            endpoint_id=ep_id,
+            http_method="POST",
+            headers={},
+            raw_payload=b"{}",
+            status=EventStatus.DELIVERED,
+        )
+        session.add(evt)
+        await session.commit()
+
+    for route in ("/", "/dashboard", "/endpoints-ui", "/events/evt_nostore_1", "/guide"):
+        res = await auth_client.get(route)
+        assert res.status_code == 200, f"{route} returned {res.status_code}"
+        assert res.headers.get("cache-control") == "no-store", f"{route} missing no-store"
+        assert res.headers.get("pragma") == "no-cache", f"{route} missing no-cache"
+
+    dashboard_js = (REPO_ROOT / "app" / "static" / "js" / "app-dashboard.js").read_text(encoding="utf-8")
+    assert "event.persisted" in dashboard_js
+    assert "window.location.replace('/')" in dashboard_js
+
+
+def test_select_width_constraints_prevent_horizontal_overflow():
+    """ISSUE-003: .dh-select and retention/dashboard select wrappers enforce min-inline-size/max-width."""
+    deadhook_css = (REPO_ROOT / "app" / "static" / "deadhook.css").read_text(encoding="utf-8")
+    endpoints_html = (REPO_ROOT / "app" / "templates" / "endpoints.html").read_text(encoding="utf-8")
+    index_html = (REPO_ROOT / "app" / "templates" / "index.html").read_text(encoding="utf-8")
+
+    assert "max-inline-size: 100%;" in deadhook_css
+    assert "min-inline-size: 0;" in deadhook_css
+    assert "text-overflow: ellipsis;" in deadhook_css
+    assert 'class="min-w-0 w-full sm:w-56 max-w-full"' in endpoints_html
+    assert 'id="retention-ep-select" class="dh-select w-full max-w-full min-w-0"' in endpoints_html
+    assert 'class="min-w-0 w-full sm:w-48 max-w-full"' in index_html
+
+
+@pytest.mark.asyncio
+async def test_csp_uses_rotating_nonce_and_templates_have_no_inline_handlers(client, auth_client):
+    """ISSUE-004: CSP uses per-request script nonce without unsafe-inline; zero inline event handlers."""
+    import re
+
+    r1 = await client.get("/login")
+    r2 = await client.get("/login")
+    assert r1.status_code == 200 and r2.status_code == 200
+
+    csp1 = r1.headers["Content-Security-Policy"]
+    csp2 = r2.headers["Content-Security-Policy"]
+    script_src1 = [p.strip() for p in csp1.split(";") if p.strip().startswith("script-src")][0]
+    script_src2 = [p.strip() for p in csp2.split(";") if p.strip().startswith("script-src")][0]
+    assert "'unsafe-inline'" not in script_src1
+    m1 = re.search(r"'nonce-([^']+)'", script_src1)
+    m2 = re.search(r"'nonce-([^']+)'", script_src2)
+    assert m1 and m2 and m1.group(1) != m2.group(1)
+    assert f'<script nonce="{m1.group(1)}">' in r1.text
+
+    dash = await auth_client.get("/dashboard")
+    dash_csp = dash.headers["Content-Security-Policy"]
+    dash_nonce = re.search(r"'nonce-([^']+)'", dash_csp).group(1)
+    assert f'<script nonce="{dash_nonce}">' in dash.text
+
+    templates_dir = REPO_ROOT / "app" / "templates"
+    inline_re = re.compile(r"\bon(?:click|submit|change|input)\s*=", re.IGNORECASE)
+    for tpl in templates_dir.glob("*.html"):
+        assert not inline_re.search(tpl.read_text(encoding="utf-8")), f"Inline handler found in {tpl.name}"

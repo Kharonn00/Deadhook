@@ -34,7 +34,7 @@
                 <span class="dh-hud-frame-status">{{ endpoints|length }} / {{ '∞' if user.plan == 'pro' else '3' }} ALLOCATED</span>
             </div>
             <div class="dh-hud-frame-body">
-                <form id="create-endpoint-form" onsubmit="handleCreateEndpoint(event)" class="space-y-4">
+                <form id="create-endpoint-form" class="space-y-4">
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         <div>
                             <label for="ep-name" class="dh-label">
@@ -249,7 +249,7 @@
                             </div>
 
                             <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-                                <button type="button" onclick="validateMtlsInputs('ep-mtls-cert', 'ep-mtls-key', 'ep-mtls-ca', 'ep-mtls-validate-result')" class="dh-btn-ghost dh-touch">
+                                <button type="button" data-action="validate-mtls" data-cert-id="ep-mtls-cert" data-key-id="ep-mtls-key" data-ca-id="ep-mtls-ca" data-result-id="ep-mtls-validate-result" class="dh-btn-ghost dh-touch">
                                     [VALIDATE CERT/KEY PAIR]
                                 </button>
                                 <div id="ep-mtls-validate-result" class="font-mono text-xs"></div>
@@ -336,7 +336,7 @@
                                     <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--crimson" title="Circuit breaker OPEN">
                                         CIRCUIT: OPEN ({{ cb.cooldown_remaining_sec }}s)
                                     </span>
-                                    <button type="button" onclick="resetCircuit('{{ ep.id }}')" class="dh-btn-crimson dh-btn-micro dh-touch">
+                                    <button type="button" data-action="reset-circuit" data-ep-id="{{ ep.id }}" class="dh-btn-crimson dh-btn-micro dh-touch">
                                         [RESET CIRCUIT]
                                     </button>
                                     {% elif cb.state == 'half_open' %}
@@ -421,13 +421,18 @@
                                         <span class="dh-badge dh-badge--violet">mTLS</span>
                                         {% endif %}
                                         <button type="button"
-                                            onclick="toggleDestination('{{ ep.id }}', '{{ d.id }}', {{ 'false' if d.is_active else 'true' }})"
+                                            data-action="toggle-dest"
+                                            data-ep-id="{{ ep.id }}"
+                                            data-dest-id="{{ d.id }}"
+                                            data-next-active="{{ 'false' if d.is_active else 'true' }}"
                                             class="dh-btn-ghost dh-btn-micro dh-touch">
                                             {{ "[PAUSE]" if d.is_active else "[RESUME]" }}
                                         </button>
                                         <button type="button"
+                                            data-action="delete-dest"
+                                            data-ep-id="{{ ep.id }}"
+                                            data-dest-id="{{ d.id }}"
                                             data-dest-name="{{ d.name }}"
-                                            onclick="deleteDestination('{{ ep.id }}', '{{ d.id }}', this.dataset.destName)"
                                             aria-label="Delete destination {{ d.name }}"
                                             class="dh-btn-crimson dh-btn-micro dh-touch">
                                             [REMOVE]
@@ -441,41 +446,41 @@
 
                         <div class="flex items-center gap-2 flex-wrap shrink-0">
                             <button type="button"
+                                data-action="open-transform"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
                                 data-ep-slug="{{ ep.slug }}"
                                 data-ep-rules='{{ ep.transformation_rules | tojson if ep.transformation_rules else "null" }}'
-                                onclick="openTransformModal(this.dataset.epId, this.dataset.epName, this.dataset.epSlug, JSON.parse(this.dataset.epRules || 'null'))"
                                 class="dh-btn-ghost dh-btn-micro dh-touch">
                                 [TRANSFORM]
                             </button>
                             <button type="button"
+                                data-action="open-schema"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
-                                onclick="openSchemaModal(this.dataset.epId, this.dataset.epName)"
                                 class="dh-btn-amber dh-btn-micro dh-touch">
                                 [SCHEMA]
                             </button>
                             <button type="button"
+                                data-action="open-add-dest"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
-                                onclick="openAddDestinationModal(this.dataset.epId, this.dataset.epName)"
                                 class="dh-btn-primary dh-btn-micro dh-touch">
                                 [+ TARGET]
                             </button>
                             <button type="button"
+                                data-action="rotate-signing-secret"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
-                                onclick="rotateSigningSecret(this.dataset.epId, this.dataset.epName)"
                                 class="dh-btn-amber dh-btn-micro dh-touch">
                                 [ROTATE SIGNING SECRET]
                             </button>
                             <button type="button"
+                                data-action="open-delete-ep"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
                                 data-ep-slug="{{ ep.slug }}"
                                 data-ep-events="{{ endpoint_event_counts.get(ep.id, 0) if endpoint_event_counts is defined else 0 }}"
-                                onclick="openDeleteEndpointModal(this.dataset.epId, this.dataset.epName, this.dataset.epSlug, Number(this.dataset.epEvents || 0))"
                                 class="dh-btn-crimson dh-btn-micro dh-touch">
                                 [DELETE]
                             </button>
@@ -503,7 +508,7 @@
                             <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">[FRIENDLY SLUG URL]</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 <code class="font-mono text-purple-300 truncate min-w-0 flex-1">{{ base_url }}/wh/{{ ep.slug }}</code>
-                                <button type="button" onclick="copyToClipboard('{{ base_url }}/wh/{{ ep.slug }}')" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-action="copy-text" data-copy-text="{{ base_url }}/wh/{{ ep.slug }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
                     </div>
@@ -515,7 +520,7 @@
                                 <span class="font-mono text-cyan-300 font-semibold shrink-0">[CLI TUNNEL]</span>
                                 <code id="cli-cmd-{{ ep.id }}" class="text-slate-300 font-mono truncate">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook -s {{ base_url }} -k &lt;YOUR_API_KEY&gt;</code>
                             </div>
-                            <button type="button" onclick="copyToClipboard(document.getElementById('cli-cmd-{{ ep.id }}').textContent)" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0 self-end sm:self-center">
+                            <button type="button" data-action="copy-el-text" data-target-id="cli-cmd-{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0 self-end sm:self-center">
                                 [COPY CMD]
                             </button>
                         </div>
@@ -526,10 +531,10 @@
                                     {{ help_tip('section-4', 'The local web address on your computer where the DeadHook CLI tool will forward test webhooks.') }}
                                 </label>
                                 <input id="cli-target-{{ ep.id }}" type="url" value="http://localhost:3000/webhook"
+                                    data-cli-target-input="true"
                                     data-ep-id="{{ ep.id }}"
                                     data-ep-slug="{{ ep.slug }}"
                                     data-base-url="{{ base_url }}"
-                                    oninput="updateCliCommand(this.dataset.epId, this.dataset.epSlug, this.dataset.baseUrl, this.value)"
                                     class="dh-input dh-input--compact sm:w-64">
                             </div>
                             <a href="#api-keys" class="font-mono text-xs text-cyan-300 hover:underline">[GENERATE API KEY ↓]</a>
@@ -549,7 +554,7 @@
     <section id="api-keys" class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden scroll-mt-32">
         <div class="dh-hud-frame-head flex-wrap">
             <span class="dh-hud-frame-title">[02 // DEVELOPER API KEYS]</span>
-            <button type="button" onclick="openCreateKeyModal()" class="dh-btn-primary dh-btn-micro dh-touch">
+            <button type="button" data-action="open-create-key" class="dh-btn-primary dh-btn-micro dh-touch">
                 [+ GENERATE API KEY]
             </button>
         </div>
@@ -569,8 +574,8 @@
             <span class="dh-hud-frame-title">[03 // RETENTION SWEEPER &amp; COLD ARCHIVE]</span>
             <span class="dh-badge dh-badge--muted">PLAN: {{ user.plan | upper }}</span>
         </div>
-        <div class="dh-hud-frame-body flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div class="space-y-2 max-w-2xl">
+        <div class="dh-hud-frame-body flex flex-col md:flex-row md:items-end justify-between gap-4 min-w-0">
+            <div class="space-y-2 max-w-2xl min-w-0">
                 <p class="font-mono text-xs text-slate-300 leading-relaxed">
                     Prune expired delivered, filtered, and dead-lettered events past each endpoint's retention ceiling. Events with cold storage enabled are exported to encrypted JSONL archives before deletion.
                 </p>
@@ -579,20 +584,20 @@
                     <span class="dh-badge dh-badge--violet">AES-256-GCM JSONL EXPORT</span>
                 </div>
             </div>
-            <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 shrink-0">
-                <div>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 min-w-0 max-w-full md:shrink-0">
+                <div class="min-w-0 w-full sm:w-56 max-w-full">
                     <label for="retention-ep-select" class="dh-label">
                         [SWEEP SCOPE]
                         {{ help_tip('input-ep-retention-delivered', 'Pick one connection or all connections to clean up expired old messages right now.') }}
                     </label>
-                    <select id="retention-ep-select" class="dh-input sm:w-56">
+                    <select id="retention-ep-select" class="dh-select w-full max-w-full min-w-0">
                         <option value="">All endpoints</option>
                         {% for ep in endpoints %}
                         <option value="{{ ep.id }}">{{ ep.name }} (/wh/{{ ep.slug }})</option>
                         {% endfor %}
                     </select>
                 </div>
-                <button type="button" onclick="triggerRetentionSweep(document.getElementById('retention-ep-select').value)" class="dh-btn-amber dh-touch">
+                <button type="button" data-action="run-retention-sweep" class="dh-btn-amber dh-touch shrink-0">
                     [RUN RETENTION SWEEP]
                 </button>
             </div>
@@ -614,7 +619,7 @@
                     <p class="font-mono text-xs text-slate-300 max-w-2xl">
                         Protect console access with RFC 6238 TOTP authenticator codes and 8 single-use recovery PINs.
                     </p>
-                    <button id="twofa-init-btn" type="button" onclick="initiateTwoFactorSetup()" class="dh-btn-primary dh-touch shrink-0">
+                    <button id="twofa-init-btn" type="button" data-action="init-2fa" class="dh-btn-primary dh-touch shrink-0">
                         [INITIATE 2FA SETUP]
                     </button>
                 </div>
@@ -625,14 +630,14 @@
                             <label for="twofa-secret-display" class="dh-label">[BASE32 SECRET KEY]</label>
                             <div class="flex items-center gap-2 min-w-0">
                                 <input id="twofa-secret-display" type="text" readonly class="dh-input min-w-0 flex-1 select-all">
-                                <button type="button" onclick="copyToClipboard(document.getElementById('twofa-secret-display').value)" class="dh-btn-ghost dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-action="copy-el-value" data-target-id="twofa-secret-display" class="dh-btn-ghost dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
                         <div class="min-w-0">
                             <label for="twofa-uri-display" class="dh-label">[OTPAUTH PROVISIONING URI]</label>
                             <div class="flex items-center gap-2 min-w-0">
                                 <input id="twofa-uri-display" type="text" readonly class="dh-input min-w-0 flex-1 select-all">
-                                <button type="button" onclick="copyToClipboard(document.getElementById('twofa-uri-display').value)" class="dh-btn-ghost dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-action="copy-el-value" data-target-id="twofa-uri-display" class="dh-btn-ghost dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
                     </div>
@@ -641,14 +646,14 @@
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="font-mono text-xs font-semibold text-amber-300">[RECOVERY BACKUP VAULT // STORE OFFLINE]</span>
                             <div class="flex items-center gap-2">
-                                <button type="button" onclick="copyTwoFactorBackupCodes()" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY ALL CODES]</button>
-                                <button type="button" onclick="printTwoFactorBackupCodes()" class="dh-btn-ghost dh-btn-micro dh-touch">[PRINT]</button>
+                                <button type="button" data-action="copy-2fa-backup" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY ALL CODES]</button>
+                                <button type="button" data-action="print-2fa-backup" class="dh-btn-ghost dh-btn-micro dh-touch">[PRINT]</button>
                             </div>
                         </div>
                         <div id="twofa-backup-codes" class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs text-cyan-300"></div>
                     </div>
 
-                    <form onsubmit="submitEnableTwoFactor(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <form id="twofa-enable-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                         {% if user.hashed_password %}
                         <div>
                             <label for="twofa-enable-password" class="dh-label">[CURRENT PASSWORD]</label>
@@ -672,7 +677,7 @@
                 <p class="font-mono text-xs text-cyan-300">
                     Hardware/app TOTP verification is active on this operator account.
                 </p>
-                <form onsubmit="submitDisableTwoFactor(event)" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <form id="twofa-disable-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                     {% if user.hashed_password %}
                     <div>
                         <label for="twofa-disable-password" class="dh-label">[CURRENT PASSWORD]</label>
@@ -699,7 +704,7 @@
 <dialog id="signing-secret-modal" closedby="closerequest" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
         <span id="signing-secret-title" class="dh-hud-frame-title">[ROTATED // X-DEADHOOK-SIGNATURE SECRET]</span>
-        <button type="button" onclick="closeDialogEl(document.getElementById('signing-secret-modal'))" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
     </div>
     <div class="p-5 space-y-4">
         <div class="p-3 border border-amber-500/40 bg-amber-950/30 font-mono text-xs text-amber-200">
@@ -709,11 +714,11 @@
             <label for="rotated-signing-secret-val" class="dh-label">[NEW SIGNING SECRET]</label>
             <div class="flex items-center gap-2 min-w-0">
                 <input id="rotated-signing-secret-val" type="text" readonly class="dh-input min-w-0 flex-1 select-all text-cyan-300">
-                <button type="button" onclick="copyToClipboard(document.getElementById('rotated-signing-secret-val').value)" class="dh-btn-primary dh-touch shrink-0">[COPY]</button>
+                <button type="button" data-action="copy-el-value" data-target-id="rotated-signing-secret-val" class="dh-btn-primary dh-touch shrink-0">[COPY]</button>
             </div>
         </div>
         <div class="flex justify-end">
-            <button type="button" onclick="closeDialogEl(document.getElementById('signing-secret-modal'))" class="dh-btn-ghost dh-touch">[DONE]</button>
+            <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" class="dh-btn-ghost dh-touch">[DONE]</button>
         </div>
     </div>
 </dialog>
@@ -722,7 +727,7 @@
 <dialog id="key-modal" closedby="closerequest" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="key-modal-title" class="dh-hud-frame-title">[API KEY // GENERATE]</span>
-        <button type="button" onclick="closeCreateKeyModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <button type="button" data-action="close-create-key" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
     </div>
     <div class="p-5 space-y-4">
         <div id="key-create-form-view">
@@ -736,8 +741,8 @@
                     <input type="text" id="new-key-name" placeholder="e.g. Production Pipeline" class="dh-input">
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" onclick="closeCreateKeyModal()" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-                    <button type="button" onclick="submitCreateKey()" class="dh-btn-primary dh-touch">[GENERATE KEY]</button>
+                    <button type="button" data-action="close-create-key" class="dh-btn-ghost dh-touch">[CANCEL]</button>
+                    <button type="button" data-action="submit-create-key" class="dh-btn-primary dh-touch">[GENERATE KEY]</button>
                 </div>
             </div>
         </div>
@@ -750,11 +755,11 @@
                 <label for="revealed-secret-key" class="dh-label">[SECRET API KEY]</label>
                 <div class="flex items-center gap-2 min-w-0">
                     <input type="text" id="revealed-secret-key" readonly class="dh-input min-w-0 flex-1 select-all text-cyan-300">
-                    <button type="button" onclick="copyToClipboard(document.getElementById('revealed-secret-key').value)" class="dh-btn-primary dh-touch shrink-0">[COPY]</button>
+                    <button type="button" data-action="copy-el-value" data-target-id="revealed-secret-key" class="dh-btn-primary dh-touch shrink-0">[COPY]</button>
                 </div>
             </div>
             <div class="flex justify-end pt-2">
-                <button type="button" onclick="finishKeyCreation()" class="dh-btn-ghost dh-touch">[DONE]</button>
+                <button type="button" data-action="finish-key-creation" class="dh-btn-ghost dh-touch">[DONE]</button>
             </div>
         </div>
     </div>
@@ -764,7 +769,7 @@
 <dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head">
         <span id="delete-ep-title" class="dh-hud-frame-title">[CRITICAL // DELETE ENDPOINT]</span>
-        <button type="button" onclick="closeDeleteEndpointModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <button type="button" data-action="close-delete-ep" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
     </div>
     <div class="p-5 space-y-4">
         <div class="p-3 bg-rose-950/40 border border-rose-500/40 text-rose-200 font-mono text-xs space-y-1">
@@ -778,8 +783,8 @@
             <input type="text" id="delete-ep-confirm-input" autocomplete="off" class="dh-input">
         </div>
         <div class="flex justify-end gap-2 pt-2">
-            <button type="button" onclick="closeDeleteEndpointModal()" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-            <button id="delete-ep-confirm-btn" type="button" disabled onclick="confirmDeleteEndpoint()" class="dh-btn-crimson dh-touch">[DELETE ENDPOINT]</button>
+            <button type="button" data-action="close-delete-ep" class="dh-btn-ghost dh-touch">[CANCEL]</button>
+            <button id="delete-ep-confirm-btn" type="button" disabled data-action="confirm-delete-ep" class="dh-btn-crimson dh-touch">[DELETE ENDPOINT]</button>
         </div>
     </div>
 </dialog>
@@ -788,13 +793,13 @@
 <dialog id="dest-modal" closedby="any" aria-labelledby="dest-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="dest-modal-title" class="dh-hud-frame-title">[FAN-OUT // ADD TARGET]</span>
-        <button type="button" onclick="closeAddDestinationModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <button type="button" data-action="close-add-dest" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
     </div>
     <div class="p-5 space-y-4">
         <p class="font-mono text-xs text-slate-400">
             Route incoming webhooks for <span id="dest-ep-name-display" class="text-white font-semibold"></span> concurrently to an additional downstream server.
         </p>
-        <form onsubmit="submitAddDestination(event)" class="space-y-3">
+        <form id="dest-add-form" class="space-y-3">
             <input type="hidden" id="dest-ep-id">
             <div>
                 <label for="dest-name" class="dh-label">
@@ -844,7 +849,7 @@
                         <textarea id="dest-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----" class="dh-input"></textarea>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <button type="button" onclick="validateMtlsInputs('dest-mtls-cert', 'dest-mtls-key', 'dest-mtls-ca', 'dest-mtls-validate-result')" class="dh-btn-ghost dh-btn-micro dh-touch">
+                        <button type="button" data-action="validate-mtls" data-cert-id="dest-mtls-cert" data-key-id="dest-mtls-key" data-ca-id="dest-mtls-ca" data-result-id="dest-mtls-validate-result" class="dh-btn-ghost dh-btn-micro dh-touch">
                             [VALIDATE CERT/KEY PAIR]
                         </button>
                         <div id="dest-mtls-validate-result" class="font-mono text-xs"></div>
@@ -853,7 +858,7 @@
             </details>
 
             <div class="flex justify-end gap-2 pt-2">
-                <button type="button" onclick="closeAddDestinationModal()" class="dh-btn-ghost dh-touch">[CANCEL]</button>
+                <button type="button" data-action="close-add-dest" class="dh-btn-ghost dh-touch">[CANCEL]</button>
                 <button type="submit" class="dh-btn-primary dh-touch">[ADD FAN-OUT TARGET]</button>
             </div>
         </form>
@@ -864,7 +869,7 @@
 <dialog id="transform-modal" closedby="any" aria-labelledby="transform-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
         <span id="transform-modal-title" class="dh-hud-frame-title">[TRANSFORM // PAYLOAD MUTATION RULES]</span>
-        <button type="button" onclick="closeTransformModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <button type="button" data-action="close-transform" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
     </div>
     <div class="p-5 space-y-4">
         <p class="font-mono text-xs text-slate-400">
@@ -885,7 +890,7 @@
         <div class="p-4 border border-white/10 bg-[#02050a] space-y-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
                 <span class="font-mono text-xs font-semibold text-cyan-300 uppercase">[SANDBOX // LIVE RULE TESTER]</span>
-                <button type="button" onclick="testTransformRules()" class="dh-btn-primary dh-btn-micro dh-touch">
+                <button type="button" data-action="test-transform" class="dh-btn-primary dh-btn-micro dh-touch">
                     [TEST TRANSFORMATION]
                 </button>
             </div>
@@ -897,7 +902,7 @@
                             [SAMPLE INBOUND JSON]
                             {{ help_tip('section-5', 'Paste an example webhook message here to safely preview how your rules will edit it.') }}
                         </label>
-                        <button type="button" onclick="loadLatestEventSample()" class="font-mono text-[11px] text-cyan-300 hover:underline">
+                        <button type="button" data-action="load-latest-sample" class="font-mono text-[11px] text-cyan-300 hover:underline">
                             Load latest event
                         </button>
                     </div>
@@ -913,8 +918,8 @@
         </div>
 
         <div class="flex justify-end gap-2 pt-2">
-            <button type="button" onclick="closeTransformModal()" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-            <button type="button" onclick="saveTransformRules()" class="dh-btn-primary dh-touch">[SAVE RULES]</button>
+            <button type="button" data-action="close-transform" class="dh-btn-ghost dh-touch">[CANCEL]</button>
+            <button type="button" data-action="save-transform" class="dh-btn-primary dh-touch">[SAVE RULES]</button>
         </div>
     </div>
 </dialog>
@@ -923,7 +928,7 @@
 <dialog id="schema-modal" closedby="any" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
         <span id="schema-modal-title" class="dh-hud-frame-title">[SCHEMA // <span id="schema-modal-name">PAYLOAD DRIFT</span>]</span>
-        <button type="button" onclick="closeSchemaModal()" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <button type="button" data-action="close-schema" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
     </div>
     <div class="p-5 space-y-4">
         <p class="font-mono text-xs text-slate-400">
@@ -959,13 +964,13 @@
         <div id="schema-status" class="font-mono text-xs text-slate-400">Loading...</div>
 
         <div class="flex justify-end gap-2 pt-2">
-            <button type="button" onclick="resetSchemaBaseline()" class="dh-btn-crimson dh-touch">[RESET BASELINE]</button>
-            <button type="button" onclick="closeSchemaModal()" class="dh-btn-ghost dh-touch">[CLOSE]</button>
+            <button type="button" data-action="reset-schema" class="dh-btn-crimson dh-touch">[RESET BASELINE]</button>
+            <button type="button" data-action="close-schema" class="dh-btn-ghost dh-touch">[CLOSE]</button>
         </div>
     </div>
 </dialog>
 
-<script>
+<script nonce="{{ csp_nonce }}">
     function openDialogEl(dlg) {
         if (!dlg) return;
         if (typeof dlg.showModal === 'function' && !dlg.open) {
@@ -1057,6 +1062,118 @@
         setInterval(() => {
             if (!document.hidden) pollEndpointTelemetry();
         }, 15000);
+
+        document.getElementById('create-endpoint-form')?.addEventListener('submit', handleCreateEndpoint);
+        document.getElementById('twofa-enable-form')?.addEventListener('submit', submitEnableTwoFactor);
+        document.getElementById('twofa-disable-form')?.addEventListener('submit', submitDisableTwoFactor);
+        document.getElementById('dest-add-form')?.addEventListener('submit', submitAddDestination);
+
+        document.addEventListener('input', (e) => {
+            const el = e.target instanceof Element ? e.target.closest('[data-cli-target-input]') : null;
+            if (!el) return;
+            updateCliCommand(el.dataset.epId, el.dataset.epSlug, el.dataset.baseUrl, el.value);
+        });
+
+        document.addEventListener('click', (e) => {
+            const btn = e.target instanceof Element ? e.target.closest('[data-action]') : null;
+            if (!btn) return;
+            const action = btn.getAttribute('data-action');
+            switch (action) {
+                case 'validate-mtls':
+                    validateMtlsInputs(btn.dataset.certId, btn.dataset.keyId, btn.dataset.caId, btn.dataset.resultId);
+                    break;
+                case 'reset-circuit':
+                    resetCircuit(btn.dataset.epId);
+                    break;
+                case 'toggle-dest':
+                    toggleDestination(btn.dataset.epId, btn.dataset.destId, btn.dataset.nextActive === 'true');
+                    break;
+                case 'delete-dest':
+                    deleteDestination(btn.dataset.epId, btn.dataset.destId, btn.dataset.destName);
+                    break;
+                case 'open-transform':
+                    openTransformModal(btn.dataset.epId, btn.dataset.epName, btn.dataset.epSlug, JSON.parse(btn.dataset.epRules || 'null'));
+                    break;
+                case 'open-schema':
+                    openSchemaModal(btn.dataset.epId, btn.dataset.epName);
+                    break;
+                case 'open-add-dest':
+                    openAddDestinationModal(btn.dataset.epId, btn.dataset.epName);
+                    break;
+                case 'rotate-signing-secret':
+                    rotateSigningSecret(btn.dataset.epId, btn.dataset.epName);
+                    break;
+                case 'open-delete-ep':
+                    openDeleteEndpointModal(btn.dataset.epId, btn.dataset.epName, btn.dataset.epSlug, Number(btn.dataset.epEvents || 0));
+                    break;
+                case 'copy-text':
+                    copyToClipboard(btn.dataset.copyText || '');
+                    break;
+                case 'copy-el-text':
+                    copyToClipboard(document.getElementById(btn.dataset.targetId)?.textContent || '');
+                    break;
+                case 'copy-el-value':
+                    copyToClipboard(document.getElementById(btn.dataset.targetId)?.value || '');
+                    break;
+                case 'open-create-key':
+                    openCreateKeyModal();
+                    break;
+                case 'close-create-key':
+                    closeCreateKeyModal();
+                    break;
+                case 'submit-create-key':
+                    submitCreateKey();
+                    break;
+                case 'finish-key-creation':
+                    finishKeyCreation();
+                    break;
+                case 'revoke-api-key':
+                    revokeApiKey(btn.dataset.keyId);
+                    break;
+                case 'run-retention-sweep':
+                    triggerRetentionSweep(document.getElementById('retention-ep-select')?.value || '');
+                    break;
+                case 'init-2fa':
+                    initiateTwoFactorSetup();
+                    break;
+                case 'copy-2fa-backup':
+                    copyTwoFactorBackupCodes();
+                    break;
+                case 'print-2fa-backup':
+                    printTwoFactorBackupCodes();
+                    break;
+                case 'close-dialog':
+                    closeDialogEl(document.getElementById(btn.dataset.dialogId));
+                    break;
+                case 'close-delete-ep':
+                    closeDeleteEndpointModal();
+                    break;
+                case 'confirm-delete-ep':
+                    confirmDeleteEndpoint();
+                    break;
+                case 'close-add-dest':
+                    closeAddDestinationModal();
+                    break;
+                case 'close-transform':
+                    closeTransformModal();
+                    break;
+                case 'test-transform':
+                    testTransformRules();
+                    break;
+                case 'load-latest-sample':
+                    loadLatestEventSample();
+                    break;
+                case 'save-transform':
+                    saveTransformRules();
+                    break;
+                case 'close-schema':
+                    closeSchemaModal();
+                    break;
+                case 'reset-schema':
+                    resetSchemaBaseline();
+                    break;
+            }
+        });
     });
 
     async function pollEndpointTelemetry() {
@@ -1344,7 +1461,7 @@
                         </div>
                     </div>
                     <div>
-                        <button type="button" onclick="revokeApiKey('${encodeURIComponent(k.id)}')" class="dh-btn-crimson dh-btn-micro dh-touch">
+                        <button type="button" data-action="revoke-api-key" data-key-id="${encodeURIComponent(k.id)}" class="dh-btn-crimson dh-btn-micro dh-touch">
                             [REVOKE]
                         </button>
                     </div>
@@ -1467,10 +1584,19 @@
         clearFieldError('ep-custom-headers');
         clearFieldError('ep-transform-rules');
 
+        const epName = document.getElementById('ep-name').value.trim();
+        const epSlug = document.getElementById('ep-slug').value.trim();
+        const epTarget = document.getElementById('ep-target').value.trim();
+        if (!epName) {
+            showToast('Endpoint name cannot be blank', 'error');
+            document.getElementById('ep-name')?.focus();
+            return;
+        }
+
         const payload = {
-            name: document.getElementById('ep-name').value,
-            slug: document.getElementById('ep-slug').value,
-            target_url: document.getElementById('ep-target').value,
+            name: epName,
+            slug: epSlug,
+            target_url: epTarget,
             provider: document.getElementById('ep-provider').value,
             max_retries: parseInt(document.getElementById('ep-retries').value, 10),
             timeout_sec: parseFloat(document.getElementById('ep-timeout').value),
@@ -1628,7 +1754,16 @@
         const epId = document.getElementById('dest-ep-id').value;
         const name = document.getElementById('dest-name').value.trim();
         const targetUrl = document.getElementById('dest-target-url').value.trim();
-        if (!name || !targetUrl) return;
+        if (!name) {
+            showToast('Target name cannot be blank', 'error');
+            document.getElementById('dest-name')?.focus();
+            return;
+        }
+        if (!targetUrl) {
+            showToast('Target URL cannot be blank', 'error');
+            document.getElementById('dest-target-url')?.focus();
+            return;
+        }
 
         const payload = { name, target_url: targetUrl };
         const mtlsEnabled = document.getElementById('dest-mtls-enabled')?.checked || false;

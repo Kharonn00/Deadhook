@@ -2,6 +2,7 @@ import asyncio
 import logging
 import mimetypes
 import os
+import secrets
 from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 from fastapi import FastAPI
@@ -276,13 +277,19 @@ def _ws_connect_sources() -> str:
 
 @app.middleware("http")
 async def add_security_headers(request, call_next):
+    csp_nonce = secrets.token_urlsafe(16)
+    request.state.csp_nonce = csp_nonce
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
     connect_src = _ws_connect_sources()
-    if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/auth/")) or request.url.path in ("/docs", "/redoc", "/openapi.json"):
+    if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/guide", "/auth/")):
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.setdefault("Pragma", "no-cache")
+    elif request.url.path in ("/docs", "/redoc", "/openapi.json"):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
     if request.url.path in ("/docs", "/redoc", "/openapi.json"):
         response.headers["Content-Security-Policy"] = (
@@ -299,7 +306,7 @@ async def add_security_headers(request, call_next):
     else:
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline'; "
+            f"script-src 'self' 'nonce-{csp_nonce}'; "
             "style-src 'self' 'unsafe-inline'; "
             "font-src 'self'; "
             "img-src 'self' data: https:; "

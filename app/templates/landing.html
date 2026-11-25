@@ -377,7 +377,7 @@
     </footer>
 
     <script src="{{ static_url('js/app-core.js') }}"></script>
-    <script>
+    <script nonce="{{ csp_nonce }}">
         (function () {
             const PROVIDERS = {
                 stripe: {

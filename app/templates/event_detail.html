@@ -21,7 +21,7 @@
                 [↺ REPLAY WEBHOOK]
             </button>
             {% else %}
-            <button type="button" onclick="replayEvent('{{ event.id }}', {{ 'true' if event.status.value == 'delivered' else 'false' }})" class="dh-btn-primary dh-touch">
+            <button type="button" data-action="replay-event" data-event-id="{{ event.id }}" data-already-delivered="{{ 'true' if event.status.value == 'delivered' else 'false' }}" class="dh-btn-primary dh-touch">
                 [↺ REPLAY WEBHOOK]
             </button>
             {% endif %}
@@ -342,7 +342,7 @@
 <script id="raw-payload-source" type="application/json">{{ event.payload_text | tojson }}</script>
 <script id="transformed-payload-source" type="application/json">{{ transformed_payload_text | tojson }}</script>
 
-<script>
+<script nonce="{{ csp_nonce }}">
     (function () {
         const rawSrcEl = document.getElementById('raw-payload-source');
         const transSrcEl = document.getElementById('transformed-payload-source');

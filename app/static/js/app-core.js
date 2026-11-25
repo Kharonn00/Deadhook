@@ -768,7 +768,7 @@ function escapeHtml(str) {
                     await window.handleLogout();
                 } else {
                     await fetch('/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-                    window.location.href = '/';
+                    window.location.replace('/');
                 }
             });
         });

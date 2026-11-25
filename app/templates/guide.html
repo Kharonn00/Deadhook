@@ -27,7 +27,7 @@
             <nav aria-label="Table of Contents" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
                     <span class="dh-hud-frame-title">[INDEX // TOC]</span>
-                    <button type="button" onclick="toggleToc()" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">[show]</button>
+                    <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">[show]</button>
                 </header>
                 <div class="dh-hud-frame-body p-3">
                     <ol id="toc-list" class="hidden lg:block space-y-1.5 font-mono text-xs text-slate-300">
@@ -501,11 +501,11 @@
 
                     <!-- Provider filter tabs preserving guide-tab-btn and provider-pill hooks. -->
                     <div class="flex flex-wrap gap-2" role="group" aria-label="Filter provider presets">
-                        <button type="button" onclick="filterProvider('all')" data-provider-tab="all" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">[ALL PROVIDERS]</button>
-                        <button type="button" onclick="filterProvider('stripe')" data-provider-tab="stripe" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[STRIPE]</button>
-                        <button type="button" onclick="filterProvider('github')" data-provider-tab="github" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[GITHUB]</button>
-                        <button type="button" onclick="filterProvider('shopify')" data-provider-tab="shopify" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[SHOPIFY]</button>
-                        <button type="button" onclick="filterProvider('twilio')" data-provider-tab="twilio" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[TWILIO]</button>
+                        <button type="button" data-provider-tab="all" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">[ALL PROVIDERS]</button>
+                        <button type="button" data-provider-tab="stripe" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[STRIPE]</button>
+                        <button type="button" data-provider-tab="github" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[GITHUB]</button>
+                        <button type="button" data-provider-tab="shopify" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[SHOPIFY]</button>
+                        <button type="button" data-provider-tab="twilio" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[TWILIO]</button>
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -519,7 +519,7 @@
                             <p class="text-slate-400">Secret starts with: <code class="font-mono text-slate-200">whsec_...</code></p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "Stripe-Signature: t=1730000000,v1=&lt;sig&gt;" -d '{"type":"invoice.paid"}'</code>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
 
@@ -533,7 +533,7 @@
                             <p class="text-slate-400">Secret format: Any secret string you set in your GitHub repo webhook settings.</p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Hub-Signature-256: sha256=&lt;sig&gt;" -d '{"action":"opened"}'</code>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
 
@@ -547,7 +547,7 @@
                             <p class="text-slate-400">Secret format: Your Shopify app client secret or webhook signing secret.</p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Shopify-Hmac-Sha256: &lt;b64_sig&gt;" -d '{"id":1001}'</code>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
 
@@ -561,7 +561,7 @@
                             <p class="text-slate-400">Secret format: Your Twilio Auth Token.</p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Twilio-Signature: &lt;b64_sig&gt;" -d "MessageSid=SM123"</code>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
                     </div>
@@ -585,7 +585,7 @@
                             <div class="text-slate-400"># Forward live webhooks straight to your local app</div>
                             <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
                                 <span class="break-all">deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</span>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
 
@@ -593,7 +593,7 @@
                             <div class="text-slate-400"># Watch incoming webhook logs in your terminal (read-only)</div>
                             <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
                                 <span class="break-all">deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</span>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
 
@@ -601,7 +601,7 @@
                             <div class="text-slate-400"># Send a quick test webhook when running DeadHook locally</div>
                             <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
                                 <span class="break-all">curl -X POST http://localhost:8000/wh/&lt;slug&gt; -H "Content-Type: application/json" -d '{"event":"ping"}'</span>
-                                <button type="button" onclick="copyToClipboard(this.previousElementSibling.textContent.trim())" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
                             </div>
                         </div>
                     </div>
@@ -664,10 +664,10 @@
                         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                             <span class="font-mono text-xs uppercase tracking-[0.1em] text-white">Interactive Rule Preview</span>
                             <div class="flex flex-wrap gap-1.5" role="group" aria-label="Rule presets">
-                                <button type="button" onclick="applyPreset('rename')" id="pr-rename" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
-                                <button type="button" onclick="applyPreset('mask')" id="pr-mask" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
-                                <button type="button" onclick="applyPreset('remove')" id="pr-remove" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
-                                <button type="button" onclick="applyPreset('set')" id="pr-set" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">set</button>
+                                <button type="button" data-preset="rename" id="pr-rename" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
+                                <button type="button" data-preset="mask" id="pr-mask" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
+                                <button type="button" data-preset="remove" id="pr-remove" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
+                                <button type="button" data-preset="set" id="pr-set" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">set</button>
                             </div>
                         </div>
 
@@ -724,7 +724,7 @@
     </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
     function toggleToc() {
         const list = document.getElementById('toc-list');
         const btn = document.getElementById('toc-toggle-btn');
@@ -811,5 +811,19 @@
         });
         setActiveSection('section-1');
     })();
+
+    document.getElementById('toc-toggle-btn')?.addEventListener('click', toggleToc);
+    document.querySelectorAll('.guide-tab-btn[data-provider-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => filterProvider(btn.getAttribute('data-provider-tab')));
+    });
+    document.querySelectorAll('[data-copy-prev]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const text = btn.previousElementSibling?.textContent?.trim() || '';
+            copyToClipboard(text);
+        });
+    });
+    document.querySelectorAll('.trans-preset[data-preset]').forEach((btn) => {
+        btn.addEventListener('click', () => applyPreset(btn.getAttribute('data-preset')));
+    });
 </script>
 {% endblock %}

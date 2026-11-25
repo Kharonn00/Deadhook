@@ -25,8 +25,21 @@ from app.config import settings
 
 router = APIRouter(include_in_schema=False)
 
+def _csp_context(request: Request) -> dict:
+    return {"csp_nonce": getattr(request.state, "csp_nonce", "")}
+
+
+def _mark_no_store(response: Response) -> Response:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
 BASE_DIR = Path(__file__).resolve().parent.parent
-templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+templates = Jinja2Templates(
+    directory=str(BASE_DIR / "templates"),
+    context_processors=[_csp_context],
+)
 templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
 templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
 
@@ -205,28 +218,30 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     ep_res = await db.execute(endpoints_stmt)
     endpoints = ep_res.scalars().all()
 
-    return templates.TemplateResponse(
-        request=request,
-        name="index.html",
-        context={
-            **_common_context(),
-            "user": user,
-            "stats": {
-                "total": total_events,
-                "delivered": delivered,
-                "retrying": retrying,
-                "dead_letter": dead_letter,
-                "pending": pending,
-                "filtered": filtered,
-                "success_rate": round(success_rate, 1),
+    return _mark_no_store(
+        templates.TemplateResponse(
+            request=request,
+            name="index.html",
+            context={
+                **_common_context(),
+                "user": user,
+                "stats": {
+                    "total": total_events,
+                    "delivered": delivered,
+                    "retrying": retrying,
+                    "dead_letter": dead_letter,
+                    "pending": pending,
+                    "filtered": filtered,
+                    "success_rate": round(success_rate, 1),
+                },
+                "events": events,
+                "endpoints": endpoints,
+                "filter_status": filter_status,
+                "filter_endpoint_id": filter_endpoint_id,
+                "filter_q": filter_q,
+                "nav_active": "dashboard",
             },
-            "events": events,
-            "endpoints": endpoints,
-            "filter_status": filter_status,
-            "filter_endpoint_id": filter_endpoint_id,
-            "filter_q": filter_q,
-            "nav_active": "dashboard",
-        },
+        )
     )
 
 
@@ -396,16 +411,18 @@ async def event_detail_page(
         except Exception:
             pass
 
-    return templates.TemplateResponse(
-        request=request,
-        name="event_detail.html",
-        context={
-            **_common_context(),
-            "user": user,
-            "event": event,
-            "transformed_payload_text": transformed_payload_text,
-            "redacted_query_params": redact_query_params(event.query_params),
-        },
+    return _mark_no_store(
+        templates.TemplateResponse(
+            request=request,
+            name="event_detail.html",
+            context={
+                **_common_context(),
+                "user": user,
+                "event": event,
+                "transformed_payload_text": transformed_payload_text,
+                "redacted_query_params": redact_query_params(event.query_params),
+            },
+        )
     )
 
 
@@ -464,20 +481,22 @@ async def endpoints_page(
         for ep in endpoints
     }
 
-    return templates.TemplateResponse(
-        request=request,
-        name="endpoints.html",
-        context={
-            **_common_context(),
-            "user": user,
-            "endpoints": endpoints,
-            "endpoint_event_counts": endpoint_event_counts,
-            "endpoint_circuit_status": endpoint_circuit_status,
-            "endpoint_masked_ingest_urls": endpoint_masked_ingest_urls,
-            "schema_drift_counts": schema_drift_counts,
-            "tunnel_manager": tunnel_manager,
-            "nav_active": "endpoints",
-        },
+    return _mark_no_store(
+        templates.TemplateResponse(
+            request=request,
+            name="endpoints.html",
+            context={
+                **_common_context(),
+                "user": user,
+                "endpoints": endpoints,
+                "endpoint_event_counts": endpoint_event_counts,
+                "endpoint_circuit_status": endpoint_circuit_status,
+                "endpoint_masked_ingest_urls": endpoint_masked_ingest_urls,
+                "schema_drift_counts": schema_drift_counts,
+                "tunnel_manager": tunnel_manager,
+                "nav_active": "endpoints",
+            },
+        )
     )
 
 
@@ -522,12 +541,14 @@ async def guide_page(
     if user is None:
         return RedirectResponse(url="/login?next=/guide")
 
-    return templates.TemplateResponse(
-        request=request,
-        name="guide.html",
-        context={
-            **_common_context(),
-            "user": user,
-            "nav_active": "guide",
-        },
+    return _mark_no_store(
+        templates.TemplateResponse(
+            request=request,
+            name="guide.html",
+            context={
+                **_common_context(),
+                "user": user,
+                "nav_active": "guide",
+            },
+        )
     )

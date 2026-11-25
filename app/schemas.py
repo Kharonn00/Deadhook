@@ -17,6 +17,15 @@ def _validate_email(value: str) -> str:
     return cleaned
 
 
+def _validate_non_blank_text(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    cleaned = v.strip()
+    if not cleaned:
+        raise ValueError("Field cannot be blank")
+    return cleaned
+
+
 EmailStr = Annotated[str, AfterValidator(_validate_email)]
 
 
@@ -153,6 +162,11 @@ class EndpointCreate(EndpointBase):
         description="Outbound signature signing secret",
     )
 
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_name_non_blank(cls, v: str) -> str:
+        return _validate_non_blank_text(v) or ""
+
 
 _ENDPOINT_NON_NULLABLE_FIELDS = {
     "name",
@@ -210,6 +224,11 @@ class EndpointUpdate(BaseModel):
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
         return _validate_transformation_rules(v)
 
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_name_non_blank(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_non_blank_text(v)
+
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "EndpointUpdate":
         for field in _ENDPOINT_NON_NULLABLE_FIELDS:
@@ -266,7 +285,10 @@ class DestinationBase(BaseModel):
 
 
 class DestinationCreate(DestinationBase):
-    pass
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_name_non_blank(cls, v: str) -> str:
+        return _validate_non_blank_text(v) or ""
 
 
 _DESTINATION_NON_NULLABLE_FIELDS = {"name", "target_url", "is_active", "mtls_enabled"}
@@ -292,6 +314,11 @@ class DestinationUpdate(BaseModel):
     @classmethod
     def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
         return _validate_transformation_rules(v)
+
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_name_non_blank(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_non_blank_text(v)
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "DestinationUpdate":
@@ -467,6 +494,11 @@ class UserResponse(BaseModel):
 
 class ApiKeyCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
+
+    @field_validator("name", mode="after")
+    @classmethod
+    def validate_name_non_blank(cls, v: str) -> str:
+        return _validate_non_blank_text(v) or ""
 
 
 class ApiKeyCreatedResponse(BaseModel):

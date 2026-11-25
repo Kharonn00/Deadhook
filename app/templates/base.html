@@ -90,11 +90,11 @@
 
             <div class="p-3 border-t border-white/[0.08] space-y-2.5">
                 {% if user.plan == 'pro' %}
-                <button type="button" onclick="openPortal()" class="w-full dh-badge dh-badge--violet justify-center py-2 cursor-pointer hover:opacity-90">
+                <button type="button" data-action="open-portal" class="w-full dh-badge dh-badge--violet justify-center py-2 cursor-pointer hover:opacity-90">
                     PRO PLAN · Billing
                 </button>
                 {% else %}
-                <button type="button" onclick="startCheckout()" class="w-full dh-btn-primary text-xs">
+                <button type="button" data-action="start-checkout" class="w-full dh-btn-primary text-xs">
                     Upgrade Pro · $19/mo
                 </button>
                 {% endif %}
@@ -140,7 +140,7 @@
                         Resend verification email
                     </button>
                 </div>
-                <script>
+                <script nonce="{{ csp_nonce }}">
                     (function () {
                         const btn = document.getElementById('resend-verify-btn');
                         if (!btn) return;

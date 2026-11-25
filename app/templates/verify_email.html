@@ -41,7 +41,7 @@
 </div>
 
 {% if token %}
-<script>
+<script nonce="{{ csp_nonce }}">
     (function () {
         const form = document.getElementById('verify-email-form');
         const tokenInput = document.getElementById('verify-token');

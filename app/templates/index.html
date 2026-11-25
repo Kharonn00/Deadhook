@@ -18,10 +18,10 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
-            <button id="dashboard-refresh-btn" type="button" onclick="refreshDashboard()" class="dh-btn-ghost dh-touch">
+            <button id="dashboard-refresh-btn" type="button" data-action="refresh-dashboard" class="dh-btn-ghost dh-touch">
                 Refresh
             </button>
-            <button id="batch-replay-btn" type="button" onclick="openDlqDialog()" {% if stats.dead_letter == 0 %}hidden{% endif %} class="dh-btn-amber dh-touch">
+            <button id="batch-replay-btn" type="button" data-action="open-dlq-dialog" {% if stats.dead_letter == 0 %}hidden{% endif %} class="dh-btn-amber dh-touch">
                 Release DLQ (<span id="batch-dlq-count" class="tabular-nums">{{ stats.dead_letter }}</span>)
             </button>
             <a href="/endpoints-ui" class="dh-btn-primary dh-touch">
@@ -90,18 +90,22 @@
                 {% endfor %}
             </div>
 
-            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <label for="filter-endpoint" class="dh-sr-only">Filter by endpoint</label>
-                <select id="filter-endpoint" name="endpoint_id" class="dh-select text-xs font-mono sm:w-48">
-                    <option value="">All Endpoints</option>
-                    {% for ep in endpoints %}
-                    <option value="{{ ep.id }}" {% if filter_endpoint_id == ep.id %}selected{% endif %}>{{ ep.name }}</option>
-                    {% endfor %}
-                </select>
+            <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0 max-w-full">
+                <div class="min-w-0 w-full sm:w-48 max-w-full">
+                    <label for="filter-endpoint" class="dh-sr-only">Filter by endpoint</label>
+                    <select id="filter-endpoint" name="endpoint_id" class="dh-select text-xs font-mono w-full max-w-full min-w-0">
+                        <option value="">All Endpoints</option>
+                        {% for ep in endpoints %}
+                        <option value="{{ ep.id }}" {% if filter_endpoint_id == ep.id %}selected{% endif %}>{{ ep.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
 
-                <label for="filter-q" class="dh-sr-only">Search event ID</label>
-                <input id="filter-q" name="q" type="search" value="{{ filter_q }}" placeholder="Search evt_..."
-                       class="dh-input text-xs font-mono sm:w-48" spellcheck="false" />
+                <div class="min-w-0 w-full sm:w-48 max-w-full">
+                    <label for="filter-q" class="dh-sr-only">Search event ID</label>
+                    <input id="filter-q" name="q" type="search" value="{{ filter_q }}" placeholder="Search evt_..."
+                           class="dh-input text-xs font-mono w-full max-w-full min-w-0" spellcheck="false" />
+                </div>
 
                 {% if filter_status %}
                 <input type="hidden" name="status" value="{{ filter_status }}" />
@@ -131,7 +135,7 @@
                 {% for evt in events %}
                 <tr id="event-row-{{ evt.id }}" data-event-id="{{ evt.id }}" data-status="{{ evt.status.value }}">
                     <th scope="row" class="font-mono text-xs text-cyan-300 whitespace-nowrap">
-                        <button type="button" onclick="DeadHookHud.openEventDrawer('{{ evt.id }}')"
+                        <button type="button" data-action="open-event-drawer" data-event-id="{{ evt.id }}"
                                 class="dh-touch hover:underline text-left font-mono font-semibold text-cyan-300 min-h-[36px] inline-flex items-center">
                             {{ evt.id }}
                         </button>
@@ -166,7 +170,7 @@
                     </td>
                     <td data-label="Actions" class="text-right">
                         <div class="inline-flex items-center justify-end gap-1.5">
-                            <button type="button" onclick="DeadHookHud.openEventDrawer('{{ evt.id }}')" class="dh-btn-ghost dh-btn-micro dh-touch">
+                            <button type="button" data-action="open-event-drawer" data-event-id="{{ evt.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">
                                 Inspect
                             </button>
                             {% if evt.is_duplicate %}
@@ -174,7 +178,7 @@
                                 Replay
                             </button>
                             {% else %}
-                            <button type="button" onclick="replayEvent('{{ evt.id }}', {{ 'true' if evt.status.value == 'delivered' else 'false' }})"
+                            <button type="button" data-action="replay-event" data-event-id="{{ evt.id }}" data-already-delivered="{{ 'true' if evt.status.value == 'delivered' else 'false' }}"
                                     class="dh-btn-amber dh-btn-micro dh-touch">
                                 Replay
                             </button>
@@ -249,7 +253,7 @@
     </div>
 </dialog>
 
-<script>
+<script nonce="{{ csp_nonce }}">
     (function () {
         function buildDashboardFilterUrl(overrides = {}) {
             const params = new URLSearchParams(window.location.search);
@@ -306,6 +310,8 @@
         window.openDlqDialog = function () {
             if (dlqDialog && !dlqDialog.open) dlqDialog.showModal();
         };
+        document.getElementById('dashboard-refresh-btn')?.addEventListener('click', () => window.refreshDashboard());
+        document.getElementById('batch-replay-btn')?.addEventListener('click', () => window.openDlqDialog());
         document.getElementById('dlq-cancel-btn')?.addEventListener('click', () => dlqDialog?.close());
         document.getElementById('dlq-batch-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();

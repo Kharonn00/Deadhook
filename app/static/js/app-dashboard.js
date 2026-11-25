@@ -76,12 +76,39 @@ async function handleLogout() {
             }
         });
         if (res.ok) {
-            window.location.href = '/';
+            window.location.replace('/');
             return;
         }
     } catch (err) { /* Fall back to the home page. */ }
-    window.location.href = '/';
+    window.location.replace('/');
 }
+
+window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+        window.location.reload();
+    }
+});
+
+document.addEventListener('click', (event) => {
+    const actionEl = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+    if (!actionEl) return;
+    const action = actionEl.getAttribute('data-action');
+    if (action === 'open-portal') {
+        openPortal();
+    } else if (action === 'start-checkout') {
+        startCheckout();
+    } else if (action === 'replay-event') {
+        const eventId = actionEl.getAttribute('data-event-id');
+        if (eventId) {
+            replayEvent(eventId, actionEl.getAttribute('data-already-delivered') === 'true');
+        }
+    } else if (action === 'open-event-drawer') {
+        const eventId = actionEl.getAttribute('data-event-id');
+        if (eventId && window.DeadHookHud && typeof window.DeadHookHud.openEventDrawer === 'function') {
+            window.DeadHookHud.openEventDrawer(eventId);
+        }
+    }
+});
 
 async function startCheckout() {
     try {
