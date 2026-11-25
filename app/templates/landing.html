@@ -4,22 +4,22 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="view-transition" content="same-origin">
-    <title>DeadHook — Webhook Buffer, Retry Proxy &amp; Dead-Letter Queue</title>
-    <meta name="description" content="DeadHook buffers raw webhook bytes at the edge, verifies provider HMAC signatures, and recovers failed deliveries with deterministic DLQ replay.">
+    <title>DeadHook — Catch, Retry, and Replay Webhooks Safely</title>
+    <meta name="description" content="DeadHook catches incoming webhooks, checks that they are real, saves them safely, and retries failed deliveries automatically.">
     <meta name="robots" content="index,follow">
     <link rel="canonical" href="{{ base_url }}{{ request.url.path }}">
     <meta name="theme-color" content="#090A0F">
     <meta name="color-scheme" content="dark">
     <meta property="og:site_name" content="DeadHook">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="DeadHook — Webhook Buffer, Retry Proxy &amp; Dead-Letter Queue">
-    <meta property="og:description" content="DeadHook buffers raw webhook bytes at the edge, verifies provider HMAC signatures, and recovers failed deliveries with deterministic DLQ replay.">
+    <meta property="og:title" content="DeadHook — Catch, Retry, and Replay Webhooks Safely">
+    <meta property="og:description" content="DeadHook catches incoming webhooks, checks that they are real, saves them safely, and retries failed deliveries automatically.">
     <meta property="og:url" content="{{ base_url }}{{ request.url.path }}">
     <meta name="twitter:card" content="summary_large_image">
     <meta property="og:image" content="{{ base_url }}/static/og-image.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="DeadHook: buffer, retry, and replay webhooks">
+    <meta property="og:image:alt" content="DeadHook: catch, retry, and replay webhooks">
     <meta name="twitter:image" content="{{ base_url }}/static/og-image.png">
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
@@ -35,7 +35,7 @@
     {"@type": "Organization", "name": "DeadHook", "url": base_url, "logo": base_url ~ "/static/apple-touch-icon.png"},
     {"@type": "WebSite", "name": "DeadHook", "url": base_url},
     {"@type": "SoftwareApplication", "name": "DeadHook", "applicationCategory": "DeveloperApplication", "operatingSystem": "Web",
-     "description": "Webhook buffer, retry proxy, and dead-letter queue."}
+     "description": "Webhook buffer, automatic retry proxy, and dead-letter queue."}
   ]
 } | tojson }}
     </script>
@@ -59,15 +59,15 @@
             </a>
 
             <nav aria-label="Primary" class="flex items-center gap-2 sm:gap-4 font-mono text-xs">
-                <a href="#pipeline" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Pipeline</a>
-                <a href="#features" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Architecture</a>
+                <a href="#pipeline" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">How It Works</a>
+                <a href="#features" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Features</a>
                 <a href="#pricing" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Pricing</a>
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">API Docs ↗</a>
                 {% endif %}
                 <a href="/login" class="inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition whitespace-nowrap">Log In</a>
                 <a href="/register" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs">
-                    <span class="hidden sm:inline">Start Buffering Free</span>
+                    <span class="hidden sm:inline">Start Free</span>
                     <span class="sm:hidden">Start Free</span>
                 </a>
             </nav>
@@ -82,23 +82,23 @@
                 <div class="lg:col-span-5 space-y-6">
                     <div class="inline-flex items-center gap-2 dh-badge dh-badge--cyan">
                         <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                        <span>INGRESS BUFFER // BYTE-EXACT PROXY</span>
+                        <span>SAFE WEBHOOK CATCHER</span>
                     </div>
 
                     <h1 class="font-bold tracking-tight text-white leading-[1.08]" style="font-size: clamp(2rem, 1.4rem + 2.5vw, 3.35rem);">
-                        Never drop a webhook during deploys again.
+                        Never lose a webhook when your server goes down.
                     </h1>
 
                     <p class="text-base sm:text-lg text-slate-300 leading-relaxed">
-                        Catch third-party webhooks in a durable AES-256-GCM buffer, verify HMAC signatures at the edge, retry with bounded jitter, and replay dead-lettered events in one click.
+                        DeadHook catches incoming webhooks, checks that they are real, and saves them safely. If your app is offline, DeadHook tries again later. You can resend failed events with one click.
                     </p>
 
                     <div class="flex flex-wrap items-center gap-3 pt-1">
                         <a href="/register" class="dh-btn-primary dh-touch px-5 py-3 text-xs sm:text-sm">
-                            Start Buffering Free
+                            Start Free
                         </a>
                         <a href="#simulator" id="sim-locate-btn" class="dh-btn-ghost dh-touch px-5 py-3 text-xs sm:text-sm">
-                            <span>Interactive Sandbox</span>
+                            <span>Try Live Demo</span>
                             <span class="dh-locate-arrow dh-locate-arrow--desktop" aria-hidden="true">→</span>
                             <span class="dh-locate-arrow dh-locate-arrow--mobile" aria-hidden="true">↓</span>
                         </a>
@@ -106,15 +106,15 @@
 
                     <dl class="grid grid-cols-3 gap-4 pt-4 border-t border-white/[0.08] font-mono">
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Ack Latency</dt>
+                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Reply Speed</dt>
                             <dd class="text-lg font-bold text-cyan-300 tabular-nums mt-0.5">&lt;30 ms</dd>
                         </div>
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Payload</dt>
-                            <dd class="text-lg font-bold text-white tabular-nums mt-0.5">Raw BLOB</dd>
+                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Saved Format</dt>
+                            <dd class="text-lg font-bold text-white tabular-nums mt-0.5">Exact Copy</dd>
                         </div>
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">At Rest</dt>
+                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Storage Lock</dt>
                             <dd class="text-lg font-bold text-emerald-300 tabular-nums mt-0.5">AES-256</dd>
                         </div>
                     </dl>
@@ -125,9 +125,9 @@
                     <div class="dh-hud-frame-head flex-wrap">
                         <div class="flex items-center gap-2">
                             <span id="sim-dot" class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                            <span class="dh-hud-frame-title">LIVE WEBHOOK SIMULATOR // INTERACTIVE</span>
+                            <span class="dh-hud-frame-title">INTERACTIVE WEBHOOK DEMO</span>
                         </div>
-                        <span id="sim-status-pill" class="dh-badge dh-badge--emerald">IDLE // READY</span>
+                        <span id="sim-status-pill" class="dh-badge dh-badge--emerald">READY</span>
                     </div>
 
                     <div class="p-4 sm:p-5 space-y-4">
@@ -141,10 +141,10 @@
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <button type="button" id="sim-trigger-503" class="dh-btn-amber dh-btn-micro dh-touch">
-                                    Simulate 503 Failure
+                                    Test Server Crash (503)
                                 </button>
                                 <button type="button" id="sim-replay-btn" disabled class="dh-btn-primary dh-btn-micro dh-touch">
-                                    Replay Event
+                                    Resend Event
                                 </button>
                             </div>
                         </div>
@@ -164,33 +164,33 @@
                         <!-- Live Signal Flow Strip -->
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]" aria-live="polite">
                             <div id="sim-step-1" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">01 // INGRESS</div>
+                                <div class="text-slate-400">01 // RECEIVE</div>
                                 <div class="text-white font-semibold mt-1">202 Accepted</div>
                             </div>
                             <div id="sim-step-2" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">02 // BUFFER</div>
-                                <div class="text-white font-semibold mt-1">AES-256-GCM</div>
+                                <div class="text-slate-400">02 // SAVE</div>
+                                <div class="text-white font-semibold mt-1">Locked (AES-256)</div>
                             </div>
                             <div id="sim-step-3" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">03 // TARGET</div>
-                                <div id="sim-step-3-val" class="text-slate-300 font-semibold mt-1">Awaiting...</div>
+                                <div class="text-slate-400">03 // YOUR APP</div>
+                                <div id="sim-step-3-val" class="text-slate-300 font-semibold mt-1">Waiting...</div>
                             </div>
                             <div id="sim-step-4" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">04 // STATE</div>
-                                <div id="sim-step-4-val" class="text-emerald-300 font-semibold mt-1">Standby</div>
+                                <div class="text-slate-400">04 // RESULT</div>
+                                <div id="sim-step-4-val" class="text-emerald-300 font-semibold mt-1">Ready</div>
                             </div>
                         </div>
 
                         <!-- Raw Headers & JSON Inspector -->
                         <div class="dh-code-viewer">
                             <div class="dh-code-viewer-head">
-                                <span id="sim-header-label">HEADERS // Stripe-Signature (HMAC-SHA256)</span>
-                                <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">[REVEAL SECRET]</button>
+                                <span id="sim-header-label">SECURITY HEADER // Stripe-Signature</span>
+                                <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">[SHOW SECRET]</button>
                             </div>
                             <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-[11px] space-y-1 bg-[#090A0F]/60">
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400" id="sim-sig-key">Stripe-Signature</span>
-                                    <span class="text-slate-300 break-all" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• [MASKED]</span>
+                                    <span class="text-slate-300 break-all" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• [HIDDEN]</span>
                                 </div>
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400">X-DeadHook-Event-ID</span>
@@ -201,12 +201,12 @@
                         </div>
 
                         <!-- Live Telemetry Event Log -->
-                        <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="Simulated webhook telemetry log">
+                        <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="Simulated webhook activity log">
                             <div class="dh-sim-log-row">
                                 <span class="text-cyan-300 font-semibold shrink-0">[READY]</span>
                                 <span class="text-slate-300 truncate flex-1">
-                                    <span class="dh-sr-only">Edge verifier standby · Click Simulate 503 Failure to test DLQ recovery</span>
-                                    <span id="sim-initial-log-text" data-sim-log-visual="true" aria-hidden="true">Edge verifier standby · Click Simulate 503 Failure to test DLQ recovery</span>
+                                    <span class="dh-sr-only">Demo is ready. Click Test Server Crash (503) to see how DeadHook saves a failed webhook.</span>
+                                    <span id="sim-initial-log-text" data-sim-log-visual="true" aria-hidden="true">Demo is ready. Click Test Server Crash (503) to see how DeadHook saves a failed webhook.</span>
                                 </span>
                                 <span class="text-slate-400 tabular-nums shrink-0">0 ms</span>
                             </div>
@@ -216,13 +216,13 @@
             </div>
         </section>
 
-        <!-- Architectural Flow Section -->
+        <!-- How It Works Section -->
         <section id="pipeline" class="border-y border-white/[0.08] bg-[#0D1017]/60 py-14 sm:py-20">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="max-w-2xl space-y-2">
-                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Architecture // Signal Pipeline</div>
-                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Deterministic delivery from ingress to replay</h2>
-                    <p class="text-sm sm:text-base text-slate-300">Inspect each stage of the DeadHook execution path. Click a stage to view its guarantees.</p>
+                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">How It Works // 5 Steps</div>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">How DeadHook protects every webhook</h2>
+                    <p class="text-sm sm:text-base text-slate-300">Click each step below to see what DeadHook does with your data.</p>
                 </div>
 
                 <div class="dh-pipe-rail" aria-hidden="true">
@@ -231,37 +231,37 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="Pipeline stages">
                     <button type="button" id="pipe-tab-0" role="tab" aria-selected="true" tabindex="0" data-pipe-stage="0" style="--dh-delay: 0ms;" class="dh-card dh-reveal p-4 text-left border-cyan-400/50 bg-cyan-500/[0.06]">
-                        <div class="font-mono text-[11px] text-cyan-300">01 // PROVIDER</div>
-                        <div class="font-semibold text-white mt-1">Inbound Emitter</div>
+                        <div class="font-mono text-[11px] text-cyan-300">01 // RECEIVE</div>
+                        <div class="font-semibold text-white mt-1">Catch Message</div>
                         <div class="text-xs text-slate-400 mt-1">Stripe, Shopify, GitHub, Twilio, Custom</div>
                     </button>
                     <button type="button" id="pipe-tab-1" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="1" style="--dh-delay: 60ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">02 // INGRESS</div>
-                        <div class="font-semibold text-white mt-1">Verified Ingress</div>
-                        <div class="text-xs text-slate-400 mt-1">Timing-safe HMAC + 1MB stream cap</div>
+                        <div class="font-mono text-[11px] text-slate-400">02 // CHECK</div>
+                        <div class="font-semibold text-white mt-1">Verify Sender</div>
+                        <div class="text-xs text-slate-400 mt-1">Check signature + 1 MB size limit</div>
                     </button>
                     <button type="button" id="pipe-tab-2" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="2" style="--dh-delay: 120ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">03 // BUFFER</div>
-                        <div class="font-semibold text-white mt-1">Durable Buffer</div>
-                        <div class="text-xs text-slate-400 mt-1">Raw BLOB + AES-256-GCM at rest</div>
+                        <div class="font-mono text-[11px] text-slate-400">03 // SAVE</div>
+                        <div class="font-semibold text-white mt-1">Lock and Store</div>
+                        <div class="text-xs text-slate-400 mt-1">Exact copy + AES-256 lock</div>
                     </button>
                     <button type="button" id="pipe-tab-3" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="3" style="--dh-delay: 180ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">04 // WORKER</div>
-                        <div class="font-semibold text-white mt-1">Bounded Retry</div>
-                        <div class="text-xs text-slate-400 mt-1">Exponential backoff + full jitter</div>
+                        <div class="font-mono text-[11px] text-slate-400">04 // RETRY</div>
+                        <div class="font-semibold text-white mt-1">Auto Retry</div>
+                        <div class="text-xs text-slate-400 mt-1">Smart wait times between tries</div>
                     </button>
                     <button type="button" id="pipe-tab-4" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="4" style="--dh-delay: 240ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">05 // TRIAGE</div>
-                        <div class="font-semibold text-white mt-1">Target / DLQ</div>
-                        <div class="text-xs text-slate-400 mt-1">Circuit breaker + one-click replay</div>
+                        <div class="font-mono text-[11px] text-slate-400">05 // RECOVER</div>
+                        <div class="font-semibold text-white mt-1">Resend Later</div>
+                        <div class="text-xs text-slate-400 mt-1">Pause on errors + one-click resend</div>
                     </button>
                 </div>
 
                 <div id="pipe-detail" role="tabpanel" tabindex="0" aria-labelledby="pipe-tab-0" class="dh-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div class="space-y-1.5">
-                        <div id="pipe-detail-tag" class="font-mono text-xs text-cyan-300">[STAGE 01 // INBOUND EMITTER]</div>
-                        <h3 id="pipe-detail-title" class="text-lg font-bold text-white">Accepts raw HTTP bytes without JSON re-serialization</h3>
-                        <p id="pipe-detail-desc" class="text-sm text-slate-300 max-w-3xl">DeadHook captures the exact byte sequence from the upstream emitter so downstream HMAC verification never breaks from whitespace or key-order drift.</p>
+                        <div id="pipe-detail-tag" class="font-mono text-xs text-cyan-300">[STEP 01 // CATCH MESSAGE]</div>
+                        <h3 id="pipe-detail-title" class="text-lg font-bold text-white">Keeps an exact copy of every message</h3>
+                        <p id="pipe-detail-desc" class="text-sm text-slate-300 max-w-3xl">DeadHook saves the exact message bytes from the sender. It does not change spaces or key order, so security checks on your server still pass.</p>
                     </div>
                     <span id="pipe-detail-badge" class="dh-badge dh-badge--cyan shrink-0">202 ACCEPTED</span>
                 </div>
@@ -271,45 +271,45 @@
         <!-- Bento Feature & Trust Grid -->
         <section id="features" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-8">
             <div class="max-w-2xl space-y-2">
-                <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Capabilities // Production Invariants</div>
-                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Built for zero-loss webhook infrastructure</h2>
+                <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Features // Built for Safety</div>
+                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Tools that keep your webhooks safe</h2>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--cyan">PROVIDER VERIFIERS</span>
-                    <h3 class="text-lg font-bold text-white">Stripe, Shopify, GitHub, Twilio</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Edge signature verification with timing-safe comparison. Invalid or spoofed payloads are rejected before hitting your origin.</p>
+                    <span class="dh-badge dh-badge--cyan">SENDER CHECKS</span>
+                    <h3 class="text-lg font-bold text-white">Block fake messages</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">DeadHook checks signatures from Stripe, Shopify, GitHub, and Twilio. It drops fake requests before they reach your server.</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--violet">SCHEMA DRIFT DIFFING</span>
-                    <h3 class="text-lg font-bold text-white">Catch silent payload changes</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Background workers fingerprint JSON and form-encoded fields without storing values—alerting on added, removed, or type-changed keys.</p>
+                    <span class="dh-badge dh-badge--violet">DATA WATCH</span>
+                    <h3 class="text-lg font-bold text-white">Spot data changes early</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">DeadHook watches field names and types without reading private values. It warns you when a sender adds, removes, or changes a field.</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--emerald">IDEMPOTENCY &amp; REPLAY</span>
-                    <h3 class="text-lg font-bold text-white">Safe deduplication &amp; batch DLQ</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Deduplicate by provider header, JSON path, or SHA-256 payload hash. Replay single events or pace-limited DLQ batches safely.</p>
+                    <span class="dh-badge dh-badge--emerald">NO DUPLICATES</span>
+                    <h3 class="text-lg font-bold text-white">Stop duplicate events</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">Spot repeat messages by header, data key, or content check. Resend one failed event or a whole batch safely.</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--amber">CIRCUIT BREAKER</span>
-                    <h3 class="text-lg font-bold text-white">Flapping protection &amp; leases</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Automatic <code class="font-mono text-amber-300">CLOSED → OPEN → HALF_OPEN</code> circuit breakers with escalating cooldowns protect struggling downstream services.</p>
+                    <span class="dh-badge dh-badge--amber">OVERLOAD GUARD</span>
+                    <h3 class="text-lg font-bold text-white">Protect slow servers</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">When your server fails many times, DeadHook pauses delivery automatically. It tests again later so your server can recover.</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--crimson">ZERO-TRUST EGRESS</span>
-                    <h3 class="text-lg font-bold text-white">SSRF IP pinning &amp; mTLS</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">DNS resolution pins public IPs and blocks private/metadata CIDRs. Supports encrypted egress proxies and mutual TLS client certificates.</p>
+                    <span class="dh-badge dh-badge--crimson">SAFE DELIVERY</span>
+                    <h3 class="text-lg font-bold text-white">Block unsafe targets</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">DeadHook checks server addresses and blocks private network targets. It also supports locked proxies and client certificates.</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--muted">CLI TUNNEL</span>
-                    <h3 class="text-lg font-bold text-white">Localhost WebSocket forwarding</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Stream production webhooks straight to <code class="font-mono text-cyan-300">localhost:3000</code> with <code class="font-mono text-cyan-300">deadhook listen</code> and <code class="font-mono text-cyan-300">deadhook tail</code>.</p>
+                    <span class="dh-badge dh-badge--muted">LOCAL TESTING</span>
+                    <h3 class="text-lg font-bold text-white">Test on your own computer</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">Send live webhooks directly to <code class="font-mono text-cyan-300">localhost:3000</code> with <code class="font-mono text-cyan-300">deadhook listen</code> and <code class="font-mono text-cyan-300">deadhook tail</code>.</p>
                 </article>
             </div>
         </section>
@@ -318,23 +318,23 @@
         <section id="pricing" class="border-t border-white/[0.08] bg-[#0D1017]/60 py-14 sm:py-20">
             <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="text-center space-y-2">
-                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Pricing // Predictable Limits</div>
-                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Start free. Scale when your traffic demands it.</h2>
+                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Pricing // Simple Plans</div>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Start free. Upgrade when you grow.</h2>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div class="dh-card dh-reveal p-6 sm:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
                         <div class="space-y-3">
-                            <span class="dh-badge dh-badge--muted">FREE // DEVELOPER</span>
+                            <span class="dh-badge dh-badge--muted">FREE // STARTER</span>
                             <div class="flex items-baseline gap-1">
                                 <span class="text-4xl font-bold text-white tabular-nums">$0</span>
                                 <span class="font-mono text-xs text-slate-400">/ month</span>
                             </div>
-                            <p class="text-sm text-slate-300">Full HMAC verification, AES-256-GCM buffering, and manual DLQ replay for side projects and staging.</p>
+                            <p class="text-sm text-slate-300">Includes sender checks, locked storage, and one-click resend for small apps and test projects.</p>
                             <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
-                                <li>• {{ "{:,}".format(free_daily_quota | default(1000)) }} webhooks/day · {{ (free_delivered_days | default(1)) * 24 }}h delivered · {{ free_dlq_days | default(7) }}d DLQ</li>
-                                <li>• All provider verifiers + CLI tunnel</li>
-                                <li>• Payload inspector &amp; secret masking</li>
+                                <li>• {{ "{:,}".format(free_daily_quota | default(1000)) }} webhooks/day · {{ (free_delivered_days | default(1)) * 24 }}h delivered · {{ free_dlq_days | default(7) }}d failed queue</li>
+                                <li>• All sender checks + local CLI test tool</li>
+                                <li>• Message viewer + hidden secrets</li>
                             </ul>
                         </div>
                         <a href="/register" class="dh-btn-ghost dh-touch w-full">Create Free Account</a>
@@ -342,19 +342,19 @@
 
                     <div class="dh-card dh-reveal p-6 sm:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
                         <div class="space-y-3">
-                            <span class="dh-badge dh-badge--cyan">PRO // PRODUCTION</span>
+                            <span class="dh-badge dh-badge--cyan">PRO // LIVE APPS</span>
                             <div class="flex items-baseline gap-1">
                                 <span class="text-4xl font-bold text-white tabular-nums">$19</span>
                                 <span class="font-mono text-xs text-slate-400">/ month</span>
                             </div>
-                            <p class="text-sm text-slate-300">Extended retention, multi-destination fan-out, declarative transforms, and mTLS / egress proxy support.</p>
+                            <p class="text-sm text-slate-300">Longer history, send to multiple URLs, edit data rules, and private proxy or certificate support.</p>
                             <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
-                                <li>• {{ "{:,}".format(pro_daily_quota | default(50000)) }} webhooks/day · {{ pro_delivered_days | default(14) }}d delivered · {{ pro_dlq_days | default(90) }}d DLQ</li>
-                                <li>• Multi-destination fan-out &amp; transforms</li>
-                                <li>• Schema drift alerts &amp; priority worker pool</li>
+                                <li>• {{ "{:,}".format(pro_daily_quota | default(50000)) }} webhooks/day · {{ pro_delivered_days | default(14) }}d delivered · {{ pro_dlq_days | default(90) }}d failed queue</li>
+                                <li>• Send to many URLs + edit message data</li>
+                                <li>• Data change alerts + faster delivery queue</li>
                             </ul>
                         </div>
-                        <a href="/register" class="dh-btn-primary dh-touch w-full">Start Pro Trial</a>
+                        <a href="/register" class="dh-btn-primary dh-touch w-full">Start Pro Plan</a>
                     </div>
                 </div>
             </div>
@@ -364,7 +364,7 @@
     <footer class="relative z-10 border-t border-white/[0.08] py-6 px-4 sm:px-6 lg:px-8 font-mono text-xs text-slate-400 bg-[#090A0F]"
             style="padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span>DEADHOOK // PRECISION WEBHOOK BUFFER &amp; DLQ</span>
+            <span>DEADHOOK // SAFE WEBHOOK CATCHER &amp; RETRY TOOL</span>
             <div class="flex items-center gap-4">
                 <a href="/privacy" class="hover:text-cyan-300 transition">Privacy</a>
                 <a href="/terms" class="hover:text-cyan-300 transition">Terms</a>
@@ -381,30 +381,30 @@
         (function () {
             const PROVIDERS = {
                 stripe: {
-                    label: 'HEADERS // Stripe-Signature (HMAC-SHA256)',
+                    label: 'SECURITY HEADER // Stripe-Signature',
                     sigKey: 'Stripe-Signature',
-                    sigMasked: 't=1731790381,v1=•••••••••••••••• [MASKED]',
+                    sigMasked: 't=1731790381,v1=•••••••••••••••• [HIDDEN]',
                     sigRaw: 't=1731790381,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd',
                     payload: { id: 'evt_3Q9kL2eZvKYlo2C01', type: 'invoice.payment_succeeded', data: { object: { customer: 'cus_R2m9x', amount_paid: 4900, currency: 'usd' } } }
                 },
                 shopify: {
-                    label: 'HEADERS // X-Shopify-Hmac-Sha256',
+                    label: 'SECURITY HEADER // X-Shopify-Hmac-Sha256',
                     sigKey: 'X-Shopify-Hmac-Sha256',
-                    sigMasked: '•••••••••••••••• [MASKED]',
+                    sigMasked: '•••••••••••••••• [HIDDEN]',
                     sigRaw: '9mQ2vL8pT4xK7nR1wB6zF3jH5yD0cA8sE2uG4iM6oP0=',
                     payload: { id: 5910283741, topic: 'orders/paid', shop_domain: 'acme-gear.myshopify.com', total_price: '129.00', currency: 'USD' }
                 },
                 github: {
-                    label: 'HEADERS // X-Hub-Signature-256',
+                    label: 'SECURITY HEADER // X-Hub-Signature-256',
                     sigKey: 'X-Hub-Signature-256',
-                    sigMasked: 'sha256=•••••••••••••••• [MASKED]',
+                    sigMasked: 'sha256=•••••••••••••••• [HIDDEN]',
                     sigRaw: 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17',
                     payload: { action: 'completed', repository: { full_name: 'deadhook/core-api' }, workflow_run: { conclusion: 'success', head_branch: 'main' } }
                 },
                 twilio: {
-                    label: 'HEADERS // X-Twilio-Signature (HMAC-SHA1)',
+                    label: 'SECURITY HEADER // X-Twilio-Signature',
                     sigKey: 'X-Twilio-Signature',
-                    sigMasked: '•••••••••••••••• [MASKED]',
+                    sigMasked: '•••••••••••••••• [HIDDEN]',
                     sigRaw: 'RSOYDt4T1cUTdK1PDd93/VVr8B8=',
                     payload: { MessageSid: 'SM8f2c19a0b4e', MessageStatus: 'delivered', To: '+15550199', From: '+15550100' }
                 }
@@ -687,7 +687,7 @@
                         }
                         if (statusFlashTimer !== null) window.clearTimeout(statusFlashTimer);
                         statusPill.className = 'dh-badge dh-badge--cyan';
-                        statusPill.textContent = 'SANDBOX // ACTIVE HERE';
+                        statusPill.textContent = 'DEMO // ACTIVE HERE';
                         statusFlashTimer = window.setTimeout(() => {
                             clearStatusFlash(true);
                         }, 1400);
@@ -721,7 +721,7 @@
             revealBtn.addEventListener('click', () => {
                 revealed = !revealed;
                 revealBtn.setAttribute('aria-pressed', String(revealed));
-                revealBtn.textContent = revealed ? '[MASK SECRET]' : '[REVEAL SECRET]';
+                revealBtn.textContent = revealed ? '[HIDE SECRET]' : '[SHOW SECRET]';
                 renderProvider(false);
             });
 
@@ -732,26 +732,26 @@
                 if (simConduit) simConduit.setAttribute('data-flow-state', 'error');
                 simDot.setAttribute('data-state', 'error');
                 statusPill.className = 'dh-badge dh-badge--crimson';
-                statusPill.textContent = '503 ORIGIN FAILURE';
+                statusPill.textContent = '503 APP OFFLINE';
                 step3Val.className = 'text-rose-300 font-semibold mt-1';
-                step3Val.textContent = '503 Unavailable';
+                step3Val.textContent = '503 Error';
                 step4Val.className = 'text-amber-300 font-semibold mt-1';
-                step4Val.textContent = 'Buffering (Backoff)';
+                step4Val.textContent = 'Saving (Wait)';
                 pulseNode(step3, 'dh-step-node--error');
-                appendSimLog('503 ERR', `POST /wh/${currentProvider} -> origin deploy lock`, 'text-rose-300', '41 ms');
+                appendSimLog('503 ERR', `POST /wh/${currentProvider} -> your app did not reply`, 'text-rose-300', '41 ms');
 
                 const completeBuffering = () => {
                     if (simConduit) simConduit.setAttribute('data-flow-state', 'backoff');
                     pulseNode(step2, 'dh-step-node--warn');
                     pulseNode(step4, 'dh-step-node--error');
                     if (window.DeadHookHud?.scramble) {
-                        window.DeadHookHud.scramble(statusPill, 'DLQ FAILED // 503', 180);
+                        window.DeadHookHud.scramble(statusPill, 'SAVED // 503', 180);
                     } else {
-                        statusPill.textContent = 'DLQ FAILED // 503';
+                        statusPill.textContent = 'SAVED // 503';
                     }
                     step4Val.className = 'text-rose-300 font-semibold mt-1';
-                    step4Val.textContent = 'DLQ Stasis (Safe)';
-                    appendSimLog('BUFFERED', 'AES-256-GCM BLOB queued · Ready for replay', 'text-amber-300', 'safe');
+                    step4Val.textContent = 'Saved Safely';
+                    appendSimLog('SAVED', 'Message locked and queued · Ready to resend', 'text-amber-300', 'safe');
                     replayBtn.disabled = false;
                 };
 
@@ -770,9 +770,9 @@
                 simDot.setAttribute('data-state', 'live');
                 statusPill.className = 'dh-badge dh-badge--emerald';
                 if (window.DeadHookHud?.scramble) {
-                    window.DeadHookHud.scramble(statusPill, 'DELIVERED // 200 OK', 200);
+                    window.DeadHookHud.scramble(statusPill, 'SENT // 200 OK', 200);
                 } else {
-                    statusPill.textContent = 'DELIVERED // 200 OK';
+                    statusPill.textContent = 'SENT // 200 OK';
                 }
                 step3Val.className = 'text-emerald-300 font-semibold mt-1';
                 step3Val.textContent = '200 OK (18 ms)';
@@ -780,17 +780,17 @@
                 step4Val.textContent = 'Delivered';
                 pulseNode(step3, 'dh-step-node--success');
                 pulseNode(step4, 'dh-step-node--success');
-                appendSimLog('REPLAY OK', `HMAC intact · ${currentProvider} event delivered`, 'text-emerald-300', '18 ms');
+                appendSimLog('SENT OK', `Message intact · ${currentProvider} webhook delivered`, 'text-emerald-300', '18 ms');
                 replayBtn.disabled = true;
             });
 
             // Interactive pipeline tabs (with Arrow/Home/End keyboard navigation & signal rail)
             const STAGES = [
-                { tag: '[STAGE 01 // INBOUND EMITTER]', title: 'Accepts raw HTTP bytes without JSON re-serialization', desc: 'DeadHook captures the exact byte sequence from the upstream emitter so downstream HMAC verification never breaks from whitespace or key-order drift.', badge: '202 ACCEPTED' },
-                { tag: '[STAGE 02 // VERIFIED INGRESS]', title: 'Timing-safe HMAC verification & 1MB stream cap', desc: 'Verifies Stripe, Shopify, GitHub, and Twilio signatures at the edge with constant-time comparison and per-IP token-bucket rate limiting.', badge: 'HMAC VERIFIED' },
-                { tag: '[STAGE 03 // DURABLE BUFFER]', title: 'AES-256-GCM envelope encryption at rest', desc: 'Payloads, custom headers, and signing secrets are encrypted with AES-256-GCM before database commit so deployments never drop events.', badge: 'AES-256-GCM' },
-                { tag: '[STAGE 04 // WORKER RETRY]', title: 'Exponential backoff with full jitter & SKIP LOCKED', desc: 'Async workers claim batches with lease ownership and retry transient 5xx/429/timeout failures without thundering-herd spikes.', badge: 'BOUNDED BACKOFF' },
-                { tag: '[STAGE 05 // TARGET / DLQ]', title: 'Circuit breaker protection & deterministic DLQ replay', desc: 'Non-transient 4xx or exhausted retries route to the Dead-Letter Queue with full header/payload inspection and one-click replay.', badge: 'DLQ REPLAYABLE' }
+                { tag: '[STEP 01 // CATCH MESSAGE]', title: 'Keeps an exact copy of every message', desc: 'DeadHook saves the exact message bytes from the sender. It does not change spaces or key order, so security checks on your server still pass.', badge: '202 ACCEPTED' },
+                { tag: '[STEP 02 // VERIFY SENDER]', title: 'Checks the sender signature and size limit', desc: 'DeadHook checks Stripe, Shopify, GitHub, and Twilio signatures right away. It also stops spam and messages larger than 1 MB.', badge: 'VERIFIED' },
+                { tag: '[STEP 03 // LOCK AND STORE]', title: 'Locks data with AES-256 before saving', desc: 'DeadHook locks every message, header, and secret key with AES-256 before it saves to the database. Updates never drop your events.', badge: 'AES-256 LOCKED' },
+                { tag: '[STEP 04 // AUTO RETRY]', title: 'Tries again with smart wait times', desc: 'When your server is down or busy, background workers wait and try again automatically. Wait times grow slowly so your server is not flooded.', badge: 'AUTO RETRY' },
+                { tag: '[STEP 05 // RESEND LATER]', title: 'Pauses on errors and lets you resend with one click', desc: 'If a message keeps failing, DeadHook moves it to your failed queue. You can read the error and resend it with one click.', badge: 'ONE-CLICK RESEND' }
             ];
 
             const pipeTabs = Array.from(document.querySelectorAll('[data-pipe-stage]'));
