@@ -1046,6 +1046,7 @@ async def list_api_keys(
 @router.post("/api/keys", response_model=ApiKeyCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_new_api_key(
     payload: ApiKeyCreate,
+    request: Request = None,
     response: Response = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1070,6 +1071,7 @@ async def create_new_api_key(
         event_type=AuditEventType.API_KEY_CREATED,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=get_client_ip(request) if request else None,
         resource_type="api_key",
         resource_id=api_key.id,
         resource_name=api_key.name,
@@ -1091,6 +1093,7 @@ async def create_new_api_key(
 @router.delete("/api/keys/{key_id}")
 async def revoke_api_key(
     key_id: str,
+    request: Request = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -1113,6 +1116,7 @@ async def revoke_api_key(
         event_type=AuditEventType.API_KEY_REVOKED,
         actor_user_id=user.id,
         actor_email=user.email,
+        actor_ip=get_client_ip(request) if request else None,
         resource_type="api_key",
         resource_id=api_key.id,
         resource_name=api_key.name,
