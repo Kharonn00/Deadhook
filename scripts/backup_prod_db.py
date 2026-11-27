@@ -243,8 +243,8 @@ async def run_backup(
         "restore": [
             "1. Create an empty database, then run: alembic upgrade head",
             "2. Confirm alembic_version matches alembic_revision below.",
-            "3. For each table in `tables` (the listed order is FK-safe):",
-            "   asyncpg copy_into_table(name, columns=[...], source=file, format='text')",
+            "3. For each table in `tables` except `alembic_version` (the listed order is FK-safe):",
+            "   asyncpg copy_to_table(name, columns=[...], source=file, format='text')",
             "COPY text format was exported via asyncpg copy_from_query.",
         ],
         "tables": manifest_tables,

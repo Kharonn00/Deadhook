@@ -32,59 +32,58 @@ def upgrade() -> None:
         "ON delivery_attempts (event_created_at);"
     )
 
-    has_endpoint_fk = bind.execute(
-        sa.text(
-            "SELECT 1 FROM pg_constraint "
-            "WHERE conrelid = 'webhook_events'::regclass "
-            "AND contype = 'f' "
-            "AND confrelid = 'endpoints'::regclass"
-        )
-    ).fetchone()
-    if not has_endpoint_fk:
-        op.execute(
+    server_version_num = int(
+        bind.execute(sa.text("SHOW server_version_num;")).scalar_one()
+    )
+    # PostgreSQL 18+ supports NOT VALID FKs on partitioned tables; older versions reject them.
+    supports_partitioned_not_valid = server_version_num >= 180000
+
+    fk_specs = (
+        (
+            "endpoints",
+            "fk_webhook_events_endpoint_id",
+            "FOREIGN KEY (endpoint_id) REFERENCES endpoints(id) ON DELETE CASCADE",
             "DELETE FROM webhook_events "
             "WHERE NOT EXISTS ("
             "    SELECT 1 FROM endpoints e WHERE e.id = webhook_events.endpoint_id"
-            ");"
-        )
-        op.execute(
-            "ALTER TABLE webhook_events "
-            "ADD CONSTRAINT fk_webhook_events_endpoint_id "
-            "FOREIGN KEY (endpoint_id) REFERENCES endpoints(id) "
-            "ON DELETE CASCADE NOT VALID;"
-        )
-        op.execute(
-            "ALTER TABLE webhook_events "
-            "VALIDATE CONSTRAINT fk_webhook_events_endpoint_id;"
-        )
-
-    has_destination_fk = bind.execute(
-        sa.text(
-            "SELECT 1 FROM pg_constraint "
-            "WHERE conrelid = 'webhook_events'::regclass "
-            "AND contype = 'f' "
-            "AND confrelid = 'endpoint_destinations'::regclass"
-        )
-    ).fetchone()
-    if not has_destination_fk:
-        op.execute(
+            ");",
+        ),
+        (
+            "endpoint_destinations",
+            "fk_webhook_events_destination_id",
+            "FOREIGN KEY (destination_id) REFERENCES endpoint_destinations(id) ON DELETE SET NULL",
             "UPDATE webhook_events SET destination_id = NULL "
             "WHERE destination_id IS NOT NULL "
             "AND NOT EXISTS ("
             "    SELECT 1 FROM endpoint_destinations d "
             "    WHERE d.id = webhook_events.destination_id"
-            ");"
-        )
+            ");",
+        ),
+    )
+
+    for ref_table, constraint_name, fk_clause, cleanup_sql in fk_specs:
+        has_fk = bind.execute(
+            sa.text(
+                "SELECT 1 FROM pg_constraint "
+                "WHERE conrelid = 'webhook_events'::regclass "
+                "AND contype = 'f' "
+                f"AND confrelid = '{ref_table}'::regclass"
+            )
+        ).fetchone()
+        if has_fk:
+            continue
+        op.execute(cleanup_sql)
+        not_valid_clause = " NOT VALID" if supports_partitioned_not_valid else ""
         op.execute(
-            "ALTER TABLE webhook_events "
-            "ADD CONSTRAINT fk_webhook_events_destination_id "
-            "FOREIGN KEY (destination_id) REFERENCES endpoint_destinations(id) "
-            "ON DELETE SET NULL NOT VALID;"
+            f"ALTER TABLE webhook_events "
+            f"ADD CONSTRAINT {constraint_name} "
+            f"{fk_clause}{not_valid_clause};"
         )
-        op.execute(
-            "ALTER TABLE webhook_events "
-            "VALIDATE CONSTRAINT fk_webhook_events_destination_id;"
-        )
+        if supports_partitioned_not_valid:
+            op.execute(
+                f"ALTER TABLE webhook_events "
+                f"VALIDATE CONSTRAINT {constraint_name};"
+            )
 
 
 def downgrade() -> None:
