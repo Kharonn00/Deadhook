@@ -69,6 +69,8 @@ class AuditEventType(str, Enum):
     EMAIL_VERIFIED = "auth.email_verified"
     PASSWORD_RESET_REQUESTED = "auth.password_reset_requested"
     PASSWORD_RESET_COMPLETED = "auth.password_reset_completed"
+    OAUTH_LINKED = "auth.oauth_linked"
+    OAUTH_UNLINKED = "auth.oauth_unlinked"
     PAYLOAD_ARCHIVE_ACCESSED = "payload.archive_accessed"
 
 

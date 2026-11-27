@@ -14,9 +14,10 @@ from sqlalchemy.orm import selectinload
 from pathlib import Path
 
 from app.database import get_db
-from app.models import Endpoint, WebhookEvent, EventStatus, User, PayloadSchemaDrift, utcnow
+from app.models import Endpoint, WebhookEvent, EventStatus, User, OAuthAccount, PayloadSchemaDrift, utcnow
 from app.services.auth import get_optional_user
 from app.services.email import is_email_configured
+from app.services.oauth import is_oauth_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
 from app.services.redaction import redact_query_params
@@ -481,6 +482,14 @@ async def endpoints_page(
         for ep in endpoints
     }
 
+    oauth_res = await db.execute(
+        select(OAuthAccount).where(OAuthAccount.user_id == user.id)
+    )
+    linked_oauth_providers = {
+        oa.provider: oa.provider_email
+        for oa in oauth_res.scalars().all()
+    }
+
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
@@ -493,6 +502,10 @@ async def endpoints_page(
                 "endpoint_circuit_status": endpoint_circuit_status,
                 "endpoint_masked_ingest_urls": endpoint_masked_ingest_urls,
                 "schema_drift_counts": schema_drift_counts,
+                "linked_oauth_providers": linked_oauth_providers,
+                "github_oauth_enabled": is_oauth_configured("github"),
+                "google_oauth_enabled": is_oauth_configured("google"),
+                "has_password": bool(user.hashed_password),
                 "tunnel_manager": tunnel_manager,
                 "nav_active": "endpoints",
             },

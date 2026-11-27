@@ -531,3 +531,168 @@ async def test_aud19_and_dual_auth_precedence(auth_user, monkeypatch):
 
     assert ("broadcaster", auth_user.id, 1008) in calls
     assert ("tunnel", auth_user.id, 1008) in calls
+
+
+@pytest.mark.asyncio
+async def test_oauth_link_requires_matching_session_and_links_provider(
+    client, monkeypatch, setup_test_db
+):
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "gh_id_test")
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "gh_secret_test")
+
+    unauth_resp = await client.get("/auth/oauth/github/link", follow_redirects=False)
+    assert unauth_resp.status_code == 401
+
+    async with TestSessionLocal() as session:
+        owner = User(
+            id="usr_link_owner",
+            email="link-owner@example.com",
+            hashed_password=hash_password("Password123!"),
+            is_active=True,
+            email_verified=True,
+            session_version=1,
+        )
+        other = User(
+            id="usr_link_other",
+            email="link-other@example.com",
+            hashed_password=hash_password("Password123!"),
+            is_active=True,
+            email_verified=True,
+            session_version=1,
+        )
+        session.add_all([owner, other])
+        await session.commit()
+
+    owner_token = create_session_token("usr_link_owner", session_version=1)
+    other_token = create_session_token("usr_link_other", session_version=1)
+
+    async def fake_exchange(code, redirect_uri):
+        return {
+            "provider": "github",
+            "provider_user_id": "gh_link_123",
+            "email": "link-owner@example.com",
+            "name": "Link Owner",
+        }
+
+    monkeypatch.setattr("app.routers.auth.exchange_github_code", fake_exchange)
+
+    # Initiate link as owner
+    client.cookies.set(settings.SESSION_COOKIE_NAME, owner_token)
+    init_resp = await client.get("/auth/oauth/github/link", follow_redirects=False)
+    assert init_resp.status_code == 302
+    assert "github.com/login/oauth/authorize" in init_resp.headers["location"]
+
+    from urllib.parse import parse_qs, urlparse
+    qs = parse_qs(urlparse(init_resp.headers["location"]).query)
+    state_token = qs["state"][0]
+    nonce_cookie = init_resp.cookies.get("deadhook_oauth_nonce")
+    assert nonce_cookie
+
+    # Cross-session callback must fail
+    client.cookies.set(settings.SESSION_COOKIE_NAME, other_token)
+    client.cookies.set("deadhook_oauth_nonce", nonce_cookie)
+    mismatch_resp = await client.get(
+        f"/auth/oauth/github/callback?code=abc&state={state_token}",
+        follow_redirects=False,
+    )
+    assert mismatch_resp.status_code == 302
+    assert "error=" in mismatch_resp.headers["location"]
+
+    # Matching owner session succeeds
+    client.cookies.set(settings.SESSION_COOKIE_NAME, owner_token)
+    client.cookies.set("deadhook_oauth_nonce", nonce_cookie)
+    ok_resp = await client.get(
+        f"/auth/oauth/github/callback?code=abc&state={state_token}",
+        follow_redirects=False,
+    )
+    assert ok_resp.status_code == 302
+    assert ok_resp.headers["location"] == "/endpoints-ui?oauth_linked=github#sec-security"
+
+    async with TestSessionLocal() as session:
+        oa = await session.scalar(
+            select(OAuthAccount).where(
+                OAuthAccount.user_id == "usr_link_owner",
+                OAuthAccount.provider == "github",
+            )
+        )
+        assert oa is not None
+        assert oa.provider_user_id == "gh_link_123"
+
+    # Another user cannot link an already-claimed provider_user_id
+    other_nonce = "z" * 32
+    other_state = create_oauth_state(
+        "github",
+        redirect_to="/endpoints-ui",
+        nonce=other_nonce,
+        link_user_id="usr_link_other",
+    )
+    client.cookies.set(settings.SESSION_COOKIE_NAME, other_token)
+    client.cookies.set("deadhook_oauth_nonce", other_nonce)
+    dup_resp = await client.get(
+        f"/auth/oauth/github/callback?code=abc&state={other_state}",
+        follow_redirects=False,
+    )
+    assert dup_resp.status_code == 302
+    assert "already%20linked%20to%20another" in dup_resp.headers["location"]
+
+
+@pytest.mark.asyncio
+async def test_oauth_unlink_prevents_lockout_and_unlinks_when_password_present(
+    client, setup_test_db
+):
+    async with TestSessionLocal() as session:
+        oauth_only = User(
+            id="usr_oauth_only",
+            email="oauth-only@example.com",
+            hashed_password=None,
+            is_active=True,
+            email_verified=True,
+            session_version=1,
+        )
+        pw_user = User(
+            id="usr_pw_oauth",
+            email="pw-oauth@example.com",
+            hashed_password=hash_password("Password123!"),
+            is_active=True,
+            email_verified=True,
+            session_version=1,
+        )
+        session.add_all([oauth_only, pw_user])
+        await session.flush()
+        session.add_all([
+            OAuthAccount(
+                user_id="usr_oauth_only",
+                provider="github",
+                provider_user_id="gh_only_1",
+                provider_email="oauth-only@example.com",
+            ),
+            OAuthAccount(
+                user_id="usr_pw_oauth",
+                provider="github",
+                provider_user_id="gh_pw_1",
+                provider_email="pw-oauth@example.com",
+            ),
+        ])
+        await session.commit()
+
+    csrf_headers = {"X-Requested-With": "XMLHttpRequest"}
+
+    client.cookies.set(
+        settings.SESSION_COOKIE_NAME,
+        create_session_token("usr_oauth_only", session_version=1),
+    )
+    lockout_resp = await client.post("/api/auth/oauth/github/unlink", headers=csrf_headers)
+    assert lockout_resp.status_code == 400
+
+    client.cookies.set(
+        settings.SESSION_COOKIE_NAME,
+        create_session_token("usr_pw_oauth", session_version=1),
+    )
+    ok_resp = await client.post("/api/auth/oauth/github/unlink", headers=csrf_headers)
+    assert ok_resp.status_code == 200
+
+    async with TestSessionLocal() as session:
+        remaining = await session.scalar(
+            select(OAuthAccount).where(OAuthAccount.user_id == "usr_pw_oauth")
+        )
+        assert remaining is None

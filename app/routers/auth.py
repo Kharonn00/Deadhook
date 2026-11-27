@@ -1164,6 +1164,154 @@ async def oauth_redirect(
     return res
 
 
+@router.get("/auth/oauth/{provider}/link")
+async def oauth_link_redirect(
+    provider: str,
+    user: User = Depends(get_current_user),
+) -> RedirectResponse:
+    """Redirect an authenticated user to link an OAuth provider to their account."""
+    p = provider.lower().strip()
+    if p not in ("github", "google"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported OAuth provider: {provider}",
+        )
+
+    if not is_oauth_configured(p):
+        return RedirectResponse(
+            url=f"/endpoints-ui?error={quote(f'{p.capitalize()} OAuth is not configured on this server.')}#sec-security",
+            status_code=status.HTTP_302_FOUND,
+        )
+
+    nonce = secrets.token_hex(16)
+    state = create_oauth_state(
+        p,
+        redirect_to="/endpoints-ui",
+        nonce=nonce,
+        link_user_id=user.id,
+    )
+    redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
+    auth_url = get_oauth_authorization_url(p, state, redirect_uri)
+    res = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
+    res.set_cookie(
+        key="deadhook_oauth_nonce",
+        value=nonce,
+        max_age=600,
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+    return res
+
+
+@router.post("/api/auth/oauth/{provider}/unlink")
+async def oauth_unlink_provider(
+    provider: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Unlink an OAuth provider from the authenticated user's account."""
+    _enforce_csrf(request)
+    p = provider.lower().strip()
+    if p not in ("github", "google"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported OAuth provider: {provider}",
+        )
+
+    oa_res = await db.execute(
+        select(OAuthAccount).where(OAuthAccount.user_id == user.id)
+    )
+    user_links = oa_res.scalars().all()
+    target_link = next((link for link in user_links if link.provider == p), None)
+    if not target_link:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"{p.capitalize()} account is not linked.",
+        )
+
+    if not user.hashed_password and len(user_links) <= 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot unlink your only sign-in method. Set a password or link another provider first.",
+        )
+
+    await db.delete(target_link)
+    await db.commit()
+    record_audit_event(
+        AuditEventType.OAUTH_UNLINKED,
+        actor_user_id=user.id,
+        actor_ip=get_client_ip(request),
+        resource_type="oauth_account",
+        resource_id=target_link.id,
+        details={"provider": p},
+    )
+    return {"message": f"{p.capitalize()} account unlinked."}
+
+
+async def _handle_oauth_link_callback(
+    *,
+    db: AsyncSession,
+    request: Request,
+    provider: str,
+    provider_user_id: str,
+    email: str,
+    link_user_id: str,
+    current_user: Optional[User],
+) -> RedirectResponse:
+    """Bind an OAuth identity to the verified signed-in user."""
+    def _redirect(query: str) -> RedirectResponse:
+        res = RedirectResponse(
+            url=f"/endpoints-ui?{query}#sec-security",
+            status_code=status.HTTP_302_FOUND,
+        )
+        res.delete_cookie(key="deadhook_oauth_nonce")
+        return res
+
+    if not current_user or current_user.id != link_user_id or not current_user.is_active:
+        return _redirect("error=" + quote("Sign in as the target account before linking an OAuth provider."))
+
+    existing_res = await db.execute(
+        select(OAuthAccount).where(
+            OAuthAccount.provider == provider,
+            OAuthAccount.provider_user_id == provider_user_id,
+        )
+    )
+    existing_link = existing_res.scalar_one_or_none()
+    if existing_link:
+        if existing_link.user_id != current_user.id:
+            return _redirect("error=" + quote(f"This {provider.capitalize()} account is already linked to another DeadHook user."))
+        return _redirect(f"oauth_linked={provider}")
+
+    same_provider_res = await db.execute(
+        select(OAuthAccount).where(
+            OAuthAccount.user_id == current_user.id,
+            OAuthAccount.provider == provider,
+        )
+    )
+    if same_provider_res.scalar_one_or_none():
+        return _redirect("error=" + quote(f"A {provider.capitalize()} account is already linked. Unlink it first."))
+
+    new_link = OAuthAccount(
+        user_id=current_user.id,
+        provider=provider,
+        provider_user_id=provider_user_id,
+        provider_email=email,
+    )
+    db.add(new_link)
+    await db.commit()
+    record_audit_event(
+        AuditEventType.OAUTH_LINKED,
+        actor_user_id=current_user.id,
+        actor_ip=get_client_ip(request),
+        resource_type="oauth_account",
+        resource_id=new_link.id,
+        details={"provider": provider},
+    )
+    return _redirect(f"oauth_linked={provider}")
+
+
 @router.get("/auth/oauth/{provider}/callback")
 async def oauth_callback(
     provider: str,
@@ -1172,6 +1320,7 @@ async def oauth_callback(
     code: Optional[str] = Query(None),
     state: Optional[str] = Query(None),
     error: Optional[str] = Query(None),
+    current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Handle callback from the OAuth identity provider."""
@@ -1221,6 +1370,18 @@ async def oauth_callback(
     provider_user_id = profile["provider_user_id"]
     email = profile["email"].lower().strip()
     full_name = profile.get("name")
+
+    link_user_id = state_data.get("link_user_id")
+    if link_user_id:
+        return await _handle_oauth_link_callback(
+            db=db,
+            request=request,
+            provider=p,
+            provider_user_id=provider_user_id,
+            email=email,
+            link_user_id=str(link_user_id),
+            current_user=current_user,
+        )
 
     # 3. Locate existing OAuth link
     oa_stmt = (
