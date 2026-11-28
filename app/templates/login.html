@@ -162,66 +162,6 @@
     </div>
 </div>
 
-<script nonce="{{ csp_nonce }}">
-    (function () {
-        const form = document.getElementById('login-form');
-        const emailInput = document.getElementById('email');
-        const passwordInput = document.getElementById('password');
-        const alertBox = document.getElementById('error-alert');
-        const submitBtn = document.getElementById('submit-btn');
-        const submitTextEl = document.getElementById('submit-text');
-        const DEFAULT_LABEL = 'Sign In';
-
-        function setControlsDisabled(disabled) {
-            emailInput.disabled = disabled;
-            passwordInput.disabled = disabled;
-            submitBtn.disabled = disabled;
-        }
-
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const email = emailInput.value.trim();
-            const password = passwordInput.value;
-
-            alertBox.classList.add('hidden');
-            setControlsDisabled(true);
-            submitTextEl.textContent = 'Verifying...';
-
-            try {
-                const res = await fetch('/auth/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, password })
-                });
-                if (res.ok) {
-                    const data = await res.json().catch(() => ({}));
-                    submitTextEl.textContent = 'Authenticated';
-                    {# sanitizeNextPath strips unsafe values from the ?next= parameter. #}
-                    {# A 2FA requirement forwards the safe path to the challenge page. #}
-                    const rawNext = new URLSearchParams(window.location.search).get('next');
-                    const safeNext = window.DeadHookHud?.sanitizeNextPath
-                        ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')
-                        : '/dashboard';
-                    const target2fa = safeNext !== '/dashboard' ? `/auth/2fa?next=${encodeURIComponent(safeNext)}` : '/auth/2fa';
-                    window.location.href = data.requires_2fa ? target2fa : safeNext;
-                    return;
-                }
-                alertBox.textContent = await readApiError(res, 'Invalid email or password.');
-                alertBox.classList.remove('hidden');
-                window.DeadHookHud?.triggerShake('auth-frame');
-            } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
-                alertBox.classList.remove('hidden');
-                window.DeadHookHud?.triggerShake('auth-frame');
-            }
-
-            setControlsDisabled(false);
-            if (window.DeadHookHud?.scramble) {
-                window.DeadHookHud.scramble(submitTextEl, DEFAULT_LABEL, 180);
-            } else {
-                submitTextEl.textContent = DEFAULT_LABEL;
-            }
-        });
-    })();
-</script>
+{# Page logic lives in app/static/js/page-login.js; src scripts need no CSP nonce. #}
+<script src="{{ static_url('js/page-login.js') }}"></script>
 {% endblock %}

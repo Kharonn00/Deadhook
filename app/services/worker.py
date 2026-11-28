@@ -15,9 +15,10 @@ import logging
 import signal
 import time
 from datetime import timedelta
-from typing import Optional
-from sqlalchemy import select, update, or_, and_
+from typing import Optional, Union
+from sqlalchemy import select, update, or_, and_, tuple_, text, func
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.config import settings
 from app.database import AsyncSessionLocal
@@ -34,6 +35,14 @@ from app.services.schema_drift import analyze_event_schema
 from app.services.alert import send_schema_drift_alert
 
 logger = logging.getLogger(__name__)
+
+class _SchemaExtractFailed:
+    """Sentinel type: the payload cannot be decrypted or parsed."""
+
+
+# Sentinel returned by `_extract_schema_payload` on a decrypt or parse
+# failure. Distinct from None, which means the row is gone.
+_SCHEMA_EXTRACT_FAILED = _SchemaExtractFailed()
 
 
 def lease_floor_sec() -> float:
@@ -72,22 +81,28 @@ def _due_retries_where_clause(now):
     A PENDING event with no delivery time becomes due after a short grace
     period, or at once when a user replayed it. The grace period stops the
     sweeper from competing with the immediate dispatch path for a new event.
+
+    The top-level status filter lets PostgreSQL drive the claim scan from the
+    partial `idx_worker_poll` index instead of a full partition scan.
     """
     unclaimed_pending_cutoff = now - timedelta(seconds=15.0)
-    return or_(
-        and_(
-            WebhookEvent.status == EventStatus.RETRYING,
-            WebhookEvent.next_retry_at <= now,
-        ),
-        and_(
-            WebhookEvent.status == EventStatus.PENDING,
-            or_(
+    return and_(
+        WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
+        or_(
+            and_(
+                WebhookEvent.status == EventStatus.RETRYING,
                 WebhookEvent.next_retry_at <= now,
-                and_(
-                    WebhookEvent.next_retry_at.is_(None),
-                    or_(
-                        WebhookEvent.manual_replay_count > 0,
-                        WebhookEvent.created_at <= unclaimed_pending_cutoff,
+            ),
+            and_(
+                WebhookEvent.status == EventStatus.PENDING,
+                or_(
+                    WebhookEvent.next_retry_at <= now,
+                    and_(
+                        WebhookEvent.next_retry_at.is_(None),
+                        or_(
+                            WebhookEvent.manual_replay_count > 0,
+                            WebhookEvent.created_at <= unclaimed_pending_cutoff,
+                        ),
                     ),
                 ),
             ),
@@ -108,6 +123,9 @@ class RetryWorker:
         self._task: Optional[asyncio.Task] = None
         self._queue_task: Optional[asyncio.Task] = None
         self._schema_task: Optional[asyncio.Task] = None
+        # Dispatch tasks spawned by the non-blocking sweep; drained in stop().
+        self._in_flight_tasks: set[asyncio.Task] = set()
+        self._last_aging_run: float = 0.0
 
     async def start(self):
         """Starts the background retry worker loop and queue consumer."""
@@ -136,18 +154,29 @@ class RetryWorker:
         self._task = None
         self._queue_task = None
         self._schema_task = None
+        # Drain in-flight dispatch tasks so a stopped worker leaves no
+        # half-delivered event behind.
+        if self._in_flight_tasks:
+            await asyncio.gather(*list(self._in_flight_tasks), return_exceptions=True)
+            self._in_flight_tasks.clear()
         logger.info("DeadHook RetryWorker stopped.")
 
     async def _run_loop(self):
         """Runs the database sweep until the worker stops.
 
-        The worker processes a batch before each sleep. The first maintenance
-        pass therefore runs before the first sleep. One unexpected error does
-        not stop the loop; the next poll starts a new batch.
+        Each pass claims up to the number of free dispatch slots and spawns
+        tracked in-flight tasks instead of blocking the loop on a full batch.
+        The expensive aging force-DLQ update runs at most once per minute.
+        One unexpected error does not stop the loop; the next poll starts a
+        new batch.
         """
+        aging_interval = getattr(settings, "WORKER_AGING_INTERVAL_SEC", 60.0)
         while self.is_running:
             try:
-                await self._process_due_retries()
+                run_aging = (time.monotonic() - self._last_aging_run) >= aging_interval
+                await self._process_due_retries(wait=False, run_aging=run_aging)
+                if run_aging:
+                    self._last_aging_run = time.monotonic()
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -192,14 +221,97 @@ class RetryWorker:
         for event_id, created_at in candidates:
             await self._process_schema_event(event_id, created_at)
 
+    async def _extract_schema_payload(
+        self, event_id: str, created_at
+    ) -> Optional[Union[dict[str, set[str]], _SchemaExtractFailed]]:
+        """Phase 1 of schema analysis: read and parse the payload lock-free.
+
+        Reads the three needed columns in a short read-only session, then
+        decrypts and parses with no transaction or row lock held. A transient
+        database failure returns None so the event stays eligible for the
+        next sweep; an undecryptable or unparseable payload returns the
+        `_SCHEMA_EXTRACT_FAILED` sentinel so phase 2 can claim-and-skip it.
+
+        Returns:
+            None when the row no longer exists, `_SCHEMA_EXTRACT_FAILED` on a
+            decrypt or parse failure, or the extracted path-to-types mapping
+            (an empty mapping for a supported-but-fieldless or unsupported
+            payload).
+        """
+        from app.services.crypto import PayloadIntegrityError, decrypt_payload
+        from app.services.schema_extractor import extract_payload_schema
+
+        try:
+            async with AsyncSessionLocal() as session:
+                row = (
+                    await session.execute(
+                        select(
+                            WebhookEvent.raw_payload,
+                            WebhookEvent.content_type,
+                            WebhookEvent.endpoint_id,
+                        ).where(
+                            WebhookEvent.id == event_id,
+                            WebhookEvent.created_at == created_at,
+                        )
+                    )
+                ).first()
+        except Exception as exc:
+            # Transient read failure: leave the event unclaimed so the next
+            # sweep retries it.
+            logger.error(
+                f"Schema pre-read failed for event {event_id}: {exc}",
+                exc_info=True,
+            )
+            record_payload_schema_analysis("error")
+            return None
+
+        if row is None:
+            return None
+
+        raw_payload, content_type, _endpoint_id = row
+        try:
+            decrypted = decrypt_payload(raw_payload)
+            extracted = extract_payload_schema(
+                decrypted,
+                content_type,
+                max_fields=settings.SCHEMA_DRIFT_MAX_FIELDS,
+                max_depth=settings.SCHEMA_DRIFT_MAX_DEPTH,
+                max_payload_bytes=settings.SCHEMA_DRIFT_MAX_PAYLOAD_BYTES,
+            )
+            if extracted is None:
+                # Unsupported payload type is a legitimate zero-drift
+                # result. Return an empty mapping so phase 2 claims the
+                # event instead of rescanning it on every sweep.
+                return {}
+            return extracted
+        except PayloadIntegrityError:
+            return _SCHEMA_EXTRACT_FAILED
+        except Exception:
+            logger.exception(
+                f"Schema payload parse failed for event {event_id}."
+            )
+            return _SCHEMA_EXTRACT_FAILED
+
     async def _process_schema_event(self, event_id: str, created_at) -> None:
-        """Claims one event and analyzes its payload in one transaction.
+        """Claims one event and analyzes its payload schema.
+
+        Phase 1 parses the payload with no locks held (AUD-03: a malformed
+        payload cannot poison the claim transaction). Phase 2 claims the
+        event and runs the drift analysis under the endpoint row lock with
+        the parse work already done, holding the lock for the shortest
+        possible time. Parse failures are isolated: the event is claimed as
+        analyzed and skipped instead of failing the batch.
 
         The claim update and the analysis share one transaction. A failure
         rolls back the claim, so the event stays eligible for a retry. The
         endpoint row lock serialises baseline updates per endpoint on
         PostgreSQL. SQLite ignores FOR UPDATE; it runs one worker in practice.
         """
+        extracted = await self._extract_schema_payload(event_id, created_at)
+        if extracted is None:
+            # The row vanished before the claim; nothing to analyze.
+            return
+
         drift_payloads: list[dict] = []
         drift_ids: list[str] = []
         endpoint_name = ""
@@ -221,8 +333,15 @@ class RetryWorker:
                         record_payload_schema_analysis("skipped")
                         return
 
+                    # The BLOBs were already parsed in phase 1; loading them
+                    # here would only stream bytes that are never read.
                     event = await session.scalar(
-                        select(WebhookEvent).where(
+                        select(WebhookEvent)
+                        .options(
+                            defer(WebhookEvent.raw_payload),
+                            defer(WebhookEvent.query_params),
+                        )
+                        .where(
                             WebhookEvent.id == event_id,
                             WebhookEvent.created_at == created_at,
                         )
@@ -242,7 +361,22 @@ class RetryWorker:
 
                     endpoint_id = endpoint.id
                     endpoint_name = endpoint.name
-                    drifts = await analyze_event_schema(session, event)
+
+                    if isinstance(extracted, _SchemaExtractFailed):
+                        # Poison pill: the payload cannot be decrypted or
+                        # parsed. The claim above already marks the event
+                        # analyzed, so the batch moves on instead of
+                        # retrying the same broken payload forever.
+                        logger.warning(
+                            "Schema extraction failed for event %s; claimed as analyzed without drifts.",
+                            event_id,
+                        )
+                        record_payload_schema_analysis("error")
+                        return
+
+                    drifts = await analyze_event_schema(
+                        session, event, pre_extracted=extracted
+                    )
                     if drifts:
                         await session.flush()
                         for drift in drifts:
@@ -317,8 +451,10 @@ class RetryWorker:
                 # 2. Dequeue events from Redis dispatch queue
                 event_ids = await broker.dequeue_dispatches(batch_size=settings.WORKER_BATCH_SIZE)
                 if event_ids:
-                    concurrency = getattr(settings, "BUILTIN_MAX_DISPATCH_CONCURRENCY", 10)
-                    sem = asyncio.Semaphore(concurrency)
+                    from app.services.dispatcher import dispatch_event_detached
+                    from app.services.queue import get_shared_dispatch_semaphore
+
+                    sem = get_shared_dispatch_semaphore()
 
                     async def _dispatch_queued_event(eid: str):
                         async with sem:
@@ -333,8 +469,7 @@ class RetryWorker:
                             ):
                                 return
                             try:
-                                async with AsyncSessionLocal() as session:
-                                    await dispatch_event(session, eid, is_manual_replay=False)
+                                await dispatch_event_detached(eid, is_manual_replay=False)
                             except Exception as exc:
                                 logger.error(
                                     f"Error executing queue dispatch for event {eid}: {exc}",
@@ -350,7 +485,9 @@ class RetryWorker:
                 logger.error(f"Unexpected error in queue consumer loop: {e}", exc_info=True)
                 await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
 
-    async def _fetch_and_claim_due_retries(self, batch_size: int) -> list[str]:
+    async def _fetch_and_claim_due_retries(
+        self, batch_size: int, run_aging: bool = True
+    ) -> list[str]:
         """Atomically fetch and claim due retry events.
 
         On PostgreSQL: Uses SELECT ... FOR UPDATE SKIP LOCKED to prevent lock
@@ -358,6 +495,11 @@ class RetryWorker:
         lease_expiry, and commits in a short transaction (< 2ms).
         On SQLite: Selects candidate IDs and claims leases individually using
         optimistic single-row conditional updates.
+
+        Args:
+            batch_size: Maximum number of events to claim.
+            run_aging: Run the expensive force-DLQ aging update first. The
+                non-blocking loop passes False between 60s windows.
         """
         now = utcnow()
         lease_duration = lease_duration_sec()
@@ -373,51 +515,60 @@ class RetryWorker:
             # (status + next_retry_at=None) with an explicit age reason.
             # Manually replayed events keep their original created_at, so
             # exclude rows with manual_replay_count > 0.
-            age_cutoff = now - timedelta(seconds=settings.MAX_EVENT_RETRY_AGE_SEC)
-            aging_clause = and_(
-                WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
-                WebhookEvent.manual_replay_count == 0,
-                WebhookEvent.created_at <= age_cutoff,
-                or_(
-                    WebhookEvent.next_retry_at.is_(None),
-                    WebhookEvent.next_retry_at <= now,
-                ),
-            )
-            aging_stmt = (
-                update(WebhookEvent)
-                .where(aging_clause)
-                .values(
-                    status=EventStatus.DEAD_LETTER,
-                    next_retry_at=None,
-                    last_error=f"Delivery window exceeded MAX_EVENT_RETRY_AGE_SEC ({settings.MAX_EVENT_RETRY_AGE_SEC}s); forced to dead letter.",
+            aging_rowcount = 0
+            if run_aging:
+                age_cutoff = now - timedelta(seconds=settings.MAX_EVENT_RETRY_AGE_SEC)
+                aging_clause = and_(
+                    WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
+                    WebhookEvent.manual_replay_count == 0,
+                    WebhookEvent.created_at <= age_cutoff,
+                    or_(
+                        WebhookEvent.next_retry_at.is_(None),
+                        WebhookEvent.next_retry_at <= now,
+                    ),
                 )
-            )
-            aging_result = await session.execute(aging_stmt)
-            aging_rowcount = getattr(aging_result, "rowcount", 0)
-            if aging_rowcount:
-                logger.warning(
-                    "Sweeper force-rejected %d event(s) older than MAX_EVENT_RETRY_AGE_SEC.",
-                    aging_rowcount,
+                aging_stmt = (
+                    update(WebhookEvent)
+                    .where(aging_clause)
+                    .values(
+                        status=EventStatus.DEAD_LETTER,
+                        next_retry_at=None,
+                        last_error=f"Delivery window exceeded MAX_EVENT_RETRY_AGE_SEC ({settings.MAX_EVENT_RETRY_AGE_SEC}s); forced to dead letter.",
+                    )
                 )
-                for _ in range(aging_rowcount):
-                    record_dead_letter(reason="max_retry_age_exceeded")
-                await session.commit()
+                aging_result = await session.execute(aging_stmt)
+                aging_rowcount = getattr(aging_result, "rowcount", 0)
+                if aging_rowcount:
+                    logger.warning(
+                        "Sweeper force-rejected %d event(s) older than MAX_EVENT_RETRY_AGE_SEC.",
+                        aging_rowcount,
+                    )
+                    for _ in range(aging_rowcount):
+                        record_dead_letter(reason="max_retry_age_exceeded")
+                    await session.commit()
 
             if dialect_name == "postgresql":
                 stmt = (
-                    select(WebhookEvent.id)
+                    select(WebhookEvent.id, WebhookEvent.created_at)
                     .where(where_clause)
                     .order_by(WebhookEvent.next_retry_at.asc())
                     .limit(batch_size)
                     .with_for_update(skip_locked=True)
                 )
                 result = await session.execute(stmt)
-                claimed_ids = list(result.scalars().all())
+                claimed_pairs = [(row[0], row[1]) for row in result.all()]
+                claimed_ids = [pair[0] for pair in claimed_pairs]
 
-                if claimed_ids:
+                if claimed_pairs:
+                    # Composite-key update so PostgreSQL prunes partitions
+                    # instead of scanning every monthly partition per ID.
                     update_stmt = (
                         update(WebhookEvent)
-                        .where(WebhookEvent.id.in_(claimed_ids))
+                        .where(
+                            tuple_(
+                                WebhookEvent.id, WebhookEvent.created_at
+                            ).in_(claimed_pairs)
+                        )
                         .values(next_retry_at=lease_expiry)
                     )
                     await session.execute(update_stmt)
@@ -446,38 +597,72 @@ class RetryWorker:
                 claimed_ids.append(event_id)
         return claimed_ids
 
-    async def _process_due_retries(self):
-        """Claims one batch of due events and dispatches them concurrently.
+    async def _process_due_retries(
+        self, wait: bool = True, run_aging: bool = True
+    ) -> None:
+        """Claims due events and dispatches them through the shared semaphore.
 
-        The claim is the only duplicate-delivery guard. The semaphore bounds
-        concurrent HTTP work only. Each dispatch opens its own session, so a
-        failure in one event cannot roll back another event.
+        With `wait=True` (direct calls and tests) the batch is claimed and
+        dispatched inline, deterministically, before this coroutine returns.
+        With `wait=False` (the background loop) the batch size is bounded by
+        the free dispatch slots and each dispatch spawns a tracked in-flight
+        task, so one slow target cannot stall the sweep loop.
+
+        The claim is the only duplicate-delivery guard. Each dispatch runs in
+        its own detached session pair, so a failure in one event cannot roll
+        back another event.
         """
         start_time = time.perf_counter()
-        claimed_ids = await self._fetch_and_claim_due_retries(settings.WORKER_BATCH_SIZE)
+        concurrency = getattr(settings, "BUILTIN_MAX_DISPATCH_CONCURRENCY", 10)
 
-        if not claimed_ids:
+        if wait:
+            claimed_ids = await self._fetch_and_claim_due_retries(
+                settings.WORKER_BATCH_SIZE, run_aging=run_aging
+            )
+            if not claimed_ids:
+                record_worker_sweep(time.perf_counter() - start_time, 0)
+                return
+
+            logger.info(f"RetryWorker claimed {len(claimed_ids)} events due for retry.")
+            await asyncio.gather(
+                *[self._dispatch_claimed_retry(eid) for eid in claimed_ids]
+            )
+            record_worker_sweep(time.perf_counter() - start_time, len(claimed_ids))
+            return
+
+        # Non-blocking path: bound the batch by free dispatch slots.
+        available = max(0, concurrency - len(self._in_flight_tasks))
+        if available == 0:
             record_worker_sweep(time.perf_counter() - start_time, 0)
             return
 
-        logger.info(f"RetryWorker claimed {len(claimed_ids)} events due for retry.")
-
-        concurrency = getattr(settings, "BUILTIN_MAX_DISPATCH_CONCURRENCY", 10)
-        sem = asyncio.Semaphore(concurrency)
-
-        async def _dispatch_claimed_retry(eid: str):
-            async with sem:
-                if not self.is_running:
-                    return
-                try:
-                    async with AsyncSessionLocal() as dispatch_session:
-                        await dispatch_event(dispatch_session, eid, is_manual_replay=False)
-                except Exception as exc:
-                    logger.error(f"Error executing retry dispatch for event {eid}: {exc}", exc_info=True)
-
-        await asyncio.gather(*[_dispatch_claimed_retry(eid) for eid in claimed_ids])
-
+        claimed_ids = await self._fetch_and_claim_due_retries(
+            available, run_aging=run_aging
+        )
+        if claimed_ids:
+            logger.info(f"RetryWorker claimed {len(claimed_ids)} events due for retry.")
+            for eid in claimed_ids:
+                task = asyncio.create_task(self._dispatch_claimed_retry(eid))
+                self._in_flight_tasks.add(task)
+                task.add_done_callback(self._in_flight_tasks.discard)
         record_worker_sweep(time.perf_counter() - start_time, len(claimed_ids))
+
+    async def _dispatch_claimed_retry(self, event_id: str) -> None:
+        """Dispatches one claimed event under the shared dispatch semaphore."""
+        from app.services.dispatcher import dispatch_event_detached
+        from app.services.queue import get_shared_dispatch_semaphore
+
+        sem = get_shared_dispatch_semaphore()
+        async with sem:
+            if not self.is_running:
+                return
+            try:
+                await dispatch_event_detached(event_id, is_manual_replay=False)
+            except Exception as exc:
+                logger.error(
+                    f"Error executing retry dispatch for event {event_id}: {exc}",
+                    exc_info=True,
+                )
 
 
 async def claim_event_lease(
@@ -617,4 +802,7 @@ async def run_worker_daemon(
         await broker.stop()
         await close_redis_client()
         await latency_sla.flush()
+        from app.services.http_pool import close_shared_http_clients
+
+        await close_shared_http_clients()
         logger.info("DeadHook worker daemon stopped cleanly.")

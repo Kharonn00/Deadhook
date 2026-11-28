@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "DeadHook"
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = False
+    ENABLE_GZIP_COMPRESSION: bool = False
     # Allowed values: "development", "staging", "production", or "test".
     ENVIRONMENT: str = "development"
 

@@ -69,7 +69,9 @@ from app.services.auth import (
     get_current_user,
     get_optional_user,
     hash_password,
+    hash_password_async,
     verify_password,
+    verify_password_async,
     validate_csrf_request,
 )
 from app.services.email import (
@@ -242,6 +244,10 @@ async def _dispatch_verification_email(
         purpose="verify_email",
         ttl_minutes=24 * 60,
     )
+    # Persist the token and end the transaction before the HTTP delivery so
+    # the Resend call runs without pinning a database pool connection. A
+    # later caller commit with no pending changes is a no-op.
+    await db.commit()
     verify_url = (
         f"{settings.BASE_URL.rstrip('/')}/auth/verify-email"
         f"?token={quote(verify_token, safe='')}"
@@ -250,6 +256,8 @@ async def _dispatch_verification_email(
         await send_verification_email(user.email, verify_url, ttl_hours=24)
     except EmailDeliveryError:
         await invalidate_email_otps(db, email=user.email, purpose="verify_email")
+        # Release the invalidation transaction immediately.
+        await db.commit()
         if fail_hard:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -318,7 +326,7 @@ async def register(
 
     user = User(
         email=payload.email.lower().strip(),
-        hashed_password=hash_password(payload.password),
+        hashed_password=await hash_password_async(payload.password),
         full_name=payload.full_name,
         plan="free",
         subscription_status="active",
@@ -413,9 +421,13 @@ async def login(
 
     # Verify against a dummy hash when the user is absent to equalize timing.
     if user:
-        is_valid = verify_password(payload.password, user.hashed_password)
+        is_valid = await verify_password_async(
+            payload.password, user.hashed_password, verify_fn=verify_password
+        )
     else:
-        verify_password(payload.password, DUMMY_PASSWORD_HASH)
+        await verify_password_async(
+            payload.password, DUMMY_PASSWORD_HASH, verify_fn=verify_password
+        )
         is_valid = False
 
     if user is None or not is_valid:
@@ -802,10 +814,15 @@ async def request_password_reset(
             f"{settings.BASE_URL.rstrip('/')}/auth/reset-password"
             f"?token={quote(reset_token, safe='')}"
         )
+        # Persist the reset token and end the transaction before the HTTP
+        # delivery so the Resend call runs without pinning a pool connection.
+        await db.commit()
         try:
             await send_password_reset_email(user.email, reset_url, ttl_minutes=30)
         except EmailDeliveryError as exc:
             await invalidate_email_otps(db, email=user.email, purpose="password_reset")
+            # Release the invalidation transaction immediately.
+            await db.commit()
             logger.warning(
                 "Password reset email delivery failed for user %s: %s",
                 user.id,
@@ -876,7 +893,7 @@ async def confirm_password_reset(
             detail="Invalid or expired password reset link.",
         )
 
-    user.hashed_password = hash_password(payload.new_password)
+    user.hashed_password = await hash_password_async(payload.new_password)
     user.email_verified = True
     user.session_version = (user.session_version or 1) + 1
     await db.commit()
@@ -1038,7 +1055,7 @@ async def enable_two_factor(
         )
 
     if user.hashed_password:
-        if not payload.password or not verify_password(
+        if not payload.password or not await verify_password_async(
             payload.password, user.hashed_password
         ):
             raise HTTPException(
@@ -1139,7 +1156,7 @@ async def disable_two_factor(
 
     # Verify password only when the account has a local password hash.
     if user.hashed_password:
-        if not verify_password(payload.password, user.hashed_password):
+        if not await verify_password_async(payload.password, user.hashed_password):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Incorrect password.",
@@ -1240,10 +1257,15 @@ async def request_email_otp(
             purpose="login",
             ttl_minutes=5,
         )
+        # Persist the OTP and end the transaction before the HTTP delivery so
+        # the Resend call runs without pinning a database pool connection.
+        await db.commit()
         try:
             await send_otp_email(clean_email, code, ttl_minutes=5)
         except EmailDeliveryError as exc:
             await invalidate_email_otps(db, email=clean_email, purpose="login")
+            # Release the invalidation transaction immediately.
+            await db.commit()
             logger.warning(
                 "OTP email delivery failed for user %s: %s",
                 user.id,
@@ -1446,7 +1468,7 @@ async def delete_account(
         )
 
     if user.hashed_password:
-        if not payload.password or not verify_password(
+        if not payload.password or not await verify_password_async(
             payload.password,
             user.hashed_password,
         ):
@@ -1471,6 +1493,13 @@ async def delete_account(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Invalid authentication code or recovery PIN.",
             )
+
+    # Persist any pending step-up mutations (e.g. a consumed backup code) and
+    # end the transaction so the Stripe HTTP call runs without pinning a
+    # database pool connection. `expire_on_commit=False` keeps the loaded
+    # `user` scalars usable; a rollback here would resurrect a consumed
+    # backup code, so this must be a commit.
+    await db.commit()
 
     stripe_canceled = False
     sub_status = (user.subscription_status or "").lower()
@@ -1567,10 +1596,17 @@ async def delete_account(
     invalidate_user_endpoint_cache(user_id)
     for slug, secret_token in ep_cache_keys:
         invalidate_endpoint_cache(slug=slug, secret_token=secret_token)
+    from app.services.circuit_breaker import circuit_breaker
+    from app.services.latency_sla import latency_sla
+
     for ep_id in ep_ids:
         mtls_manager.invalidate(f"ep_{ep_id}")
+        await circuit_breaker.remove(f"ep_{ep_id}")
+        await latency_sla.reset_async(f"ep_{ep_id}")
     for dst_id in dst_ids:
         mtls_manager.invalidate(f"dst_{dst_id}")
+        await circuit_breaker.remove(f"dst_{dst_id}")
+        await latency_sla.reset_async(f"dst_{dst_id}")
 
     for cookie_name in (
         settings.SESSION_COOKIE_NAME,
@@ -2139,6 +2175,14 @@ async def oauth_callback(
 
     redirect_target = sanitize_redirect_path(state_data.get("redirect"))
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
+
+    # Release the read transaction for the token exchange HTTP call. Expunge
+    # first so `current_user` keeps its loaded scalars: rolling back an
+    # attached instance would expire its attributes and crash the later
+    # account-link writes (MissingGreenlet).
+    if current_user is not None:
+        db.expunge(current_user)
+    await db.rollback()
 
     try:
         if p == "github":

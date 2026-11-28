@@ -1,0 +1,228 @@
+// DeadHook page script for index.html
+// Extracted verbatim from the inline <script> in this template (Wave 3
+// externalization). Jinja {# ... #} comments were stripped; everything
+// else is byte-identical. Classic script (no defer/module): ordering vs
+// app-core.js is preserved by its position in the template body.
+    (function () {
+
+        function buildDashboardFilterUrl(overrides = {}) {
+            const params = new URLSearchParams(window.location.search);
+            const statusInput = document.querySelector('#filter-form input[name="status"]');
+            const epSelect = document.getElementById('filter-endpoint');
+            const qInput = document.getElementById('filter-q');
+
+            const statusVal = Object.prototype.hasOwnProperty.call(overrides, 'status')
+                ? (overrides.status || '')
+                : (statusInput ? statusInput.value : (params.get('status') || ''));
+            const epVal = Object.prototype.hasOwnProperty.call(overrides, 'endpoint_id')
+                ? (overrides.endpoint_id || '')
+                : (epSelect ? epSelect.value : (params.get('endpoint_id') || ''));
+            const qVal = Object.prototype.hasOwnProperty.call(overrides, 'q')
+                ? String(overrides.q || '').trim()
+                : (qInput ? qInput.value : (params.get('q') || '')).trim();
+
+            if (statusVal) params.set('status', statusVal);
+            else params.delete('status');
+
+            if (epVal) params.set('endpoint_id', epVal);
+            else params.delete('endpoint_id');
+
+            if (qVal) params.set('q', qVal);
+            else params.delete('q');
+
+            const qs = params.toString();
+            return qs ? `/dashboard?${qs}` : '/dashboard';
+        }
+
+        window.refreshDashboard = function () {
+            const target = buildDashboardFilterUrl();
+            const current = window.location.pathname + window.location.search;
+            if (target === current) {
+                window.location.reload();
+            } else {
+                window.location.href = target;
+            }
+        };
+
+        // KPI card click filtering (preserving active endpoint_id and search query)
+        document.querySelectorAll('[data-kpi-filter]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const status = btn.getAttribute('data-kpi-filter');
+                window.location.href = buildDashboardFilterUrl({ status });
+            });
+        });
+
+        // Native DLQ dialog wiring
+        const dlqDialog = document.getElementById('dlq-batch-dialog');
+        if (dlqDialog && window.DeadHookHud) {
+            window.DeadHookHud.enableLightDismissFallback(dlqDialog);
+        }
+        window.openDlqDialog = function () {
+            if (dlqDialog && !dlqDialog.open) dlqDialog.showModal();
+        };
+        document.getElementById('dashboard-refresh-btn')?.addEventListener('click', () => window.refreshDashboard());
+        document.getElementById('batch-replay-btn')?.addEventListener('click', () => window.openDlqDialog());
+        document.getElementById('dlq-cancel-btn')?.addEventListener('click', () => dlqDialog?.close());
+        document.getElementById('dlq-batch-form')?.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const epId = document.getElementById('dlq-endpoint-select').value;
+            const limit = Number(document.getElementById('dlq-limit').value) || 100;
+            const payload = { status: 'dead_letter', limit };
+            if (epId) payload.endpoint_id = epId;
+
+            try {
+                const res = await fetch('/api/events/batch-replay', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (res.ok) {
+                    const data = await res.json().catch(() => ({}));
+                    dlqDialog.close();
+                    reloadWithToast(data.message || 'DLQ batch replay queued');
+                } else {
+                    const errMsg = await readApiError(res, 'Batch replay failed');
+                    dlqDialog.close();
+                    showToast(errMsg, 'error');
+                }
+            } catch (err) {
+                showToast('Network error executing batch replay', 'error');
+            }
+        });
+
+        // Refresh KPI stats (maps SystemStatsResponse fields with backward-compatible fallbacks)
+
+
+
+        let statsRefreshPending = false;
+        window.refreshDashboardStats = function () {
+            if (statsRefreshPending) return;
+            statsRefreshPending = true;
+            window.setTimeout(async () => {
+                statsRefreshPending = false;
+                try {
+                    const res = await fetch('/api/stats?summary_only=true');
+                    if (!res.ok) return;
+                    const s = await res.json();
+                    const total = s.total_events ?? s.total ?? 0;
+                    const delivered = s.delivered_events ?? s.delivered ?? 0;
+                    const retrying = s.retrying_events ?? s.retrying ?? 0;
+                    const deadLetter = s.dead_letter_events ?? s.dead_letter ?? 0;
+                    const successRate = s.success_rate_percent ?? s.success_rate ?? 100;
+                    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+                    set('kpi-total', total);
+                    set('kpi-delivered', delivered);
+                    set('kpi-retrying', retrying);
+                    set('kpi-dead-letter', deadLetter);
+                    set('batch-dlq-count', deadLetter);
+                    set('kpi-success-rate', `${successRate}% success rate`);
+                    const batchBtn = document.getElementById('batch-replay-btn');
+                    if (batchBtn) batchBtn.hidden = (deadLetter === 0);
+                } catch (_) { /* ignore */ }
+            }, 1000);
+        };
+
+        function statusBadgeSpec(statusVal) {
+            const st = String(statusVal || '').toLowerCase();
+            if (st === 'delivered') return { cls: 'dh-badge--cyan', label: 'DELIVERED' };
+            if (st === 'retrying') return { cls: 'dh-badge--amber', label: 'RETRYING' };
+            if (st === 'dead_letter') return { cls: 'dh-badge--crimson', label: 'DLQ FAILED' };
+            if (st === 'pending') return { cls: 'dh-badge--violet', label: 'PENDING' };
+            return { cls: 'dh-badge--muted', label: st ? st.toUpperCase() : 'UNKNOWN' };
+        }
+
+        // Live WebSocket stream
+
+        const dot = document.getElementById('live-dot');
+        const statusText = document.getElementById('live-status-text');
+        const ageEl = document.getElementById('live-age');
+        let lastUpdate = Date.now();
+
+        window.setInterval(() => {
+            if (document.hidden) return;
+            const sec = Math.floor((Date.now() - lastUpdate) / 1000);
+            if (ageEl) ageEl.textContent = sec < 5 ? 'just now' : `${sec}s ago`;
+        }, 5000);
+
+        let wsRetryAttempt = 0;
+
+        function connectWebSocket() {
+            const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+            const ws = new WebSocket(`${protocol}//${window.location.host}/api/ws/events`);
+            ws.onopen = () => {
+                wsRetryAttempt = 0;
+                if (dot) dot.setAttribute('data-state', 'live');
+                if (statusText) statusText.textContent = 'Live telemetry connected';
+            };
+            ws.onmessage = (event) => {
+                lastUpdate = Date.now();
+                if (ageEl) ageEl.textContent = 'just now';
+                try {
+                    const msg = JSON.parse(event.data || '{}');
+                    const evtId = msg.event_id || (msg.event && msg.event.id);
+                    const nextStatus = msg.status || (msg.event && msg.event.status);
+                    if (evtId && nextStatus) {
+                        scheduleRowUpdate(evtId, nextStatus);
+                    }
+                    if (msg.type === 'event_updated' || msg.type === 'event_ingested') {
+                        window.refreshDashboardStats();
+                    }
+                } catch (_) {
+                    window.refreshDashboardStats();
+                }
+            };
+
+
+            ws.onclose = (event) => {
+                if (dot) dot.setAttribute('data-state', 'error');
+                if (event && event.code === 1008) {
+                    if (window.DeadHookHud && typeof window.DeadHookHud.showSessionBanner === 'function') {
+                        window.DeadHookHud.showSessionBanner();
+                    } else {
+                        const banner = document.getElementById('session-banner');
+                        if (banner) banner.hidden = false;
+                    }
+                    if (statusText) statusText.textContent = 'Stream disconnected — session expired';
+                    return;
+                }
+                if (statusText) statusText.textContent = 'Stream disconnected — reconnecting...';
+                const base = Math.min(30000, 2000 * Math.pow(2, wsRetryAttempt));
+                wsRetryAttempt += 1;
+                const delay = base + Math.floor(Math.random() * 500);
+                window.setTimeout(connectWebSocket, delay);
+            };
+        }
+        // FE-01: batch WS row updates into one animation frame. Each burst
+        // costs two rAF ticks (remove class, re-apply) instead of one forced
+        // reflow (`offsetWidth`) per message.
+        const pendingRowUpdates = new Map();
+        let rowFlushScheduled = false;
+        function scheduleRowUpdate(evtId, nextStatus) {
+            pendingRowUpdates.set(evtId, nextStatus);
+            if (rowFlushScheduled) return;
+            rowFlushScheduled = true;
+            requestAnimationFrame(() => {
+                rowFlushScheduled = false;
+                const updates = Array.from(pendingRowUpdates.entries());
+                pendingRowUpdates.clear();
+                for (const [id] of updates) {
+                    const row = document.getElementById(`event-row-${id}`);
+                    if (row) row.classList.remove('dh-row-arrival');
+                }
+                requestAnimationFrame(() => {
+                    for (const [id, statusVal] of updates) {
+                        const row = document.getElementById(`event-row-${id}`);
+                        if (!row) continue;
+                        row.dataset.status = String(statusVal).toLowerCase();
+                        row.classList.add('dh-row-arrival');
+                        const statusCell = document.getElementById(`status-cell-${id}`);
+                        if (statusCell) {
+                            const spec = statusBadgeSpec(statusVal);
+                            statusCell.innerHTML = `<span class="dh-badge ${spec.cls}">${spec.label}</span>`;
+                        }
+                    }
+                });
+            });
+        }
+        connectWebSocket();
+    })();

@@ -72,6 +72,15 @@ class DashboardBroadcaster:
             except asyncio.CancelledError:
                 pass
             self._pubsub_task = None
+        async with self._lock:
+            clients = [
+                client
+                for conns in self._connections.values()
+                for client in conns.values()
+            ] + list(self._anon_connections.values())
+        for client in clients:
+            if not client.task.done():
+                client.task.cancel()
 
     async def _listen_redis(self) -> None:
         """Listen for broadcast frames published by other processes (e.g. workers)."""
@@ -88,6 +97,10 @@ class DashboardBroadcaster:
                     # The 1 second timeout lets the loop check is_running
                     # between messages instead of blocking forever.
                     msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+                    # Yield to the loop only when no message arrived; a
+                    # delivered message already returned control promptly.
+                    if msg is None:
+                        await asyncio.sleep(0.01)
                     if msg and msg.get("type") == "message":
                         raw = msg.get("data")
                         if isinstance(raw, bytes):
@@ -102,7 +115,6 @@ class DashboardBroadcaster:
                                 await self._local_broadcast(user_id, event_data)
                         except Exception as parse_err:
                             logger.debug(f"Invalid Pub/Sub broadcast payload: {parse_err}")
-                    await asyncio.sleep(0.01)
             except asyncio.CancelledError:
                 break
             except Exception as exc:
@@ -181,8 +193,12 @@ class DashboardBroadcaster:
         return bool(self._anon_connections) or bool(self._connections)
 
     async def _local_broadcast(self, user_id: Optional[str], event_data: dict) -> None:
-        """Enqueues the frame to local client queues."""
-        raw_text = json.dumps(event_data)
+        """Enqueues the frame to local client queues.
+
+        Targets are collected first; with no local clients the JSON
+        serialization is skipped entirely. Redis publication still happens in
+        `broadcast_event` for cross-process delivery.
+        """
         targets: List[_Client] = []
 
         async with self._lock:
@@ -191,6 +207,10 @@ class DashboardBroadcaster:
             if not user_id:
                 targets.extend(list(self._anon_connections.values()))
 
+        if not targets:
+            return
+
+        raw_text = json.dumps(event_data)
         for client in targets:
             self._enqueue(client, raw_text)
 

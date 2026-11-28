@@ -3,6 +3,7 @@
 Exposes `GET /metrics` with optional `METRICS_SECRET_TOKEN` authentication.
 """
 
+import gzip
 import secrets
 from fastapi import APIRouter, Header, HTTPException, Query, Response, status
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -13,10 +14,30 @@ from app.config import settings
 router = APIRouter(tags=["Observability"])
 
 
+def _accepts_gzip(accept_encoding: Optional[str]) -> bool:
+    """Parse Accept-Encoding header and return True when gzip is accepted with q > 0."""
+    if not accept_encoding:
+        return False
+    for part in accept_encoding.split(","):
+        tokens = [t.strip().lower() for t in part.split(";") if t.strip()]
+        if not tokens or tokens[0] != "gzip":
+            continue
+        q_val = 1.0
+        for param in tokens[1:]:
+            if param.startswith("q="):
+                try:
+                    q_val = float(param[2:])
+                except ValueError:
+                    q_val = 0.0
+        return q_val > 0.0
+    return False
+
+
 @router.get("/metrics", response_class=Response)
 def get_metrics(
     authorization: Optional[str] = Header(default=None),
     token: Optional[str] = Query(default=None),
+    accept_encoding: Optional[str] = Header(default=None),
 ):
     """Return Prometheus metrics in text exposition format.
 
@@ -64,4 +85,18 @@ def get_metrics(
         )
 
     data = generate_latest()
-    return Response(content=data, media_type=CONTENT_TYPE_LATEST)
+    if len(data) > 1024 and _accepts_gzip(accept_encoding):
+        compressed = gzip.compress(data, compresslevel=6)
+        return Response(
+            content=compressed,
+            media_type=CONTENT_TYPE_LATEST,
+            headers={
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+            },
+        )
+    return Response(
+        content=data,
+        media_type=CONTENT_TYPE_LATEST,
+        headers={"Vary": "Accept-Encoding"},
+    )

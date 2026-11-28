@@ -6,6 +6,7 @@ Redis path runs one Lua script per acquire, so the read, refill, and write
 steps stay atomic between concurrent workers.
 """
 import asyncio
+from collections import OrderedDict
 import logging
 import math
 import time
@@ -20,11 +21,12 @@ logger = logging.getLogger(__name__)
 class _Bucket:
     # __slots__ keeps each bucket small. The dict can hold one bucket per
     # endpoint, IP address, or user.
-    __slots__ = ("tokens", "last_refill")
+    __slots__ = ("tokens", "last_refill", "burst")
 
-    def __init__(self, tokens: float, last_refill: float):
+    def __init__(self, tokens: float, last_refill: float, burst: float = 10.0):
         self.tokens: float = tokens
         self.last_refill: float = last_refill
+        self.burst: float = burst
 
 
 # Atomic Lua script for token bucket rate limiting in Redis
@@ -77,12 +79,31 @@ class TokenBucketLimiter:
     Guarantees that traffic does not exceed configured rate limits.
     """
 
-    def __init__(self, idle_ttl_seconds: float = 600.0, prefix: str = "limiter"):
-        self._buckets: Dict[str, _Bucket] = {}
+    def __init__(
+        self,
+        idle_ttl_seconds: float = 600.0,
+        prefix: str = "limiter",
+        max_entries: int = 50_000,
+    ):
+        self._buckets: OrderedDict[str, _Bucket] = OrderedDict()
         self._lock = asyncio.Lock()
         self._idle_ttl = idle_ttl_seconds
         self._prefix = prefix
+        self._max_entries = max(100, int(max_entries))
         self._ops_count = 0
+
+    def _evict_for_capacity(self, now: float) -> bool:
+        """Evict expired or unthrottled buckets first; fail closed if all are throttled."""
+        self._evict_stale_buckets(now)
+        if len(self._buckets) < self._max_entries:
+            return True
+        for k in list(self._buckets.keys()):
+            b = self._buckets[k]
+            if b.tokens >= max(0.0, b.burst - 1.0):
+                self._buckets.pop(k, None)
+                if len(self._buckets) < self._max_entries:
+                    return True
+        return len(self._buckets) < self._max_entries
 
     def _redis_key(self, key: str) -> str:
         return f"deadhook:{self._prefix}:{key}"
@@ -146,12 +167,17 @@ class TokenBucketLimiter:
 
             bucket = self._buckets.get(endpoint_id)
             if bucket is None:
-                bucket = _Bucket(tokens=float(safe_burst), last_refill=now)
+                if len(self._buckets) >= self._max_entries and not self._evict_for_capacity(now):
+                    # Fail closed if every tracked bucket is actively throttled.
+                    return False, 1.0
+                bucket = _Bucket(tokens=float(safe_burst), last_refill=now, burst=float(safe_burst))
                 self._buckets[endpoint_id] = bucket
             else:
+                self._buckets.move_to_end(endpoint_id)
                 elapsed = max(0.0, now - bucket.last_refill)
                 bucket.tokens = min(float(safe_burst), bucket.tokens + (elapsed * refill_rate))
                 bucket.last_refill = now
+                bucket.burst = float(safe_burst)
 
             if bucket.tokens >= 1.0:
                 bucket.tokens -= 1.0

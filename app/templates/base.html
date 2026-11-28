@@ -42,7 +42,7 @@
     <!-- Unified Command Shell (Authenticated) -->
     <div class="relative z-10 flex-1 flex flex-col lg:flex-row min-h-[100dvh]">
         <!-- Desktop Collapsible Sidebar -->
-        <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-white/[0.08] bg-[#0D1017]/95 backdrop-blur-md sticky top-0 h-[100dvh]">
+        <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-white/[0.08] bg-[#0D1017] sticky top-0 h-[100dvh]">
             <div class="h-16 px-4 flex items-center justify-between border-b border-white/[0.08]">
                 <a href="/dashboard" class="inline-flex items-center gap-2.5 min-h-[44px]" aria-label="DeadHook home">
                     <span class="dh-brand-mark" aria-hidden="true">
@@ -113,7 +113,7 @@
         </aside>
 
         <!-- Mobile Top Bar (Authenticated) -->
-        <header class="lg:hidden sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/90 backdrop-blur-md"
+        <header class="lg:hidden sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
                 style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
             <div class="flex items-center justify-between h-14 gap-2">
                 <a href="/dashboard" class="inline-flex items-center gap-2 min-h-[44px]" aria-label="DeadHook home">
@@ -147,34 +147,8 @@
                         Resend verification email
                     </button>
                 </div>
-                {# CSP allows this inline script only through the per-request nonce. #}
-                <script nonce="{{ csp_nonce }}">
-                    (function () {
-                        const btn = document.getElementById('resend-verify-btn');
-                        if (!btn) return;
-                        btn.addEventListener('click', async () => {
-                            btn.disabled = true;
-                            const orig = btn.textContent;
-                            btn.textContent = 'Sending...';
-                            try {
-                                const res = await fetch('/auth/verify-email/resend', { method: 'POST' });
-                                if (res.ok) {
-                                    const data = await res.json().catch(() => ({}));
-                                    window.showToast?.(data.message || 'Verification email sent.');
-                                } else {
-                                    const errMsg = window.readApiError
-                                        ? await window.readApiError(res, 'Could not send verification email.')
-                                        : 'Could not send verification email.';
-                                    window.showToast?.(errMsg, 'error');
-                                }
-                            } catch (err) {
-                                window.showToast?.('Network error. Please try again.', 'error');
-                            }
-                            btn.disabled = false;
-                            btn.textContent = orig;
-                        });
-                    })();
-                </script>
+                {# Page logic lives in app/static/js/app-hud-shared.js; src scripts need no CSP nonce. #}
+                <script src="{{ static_url('js/app-hud-shared.js') }}"></script>
                 {% endif %}
                 {% block content %}{% endblock %}
             </main>
@@ -219,7 +193,7 @@
     </div>
     {% else %}
     <!-- Public / Auth Shell (Unauthenticated) -->
-    <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/85 backdrop-blur-md"
+    <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
             style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
         <div class="max-w-7xl mx-auto h-16 flex items-center justify-between gap-3">
             <a href="/" class="inline-flex items-center gap-2.5 min-h-[44px]" aria-label="DeadHook home">

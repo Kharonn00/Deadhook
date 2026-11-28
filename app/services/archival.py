@@ -14,13 +14,13 @@ from pathlib import Path
 import time
 from typing import List, Optional, Dict, Any
 
-from sqlalchemy import select, delete, or_, and_, text
+from sqlalchemy import select, delete, or_, and_, text, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 import app.database as db_module
-from app.models import Endpoint, WebhookEvent, EventStatus, utcnow, PayloadSchemaField, PayloadSchemaDrift
+from app.models import Endpoint, WebhookEvent, EventStatus, utcnow, PayloadSchemaField, PayloadSchemaDrift, EmailOtp
 from app.services.redaction import redact_headers, redact_query_params
 
 logger = logging.getLogger(__name__)
@@ -228,28 +228,32 @@ async def execute_retention_sweep(
         # Process in batches
         # Oldest events first keeps the working set and archive files stable.
         while True:
-            stmt = (
-                select(WebhookEvent)
-                .options(selectinload(WebhookEvent.attempts))
-                .where(endpoint_filter)
-                .order_by(WebhookEvent.created_at.asc())
-                .limit(actual_batch_size)
-            )
-            batch_result = await session.execute(stmt)
-            events_batch = batch_result.scalars().all()
-
-            if not events_batch:
-                break
-
-            summary.total_scanned += len(events_batch)
-
             if dry_run:
-                # In dry-run mode, count matching records without writing or deleting
-                summary.total_deleted += len(events_batch)
+                # Dry run: count matching rows without loading payload BLOBs
+                # or delivery attempts.
+                count_stmt = select(func.count(WebhookEvent.id)).where(endpoint_filter)
+                matched = (await session.execute(count_stmt)).scalar() or 0
+                summary.total_scanned += matched
+                summary.total_deleted += matched
                 break
 
-            # 2. Archive to JSONL prior to deletion
             if should_archive:
+                stmt = (
+                    select(WebhookEvent)
+                    .options(selectinload(WebhookEvent.attempts))
+                    .where(endpoint_filter)
+                    .order_by(WebhookEvent.created_at.asc())
+                    .limit(actual_batch_size)
+                )
+                batch_result = await session.execute(stmt)
+                events_batch = batch_result.scalars().all()
+
+                if not events_batch:
+                    break
+
+                summary.total_scanned += len(events_batch)
+
+                # 2. Archive to JSONL prior to deletion
                 archive_path = await export_events_to_jsonl(
                     events=events_batch,
                     endpoint_slug=ep.slug,
@@ -260,9 +264,23 @@ async def execute_retention_sweep(
                 if path_str not in summary.archive_files:
                     summary.archive_files.append(path_str)
 
-            # 3. Delete the processed batch (with created_at bounds for PG partition pruning)
-            target_ids = [evt.id for evt in events_batch]
-            created_ats = [evt.created_at for evt in events_batch if evt.created_at is not None]
+                target_ids = [evt.id for evt in events_batch]
+                created_ats = [evt.created_at for evt in events_batch if evt.created_at is not None]
+            else:
+                # No archival: project only the key columns. Doomed rows never
+                # load their payload BLOB or delivery attempts.
+                stmt = (
+                    select(WebhookEvent.id, WebhookEvent.created_at)
+                    .where(endpoint_filter)
+                    .order_by(WebhookEvent.created_at.asc())
+                    .limit(actual_batch_size)
+                )
+                rows = (await session.execute(stmt)).all()
+                if not rows:
+                    break
+                summary.total_scanned += len(rows)
+                target_ids = [row[0] for row in rows]
+                created_ats = [row[1] for row in rows if row[1] is not None]
             delete_stmt = delete(WebhookEvent).where(WebhookEvent.id.in_(target_ids))
             if created_ats:
                 delete_stmt = delete_stmt.where(
@@ -315,6 +333,31 @@ async def prune_payload_schema(
     drifts_deleted = max(0, getattr(drift_result, "rowcount", 0) or 0)
     fields_deleted = max(0, getattr(field_result, "rowcount", 0) or 0)
     return drifts_deleted, fields_deleted
+
+
+async def prune_expired_email_otps(session: AsyncSession, batch_size: int = 500) -> int:
+    """Delete expired email OTP rows older than 24h in bounded batches."""
+    cutoff = utcnow() - timedelta(hours=24)
+    total_deleted = 0
+    while True:
+        id_rows = (
+            await session.execute(
+                select(EmailOtp.id)
+                .where(EmailOtp.expires_at < cutoff)
+                .limit(batch_size)
+            )
+        ).scalars().all()
+        if not id_rows:
+            break
+        res = await session.execute(
+            delete(EmailOtp).where(EmailOtp.id.in_(list(id_rows)))
+        )
+        await session.commit()
+        deleted = max(0, getattr(res, "rowcount", 0) or 0)
+        total_deleted += deleted
+        if len(id_rows) < batch_size:
+            break
+    return total_deleted
 
 
 class ArchivalSweeper:
@@ -378,6 +421,10 @@ class ArchivalSweeper:
                             "ArchivalSweeper pruned schema metadata: "
                             f"{pruned_drifts} drifts, {pruned_fields} inactive fields."
                         )
+
+                    pruned_otps = await prune_expired_email_otps(session)
+                    if pruned_otps:
+                        logger.info(f"ArchivalSweeper pruned {pruned_otps} expired email OTP rows.")
             except asyncio.CancelledError:
                 break
             except Exception as exc:

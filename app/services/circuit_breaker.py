@@ -5,6 +5,7 @@ scripts so that many processes share one view of each target.
 """
 
 import asyncio
+from collections import OrderedDict
 import enum
 import logging
 import time
@@ -175,11 +176,14 @@ local flap_window_sec = tonumber(ARGV[8])
 local flap_max_cooldown_sec = tonumber(ARGV[9])
 
 local state = redis.call("HGET", key, "state") or "closed"
+local new_state = state
+local tripped = 0
 
 if is_success then
     if state == "half_open" then
         local success_count = tonumber(redis.call("HGET", key, "success_count") or "0") + 1
         if success_count >= half_open_success_threshold then
+            new_state = "closed"
             redis.call("HMSET", key,
                 "state", "closed",
                 "failure_count", "0",
@@ -207,6 +211,8 @@ if is_success then
     end
 elseif is_circuit_error then
     if state == "half_open" then
+        new_state = "open"
+        tripped = 1
         -- Flap escalation (Track 34): mirror of _flap_escalated_cooldown.
         local closed_at = tonumber(redis.call("HGET", key, "closed_at") or "0")
         local flap_count = tonumber(redis.call("HGET", key, "flap_count") or "0")
@@ -230,6 +236,8 @@ elseif is_circuit_error then
     elseif state == "closed" then
         local failure_count = tonumber(redis.call("HGET", key, "failure_count") or "0") + 1
         if failure_count >= failure_threshold then
+            new_state = "open"
+            tripped = 1
             -- Flap escalation (Track 34): mirror of _flap_escalated_cooldown.
             local closed_at = tonumber(redis.call("HGET", key, "closed_at") or "0")
             local flap_count = tonumber(redis.call("HGET", key, "flap_count") or "0")
@@ -267,7 +275,7 @@ else
 end
 
 redis.call("EXPIRE", key, ttl_sec)
-return 1
+return {new_state, tripped}
 """
 
 # Lua script: reset the circuit state atomically in Redis.
@@ -312,11 +320,28 @@ class CircuitBreaker:
       - HALF_OPEN: Exactly one trial probe executes to test recovery.
     """
 
-    def __init__(self, idle_ttl_sec: float = 3600.0):
-        self._entries: Dict[str, _CircuitEntry] = {}
+    def __init__(self, idle_ttl_sec: float = 3600.0, max_entries: int = 10_000):
+        self._entries: OrderedDict[str, _CircuitEntry] = OrderedDict()
         self._lock = asyncio.Lock()
         self._idle_ttl = idle_ttl_sec
+        self._max_entries = max(100, int(max_entries))
         self._ops_count = 0
+
+    def _evict_if_full(self) -> None:
+        """Evict only idle CLOSED entries when at capacity; never evict OPEN/HALF_OPEN."""
+        if len(self._entries) < self._max_entries:
+            return
+        for k in list(self._entries.keys()):
+            e = self._entries[k]
+            if e.state == CircuitState.CLOSED and e.failure_count == 0 and e.flap_count == 0:
+                self._entries.pop(k, None)
+                if len(self._entries) < self._max_entries:
+                    return
+        for k in list(self._entries.keys()):
+            if self._entries[k].state == CircuitState.CLOSED:
+                self._entries.pop(k, None)
+                if len(self._entries) < self._max_entries:
+                    return
 
     def _redis_key(self, key: str) -> str:
         return f"deadhook:cb:{key}"
@@ -431,7 +456,7 @@ class CircuitBreaker:
                 client = get_redis_client()
                 if client is not None:
                     now = time.time()
-                    await client.eval(
+                    res = await client.eval(
                         _LUA_RECORD_RESULT,
                         1,
                         self._redis_key(key),
@@ -445,21 +470,28 @@ class CircuitBreaker:
                         str(settings.CIRCUIT_FLAP_WINDOW_SEC),
                         str(settings.CIRCUIT_FLAP_MAX_COOLDOWN_SEC),
                     )
-                    return
+                    if isinstance(res, (list, tuple)) and len(res) >= 2:
+                        raw_state = res[0].decode("utf-8") if isinstance(res[0], bytes) else str(res[0])
+                        return {"state": raw_state, "tripped": bool(int(res[1]))}
+                    return {"state": CircuitState.CLOSED.value, "tripped": False}
             except Exception as e:
                 logger.error("Redis error in circuit_breaker.record_result for %s: %s", key, e)
                 if not settings.DEBUG:
-                    return
+                    return {"state": CircuitState.OPEN.value, "tripped": False}
 
         # In-memory execution path
         async with self._lock:
             now = time.monotonic()
             entry = self._entries.get(key)
             if entry is None:
+                self._evict_if_full()
                 entry = _CircuitEntry(now)
                 self._entries[key] = entry
+            else:
+                self._entries.move_to_end(key)
 
             entry.last_activity = now
+            tripped = False
 
             if is_success:
                 if entry.state == CircuitState.HALF_OPEN:
@@ -482,6 +514,7 @@ class CircuitBreaker:
                     entry.probe_in_flight = False
                     entry.probe_started_at = 0.0
                     entry.state = CircuitState.OPEN
+                    tripped = True
                     entry.success_count = 0
                     new_flap_count, cooldown_sec = _flap_escalated_cooldown(
                         now,
@@ -508,6 +541,7 @@ class CircuitBreaker:
                     entry.last_failure_time = now
                     if entry.failure_count >= settings.CIRCUIT_FAILURE_THRESHOLD:
                         entry.state = CircuitState.OPEN
+                        tripped = True
                         new_flap_count, cooldown_sec = _flap_escalated_cooldown(
                             now,
                             entry.closed_at,
@@ -533,6 +567,8 @@ class CircuitBreaker:
                 if entry.state == CircuitState.HALF_OPEN:
                     entry.probe_in_flight = False
                     entry.probe_started_at = 0.0
+
+            return {"state": entry.state.value, "tripped": tripped}
 
     async def release_probe_if_in_flight(self, key: str) -> None:
         """Release probe flag if unexpected exception aborted dispatch."""
@@ -714,6 +750,18 @@ class CircuitBreaker:
         ]
         for k in stale_keys:
             self._entries.pop(k, None)
+
+    async def remove(self, key: str) -> None:
+        """Delete a circuit entry completely (used on endpoint/destination deletion)."""
+        if settings.STATE_BACKEND == "redis":
+            try:
+                client = get_redis_client()
+                if client is not None:
+                    await client.delete(self._redis_key(key))
+            except Exception as e:
+                logger.error("Redis error in circuit_breaker.remove for %s: %s", key, e)
+        async with self._lock:
+            self._entries.pop(key, None)
 
     async def clear(self) -> None:
         """Clear all circuit breaker records."""

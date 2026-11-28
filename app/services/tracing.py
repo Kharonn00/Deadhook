@@ -379,7 +379,9 @@ class OTLPExporter:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            from app.services.http_pool import get_saas_http_client
+
+            async with get_saas_http_client("tracing", timeout=5.0) as client:
                 res = await client.post(
                     self.endpoint,
                     headers=self._headers,

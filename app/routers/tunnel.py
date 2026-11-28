@@ -141,12 +141,17 @@ async def _authenticate_websocket(
     if secret_key:
         key_hash = hash_api_key(secret_key)
         result = await db.execute(
-            select(ApiKey).where(
-                ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)
+            select(ApiKey, User)
+            .join(User, ApiKey.user_id == User.id)
+            .where(
+                ApiKey.key_hash == key_hash,
+                ApiKey.is_active.is_(True),
+                User.is_active.is_(True),
             )
         )
-        api_key = result.scalar_one_or_none()
-        if api_key:
+        row = result.first()
+        if row:
+            api_key, user = row
             now = datetime.now(timezone.utc)
             last_used = api_key.last_used_at
             # Throttle last_used_at writes to once per 60 seconds to reduce DB load.
@@ -162,14 +167,15 @@ async def _authenticate_websocket(
                 ).total_seconds()
                 >= 60.0
             ):
-                api_key.last_used_at = now
-                await db.commit()
-            user_res = await db.execute(
-                select(User).where(
-                    User.id == api_key.user_id, User.is_active.is_(True)
+                from sqlalchemy import update
+
+                await db.execute(
+                    update(ApiKey)
+                    .where(ApiKey.id == api_key.id)
+                    .values(last_used_at=now)
                 )
-            )
-            return user_res.scalar_one_or_none()
+                await db.commit()
+            return user
 
     return None
 

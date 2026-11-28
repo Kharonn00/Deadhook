@@ -16,8 +16,9 @@ import logging
 import random
 import time
 from contextlib import nullcontext
+from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
-from typing import Optional, Dict, Any, Tuple
+from typing import Optional, Dict, Any, Tuple, Union, List
 from urllib.parse import urljoin, urlsplit
 import httpx
 import ssl
@@ -123,6 +124,72 @@ def _origin_tuple(url: str) -> Tuple[str, str, int]:
     host = (parts.hostname or "").lower()
     port = parts.port or (443 if scheme == "https" else 80)
     return (scheme, host, port)
+
+
+@dataclass
+class _DispatchSnapshot:
+    """Immutable inputs for one dispatch I/O execution.
+
+    Phase 1 builds this while the database session is open. Phase 2 executes
+    the outbound I/O holding zero database connections. Phase 3 persists the
+    outcome in a fresh short transaction and re-verifies the status fence.
+    """
+
+    event_id: str
+    created_at: datetime
+    endpoint_id: str
+    endpoint_name: str
+    endpoint_slug: str
+    endpoint_user_id: Optional[str]
+    endpoint_max_retries: int
+    destination_id: Optional[str]
+    destination_name: Optional[str]
+    target_url: str
+    timeout_sec: float
+    circuit_key: str
+    is_probe: bool
+    has_forwarder: bool
+    is_tunnel_target: bool
+    throttling_enabled: bool
+    target_domain: str
+    effective_manual_replay: bool
+    attempt_num: int
+    started_at: datetime
+    perf_start: float
+    http_method: str
+    stored_headers: Dict[str, Any]
+    query_params: Dict[str, Any]
+    dispatch_payload: bytes
+    forward_headers: Dict[str, str]
+    merged_custom_headers: Dict[str, str]
+    proxy_url: Optional[str]
+    ssl_ctx: Optional[ssl.SSLContext]
+    delivery_span: Span
+    attempt_target_url: str
+    # Domain concurrency slots acquired in phase 1; phase 2 appends redirect
+    # domains and releases every slot in its `finally` block.
+    acquired_domains: List[str] = field(default_factory=list)
+
+
+@dataclass
+class _DispatchIOResult:
+    """Pure I/O outcome of phase 2; carries no database state."""
+
+    status_code: Optional[int]
+    resp_headers: Optional[Dict[str, Any]]
+    resp_body_snippet: Optional[str]
+    error_msg: Optional[str]
+    is_success: bool
+    latency_ms: float
+    finished_at: datetime
+
+
+@dataclass
+class _EarlyOutcome:
+    """Phase-1 short circuit: the dispatch resolved before any outbound I/O."""
+
+    success: bool
+    error_message: Optional[str]
 
 
 async def _fail_closed_dead_letter(
@@ -242,21 +309,23 @@ def prepare_forward_headers(
     return {k: v for k, v in headers_by_lower.values()}
 
 
-async def dispatch_event(
+async def _load_dispatch_snapshot(
     session: AsyncSession,
     event_id: str,
-    is_manual_replay: bool = False,
-    force_probe: bool = False,
-) -> Tuple[bool, Optional[str]]:
-    """Executes one delivery attempt for one event.
+    is_manual_replay: bool,
+    force_probe: bool,
+) -> Union[_DispatchSnapshot, _EarlyOutcome]:
+    """Phase 1: load the event, run every pre-I/O gate, and build the snapshot.
 
-    The gate order matters. The event filter drops unwanted events before
-    the rate limiter spends a token. The circuit breaker check precedes the
-    attempt counter increment, so a refused attempt consumes no retry. The
-    caller must hold the delivery lease already.
+    The event filter drops unwanted events before the rate limiter spends a
+    token. The circuit breaker check precedes the attempt counter increment,
+    so a refused attempt consumes no retry. The caller must hold the delivery
+    lease already. Gates that mutate the event persist through the passed
+    session before any outbound I/O starts.
 
     Returns:
-        (is_success: bool, error_message: Optional[str])
+        A `_DispatchSnapshot` when outbound I/O must run, or an `_EarlyOutcome`
+        when the dispatch resolved without it.
     """
     # Query event and related endpoint and destination
     query = (
@@ -272,12 +341,12 @@ async def dispatch_event(
 
     if not event:
         logger.error(f"Cannot dispatch non-existent event: {event_id}")
-        return False, "Event not found"
+        return _EarlyOutcome(False, "Event not found")
 
     endpoint = event.endpoint
     if not endpoint:
         logger.error(f"Cannot dispatch event {event_id}: Endpoint not found")
-        return False, "Endpoint not found"
+        return _EarlyOutcome(False, "Endpoint not found")
 
     effective_manual_replay = is_manual_replay or bool(
         getattr(event, "manual_replay_count", 0) and event.manual_replay_count > 0
@@ -287,11 +356,11 @@ async def dispatch_event(
 
     if not endpoint.is_active:
         logger.warning(f"Endpoint {endpoint.slug} is inactive. Skipping dispatch for {event_id}")
-        return False, "Endpoint inactive"
+        return _EarlyOutcome(False, "Endpoint inactive")
 
     if event.destination and not event.destination.is_active:
         logger.warning(f"Destination {event.destination.name} is inactive. Skipping dispatch for {event_id}")
-        return False, "Destination inactive"
+        return _EarlyOutcome(False, "Destination inactive")
 
     if not effective_manual_replay and event.status in (
         EventStatus.DELIVERED,
@@ -299,7 +368,7 @@ async def dispatch_event(
         EventStatus.FILTERED,
     ):
         logger.info(f"Skipping dispatch for event {event_id}: already in terminal state {event.status}")
-        return True, f"Event already in terminal state: {event.status}"
+        return _EarlyOutcome(True, f"Event already in terminal state: {event.status}")
 
     started_at = utcnow()
     perf_start = time.perf_counter()
@@ -350,7 +419,7 @@ async def dispatch_event(
             None,
             integrity_err,
         )
-        return False, integrity_err
+        return _EarlyOutcome(False, integrity_err)
 
     # Egress proxy resolution and fail-closed integrity check (Track 21)
     proxy_url: Optional[str] = None
@@ -400,14 +469,18 @@ async def dispatch_event(
                 None,
                 integrity_err,
             )
-            return False, integrity_err
+            return _EarlyOutcome(False, integrity_err)
 
     # Event Filtering Gate: Drop unwanted events before rate limiting and delivery attempts
     if not is_manual_replay:
+        # Pass the event type persisted at ingest so the filter skips payload
+        # re-parsing. `None` (legacy rows) keeps on-demand extraction with the
+        # endpoint provider, preserving the previous semantics exactly.
         should_drop, filter_reason = evaluate_event_filter(
             endpoint=endpoint,
             headers=event.headers or {},
             payload=decrypted_content,
+            persisted_event_type=getattr(event, "_event_type", None),
         )
         if should_drop:
             event.status = EventStatus.FILTERED
@@ -418,7 +491,7 @@ async def dispatch_event(
             logger.info(
                 f"Event {event.id} dropped by filter for endpoint '{endpoint.slug}': {filter_reason}"
             )
-            return True, filter_reason
+            return _EarlyOutcome(True, filter_reason)
 
     # Token Bucket Rate Limiting (per destination if fan-out child, otherwise per endpoint)
     rpm = getattr(endpoint, "rate_limit_per_minute", 60) or 60
@@ -434,7 +507,7 @@ async def dispatch_event(
         logger.info(
             f"Endpoint {endpoint.slug} (key {rate_limit_key}) rate limited. Rescheduled event {event_id} in {retry_after:.1f}s"
         )
-        return False, f"Rate limited: retry in {retry_after:.1f}s"
+        return _EarlyOutcome(False, f"Rate limited: retry in {retry_after:.1f}s")
 
     # Resolve target URL and custom headers (destination overrides endpoint defaults if fan-out event)
     try:
@@ -447,7 +520,7 @@ async def dispatch_event(
             target_url = endpoint.target_url
             merged_custom_headers = ep_custom_headers
     except PayloadIntegrityError as pie:
-        return await _fail_closed_dead_letter(
+        fail_closed_res = await _fail_closed_dead_letter(
             session=session,
             event=event,
             endpoint=endpoint,
@@ -457,6 +530,7 @@ async def dispatch_event(
             reason="custom_headers_integrity_error",
             effective_manual_replay=effective_manual_replay,
         )
+        return _EarlyOutcome(*fail_closed_res)
 
     is_tunnel_target = (target_url == "tunnel" or target_url.startswith("tunnel://"))
     has_forwarder = tunnel_manager.has_active_forwarder(endpoint.id)
@@ -480,7 +554,7 @@ async def dispatch_event(
                 logger.info(
                     f"Destination domain '{target_domain}' rate limited. Rescheduled event {event_id} in {domain_retry_after:.1f}s"
                 )
-                return False, f"Domain rate limited: retry in {domain_retry_after:.1f}s"
+                return _EarlyOutcome(False, f"Domain rate limited: retry in {domain_retry_after:.1f}s")
 
     # Downstream Circuit Breaker Check (Track 18)
     circuit_key = f"dst_{event.destination_id}" if event.destination_id else f"ep_{endpoint.id}"
@@ -512,7 +586,32 @@ async def dispatch_event(
                     "circuit_state": CircuitState.OPEN.value,
                 },
             )
-            return False, f"Circuit breaker OPEN: retry in {cooldown_sec:.1f}s"
+            return _EarlyOutcome(False, f"Circuit breaker OPEN: retry in {cooldown_sec:.1f}s")
+
+    # Destination domain concurrency slot: acquire before the attempt counter
+    # increments so a refusal consumes no attempt. The slot releases in the
+    # phase-2 `finally` block. (Previously acquired after the counter with a
+    # compensating decrement; the net effect is identical.)
+    throttling_enabled = getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True)
+    acquired_domains: list[str] = []
+    if not (has_forwarder or is_tunnel_target):
+        guard_domain = target_domain if throttling_enabled else ""
+        if guard_domain:
+            slot_acquired = await egress_guard.acquire(guard_domain)
+            if not slot_acquired:
+                if is_probe:
+                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
+                event.status = EventStatus.RETRYING
+                event.next_retry_at = utcnow() + timedelta(seconds=1.5)
+                event.last_error = f"Destination domain '{target_domain}' concurrent connection cap reached. Rescheduled in 1.5s."
+                await session.commit()
+                logger.info(
+                    f"Destination domain '{target_domain}' concurrency cap reached. Rescheduled event {event_id} in 1.5s."
+                )
+                return _EarlyOutcome(
+                    False, f"Domain concurrency cap reached for '{target_domain}'"
+                )
+            acquired_domains.append(guard_domain)
 
     event.attempts_count += 1
     attempt_num = event.attempts_count
@@ -544,7 +643,7 @@ async def dispatch_event(
             if has_sensitive_rules:
                 if is_probe:
                     await circuit_breaker.release_probe_if_in_flight(circuit_key)
-                return await _fail_closed_dead_letter(
+                fail_closed_res = await _fail_closed_dead_letter(
                     session=session,
                     event=event,
                     endpoint=endpoint,
@@ -555,6 +654,7 @@ async def dispatch_event(
                     effective_manual_replay=effective_manual_replay,
                     attempt_number=attempt_num,
                 )
+                return _EarlyOutcome(*fail_closed_res)
             logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
 
     timeout = endpoint.timeout_sec or settings.DEFAULT_TIMEOUT_SEC
@@ -599,7 +699,7 @@ async def dispatch_event(
     if signing_secret is None and endpoint.signing_secret_configured:
         if is_probe:
             await circuit_breaker.release_probe_if_in_flight(circuit_key)
-        return await _fail_closed_dead_letter(
+        fail_closed_res = await _fail_closed_dead_letter(
             session=session,
             event=event,
             endpoint=endpoint,
@@ -610,6 +710,7 @@ async def dispatch_event(
             effective_manual_replay=effective_manual_replay,
             attempt_number=attempt_num,
         )
+        return _EarlyOutcome(*fail_closed_res)
     if signing_secret:
         from app.services.signature import generate_deadhook_signature
         forward_headers["X-DeadHook-Signature"] = generate_deadhook_signature(
@@ -622,19 +723,125 @@ async def dispatch_event(
             endpoint.id,
         )
 
+    attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
+
+    # Mutual TLS (mTLS) Resolution (Track 19) - fail closed if enabled but the
+    # context is unavailable. Resolved in phase 1 because key decryption is
+    # CPU work on loaded columns; no database access happens here.
+    ssl_ctx = None
+    mtls_required = False
+    if event.destination and event.destination.mtls_enabled:
+        mtls_required = True
+        dest = event.destination
+        ssl_ctx = await mtls_manager.get_ssl_context_for_target(
+            target_key=f"dst_{dest.id}",
+            cert_pem=dest.mtls_certificate_pem,
+            encrypted_key=dest.mtls_private_key_encrypted,
+            ca_pem=dest.mtls_ca_cert_pem,
+            decrypt_fn=lambda: dest.mtls_private_key,
+        )
+    elif endpoint.mtls_enabled:
+        mtls_required = True
+        ssl_ctx = await mtls_manager.get_ssl_context_for_target(
+            target_key=f"ep_{endpoint.id}",
+            cert_pem=endpoint.mtls_certificate_pem,
+            encrypted_key=endpoint.mtls_private_key_encrypted,
+            ca_pem=endpoint.mtls_ca_cert_pem,
+            decrypt_fn=lambda: endpoint.mtls_private_key,
+        )
+
+    if mtls_required and ssl_ctx is None:
+        if is_probe:
+            await circuit_breaker.release_probe_if_in_flight(circuit_key)
+        fail_closed_res = await _fail_closed_dead_letter(
+            session=session,
+            event=event,
+            endpoint=endpoint,
+            started_at=started_at,
+            perf_start=perf_start,
+            error_msg="mTLS is enabled but client certificate or private key is missing or could not be decrypted",
+            reason="mtls_config_error",
+            effective_manual_replay=effective_manual_replay,
+            attempt_number=attempt_num,
+        )
+        return _EarlyOutcome(*fail_closed_res)
+
+    snapshot = _DispatchSnapshot(
+        event_id=event.id,
+        created_at=event.created_at,
+        endpoint_id=endpoint.id,
+        endpoint_name=endpoint.name,
+        endpoint_slug=endpoint.slug,
+        endpoint_user_id=endpoint.user_id,
+        endpoint_max_retries=endpoint.max_retries,
+        destination_id=event.destination_id,
+        destination_name=event.destination_name,
+        target_url=target_url,
+        timeout_sec=timeout,
+        circuit_key=circuit_key,
+        is_probe=is_probe,
+        has_forwarder=has_forwarder,
+        is_tunnel_target=is_tunnel_target,
+        throttling_enabled=throttling_enabled,
+        target_domain=target_domain,
+        effective_manual_replay=effective_manual_replay,
+        attempt_num=attempt_num,
+        started_at=started_at,
+        perf_start=perf_start,
+        http_method=event.http_method,
+        stored_headers=event.headers or {},
+        query_params=event.query_params or {},
+        dispatch_payload=dispatch_payload,
+        forward_headers=forward_headers,
+        merged_custom_headers=merged_custom_headers,
+        proxy_url=proxy_url,
+        ssl_ctx=ssl_ctx,
+        delivery_span=delivery_span,
+        attempt_target_url=attempt_target_url,
+        acquired_domains=acquired_domains,
+    )
+    return snapshot
+
+
+async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult:
+    """Phase 2: execute the outbound delivery I/O without any database session.
+
+    The tunnel and HTTP paths only touch in-memory services, Redis-backed
+    limiters, DNS, and httpx. Latency and timestamps derive from the phase-1
+    `perf_start` so the measured window still covers the full attempt.
+
+    Args:
+        snapshot: Gate-checked dispatch inputs from phase 1.
+
+    Returns:
+        A `_DispatchIOResult` with the HTTP outcome, ready for phase 3.
+    """
+    forward_headers = snapshot.forward_headers
     status_code: Optional[int] = None
     resp_headers: Optional[Dict[str, Any]] = None
     resp_body_snippet: Optional[str] = None
     error_msg: Optional[str] = None
     is_success = False
-
-    attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
+    max_hops = settings.MAX_REDIRECT_HOPS
+    timeout = snapshot.timeout_sec
+    latency_ms = 0.0
+    finished_at = utcnow()
+    acquired_domains = snapshot.acquired_domains
+    is_probe = snapshot.is_probe
+    circuit_key = snapshot.circuit_key
+    target_url = snapshot.target_url
+    has_forwarder = snapshot.has_forwarder
+    is_tunnel_target = snapshot.is_tunnel_target
+    throttling_enabled = snapshot.throttling_enabled
+    target_domain = snapshot.target_domain
+    proxy_url = snapshot.proxy_url
+    merged_custom_headers = snapshot.merged_custom_headers
 
     if has_forwarder or is_tunnel_target:
         if not has_forwarder:
             perf_end = time.perf_counter()
             finished_at = utcnow()
-            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             status_code = 503
             if settings.PROCESS_MODE != "server" or settings.STATE_BACKEND == "redis":
                 error_msg = (
@@ -646,18 +853,18 @@ async def dispatch_event(
         else:
             try:
                 status_code, resp_body_snippet, error_msg, latency_ms = await tunnel_manager.dispatch_to_tunnel(
-                    endpoint_id=endpoint.id,
-                    event_id=event.id,
-                    http_method=event.http_method,
+                    endpoint_id=snapshot.endpoint_id,
+                    event_id=snapshot.event_id,
+                    http_method=snapshot.http_method,
                     headers=forward_headers,
-                    query_params=event.query_params or {},
-                    raw_payload=dispatch_payload,
+                    query_params=snapshot.query_params,
+                    raw_payload=snapshot.dispatch_payload,
                     timeout_sec=timeout,
                 )
                 perf_end = time.perf_counter()
                 finished_at = utcnow()
                 if latency_ms <= 0:
-                    latency_ms = round((perf_end - perf_start) * 1000, 2)
+                    latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
                 if status_code and 200 <= status_code < 300:
                     is_success = True
                 elif not error_msg and status_code:
@@ -665,13 +872,13 @@ async def dispatch_event(
             except asyncio.TimeoutError:
                 perf_end = time.perf_counter()
                 finished_at = utcnow()
-                latency_ms = round((perf_end - perf_start) * 1000, 2)
+                latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
                 status_code = None
                 error_msg = f"Tunnel delivery timed out after {timeout}s"
             except Exception as exc:
                 perf_end = time.perf_counter()
                 finished_at = utcnow()
-                latency_ms = round((perf_end - perf_start) * 1000, 2)
+                latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
                 status_code = None
                 error_msg = f"Tunnel delivery failed: {str(exc)}"
     else:
@@ -679,42 +886,7 @@ async def dispatch_event(
             current_target = target_url
             max_hops = settings.MAX_REDIRECT_HOPS
 
-            # Mutual TLS (mTLS) Resolution (Track 19) - fail closed if enabled but context is None
-            ssl_ctx = None
-            mtls_required = False
-            if event.destination and event.destination.mtls_enabled:
-                mtls_required = True
-                ssl_ctx = mtls_manager.get_ssl_context(
-                    target_key=f"dst_{event.destination.id}",
-                    cert_pem=event.destination.mtls_certificate_pem,
-                    key_pem=event.destination.mtls_private_key,
-                    ca_pem=event.destination.mtls_ca_cert_pem,
-                )
-            elif endpoint.mtls_enabled:
-                mtls_required = True
-                ssl_ctx = mtls_manager.get_ssl_context(
-                    target_key=f"ep_{endpoint.id}",
-                    cert_pem=endpoint.mtls_certificate_pem,
-                    key_pem=endpoint.mtls_private_key,
-                    ca_pem=endpoint.mtls_ca_cert_pem,
-                )
-
-            if mtls_required and ssl_ctx is None:
-                if is_probe:
-                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
-                return await _fail_closed_dead_letter(
-                    session=session,
-                    event=event,
-                    endpoint=endpoint,
-                    started_at=started_at,
-                    perf_start=perf_start,
-                    error_msg="mTLS is enabled but client certificate or private key is missing or could not be decrypted",
-                    reason="mtls_config_error",
-                    effective_manual_replay=effective_manual_replay,
-                    attempt_number=attempt_num,
-                )
-
-            client_verify = ssl_ctx if ssl_ctx is not None else get_default_ssl_context()
+            client_verify = snapshot.ssl_ctx if snapshot.ssl_ctx is not None else get_default_ssl_context()
             # Enforce overall cumulative deadline across redirect hops
             attempt_deadline = time.monotonic() + (timeout * (max_hops + 1))
 
@@ -726,25 +898,6 @@ async def dispatch_event(
             if proxy_url:
                 pinned_proxy_url = await resolve_and_validate_proxy(proxy_url)
                 client_kwargs["proxy"] = pinned_proxy_url
-
-            throttling_enabled = getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True)
-            guard_domain = target_domain if throttling_enabled else ""
-            acquired_domains: list[str] = []
-            if guard_domain:
-                slot_acquired = await egress_guard.acquire(guard_domain)
-                if not slot_acquired:
-                    if is_probe:
-                        await circuit_breaker.release_probe_if_in_flight(circuit_key)
-                    event.attempts_count = max(0, event.attempts_count - 1)
-                    event.status = EventStatus.RETRYING
-                    event.next_retry_at = utcnow() + timedelta(seconds=1.5)
-                    event.last_error = f"Destination domain '{target_domain}' concurrent connection cap reached. Rescheduled in 1.5s."
-                    await session.commit()
-                    logger.info(
-                        f"Destination domain '{target_domain}' concurrency cap reached. Rescheduled event {event_id} in 1.5s."
-                    )
-                    return False, f"Domain concurrency cap reached for '{target_domain}'"
-                acquired_domains.append(guard_domain)
 
             try:
                 async with httpx.AsyncClient(**client_kwargs) as client:
@@ -776,11 +929,11 @@ async def dispatch_event(
                         # request with a bounded streaming read. Tests patch
                         # httpx.AsyncClient.send and return a real httpx.Response.
                         req_obj = client.build_request(
-                            method=event.http_method,
+                            method=snapshot.http_method,
                             url=connect_url,
                             headers=hop_headers,
-                            params=event.query_params or {} if hop == 0 else {},
-                            content=dispatch_payload,
+                            params=snapshot.query_params or {} if hop == 0 else {},
+                            content=snapshot.dispatch_payload,
                             extensions=hop_extensions,
                         )
                         response = await client.send(req_obj, stream=True)
@@ -850,7 +1003,7 @@ async def dispatch_event(
 
                     perf_end = time.perf_counter()
                     finished_at = utcnow()
-                    latency_ms = round((perf_end - perf_start) * 1000, 2)
+                    latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             finally:
                 for dom in acquired_domains:
                     egress_guard.release(dom)
@@ -858,47 +1011,130 @@ async def dispatch_event(
         except ValueError as val_err:
             perf_end = time.perf_counter()
             finished_at = utcnow()
-            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             error_msg = f"Target security validation error: {str(val_err)}"
-            logger.warning(f"SSRF guard blocked delivery for event {event_id}: {val_err}")
+            logger.warning(f"SSRF guard blocked delivery for event {snapshot.event_id}: {val_err}")
         except httpx.TimeoutException:
             perf_end = time.perf_counter()
             finished_at = utcnow()
-            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             error_msg = f"Delivery timed out after {timeout}s"
         except ssl.SSLError as ssl_err:
             perf_end = time.perf_counter()
             finished_at = utcnow()
-            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             error_msg = f"mTLS handshake error: {str(ssl_err)}"
         except httpx.RequestError as exc:
             perf_end = time.perf_counter()
             finished_at = utcnow()
-            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             error_msg = f"Network connection error: {str(exc)}"
         except Exception as exc:
             perf_end = time.perf_counter()
             finished_at = utcnow()
-            latency_ms = round((perf_end - perf_start) * 1000, 2)
+            latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             error_msg = f"Unexpected dispatcher error: {str(exc)}"
             if is_probe:
                 await circuit_breaker.release_probe_if_in_flight(circuit_key)
 
+    return _DispatchIOResult(
+        status_code=status_code,
+        resp_headers=resp_headers,
+        resp_body_snippet=resp_body_snippet,
+        error_msg=error_msg,
+        is_success=is_success,
+        latency_ms=latency_ms,
+        finished_at=finished_at,
+    )
+
+
+async def _persist_dispatch_outcome(
+    session: AsyncSession,
+    snapshot: _DispatchSnapshot,
+    io: _DispatchIOResult,
+    enforce_fence: bool,
+) -> Tuple[bool, Optional[str]]:
+    """Phase 3: persist the attempt, transition the event, run post-commit effects.
+
+    With `enforce_fence` (the detached path), the row is re-read first and the
+    outcome is written only when the row still exists and its status is
+    PENDING or RETRYING. A concurrent retention delete or sweeper transition
+    wins and the in-flight outcome is dropped.
+
+    Args:
+        session: Database session; a fresh short session on the detached path.
+        snapshot: Phase-1 snapshot with event and endpoint identity.
+        io: Phase-2 I/O outcome.
+        enforce_fence: Re-verify the `(id, created_at)` status fence first.
+
+    Returns:
+        (is_success: bool, error_message: Optional[str])
+    """
+    attempt_num = snapshot.attempt_num
+    circuit_key = snapshot.circuit_key
+    target_url = snapshot.target_url
+    status_code = io.status_code
+    resp_headers = io.resp_headers
+    resp_body_snippet = io.resp_body_snippet
+    error_msg = io.error_msg
+    is_success = io.is_success
+    latency_ms = io.latency_ms
+
+    if enforce_fence:
+        fence_row = (
+            await session.execute(
+                select(WebhookEvent.id, WebhookEvent.created_at, WebhookEvent.status)
+                .where(
+                    WebhookEvent.id == snapshot.event_id,
+                    WebhookEvent.created_at == snapshot.created_at,
+                )
+            )
+        ).first()
+        if fence_row is None:
+            logger.warning(
+                "Event %s was deleted during dispatch; dropping delivery outcome.",
+                snapshot.event_id,
+            )
+            return False, "Event deleted during dispatch"
+        if fence_row[2] not in (EventStatus.PENDING, EventStatus.RETRYING):
+            logger.info(
+                "Event %s left the dispatchable state during dispatch (%s); "
+                "dropping delivery outcome.",
+                snapshot.event_id,
+                fence_row[2],
+            )
+            return False, "Event state changed during dispatch"
+
+    event = (
+        await session.execute(
+            select(WebhookEvent).where(
+                WebhookEvent.id == snapshot.event_id,
+                WebhookEvent.created_at == snapshot.created_at,
+            )
+        )
+    ).scalar_one_or_none()
+    if event is None:
+        logger.warning(
+            "Event %s was deleted during dispatch; dropping delivery outcome.",
+            snapshot.event_id,
+        )
+        return False, "Event deleted during dispatch"
+
     # Record delivery attempt
     attempt = DeliveryAttempt(
-        event_id=event.id,
-        event_created_at=event.created_at,
+        event_id=snapshot.event_id,
+        event_created_at=snapshot.created_at,
         attempt_number=attempt_num,
-        target_url=attempt_target_url,
-        started_at=started_at,
-        finished_at=finished_at,
-        latency_ms=latency_ms,
-        response_status_code=status_code,
-        response_headers=redact_headers(resp_headers) if resp_headers is not None else None,
-        response_body=resp_body_snippet,
-        error_message=error_msg,
-        is_success=is_success,
-        is_manual_replay=effective_manual_replay,
+        target_url=snapshot.attempt_target_url,
+        started_at=snapshot.started_at,
+        finished_at=io.finished_at,
+        latency_ms=io.latency_ms,
+        response_status_code=io.status_code,
+        response_headers=redact_headers(io.resp_headers) if io.resp_headers is not None else None,
+        response_body=io.resp_body_snippet,
+        error_message=io.error_msg,
+        is_success=io.is_success,
+        is_manual_replay=snapshot.effective_manual_replay,
     )
     session.add(attempt)
 
@@ -926,72 +1162,52 @@ async def dispatch_event(
     record_delivery_attempt(
         status_code_class=status_code_class,
         is_success=is_success,
-        is_manual_replay=effective_manual_replay,
+        is_manual_replay=snapshot.effective_manual_replay,
         latency_sec=latency_ms / 1000.0,
-    )
-
-    # Rolling latency SLA feedback (Track 22). This never blocks the delivery:
-    # it appends one sample and, on a new breach, awaits one alert POST.
-    await latency_sla.record(
-        circuit_key,
-        latency_ms,
-        target_url=target_url,
-        endpoint_name=(
-            f"{endpoint.name} [{event.destination_name}]" if event.destination_name else endpoint.name
-        ),
     )
 
     # State Transition Logic
     event.last_status_code = status_code
     event.last_error = error_msg
+    event.attempts_count = attempt_num
 
-    # Downstream Circuit Breaker Feedback (Track 18)
-    cb_state_val = None
-    if not (has_forwarder or is_tunnel_target):
-        if is_success:
-            await circuit_breaker.record_result(circuit_key, is_success=True)
-        else:
-            is_circuit_err = (
-                (status_code is not None and 500 <= status_code < 600)
-                or ("timed out" in (error_msg or "").lower())
-                or ("network connection error" in (error_msg or "").lower())
-                or ("connection error" in (error_msg or "").lower())
-            )
-            await circuit_breaker.record_result(circuit_key, is_success=False, is_circuit_error=is_circuit_err)
-            if is_circuit_err:
-                cb_info = await circuit_breaker.get_status(circuit_key)
-                if cb_info.get("state") == CircuitState.OPEN.value:
-                    record_circuit_breaker_trip()
-        cb_info = await circuit_breaker.get_status(circuit_key)
-        cb_state_val = cb_info.get("state")
+    # Deferred post-commit side effects, collected during the transition.
+    dead_letter_alert_args: Optional[Tuple[Any, ...]] = None
+    retry_execute_at: Optional[float] = None
 
     if is_success:
         event.status = EventStatus.DELIVERED
         event.next_retry_at = None
-        logger.info(f"Event {event.id} successfully delivered to {target_url} ({latency_ms}ms)")
+        logger.info(f"Event {snapshot.event_id} successfully delivered to {target_url} ({latency_ms}ms)")
     else:
         # Determine if failure is retryable
         # 4xx client errors (except 429 Too Many Requests) are permanent rejections by downstream
         is_permanent_4xx = (status_code is not None) and (400 <= status_code < 500) and (status_code != 429)
 
-        alert_name = f"{endpoint.name} [{event.destination_name}]" if event.destination_name else endpoint.name
+        alert_name = (
+            f"{snapshot.endpoint_name} [{snapshot.destination_name}]"
+            if snapshot.destination_name
+            else snapshot.endpoint_name
+        )
 
         if is_permanent_4xx:
             event.status = EventStatus.DEAD_LETTER
             event.next_retry_at = None
             record_dead_letter(reason="permanent_4xx")
-            logger.warning(f"Event {event.id} moved to DEAD_LETTER (non-retryable HTTP {status_code})")
-            await send_dead_letter_alert(
-                event.id, alert_name, target_url, attempt_num, status_code, error_msg
+            logger.warning(f"Event {snapshot.event_id} moved to DEAD_LETTER (non-retryable HTTP {status_code})")
+            dead_letter_alert_args = (
+                snapshot.event_id, alert_name, target_url, attempt_num, status_code, error_msg,
             )
-        elif event.attempts_count >= endpoint.max_retries:
+        elif event.attempts_count >= snapshot.endpoint_max_retries:
             # Retries exhausted
             event.status = EventStatus.DEAD_LETTER
             event.next_retry_at = None
             record_dead_letter(reason="exhausted_retries")
-            logger.warning(f"Event {event.id} moved to DEAD_LETTER (exhausted {endpoint.max_retries} retries)")
-            await send_dead_letter_alert(
-                event.id, alert_name, target_url, attempt_num, status_code, error_msg
+            logger.warning(
+                f"Event {snapshot.event_id} moved to DEAD_LETTER (exhausted {snapshot.endpoint_max_retries} retries)"
+            )
+            dead_letter_alert_args = (
+                snapshot.event_id, alert_name, target_url, attempt_num, status_code, error_msg,
             )
         else:
             # Schedule next retry with exponential backoff & jitter
@@ -999,26 +1215,67 @@ async def dispatch_event(
             target_retry_at = utcnow() + timedelta(seconds=delay_sec)
             event.next_retry_at = target_retry_at
             event.status = EventStatus.RETRYING
+            retry_execute_at = target_retry_at.timestamp()
             logger.info(
-                f"Event {event.id} scheduled for retry #{attempt_num + 1} in {delay_sec}s "
+                f"Event {snapshot.event_id} scheduled for retry #{attempt_num + 1} in {delay_sec}s "
                 f"(Reason: {error_msg})"
             )
-            # Enqueue to Redis retry sorted set if Redis broker is active
-            broker = get_queue_broker()
-            await broker.enqueue_retry(event.id, target_retry_at.timestamp())
 
     await session.commit()
 
+    # ---- Post-commit effects. No database connection is required past this
+    # point, so alert POSTs and broker calls cannot block persistence.
+
+    # Downstream Circuit Breaker Feedback (Track 18)
+    cb_state_val = None
+    if not (snapshot.has_forwarder or snapshot.is_tunnel_target):
+        if is_success:
+            cb_res = await circuit_breaker.record_result(circuit_key, is_success=True)
+        else:
+            is_circuit_err = (
+                (status_code is not None and 500 <= status_code < 600)
+                or ("timed out" in (error_msg or "").lower())
+                or ("network connection error" in (error_msg or "").lower())
+                or ("connection error" in (error_msg or "").lower())
+            )
+            cb_res = await circuit_breaker.record_result(
+                circuit_key, is_success=False, is_circuit_error=is_circuit_err
+            )
+            if is_circuit_err and cb_res and cb_res.get("tripped"):
+                record_circuit_breaker_trip()
+        cb_state_val = cb_res.get("state") if cb_res else None
+
+    # Rolling latency SLA feedback (Track 22). Moving the sample (and a
+    # possible breach-alert POST) after the commit keeps the persist
+    # transaction free of outbound HTTP.
+    await latency_sla.record(
+        circuit_key,
+        latency_ms,
+        target_url=target_url,
+        endpoint_name=(
+            f"{snapshot.endpoint_name} [{snapshot.destination_name}]"
+            if snapshot.destination_name
+            else snapshot.endpoint_name
+        ),
+    )
+
+    if dead_letter_alert_args is not None:
+        await send_dead_letter_alert(*dead_letter_alert_args)
+
+    if retry_execute_at is not None:
+        broker = get_queue_broker()
+        await broker.enqueue_retry(snapshot.event_id, retry_execute_at)
+
     # Broadcast real-time delivery attempt update to web dashboard
     await broadcaster.broadcast_event(
-        user_id=endpoint.user_id,
+        user_id=snapshot.endpoint_user_id,
         event_data={
             "type": "event_updated",
-            "event_id": event.id,
-            "destination_name": event.destination_name,
+            "event_id": snapshot.event_id,
+            "destination_name": snapshot.destination_name,
             "status": event.status.value,
             "attempts_count": attempt_num,
-            "max_retries": endpoint.max_retries,
+            "max_retries": snapshot.endpoint_max_retries,
             "last_status_code": status_code,
             "last_error": error_msg,
             "latency_ms": latency_ms,
@@ -1027,11 +1284,11 @@ async def dispatch_event(
         },
     )
 
-    if tunnel_manager.has_active_monitors(endpoint.id):
+    if tunnel_manager.has_active_monitors(snapshot.endpoint_id):
         await tunnel_manager.broadcast_monitor_event(
-            endpoint.id,
+            snapshot.endpoint_id,
             {
-                "event_id": event.id,
+                "event_id": snapshot.event_id,
                 "attempt_number": attempt_num,
                 "status": event.status.value,
                 "status_code": status_code,
@@ -1042,12 +1299,68 @@ async def dispatch_event(
         )
 
     # Export OpenTelemetry delivery span
-    delivery_span.set_attribute("http.status_code", status_code or 0)
+    snapshot.delivery_span.set_attribute("http.status_code", status_code or 0)
     if is_success:
-        delivery_span.set_status("OK")
+        snapshot.delivery_span.set_status("OK")
     else:
-        delivery_span.set_status("ERROR", error_msg)
-    delivery_span.finish()
-    otlp_exporter.record_span(delivery_span)
+        snapshot.delivery_span.set_status("ERROR", error_msg)
+    snapshot.delivery_span.finish()
+    otlp_exporter.record_span(snapshot.delivery_span)
 
     return is_success, error_msg
+
+
+async def dispatch_event(
+    session: AsyncSession,
+    event_id: str,
+    is_manual_replay: bool = False,
+    force_probe: bool = False,
+) -> Tuple[bool, Optional[str]]:
+    """Backward-compatible dispatch entry point that keeps the caller's session.
+
+    Legacy behavior: the passed session stays open across the outbound I/O.
+    Production call paths use `dispatch_event_detached`, which holds no
+    database connection during delivery. `dispatch_event` skips the status
+    fence to preserve the exact pre-refactor persist semantics for tests.
+
+    Returns:
+        (is_success: bool, error_message: Optional[str])
+    """
+    loaded = await _load_dispatch_snapshot(session, event_id, is_manual_replay, force_probe)
+    if isinstance(loaded, _EarlyOutcome):
+        return loaded.success, loaded.error_message
+    io_result = await _execute_dispatch_io(loaded)
+    return await _persist_dispatch_outcome(session, loaded, io_result, enforce_fence=False)
+
+
+async def dispatch_event_detached(
+    event_id: str,
+    is_manual_replay: bool = False,
+    force_probe: bool = False,
+) -> Tuple[bool, Optional[str]]:
+    """Dispatch one event with two short sessions and zero DB held during I/O.
+
+    Phase 1 loads and gates the event in its own session. Phase 2 runs the
+    outbound delivery without any database connection. Phase 3 persists the
+    outcome in a fresh session after re-verifying the `(id, created_at)` and
+    status fence, so a concurrent retention delete or sweeper transition wins
+    over an in-flight delivery instead of resurrecting a stale row.
+
+    Returns:
+        (is_success: bool, error_message: Optional[str])
+    """
+    from app.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as snapshot_session:
+        loaded = await _load_dispatch_snapshot(
+            snapshot_session, event_id, is_manual_replay, force_probe
+        )
+    if isinstance(loaded, _EarlyOutcome):
+        return loaded.success, loaded.error_message
+
+    io_result = await _execute_dispatch_io(loaded)
+
+    async with AsyncSessionLocal() as persist_session:
+        return await _persist_dispatch_outcome(
+            persist_session, loaded, io_result, enforce_fence=True
+        )

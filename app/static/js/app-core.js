@@ -502,6 +502,11 @@ function escapeHtml(str) {
         return dialog;
     }
 
+    // Module-scoped request counter: only the newest drawer open may paint.
+    // Aborted fetches surface as AbortError in the older open's catch.
+    let drawerRequestSeq = 0;
+    let drawerAbort = null;
+
     async function openEventDrawer(eventId) {
         if (!eventId) return;
         const dialog = ensureEventDrawer();
@@ -522,10 +527,20 @@ function escapeHtml(str) {
 
         if (!dialog.open) dialog.showModal();
 
+        // Preview mode: request a capped payload and no attempt bodies (the
+        // drawer never renders bodies). The full event page holds the rest.
+        const reqSeq = ++drawerRequestSeq;
+        if (drawerAbort) drawerAbort.abort();
+        const controller = new AbortController();
+        drawerAbort = controller;
         try {
-            const res = await fetch(`/api/events/${encodeURIComponent(eventId)}`);
+            const res = await fetch(
+                `/api/events/${encodeURIComponent(eventId)}?preview_bytes=16384&include_attempt_bodies=false`,
+                { signal: controller.signal },
+            );
             if (!res.ok) throw new Error('Event could not be loaded');
             const evt = await res.json();
+            if (reqSeq !== drawerRequestSeq) return; // A newer open superseded this one.
 
             const status = String(evt.status || 'pending').toLowerCase();
             const statusVariant = status === 'delivered' ? 'emerald'
@@ -567,6 +582,7 @@ function escapeHtml(str) {
             `).join('') || '<p class="text-xs text-slate-400 font-mono">No delivery attempts recorded yet.</p>';
 
             const rawPayload = evt.payload_preview || evt.raw_payload || '';
+            const payloadTruncated = evt.payload_truncated === true;
             body.innerHTML = `
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="dh-badge dh-badge--${statusVariant}">${escapeHtml(status.toUpperCase())}</span>
@@ -583,9 +599,10 @@ function escapeHtml(str) {
                         <span>RAW PAYLOAD</span>
                         <div class="flex items-center gap-1.5">
                             <button type="button" id="dh-drawer-wrap-btn" class="dh-btn-ghost dh-btn-micro" aria-pressed="true">[WRAP: ON]</button>
-                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro">[COPY]</button>
+                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro" ${payloadTruncated ? 'data-copy-truncated="true"' : ''}>[COPY]</button>
                         </div>
                     </div>
+                    ${payloadTruncated ? '<div class="dh-badge dh-badge--muted w-full py-1.5 font-mono text-[11px]">PAYLOAD TRUNCATED — OPEN THE EVENT PAGE FOR THE FULL PAYLOAD</div>' : ''}
                     <pre id="dh-drawer-payload-pre" class="dh-code-pre max-h-64" data-wrap="true">${highlightJson(rawPayload)}</pre>
                 </div>
                 <div class="dh-card overflow-hidden">
@@ -612,7 +629,17 @@ function escapeHtml(str) {
                 wrapBtn.setAttribute('aria-pressed', String(next));
                 wrapBtn.textContent = next ? '[WRAP: ON]' : '[WRAP: OFF]';
             });
-            body.querySelector('#dh-drawer-copy-payload')?.addEventListener('click', () => {
+            body.querySelector('#dh-drawer-copy-payload')?.addEventListener('click', (e) => {
+                // Never silently copy a truncated payload: route the user to
+                // the full event page instead.
+                if (payloadTruncated) {
+                    const btn = e.currentTarget;
+                    if (btn) {
+                        btn.textContent = '[TRUNCATED]';
+                        window.setTimeout(() => { btn.textContent = '[COPY]'; }, 1200);
+                    }
+                    return;
+                }
                 copyToClipboard(rawPayload);
             });
 
@@ -632,6 +659,8 @@ function escapeHtml(str) {
                 };
             }
         } catch (err) {
+            // AbortError means a newer drawer open superseded this request.
+            if (err && err.name === 'AbortError') return;
             body.innerHTML = `<div class="dh-badge dh-badge--crimson w-full py-3">${escapeHtml(err.message || 'Failed to load event')}</div>`;
             meta.textContent = 'Error';
         }
@@ -674,15 +703,18 @@ function escapeHtml(str) {
             { label: 'Open Developer Guide', hint: '/guide', action: () => { window.location.href = '/guide'; } },
         ];
 
-        // Collect visible event IDs on current page for quick jump
-        const pageEvents = Array.from(document.querySelectorAll('[data-event-id]')).slice(0, 8).map((el) => {
-            const id = el.getAttribute('data-event-id');
-            return {
+        // Collect visible event IDs on current page for quick jump.
+        // Deduplicate: rows appear both in the table and in WS-updated cells.
+        const seenEventIds = new Set();
+        const pageEvents = Array.from(document.querySelectorAll('[data-event-id]'))
+            .map((el) => el.getAttribute('data-event-id'))
+            .filter((id) => id && !seenEventIds.has(id) && seenEventIds.add(id))
+            .slice(0, 8)
+            .map((id) => ({
                 label: `Inspect Event ${id}`,
                 hint: 'Slide-over',
                 action: () => { dialog.close(); openEventDrawer(id); },
-            };
-        });
+            }));
 
         const allItems = [...baseCommands, ...pageEvents];
 

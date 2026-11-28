@@ -37,8 +37,16 @@ def evaluate_event_filter(
     endpoint: Endpoint,
     headers: Dict[str, Any],
     payload: bytes,
+    persisted_event_type: Optional[str] = None,
 ) -> Tuple[bool, Optional[str]]:
     """Determine if a webhook event must be dropped based on endpoint rules.
+
+    Args:
+        endpoint: Endpoint that owns the event and its filter rules.
+        headers: Stored request headers.
+        payload: Decrypted payload bytes.
+        persisted_event_type: Event type written at ingest, when available.
+            `None` falls back to on-demand extraction for legacy rows.
 
     Returns:
         (should_drop: bool, reason: Optional[str])
@@ -50,7 +58,11 @@ def evaluate_event_filter(
     if not include_patterns and not exclude_patterns:
         return False, None
 
-    event_type = extract_event_type(endpoint.provider, headers, payload)
+    event_type = (
+        persisted_event_type
+        if persisted_event_type is not None
+        else extract_event_type(endpoint.provider, headers, payload)
+    )
 
     # Handle payloads where event type cannot be identified
     # An include list is a whitelist. Drop an event with no type, because the

@@ -163,6 +163,8 @@ def delete_path(data: Any, path_tokens: List[Union[str, int]]) -> bool:
 def apply_transformations(
     payload: Union[bytes, str, dict, list],
     rules: Optional[List[Dict[str, Any]]],
+    *,
+    compact: bool = True,
 ) -> Tuple[bytes, bool, Optional[str]]:
     """Executes a sequence of declarative transformation rules on a JSON payload.
     
@@ -261,14 +263,15 @@ def apply_transformations(
     try:
         # Reject a result over MAX_BODY_BYTES. The target would refuse the
         # oversized body, so return the raw bytes and fail closed instead.
-        transformed_bytes = json.dumps(data, indent=2).encode("utf-8")
+        dump_kwargs = {"separators": (",", ":")} if compact else {"indent": 2}
+        transformed_bytes = json.dumps(data, **dump_kwargs).encode("utf-8")
         if len(transformed_bytes) > settings.MAX_BODY_BYTES:
             if isinstance(payload, bytes):
                 raw_bytes = payload
             elif isinstance(payload, str):
                 raw_bytes = payload.encode("utf-8")
             else:
-                raw_bytes = json.dumps(payload, indent=2).encode("utf-8")
+                raw_bytes = json.dumps(payload, **dump_kwargs).encode("utf-8")
             return (
                 raw_bytes,
                 False,

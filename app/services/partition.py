@@ -107,6 +107,9 @@ async def ensure_monthly_partitions(
     finally:
         try:
             await session.execute(text(f"SELECT pg_advisory_unlock({_PARTITION_ADVISORY_LOCK_KEY})"))
+            in_tx = getattr(session, "in_transaction", None)
+            if callable(in_tx) and in_tx():
+                await session.commit()
         except Exception:
             logger.warning("Failed to release PostgreSQL partition advisory lock.", exc_info=True)
 

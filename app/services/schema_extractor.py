@@ -45,11 +45,14 @@ def extract_payload_schema(
     max_fields: int = 500,
     max_depth: int = 8,
     max_payload_bytes: int = 262144,
+    max_array_items: int = 100,
+    max_nodes: int = 5000,
 ) -> Optional[dict[str, set[str]]]:
     """Extracts field paths and data types from a webhook payload.
 
     Returns None for invalid, empty, oversized, or unsupported payloads.
-    The caps limit the payload size, the field count, and the path depth.
+    The caps limit the payload size, the field count, the path depth, the
+    array elements visited per node, and the total visited node count.
     """
     if payload is None:
         return None
@@ -145,9 +148,15 @@ def extract_payload_schema(
     # Handle JSON schema extraction
     # The depth cap stops deep recursion on deeply nested payloads.
     # All array elements share one path with an "[]" suffix. The schema does
-    # not track indexes, so one large array cannot create many paths.
+    # not track indexes, so one large array cannot create many paths. The
+    # node budget bounds total traversal work on hostile payloads.
+    visited_nodes = {"count": 0}
+
     def _traverse(val: Any, path: str, depth: int) -> None:
         if len(path) > 512:
+            return
+        visited_nodes["count"] += 1
+        if visited_nodes["count"] > max_nodes:
             return
         t = _json_type_name(val)
         added = _add_path(path, t)
@@ -164,7 +173,9 @@ def extract_payload_schema(
             if len(val) == 0:
                 return
             elem_path = f"{path}[]"
-            for elem in val:
+            # Cap the elements visited per array; all elements share one
+            # path, so sampling keeps the schema shape intact.
+            for elem in val[:max_array_items]:
                 _traverse(elem, elem_path, depth + 1)
 
     if isinstance(parsed_json, dict):

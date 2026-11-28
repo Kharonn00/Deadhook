@@ -83,6 +83,66 @@ Two identical runs. The ingress IP bucket and the endpoint bucket were disabled 
 | **p95** | 128.32 ms | <= 15.0 ms |
 | **Maximum** | 306.02 ms | - |
 
+### 3.3b Sequential warm path re-run, 2026-11-28 (20 requests, 1 worker)
+
+Same methodology as 3.2's re-run: throwaway SQLite copy, limiters bypassed,
+free ingest quota raised to 5000 for the bench process only.
+
+| Metric | Measured Value | Target SLO |
+|---|---|---|
+| **HTTP 202 Accepted** | 20 (100%) | 20 |
+| **Total Test Duration** | 1.125 s | - |
+| **Minimum Latency** | 10.36 ms | <= 15.0 ms |
+| **Median (p50)** | 30.27 ms | <= 15.0 ms |
+| **p95** | 76.79 ms | <= 15.0 ms |
+| **Maximum** | 207.49 ms | - |
+
+### 3.3c Unthrottled burst re-run after the performance audit, 2026-11-28
+
+Two identical runs after Performance Audit Waves 2–4 (dispatcher 3-phase
+detached dispatch, persisted `event_type`, batched per-request decrypts,
+SSR hydration, externalized page scripts). Methodology identical to 3.2:
+SQLite throwaway copy, ingress limiters bypassed, 500 signed Stripe
+requests, 25 concurrent workers, unthrottled burst. Caveat: the free daily
+quota is 1000, so two full runs exactly exhaust it — the bench server ran
+with `INGEST_DAILY_QUOTA_FREE=5000`; latency is unaffected (quota is one
+counted read before storage).
+
+| Metric | Run A | Run B (logged) | Target SLO |
+|---|---|---|---|
+| **Total Requests** | 500 | 500 | 500 |
+| **Concurrent Workers** | 25 | 25 | - |
+| **HTTP 202 Accepted** | 498 (99.6%) | 499 (99.8%) | >= 99.0% |
+| **HTTP 500 Errors** | 2 (0.4%) | 1 (0.2%) | 0.0% |
+| **Total Test Duration** | 10.67 s | 10.01 s | - |
+| **Achieved Throughput** | 46.87 req/s | 49.98 req/s | > 500 req/s |
+| **Minimum Latency** | 86.68 ms | 90.29 ms | <= 15.0 ms |
+| **Mean Latency** | 306.21 ms | 294.64 ms | <= 15.0 ms |
+| **Median (p50)** | 160.79 ms | 164.60 ms | <= 15.0 ms |
+| **p95** | 644.00 ms | 640.94 ms | <= 15.0 ms |
+| **p99** | 4152.00 ms | 3453.14 ms | <= 15.0 ms |
+| **Maximum** | 6873.44 ms | 7005.21 ms | - |
+
+Comparison with 3.2 (2026-11-05, same host and methodology):
+
+| Metric | 2026-11-05 (A/B) | 2026-11-28 (A/B) | Change |
+|---|---|---|---|
+| **Duration** | 15.30 / 12.17 s | 10.67 / 10.01 s | -30% / -18% |
+| **Throughput** | 32.68 / 41.09 req/s | 46.87 / 49.98 req/s | +43% / +22% |
+| **Median (p50)** | 399.66 / 279.40 ms | 160.79 / 164.60 ms | -60% / -41% |
+| **Mean** | 570.42 / 424.45 ms | 306.21 / 294.64 ms | -46% / -31% |
+| **p95** | 1111.76 / 824.76 ms | 644.00 / 640.94 ms | -42% / -22% |
+| **p99** | 4189.38 / 2803.27 ms | 4152.00 / 3453.14 ms | ~flat |
+| **202 rate** | 99.6 / 99.8% | 99.6 / 99.8% | unchanged |
+
+The 15 ms SLO still fails on SQLite: the single-writer commit plus WAL
+fsync on the hot path remains the floor (section 4.1). The p50 gain comes
+from the audit's ingress-side work: one decrypt per request, persisted
+`event_type` (no payload parse on lookup), status-filtered due-retry
+queries, and detached dispatch that returns before the outbound fan-out.
+The residual p99 tail is unchanged and stays bounded by SQLite write
+contention, not by ingress work.
+
 ### 3.4 Reading the numbers
 
 - The burst p50 fell from 682.67 ms to 279.40-399.66 ms. It is still 18 to 27 times over the 15 ms target. The SLO does not hold under a 500-request burst on SQLite.

@@ -12,18 +12,19 @@ from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse,
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, defer
 from pathlib import Path
 
 from app.database import get_db
-from app.models import Endpoint, WebhookEvent, EventStatus, User, OAuthAccount, PayloadSchemaDrift, utcnow
+from app.models import Endpoint, WebhookEvent, EventStatus, User, OAuthAccount, PayloadSchemaDrift, ApiKey, utcnow
 from app.services.auth import get_optional_user
 from app.services.email import is_email_configured
 from app.services.oauth import is_oauth_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
+from app.services.latency_sla import latency_sla
 from app.services.redaction import redact_query_params
-from app.routers.api import _format_endpoint
+from app.routers.api import _format_endpoint, mask_ingest_url
 from app.config import settings
 
 router = APIRouter(include_in_schema=False)
@@ -114,55 +115,74 @@ def _common_context() -> dict:
     }
 
 
-@router.get("/robots.txt", response_class=PlainTextResponse)
-async def robots_txt():
-    """Return `robots.txt` directives for search engine crawlers.
+_FAVICON_ICO_PATH = BASE_DIR / "static" / "favicon.ico"
+_FAVICON_ICO_EXISTS = _FAVICON_ICO_PATH.exists()
 
-    Returns:
-        str: Plain-text crawler rules and sitemap location.
-    """
+
+@router.get("/robots.txt", response_class=PlainTextResponse)
+async def robots_txt(request: Request):
+    """Return `robots.txt` directives for search engine crawlers."""
     base = settings.BASE_URL.rstrip("/")
-    return (
+    body = (
         "User-agent: *\n"
         "Disallow: /api/\n"
         "Disallow: /wh/\n"
         "Disallow: /metrics\n"
         f"Sitemap: {base}/sitemap.xml\n"
     )
+    etag = f'"{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
+        )
+    return PlainTextResponse(
+        content=body,
+        headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
+    )
 
 
 @router.get("/sitemap.xml")
-async def sitemap_xml():
-    """Return an XML sitemap for public routes.
-
-    Returns:
-        Response: XML sitemap response.
-    """
+async def sitemap_xml(request: Request):
+    """Return an XML sitemap for public routes."""
     base = settings.BASE_URL.rstrip("/")
     # Omit <lastmod> because Render checkout timestamps reset on every deploy.
     routes = ["/", "/privacy", "/terms", "/register"]
     urls = "".join(
         f"<url><loc>{xml_escape(f'{base}{r}')}</loc></url>" for r in routes
     )
-    return Response(
+    body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        f"{urls}</urlset>",
+        f"{urls}</urlset>"
+    )
+    etag = f'"{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
+        )
+    return Response(
+        body,
         media_type="application/xml",
+        headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
     )
 
 
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon_ico():
-    """Return the favicon file or redirect to the SVG icon.
-
-    Returns:
-        Response: `FileResponse` for `favicon.ico`, or a 307 redirect to `favicon.svg`.
-    """
-    icon = BASE_DIR / "static" / "favicon.ico"
-    if icon.exists():
-        return FileResponse(icon, media_type="image/x-icon")
-    return RedirectResponse(url="/static/favicon.svg", status_code=307)
+    """Return the favicon file or redirect to the SVG icon."""
+    if _FAVICON_ICO_EXISTS:
+        return FileResponse(
+            _FAVICON_ICO_PATH,
+            media_type="image/x-icon",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    return RedirectResponse(
+        url="/static/favicon.svg",
+        status_code=307,
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -194,27 +214,27 @@ async def landing_or_dashboard(
 
 
 @router.get("/landing", response_class=HTMLResponse)
-async def landing_page(
-    request: Request,
-    user: Optional[User] = Depends(get_optional_user),
-):
+async def landing_page(request: Request):
     """Return the public landing page for all visitors.
 
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        HTMLResponse: Rendered `landing.html` template response.
+    CA-09: the route has no `user` dependency (CA-12) and no inline nonce
+    scripts remain (FE-02), so the response is identical for every visitor
+    and safe to cache publicly for a short window.
     """
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request=request,
         name="landing.html",
         context={
             **_common_context(),
-            "user": user,
+            "user": None,
         },
     )
+    etag = f'"{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+    cache_headers = {"ETag": etag, "Cache-Control": "public, max-age=300"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=cache_headers)
+    resp.headers.update(cache_headers)
+    return resp
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
@@ -285,7 +305,14 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
 
     events_stmt = (
         select(WebhookEvent)
-        .options(selectinload(WebhookEvent.endpoint))
+        .options(
+            selectinload(WebhookEvent.endpoint),
+            # Skip the payload BLOB and query params in the SSR list. Headers
+            # stay loaded because `provider` may fall back to header
+            # detection and the drawer renders them.
+            defer(WebhookEvent.raw_payload),
+            defer(WebhookEvent.query_params),
+        )
         .order_by(desc(WebhookEvent.created_at))
         .limit(30)
     )
@@ -303,23 +330,42 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     if filter_endpoint_id:
         events_stmt = events_stmt.where(WebhookEvent.endpoint_id == filter_endpoint_id)
     if filter_q:
-        escaped_q = (
-            filter_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        events_stmt = events_stmt.where(
-            WebhookEvent.id.ilike(f"%{escaped_q}%", escape="\\")
-        )
+        # Fast path: a clean `evt_*` prefix becomes an ID range scan on the
+        # primary key instead of a full `ILIKE '%...%'` scan. Uppercase input
+        # is folded because stored IDs are lowercase. Wildcard guard applies
+        # to the suffix only; the literal `evt_` prefix contains `_`.
+        probe = filter_q.lower()
+        suffix = probe[4:] if probe.startswith("evt_") else ""
+        if suffix and not any(c in suffix for c in ("%", "_", "\\")):
+            # Lexicographic upper bound: increment the last character. Any
+            # string starting with `probe` sorts before this bound.
+            range_end = probe[:-1] + chr(ord(probe[-1]) + 1)
+            events_stmt = events_stmt.where(
+                WebhookEvent.id >= probe, WebhookEvent.id < range_end
+            )
+        else:
+            escaped_q = (
+                filter_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            events_stmt = events_stmt.where(
+                WebhookEvent.id.ilike(f"%{escaped_q}%", escape="\\")
+            )
 
     events_res = await db.execute(events_stmt)
     events = events_res.scalars().all()
 
-    # Read endpoints scoped to the current user.
-    endpoints_stmt = select(Endpoint).order_by(desc(Endpoint.created_at))
+    # Read endpoints scoped to the current user (project only dropdown columns).
+    endpoints_stmt = select(Endpoint.id, Endpoint.name, Endpoint.slug).order_by(
+        desc(Endpoint.created_at)
+    )
     if user:
         endpoints_stmt = endpoints_stmt.where(Endpoint.user_id == user.id)
 
     ep_res = await db.execute(endpoints_stmt)
-    endpoints = ep_res.scalars().all()
+    endpoints = [
+        {"id": row.id, "name": row.name, "slug": row.slug}
+        for row in ep_res.all()
+    ]
 
     return _mark_no_store(
         templates.TemplateResponse(
@@ -585,6 +631,12 @@ async def event_detail_page(
         except Exception:
             pass
 
+    # One decrypt per page render: precompute every value the template uses
+    # from the payload so Jinja never evaluates the decrypting property more
+    # than once (CA-04/FE-05).
+    payload_text = event.payload_text
+    payload_char_len = len(payload_text)
+
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
@@ -593,6 +645,9 @@ async def event_detail_page(
                 **_common_context(),
                 "user": user,
                 "event": event,
+                "payload_text": payload_text,
+                "payload_char_len": payload_char_len,
+                "event_type": event.event_type,
                 "transformed_payload_text": transformed_payload_text,
                 "redacted_query_params": redact_query_params(event.query_params),
             },
@@ -662,8 +717,25 @@ async def endpoints_page(
         )
         endpoint_circuit_status = {ep.id: st for ep, st in zip(endpoints, statuses)}
 
+    # SSR hydration for the latency SLA badges: the page renders the initial
+    # state from this map instead of issuing one XHR per endpoint card.
+    endpoint_latency_status: dict[str, dict] = {}
+    if endpoints:
+        lat_statuses = await asyncio.gather(
+            *(latency_sla.get_status_async(f"ep_{ep.id}") for ep in endpoints)
+        )
+        endpoint_latency_status = {ep.id: st for ep, st in zip(endpoints, lat_statuses)}
+
     endpoint_masked_ingest_urls = {
-        ep.id: _format_endpoint(ep, mask_secret=True).ingest_url
+        ep.id: mask_ingest_url(ep.secret_token)
+        for ep in endpoints
+    }
+    ep_custom_header_keys = {
+        ep.id: len(ep.custom_headers or {})
+        for ep in endpoints
+    }
+    ep_transform_count = {
+        ep.id: len(ep.parsed_transformation_rules or [])
         for ep in endpoints
     }
 
@@ -675,6 +747,16 @@ async def endpoints_page(
         for oa in oauth_res.scalars().all()
     }
 
+    # SSR hydration for the API keys list (CA-02/FE-04): the initial render
+    # includes the rows so /endpoints-ui#sec-security has zero post-load
+    # layout shift and zero startup XHRs.
+    keys_res = await db.execute(
+        select(ApiKey)
+        .where(ApiKey.user_id == user.id)
+        .order_by(ApiKey.created_at.desc())
+    )
+    api_keys = keys_res.scalars().all()
+
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
@@ -685,9 +767,13 @@ async def endpoints_page(
                 "endpoints": endpoints,
                 "endpoint_event_counts": endpoint_event_counts,
                 "endpoint_circuit_status": endpoint_circuit_status,
+                "endpoint_latency_status": endpoint_latency_status,
                 "endpoint_masked_ingest_urls": endpoint_masked_ingest_urls,
+                "ep_custom_header_keys": ep_custom_header_keys,
+                "ep_transform_count": ep_transform_count,
                 "schema_drift_counts": schema_drift_counts,
                 "linked_oauth_providers": linked_oauth_providers,
+                "api_keys": api_keys,
                 "github_oauth_enabled": is_oauth_configured("github"),
                 "google_oauth_enabled": is_oauth_configured("google"),
                 "has_password": bool(user.hashed_password),
@@ -703,16 +789,8 @@ async def privacy_policy(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the public privacy policy page.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        HTMLResponse: Rendered `privacy.html` template.
-    """
-    return templates.TemplateResponse(
+    """Return the public privacy policy page."""
+    resp = templates.TemplateResponse(
         request=request,
         name="privacy.html",
         context={
@@ -720,6 +798,20 @@ async def privacy_policy(
             "user": user,
         },
     )
+    resp.headers["Vary"] = "Cookie"
+    if user is not None:
+        return _mark_no_store(resp)
+    # Anonymous renders are cookie-independent: revalidate always (no-cache)
+    # but skip the body transfer when unchanged.
+    etag = f'"{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": "private, no-cache", "Vary": "Cookie"},
+        )
+    resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
 
 
 @router.get("/terms", response_class=HTMLResponse)
@@ -727,16 +819,8 @@ async def terms_of_service(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the public terms of service page.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        HTMLResponse: Rendered `terms.html` template.
-    """
-    return templates.TemplateResponse(
+    """Return the public terms of service page."""
+    resp = templates.TemplateResponse(
         request=request,
         name="terms.html",
         context={
@@ -744,6 +828,20 @@ async def terms_of_service(
             "user": user,
         },
     )
+    resp.headers["Vary"] = "Cookie"
+    if user is not None:
+        return _mark_no_store(resp)
+    # Anonymous renders are cookie-independent: revalidate always (no-cache)
+    # but skip the body transfer when unchanged.
+    etag = f'"{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(
+            status_code=304,
+            headers={"ETag": etag, "Cache-Control": "private, no-cache", "Vary": "Cookie"},
+        )
+    resp.headers["ETag"] = etag
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
 
 
 @router.get("/guide", response_class=HTMLResponse)

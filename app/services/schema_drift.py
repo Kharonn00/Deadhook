@@ -42,6 +42,7 @@ def _str_to_types(raw: str | None) -> set[str]:
 async def analyze_event_schema(
     session: AsyncSession,
     event: WebhookEvent,
+    pre_extracted: Optional[dict[str, set[str]]] = None,
 ) -> list[PayloadSchemaDrift]:
     """Analyzes an event payload against the stored endpoint schema baseline.
 
@@ -51,6 +52,12 @@ async def analyze_event_schema(
     The add and drop thresholds suppress noise from one-off fields and from
     sparse payloads. The cooldown window suppresses a repeat drift for the
     same field and change type.
+
+    Args:
+        session: Open database session.
+        event: Claimed webhook event row.
+        pre_extracted: Path-to-types mapping produced by a lock-free parse
+            pass. When omitted, the payload is extracted inline.
     """
     now = utcnow()
 
@@ -64,12 +71,19 @@ async def analyze_event_schema(
     }
 
     # 2. Extract fields from current payload
-    extracted = extract_payload_schema(
-        event.decrypted_payload,
-        event.content_type,
-        max_fields=settings.SCHEMA_DRIFT_MAX_FIELDS,
-        max_depth=settings.SCHEMA_DRIFT_MAX_DEPTH,
-        max_payload_bytes=settings.SCHEMA_DRIFT_MAX_PAYLOAD_BYTES,
+    # Prefer the caller's pre-extracted schema: the expensive decrypt and
+    # JSON parse already ran outside this transaction and outside the
+    # endpoint row lock.
+    extracted = (
+        pre_extracted
+        if pre_extracted is not None
+        else extract_payload_schema(
+            event.decrypted_payload,
+            event.content_type,
+            max_fields=settings.SCHEMA_DRIFT_MAX_FIELDS,
+            max_depth=settings.SCHEMA_DRIFT_MAX_DEPTH,
+            max_payload_bytes=settings.SCHEMA_DRIFT_MAX_PAYLOAD_BYTES,
+        )
     )
 
     # 3. Unsupported or invalid payload

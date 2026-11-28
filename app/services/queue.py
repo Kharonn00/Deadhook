@@ -10,7 +10,7 @@ import asyncio
 from collections.abc import Coroutine
 import logging
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
@@ -24,11 +24,39 @@ from app.services.metrics import (
 
 logger = logging.getLogger(__name__)
 
+# Loop-bound dispatch semaphore shared by the builtin broker, the Redis
+# fallback, and the RetryWorker so the total concurrent outbound dispatches
+# never exceeds `BUILTIN_MAX_DISPATCH_CONCURRENCY`.
+_SHARED_DISPATCH_SEMAPHORES: Dict[int, Tuple[asyncio.AbstractEventLoop, asyncio.Semaphore]] = {}
+
+
+def get_shared_dispatch_semaphore() -> asyncio.Semaphore:
+    """Returns the shared dispatch semaphore for the running event loop.
+
+    A new loop gets a fresh semaphore. Entries for closed loops are pruned so
+    test harnesses that churn event loops cannot leak unbounded state.
+
+    Returns:
+        The loop-bound shared semaphore.
+    """
+    current_loop = asyncio.get_running_loop()
+    for loop_id in [
+        k for k, (loop, _) in _SHARED_DISPATCH_SEMAPHORES.items() if loop.is_closed()
+    ]:
+        _SHARED_DISPATCH_SEMAPHORES.pop(loop_id, None)
+    entry = _SHARED_DISPATCH_SEMAPHORES.get(id(current_loop))
+    if entry is None or entry[0] is not current_loop:
+        entry = (
+            current_loop,
+            asyncio.Semaphore(settings.BUILTIN_MAX_DISPATCH_CONCURRENCY),
+        )
+        _SHARED_DISPATCH_SEMAPHORES[id(current_loop)] = entry
+    return entry[1]
+
 
 async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False) -> None:
     """Fallback executor when running in-process or when Redis is unavailable."""
-    from app.database import AsyncSessionLocal
-    from app.services.dispatcher import dispatch_event
+    from app.services.dispatcher import dispatch_event_detached
     from app.services.worker import claim_event_lease
 
     try:
@@ -44,8 +72,9 @@ async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False)
                 event_id,
             )
             return
-        async with AsyncSessionLocal() as session:
-            await dispatch_event(session, event_id, is_manual_replay=is_manual_replay)
+        # Detached dispatch holds no database connection during the outbound
+        # HTTP I/O and re-verifies the status fence before persisting.
+        await dispatch_event_detached(event_id, is_manual_replay=is_manual_replay)
     except Exception as exc:
         logger.error(
             f"Error in background dispatch for event {event_id}: {exc}",
@@ -147,6 +176,23 @@ class BaseQueueBroker(ABC):
         pass
 
     @abstractmethod
+    async def enqueue_scheduled_batch(
+        self,
+        items: List[Tuple[str, float]],
+        is_manual_replay: bool = False,
+    ) -> int:
+        """Enqueue multiple events for paced execution at future timestamps.
+
+        Args:
+            items: `(event_id, execute_at_timestamp)` pairs.
+            is_manual_replay: Mark the dispatches as manual replays.
+
+        Returns:
+            The number of events accepted for scheduling.
+        """
+        pass
+
+    @abstractmethod
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
         """Pull a batch of events ready for delivery."""
         pass
@@ -180,19 +226,16 @@ class BuiltinQueueBroker(BaseQueueBroker):
         )
         self._semaphore: Optional[asyncio.Semaphore] = None
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._delayed_tasks: set[asyncio.Task] = set()
 
     def _get_semaphore(self) -> asyncio.Semaphore:
-        """Returns the concurrency semaphore for the running event loop.
+        """Returns the shared dispatch semaphore for the running event loop.
 
         Tests and restarts can run the broker on a new event loop. An old
-        semaphore breaks on a new loop, so the broker rebuilds it on a loop
-        change.
+        semaphore breaks on a new loop, so `get_shared_dispatch_semaphore`
+        rebuilds it on a loop change.
         """
-        current_loop = asyncio.get_running_loop()
-        if self._semaphore is None or self._loop != current_loop:
-            self._semaphore = asyncio.Semaphore(self.max_concurrency)
-            self._loop = current_loop
-        return self._semaphore
+        return get_shared_dispatch_semaphore()
 
     @property
     def backend_name(self) -> str:
@@ -202,7 +245,21 @@ class BuiltinQueueBroker(BaseQueueBroker):
         logger.info(f"Using BuiltinQueueBroker (max_concurrency={self.max_concurrency}).")
 
     async def stop(self) -> None:
-        pass
+        """Cancel sleeping delayed tasks, then drain active dispatches within 5s."""
+        for task in list(self._delayed_tasks):
+            if not task.done():
+                task.cancel()
+        if self._delayed_tasks:
+            await asyncio.gather(*list(self._delayed_tasks), return_exceptions=True)
+            self._delayed_tasks.clear()
+        if self._spawner._tasks:
+            try:
+                await asyncio.wait_for(self._spawner.wait_idle(), timeout=5.0)
+            except asyncio.TimeoutError:
+                for task in list(self._spawner._tasks):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*list(self._spawner._tasks), return_exceptions=True)
 
     async def _guarded_dispatch(self, event_id: str, is_manual_replay: bool = False) -> None:
         sem = self._get_semaphore()
@@ -231,8 +288,15 @@ class BuiltinQueueBroker(BaseQueueBroker):
         The task holds one pending slot for the whole delay. A long delay
         therefore counts against the spawner ceiling.
         """
+        current_task = asyncio.current_task()
         if delay > 0:
-            await asyncio.sleep(delay)
+            if current_task is not None:
+                self._delayed_tasks.add(current_task)
+            try:
+                await asyncio.sleep(delay)
+            finally:
+                if current_task is not None:
+                    self._delayed_tasks.discard(current_task)
         await self._guarded_dispatch(event_id, is_manual_replay=is_manual_replay)
 
     async def enqueue_scheduled(
@@ -247,6 +311,43 @@ class BuiltinQueueBroker(BaseQueueBroker):
         return self._spawner.spawn(
             self._delayed_dispatch(event_id, delay, is_manual_replay=is_manual_replay)
         )
+
+    async def enqueue_scheduled_batch(
+        self,
+        items: List[Tuple[str, float]],
+        is_manual_replay: bool = False,
+    ) -> int:
+        """Schedule many paced deliveries without holding sleeping tasks.
+
+        A delay longer than one worker poll interval is already covered by the
+        RetryWorker database sweep (`next_retry_at` is written by the caller),
+        so the broker skips holding a sleeping task against the pending-task
+        ceiling for those. Only near-due items spawn in-process tasks.
+
+        Args:
+            items: `(event_id, execute_at_timestamp)` pairs.
+            is_manual_replay: Mark the dispatches as manual replays.
+
+        Returns:
+            The number of events accepted for scheduling.
+        """
+        now_ts = time.time()
+        accepted = 0
+        for event_id, execute_at_timestamp in items:
+            delay = max(0.0, execute_at_timestamp - now_ts)
+            if delay > settings.WORKER_POLL_INTERVAL_SEC:
+                from app.services.worker import retry_worker
+
+                if retry_worker.is_running:
+                    accepted += 1
+                    continue
+            if await self.enqueue_scheduled(
+                event_id,
+                execute_at_timestamp,
+                is_manual_replay=is_manual_replay,
+            ):
+                accepted += 1
+        return accepted
 
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
         """Builtin broker executes directly; dequeue returns empty list."""
@@ -314,15 +415,11 @@ class RedisQueueBroker(BaseQueueBroker):
         )
 
     def _get_fallback_semaphore(self) -> asyncio.Semaphore:
-        """Returns the fallback semaphore for the running event loop.
+        """Returns the shared dispatch semaphore for the running event loop.
 
         See BuiltinQueueBroker._get_semaphore for the loop-rebuild rationale.
         """
-        current_loop = asyncio.get_running_loop()
-        if self._fallback_sem is None or self._fallback_loop != current_loop:
-            self._fallback_sem = asyncio.Semaphore(settings.BUILTIN_MAX_DISPATCH_CONCURRENCY)
-            self._fallback_loop = current_loop
-        return self._fallback_sem
+        return get_shared_dispatch_semaphore()
 
     async def _guarded_fallback_dispatch(self, event_id: str, is_manual_replay: bool = False) -> None:
         sem = self._get_fallback_semaphore()
@@ -432,6 +529,37 @@ class RedisQueueBroker(BaseQueueBroker):
             await self._guarded_fallback_dispatch(event_id, is_manual_replay=is_manual_replay)
 
         return self._fallback_spawner.spawn(_delayed_fallback())
+
+    async def enqueue_scheduled_batch(
+        self,
+        items: List[Tuple[str, float]],
+        is_manual_replay: bool = False,
+    ) -> int:
+        """Adds many event IDs to the retry sorted set with one `ZADD`."""
+        if self._client:
+            try:
+                mapping = {event_id: float(ts) for event_id, ts in items}
+                if mapping:
+                    await self._client.zadd(self.retry_zset, mapping=mapping)
+                    record_queue_enqueue("redis", True)
+                return len(mapping)
+            except (RedisError, OSError) as exc:
+                logger.warning(
+                    f"Redis enqueue_scheduled_batch failed: {exc}. Falling back "
+                    "to in-memory dispatch."
+                )
+                record_queue_fallback("redis_scheduled_failed")
+                record_queue_enqueue("redis", False)
+
+        accepted = 0
+        for event_id, execute_at_timestamp in items:
+            if await self.enqueue_scheduled(
+                event_id,
+                execute_at_timestamp,
+                is_manual_replay=is_manual_replay,
+            ):
+                accepted += 1
+        return accepted
 
     async def dequeue_dispatches(self, batch_size: int = 50) -> List[str]:
         """Pops up to batch_size event IDs from the dispatch queue."""

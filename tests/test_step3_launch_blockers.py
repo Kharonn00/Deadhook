@@ -440,9 +440,15 @@ async def test_dashboard_ws_close_1008_reveals_session_banner(auth_client):
     assert res.status_code == 200
     html = res.text
     assert 'id="session-banner" role="alert" hidden' in html
-    assert "event.code === 1008" in html
-    assert "banner.hidden = false" in html
-    assert "Session expired — live stream paused" in html
+    assert "Session expired — live stream paused." in html
+
+    # Wave 3 externalization: the WS handler lives in the versioned page
+    # script, not in inline HTML.
+    from pathlib import Path
+
+    page_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "page-index.js").read_text(encoding="utf-8")
+    assert "event.code === 1008" in page_js
+    assert "banner.hidden = false" in page_js
     # Confirm return runs inside the 1008 block before the reconnect timer.
-    close_block = html.split("ws.onclose = (event) => {", 1)[1].split("connectWebSocket();", 1)[0]
-    assert close_block.index("return;") < close_block.index("window.setTimeout(connectWebSocket, 4000)")
+    close_block = page_js.split("ws.onclose = (event) => {", 1)[1].split("connectWebSocket();", 1)[0]
+    assert close_block.index("return;") < close_block.index("window.setTimeout(connectWebSocket")

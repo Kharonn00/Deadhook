@@ -15,6 +15,7 @@ from typing import Optional, Protocol
 import httpx
 
 from app.config import settings
+from app.services.http_pool import get_saas_http_client
 
 logger = logging.getLogger("deadhook.email")
 
@@ -69,7 +70,7 @@ class ResendEmailTransport:
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_sec) as client:
+            async with get_saas_http_client("email", timeout=self.timeout_sec) as client:
                 response = await client.post(
                     RESEND_EMAILS_ENDPOINT,
                     json=payload,

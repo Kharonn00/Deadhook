@@ -520,20 +520,48 @@ class EndpointUpdate(BaseModel):
         return self
 
 
-class EndpointResponse(EndpointBase):
-    """Define the API response model for a webhook endpoint."""
+class EndpointResponse(BaseModel):
+    """Define the API response model for a webhook endpoint (decoupled from write validators)."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     user_id: Optional[str] = None
+    name: str
+    slug: str
+    target_url: str
+    description: Optional[str] = None
+    is_active: bool = True
+    max_retries: int = 5
+    timeout_sec: float = 10.0
+    rate_limit_per_minute: int = 60
+    rate_limit_burst: int = 10
+    provider: str = "generic"
+    provider_secret: Optional[str] = None
+    signing_secret: Optional[str] = None
+    filter_events_include: Optional[str] = None
+    filter_events_exclude: Optional[str] = None
+    retention_days_delivered: Optional[int] = None
+    retention_days_dead_letter: Optional[int] = None
+    archive_cold_storage: Optional[bool] = None
+    custom_headers: Optional[Dict[str, str]] = None
+    transformation_rules: Optional[List[Dict[str, Any]]] = None
+    mtls_enabled: bool = False
+    mtls_certificate_pem: Optional[str] = None
+    mtls_private_key: Optional[str] = Field(default=None, exclude=True)
+    mtls_ca_cert_pem: Optional[str] = None
+    egress_proxy_url: Optional[str] = None
+    deduplication_enabled: bool = False
+    deduplication_window_sec: int = 300
+    deduplication_header: Optional[str] = None
+    deduplication_json_path: Optional[str] = None
+    deduplication_use_payload_hash: bool = False
     secret_token: str
     ingest_url: str
     has_active_tunnel: bool = False
     has_mtls_certificate: bool = False
     has_mtls_private_key: bool = False
     has_mtls_ca_cert: bool = False
-    mtls_private_key: Optional[str] = Field(default=None, exclude=True)
     destinations: List["DestinationResponse"] = []
     created_at: datetime
     updated_at: datetime
@@ -703,17 +731,25 @@ class DestinationUpdate(BaseModel):
         return self
 
 
-class DestinationResponse(DestinationBase):
-    """Define the API response model for a fan-out destination."""
+class DestinationResponse(BaseModel):
+    """Define the API response model for a fan-out destination (decoupled from write validators)."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     endpoint_id: str
+    name: str
+    target_url: str
+    is_active: bool = True
+    custom_headers: Optional[Dict[str, str]] = None
+    transformation_rules: Optional[List[Dict[str, Any]]] = None
+    mtls_enabled: bool = False
+    mtls_certificate_pem: Optional[str] = None
+    mtls_private_key: Optional[str] = Field(default=None, exclude=True)
+    mtls_ca_cert_pem: Optional[str] = None
     has_mtls_certificate: bool = False
     has_mtls_private_key: bool = False
     has_mtls_ca_cert: bool = False
-    mtls_private_key: Optional[str] = Field(default=None, exclude=True)
     created_at: datetime
     updated_at: datetime
 
@@ -777,6 +813,8 @@ class EventDetailResponse(EventResponse):
     headers: Dict[str, Any]
     query_params: Dict[str, Any]
     payload_preview: str
+    payload_truncated: bool = False
+    payload_total_bytes: Optional[int] = None
     attempts: List[DeliveryAttemptResponse] = []
 
     @field_serializer("query_params")
@@ -876,6 +914,24 @@ class BatchReplayResponse(BaseModel):
 
 
 # --- Stats Schema ---
+
+
+class EndpointTelemetryEntry(BaseModel):
+    """Define primary-target circuit and latency state for one endpoint."""
+
+    circuit: Dict[str, Any]
+    latency: Dict[str, Any]
+
+
+class EndpointsTelemetryResponse(BaseModel):
+    """Define the batched circuit and latency telemetry response.
+
+    Collapses the per-endpoint `/circuit` + `/latency` polling fan-out on the
+    endpoints page into one request. Only primary-target state is included;
+    destination detail stays on the per-endpoint routes.
+    """
+
+    endpoints: Dict[str, EndpointTelemetryEntry]
 
 
 class SystemStatsResponse(BaseModel):
@@ -1242,6 +1298,7 @@ class EndpointSchemaResponse(BaseModel):
     active_field_count: int
     last_observed_at: Optional[datetime] = None
     fields: List[PayloadSchemaFieldResponse]
+    recent_drifts: Optional[List["PayloadSchemaDriftResponse"]] = None
 
 
 class PayloadSchemaDriftResponse(BaseModel):

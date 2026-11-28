@@ -4,7 +4,7 @@ Enforce payload size limits, rate limits, daily quotas, cryptographic
 signatures, and idempotency checks before storing events.
 """
 
-import asyncio
+from collections import OrderedDict
 from dataclasses import dataclass
 import logging
 import secrets
@@ -130,8 +130,9 @@ class CachedEndpoint:
 
 
 # In-memory TTL cache: {token_or_slug: (CachedEndpoint, expiry_monotonic)}.
-_ENDPOINT_CACHE: dict[str, tuple[CachedEndpoint, float]] = {}
+_ENDPOINT_CACHE: OrderedDict[str, tuple[CachedEndpoint, float]] = OrderedDict()
 CACHE_TTL_SEC: float = 30.0
+_ENDPOINT_CACHE_MAX_ENTRIES: int = 10_000
 
 
 def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
@@ -148,6 +149,7 @@ def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
     if entry:
         cached_ep, expiry = entry
         if now < expiry:
+            _ENDPOINT_CACHE.move_to_end(token_or_slug)
             return cached_ep
         _ENDPOINT_CACHE.pop(token_or_slug, None)
     return None
@@ -223,8 +225,12 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
     expiry = time.monotonic() + CACHE_TTL_SEC
     if endpoint.slug:
         _ENDPOINT_CACHE[endpoint.slug] = (cached_ep, expiry)
+        _ENDPOINT_CACHE.move_to_end(endpoint.slug)
     if endpoint.secret_token:
         _ENDPOINT_CACHE[endpoint.secret_token] = (cached_ep, expiry)
+        _ENDPOINT_CACHE.move_to_end(endpoint.secret_token)
+    while len(_ENDPOINT_CACHE) > _ENDPOINT_CACHE_MAX_ENTRIES:
+        _ENDPOINT_CACHE.popitem(last=False)
     return cached_ep
 
 
@@ -358,7 +364,8 @@ async def ingest_webhook(
     payload_size = len(raw_payload)
     headers_dict = dict(request.headers)
     query_params_dict = dict(request.query_params)
-    source_ip = get_client_ip(request)
+    # Reuse the pre-auth client IP from the rate-limit step above.
+    source_ip = client_ip
     content_type = request.headers.get("content-type")
 
     # Read endpoint from TTL cache before querying the database.
@@ -593,6 +600,15 @@ async def ingest_webhook(
     if trace_ctx.tracestate:
         stored_headers["tracestate"] = trace_ctx.tracestate
 
+    # Extract the provider event type once. It is persisted on every stored
+    # row (root, fan-out children, duplicate stubs) and reused by the
+    # WebSocket broadcasts below, so later dispatch stages skip re-parsing.
+    extracted_event_type = extract_event_type(
+        provider_name,
+        stored_headers,
+        raw_payload,
+    )
+
     ingest_span = Span(
         name="webhook.ingest",
         trace_id=trace_ctx.trace_id,
@@ -651,6 +667,7 @@ async def ingest_webhook(
                     status=EventStatus.FILTERED,
                     idempotency_key=idempotency_key,
                     is_duplicate=True,
+                    event_type=extracted_event_type,
                     last_error=(
                         "Duplicate webhook ignored "
                         f"(idempotency key: {idempotency_key})"
@@ -680,11 +697,6 @@ async def ingest_webhook(
                         min(quota_result.limit, quota_result.remaining + 1),
                     )
 
-                extracted_event_type = extract_event_type(
-                    provider_name,
-                    stored_headers,
-                    raw_payload,
-                )
                 await broadcaster.broadcast_event(
                     user_id=endpoint.user_id,
                     event_data={
@@ -769,6 +781,7 @@ async def ingest_webhook(
         status=EventStatus.PENDING,
         idempotency_key=idempotency_key,
         is_duplicate=False,
+        event_type=extracted_event_type,
     )
     db.add(event)
 
@@ -793,6 +806,7 @@ async def ingest_webhook(
             status=EventStatus.PENDING,
             idempotency_key=idempotency_key,
             is_duplicate=False,
+            event_type=extracted_event_type,
         )
         child_events.append(child_evt)
         db.add(child_evt)
@@ -823,11 +837,6 @@ async def ingest_webhook(
         await broker.enqueue_dispatch(eid)
 
     # Send real-time root event notification to connected dashboard clients.
-    extracted_event_type = extract_event_type(
-        provider_name,
-        stored_headers,
-        raw_payload,
-    )
     await broadcaster.broadcast_event(
         user_id=endpoint.user_id,
         event_data={

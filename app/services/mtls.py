@@ -5,12 +5,14 @@ caches one context per target. OpenSSL needs file paths, so the build stages
 the PEM data in temporary files and deletes them at once. A target server
 that requests a client certificate receives the configured certificate.
 """
+import asyncio
+from collections import OrderedDict
 import hashlib
 import logging
 import os
 import ssl
 import tempfile
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -145,8 +147,24 @@ class MTLSManager:
     rebuilds the context. Callers do not need an explicit invalidation step.
     """
 
-    def __init__(self):
-        self._cache: Dict[str, Tuple[str, ssl.SSLContext]] = {}
+    def __init__(self, max_entries: int = 256):
+        self._max_entries = max(16, int(max_entries))
+        self._cache: OrderedDict[str, Tuple[str, ssl.SSLContext]] = OrderedDict()
+
+    def _get_cached(self, target_key: str, creds_hash: str) -> Optional[ssl.SSLContext]:
+        cached = self._cache.get(target_key)
+        if cached:
+            cached_hash, cached_ctx = cached
+            if cached_hash == creds_hash:
+                self._cache.move_to_end(target_key)
+                return cached_ctx
+        return None
+
+    def _put_cached(self, target_key: str, creds_hash: str, ctx: ssl.SSLContext) -> None:
+        self._cache[target_key] = (creds_hash, ctx)
+        self._cache.move_to_end(target_key)
+        while len(self._cache) > self._max_entries:
+            self._cache.popitem(last=False)
 
     def get_ssl_context(
         self,
@@ -165,16 +183,64 @@ class MTLSManager:
         content = f"{cert_pem}:{key_pem}:{ca_pem or ''}"
         creds_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
 
-        cached = self._cache.get(target_key)
-        if cached:
-            cached_hash, cached_ctx = cached
-            if cached_hash == creds_hash:
-                return cached_ctx
+        cached_ctx = self._get_cached(target_key, creds_hash)
+        if cached_ctx is not None:
+            return cached_ctx
 
         # Compile new SSLContext and cache it
         try:
             ctx = build_ssl_context(cert_pem=cert_pem, key_pem=key_pem, ca_pem=ca_pem)
-            self._cache[target_key] = (creds_hash, ctx)
+            self._put_cached(target_key, creds_hash, ctx)
+            logger.info(f"Compiled and cached mTLS SSLContext for target {target_key}")
+            return ctx
+        except Exception as exc:
+            logger.error(f"Failed to build mTLS SSLContext for {target_key}: {exc}")
+            raise
+
+    async def get_ssl_context_for_target(
+        self,
+        target_key: str,
+        cert_pem: Optional[str],
+        encrypted_key: Optional[bytes],
+        ca_pem: Optional[str],
+        decrypt_fn: Callable[[], Optional[str]],
+    ) -> Optional[ssl.SSLContext]:
+        """Get or build a cached SSLContext without decrypting the private key on cache hits.
+
+        Includes a digest of PAYLOAD_ENCRYPTION_KEY and ENCRYPT_PAYLOADS_AT_REST so
+        key-rotation or tampering still misses and fails closed via decrypt_fn().
+        """
+        if not cert_pem or not encrypted_key:
+            return None
+
+        from app.config import settings
+
+        enc_key_digest = hashlib.sha256(
+            f"{settings.PAYLOAD_ENCRYPTION_KEY}:{settings.ENCRYPT_PAYLOADS_AT_REST}".encode("utf-8")
+        ).hexdigest()[:16]
+        hasher = hashlib.sha256()
+        hasher.update(cert_pem.encode("utf-8"))
+        hasher.update(b":")
+        hasher.update(encrypted_key)
+        hasher.update(b":")
+        hasher.update((ca_pem or "").encode("utf-8"))
+        hasher.update(b":")
+        hasher.update(enc_key_digest.encode("utf-8"))
+        creds_hash = hasher.hexdigest()
+
+        cached_ctx = self._get_cached(target_key, creds_hash)
+        if cached_ctx is not None:
+            return cached_ctx
+
+        key_pem = decrypt_fn()
+        if not key_pem:
+            return None
+
+        try:
+            ctx = await asyncio.to_thread(
+                build_ssl_context, cert_pem=cert_pem, key_pem=key_pem, ca_pem=ca_pem
+            )
+            self._put_cached(target_key, creds_hash, ctx)
             logger.info(f"Compiled and cached mTLS SSLContext for target {target_key}")
             return ctx
         except Exception as exc:

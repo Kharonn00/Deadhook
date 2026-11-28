@@ -42,54 +42,7 @@
 </div>
 
 {% if token %}
-<script nonce="{{ csp_nonce }}">
-    (function () {
-        const form = document.getElementById('verify-email-form');
-        const tokenInput = document.getElementById('verify-token');
-        {# replaceState removes the token from the address bar on page load. #}
-        if (window.history && typeof window.history.replaceState === 'function') {
-            window.history.replaceState(null, '', window.location.pathname);
-        }
-        const alertBox = document.getElementById('error-alert');
-        const infoBox = document.getElementById('info-alert');
-        const submitBtn = document.getElementById('submit-btn');
-        const submitTextEl = document.getElementById('submit-text');
-        const doneActions = document.getElementById('done-actions');
-
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            alertBox.classList.add('hidden');
-            infoBox.classList.add('hidden');
-            submitBtn.disabled = true;
-            submitTextEl.textContent = 'Verifying...';
-
-            try {
-                const res = await fetch('/auth/verify-email', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: tokenInput.value }),
-                });
-                if (res.ok) {
-                    const data = await res.json().catch(() => ({}));
-                    form.classList.add('hidden');
-                    infoBox.textContent = data.message || 'Email address verified.';
-                    infoBox.classList.remove('hidden');
-                    doneActions.classList.remove('hidden');
-                    return;
-                }
-                alertBox.textContent = await readApiError(res, 'Invalid or expired verification link.');
-                alertBox.classList.remove('hidden');
-                window.DeadHookHud?.triggerShake('auth-frame');
-            } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
-                alertBox.classList.remove('hidden');
-                window.DeadHookHud?.triggerShake('auth-frame');
-            }
-
-            submitBtn.disabled = false;
-            submitTextEl.textContent = 'Verify Email Address';
-        });
-    })();
-</script>
+{# Page logic lives in app/static/js/page-verify-email.js; src scripts need no CSP nonce. #}
+<script src="{{ static_url('js/page-verify-email.js') }}"></script>
 {% endif %}
 {% endblock %}

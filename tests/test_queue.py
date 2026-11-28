@@ -172,7 +172,7 @@ async def test_worker_queue_consumer_loop(setup_test_db):
     worker = RetryWorker()
     worker.is_running = True
 
-    with patch("app.services.worker.dispatch_event", new_callable=AsyncMock) as mock_dispatch:
+    with patch("app.services.dispatcher.dispatch_event_detached", new_callable=AsyncMock) as mock_dispatch:
         # Run one iteration of queue consumer logic
         task = asyncio.create_task(worker._run_queue_consumer_loop())
         await asyncio.sleep(0.05)
@@ -180,9 +180,9 @@ async def test_worker_queue_consumer_loop(setup_test_db):
         await task
 
         mock_dispatch.assert_called_once()
-        # Verify event_id passed to dispatch_event
+        # Verify event_id passed to dispatch_event_detached
         args, kwargs = mock_dispatch.call_args
-        assert args[1] == "evt_queue_1"
+        assert args[0] == "evt_queue_1"
 
     set_queue_broker(None)
 

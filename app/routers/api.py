@@ -8,12 +8,12 @@ import asyncio
 import logging
 import os
 import uuid
-from datetime import timedelta
-from typing import List, Optional
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, or_, and_, desc, delete, update
-from sqlalchemy.orm import selectinload
+from sqlalchemy import select, func, or_, and_, desc, delete, update, tuple_, case
+from sqlalchemy.orm import selectinload, defer
 
 from app.database import get_db
 from app.models import Endpoint, WebhookEvent, DeliveryAttempt, EventStatus, User, EndpointDestination, PayloadSchemaField, PayloadSchemaDrift, utcnow
@@ -38,6 +38,8 @@ from app.schemas import (
     CircuitBreakerStatus,
     CircuitResetResponse,
     EndpointLatencyResponse,
+    EndpointsTelemetryResponse,
+    EndpointTelemetryEntry,
     LatencySlaStatus,
     MTLSValidateRequest,
     MTLSValidateResponse,
@@ -77,9 +79,18 @@ _PRO_TRANSFORMS_DETAIL = (
 )
 
 
+def mask_ingest_url(secret_token: Optional[str]) -> str:
+    """Return a masked ingest URL suitable for UI rendering without exposing tokens."""
+    if not secret_token:
+        return f"{settings.BASE_URL}/wh/"
+    masked = f"{secret_token[:6]}...{secret_token[-4:]}" if len(secret_token) > 10 else "********"
+    return f"{settings.BASE_URL}/wh/{masked}"
+
+
 def _format_destination(
     d: EndpointDestination,
     mask_secret: bool = False,
+    include_pem: bool = True,
 ) -> DestinationResponse:
     """Format a destination record into an API response with optional masking.
 
@@ -112,8 +123,8 @@ def _format_destination(
         custom_headers=display_d_headers,
         transformation_rules=d.parsed_transformation_rules,
         mtls_enabled=d.mtls_enabled,
-        mtls_certificate_pem=d.mtls_certificate_pem,
-        mtls_ca_cert_pem=d.mtls_ca_cert_pem,
+        mtls_certificate_pem=d.mtls_certificate_pem if include_pem else None,
+        mtls_ca_cert_pem=d.mtls_ca_cert_pem if include_pem else None,
         has_mtls_certificate=bool(d.mtls_certificate_pem),
         has_mtls_private_key=bool(d.mtls_private_key_encrypted),
         has_mtls_ca_cert=bool(d.mtls_ca_cert_pem),
@@ -155,6 +166,7 @@ def _format_endpoint(
     endpoint: Endpoint,
     mask_secret: bool = False,
     mask_signing_secret: bool = True,
+    include_pem: bool = True,
 ) -> EndpointResponse:
     """Format an endpoint record into an API response with optional secret masking.
 
@@ -171,7 +183,7 @@ def _format_endpoint(
     """
     if mask_secret and endpoint.secret_token:
         secret_display = f"{endpoint.secret_token[:6]}...{endpoint.secret_token[-4:]}"
-        ingest_url = f"{settings.BASE_URL}/wh/{secret_display}"
+        ingest_url = mask_ingest_url(endpoint.secret_token)
     else:
         secret_display = endpoint.secret_token
         ingest_url = f"{settings.BASE_URL}/wh/{endpoint.secret_token}"
@@ -194,29 +206,25 @@ def _format_endpoint(
 
     if "destinations" in attributes.instance_state(endpoint).dict:
         dests = [
-            _format_destination(d, mask_secret=mask_secret)
+            _format_destination(d, mask_secret=mask_secret, include_pem=include_pem)
             for d in (endpoint.destinations or [])
         ]
 
-    if mask_secret and endpoint.provider_secret:
-        ps = endpoint.provider_secret
+    ps = endpoint.provider_secret
+    if mask_secret and ps:
         provider_secret_display = (
             f"{ps[:4]}...{ps[-4:]}" if len(ps) > 10 else "********"
         )
     else:
-        provider_secret_display = endpoint.provider_secret
+        provider_secret_display = ps
 
     # Mask signing_secret by default; rotation responses pass False so the
     # caller can read the new secret one time.
-    if (
-        mask_secret
-        and mask_signing_secret
-        and getattr(endpoint, "signing_secret", None)
-    ):
-        ss = endpoint.signing_secret
+    ss = getattr(endpoint, "signing_secret", None)
+    if mask_secret and mask_signing_secret and ss:
         signing_secret_display = f"{ss[:6]}...{ss[-4:]}" if len(ss) > 10 else "********"
     else:
-        signing_secret_display = getattr(endpoint, "signing_secret", None)
+        signing_secret_display = ss
 
     egress_proxy_display = None
     if endpoint.egress_proxy_url_encrypted:
@@ -260,8 +268,8 @@ def _format_endpoint(
         custom_headers=display_headers,
         transformation_rules=endpoint.parsed_transformation_rules,
         mtls_enabled=endpoint.mtls_enabled,
-        mtls_certificate_pem=endpoint.mtls_certificate_pem,
-        mtls_ca_cert_pem=endpoint.mtls_ca_cert_pem,
+        mtls_certificate_pem=endpoint.mtls_certificate_pem if include_pem else None,
+        mtls_ca_cert_pem=endpoint.mtls_ca_cert_pem if include_pem else None,
         has_mtls_certificate=bool(endpoint.mtls_certificate_pem),
         has_mtls_private_key=bool(endpoint.mtls_private_key_encrypted),
         has_mtls_ca_cert=bool(endpoint.mtls_ca_cert_pem),
@@ -285,6 +293,13 @@ def _format_endpoint(
 @router.get("/stats", response_model=SystemStatsResponse)
 async def get_system_stats(
     endpoint_id: Optional[str] = None,
+    summary_only: bool = Query(
+        False,
+        description=(
+            "Status counts only: skips the latency, endpoint-count, and quota "
+            "queries. The skipped fields return zero values."
+        ),
+    ),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -292,6 +307,9 @@ async def get_system_stats(
 
     Args:
         endpoint_id: Optional endpoint ID to filter event and latency metrics.
+        summary_only: Opt-in polling variant. Runs only the status
+            `GROUP BY` query; `avg_latency_ms`, `total_endpoints`, and the
+            quota fields are zeros. The default response is unchanged.
         user: Authenticated user from the request session or API key.
         db: Async database session.
 
@@ -320,12 +338,42 @@ async def get_system_stats(
     resolved_total = delivered + dead_letter
     success_rate = (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
 
-    user_evt_subquery = select(WebhookEvent.id).where(
-        WebhookEvent.endpoint_id.in_(user_ep_subquery),
-    )
-    avg_latency_stmt = select(func.avg(DeliveryAttempt.latency_ms)).where(
-        DeliveryAttempt.is_success == True,
-        DeliveryAttempt.event_id.in_(user_evt_subquery),
+    user_plan = (getattr(user, "plan", "free") or "free").lower()
+
+    if summary_only:
+        # One query instead of four. The zero fields are opt-in and
+        # documented; the default response never truncates them.
+        return SystemStatsResponse(
+            total_events=total_events,
+            delivered_events=delivered,
+            retrying_events=retrying,
+            dead_letter_events=dead_letter,
+            pending_events=pending,
+            filtered_events=filtered,
+            success_rate_percent=round(success_rate, 1),
+            avg_latency_ms=0.0,
+            total_endpoints=0,
+            plan=user_plan,
+            daily_ingest_used=0,
+            daily_ingest_limit=0,
+            daily_quota_resets_at=None,
+        )
+
+    # Join attempts to events on the composite key so PostgreSQL prunes
+    # partitions and uses the covering success-rate index.
+    avg_latency_stmt = (
+        select(func.avg(DeliveryAttempt.latency_ms))
+        .join(
+            WebhookEvent,
+            and_(
+                DeliveryAttempt.event_id == WebhookEvent.id,
+                DeliveryAttempt.event_created_at == WebhookEvent.created_at,
+            ),
+        )
+        .where(
+            DeliveryAttempt.is_success == True,
+            WebhookEvent.endpoint_id.in_(user_ep_subquery),
+        )
     )
     avg_lat_res = await db.execute(avg_latency_stmt)
     avg_latency = avg_lat_res.scalar() or 0.0
@@ -551,6 +599,7 @@ async def create_endpoint(
 async def list_endpoints(
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    include_pem: bool = Query(True, description="Include PEM certificate strings in response"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -575,7 +624,99 @@ async def list_endpoints(
     )
     res = await db.execute(stmt)
     endpoints = res.scalars().all()
-    return [_format_endpoint(ep, mask_secret=True) for ep in endpoints]
+    return [_format_endpoint(ep, mask_secret=True, include_pem=include_pem) for ep in endpoints]
+
+
+@router.get("/endpoints/telemetry", response_model=EndpointsTelemetryResponse)
+async def get_endpoints_telemetry(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Read primary-target circuit and latency telemetry for all endpoints.
+
+    Collapses the per-endpoint `/circuit` + `/latency` polling fan-out
+    (2N requests per refresh) into one request. Only primary-target state is
+    returned; destination detail stays on the per-endpoint routes.
+
+    Args:
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Mapping of endpoint ID to primary-target circuit and latency state.
+    """
+    ep_res = await db.execute(select(Endpoint.id).where(Endpoint.user_id == user.id))
+    ep_ids = [row[0] for row in ep_res.all()]
+
+    telemetry: Dict[str, EndpointTelemetryEntry] = {}
+    if ep_ids:
+        cb_statuses = await asyncio.gather(
+            *(circuit_breaker.get_status(f"ep_{ep_id}") for ep_id in ep_ids)
+        )
+        sla_statuses = await asyncio.gather(
+            *(latency_sla.get_status_async(f"ep_{ep_id}") for ep_id in ep_ids)
+        )
+        for ep_id, cb_stats, sla_stats in zip(ep_ids, cb_statuses, sla_statuses):
+            telemetry[ep_id] = EndpointTelemetryEntry(
+                circuit={"primary_target": cb_stats},
+                latency={"primary_target": sla_stats},
+            )
+
+    return EndpointsTelemetryResponse(endpoints=telemetry)
+
+
+@router.get("/endpoints/{id_or_slug}/ingest-url")
+async def get_endpoint_ingest_url(
+    id_or_slug: str,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return only the unmasked ingest URL for an owned endpoint."""
+    endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    return {
+        "endpoint_id": endpoint.id,
+        "ingest_url": f"{settings.BASE_URL}/wh/{endpoint.secret_token}",
+    }
+
+
+@router.get("/endpoints/{id_or_slug}/latest-payload")
+async def get_endpoint_latest_payload(
+    id_or_slug: str,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return the latest non-duplicate payload preview (capped at 256 KB) for transform testing."""
+    endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    stmt = (
+        select(WebhookEvent.id, WebhookEvent.raw_payload)
+        .where(
+            WebhookEvent.endpoint_id == endpoint.id,
+            WebhookEvent.is_duplicate.is_(False),
+        )
+        .order_by(desc(WebhookEvent.created_at))
+        .limit(1)
+    )
+    row = (await db.execute(stmt)).first()
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    if row is None:
+        raise HTTPException(status_code=404, detail="No non-duplicate events found for this endpoint")
+    from app.services.crypto import decrypt_payload, PayloadIntegrityError
+
+    try:
+        raw_bytes = decrypt_payload(row.raw_payload)
+    except PayloadIntegrityError:
+        raw_bytes = b""
+    max_bytes = 262144
+    truncated = len(raw_bytes) > max_bytes
+    text = raw_bytes[:max_bytes].decode("utf-8", errors="replace")
+    return {
+        "event_id": row.id,
+        "payload_preview": text,
+        "truncated": truncated,
+    }
 
 
 @router.get("/endpoints/{id_or_slug}", response_model=EndpointResponse)
@@ -685,6 +826,17 @@ async def update_endpoint(
                 detail=f"Invalid target URL: {str(exc)}",
             )
 
+    # Validate the egress proxy DNS before any `FOR UPDATE` lock runs so the
+    # DNS I/O never happens while holding a locked user row.
+    if update_data.get("egress_proxy_url"):
+        try:
+            await resolve_and_validate_proxy(update_data["egress_proxy_url"])
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid egress proxy URL: {str(exc)}",
+            )
+
     # Lock the User row with FOR UPDATE before counting active endpoints on
     # reactivation so concurrent requests cannot exceed the free-plan limit.
     is_free = getattr(user, "plan", "free") == "free"
@@ -728,13 +880,7 @@ async def update_endpoint(
     if "egress_proxy_url" in update_data:
         proxy_val = update_data.pop("egress_proxy_url")
         if proxy_val:
-            try:
-                await resolve_and_validate_proxy(proxy_val)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid egress proxy URL: {str(exc)}",
-                )
+            # DNS validation already ran above, before the plan-check lock.
             endpoint.egress_proxy_url = proxy_val
         else:
             endpoint.egress_proxy_url_encrypted = None
@@ -836,7 +982,12 @@ async def delete_endpoint(
     await db.execute(
         delete(PayloadSchemaDrift).where(PayloadSchemaDrift.endpoint_id == ep_id),
     )
-    await db.delete(endpoint)
+    # Bulk delete destinations and the endpoint row. Database foreign keys
+    # cascade the remaining owned rows; no ORM cascade load runs.
+    await db.execute(
+        delete(EndpointDestination).where(EndpointDestination.endpoint_id == ep_id),
+    )
+    await db.execute(delete(Endpoint).where(Endpoint.id == ep_id))
     await db.commit()
 
     record_audit_event(
@@ -852,6 +1003,8 @@ async def delete_endpoint(
 
     invalidate_endpoint_cache(slug=slug, secret_token=secret)
     mtls_manager.invalidate(f"ep_{ep_id}")
+    await circuit_breaker.remove(f"ep_{ep_id}")
+    await latency_sla.reset_async(f"ep_{ep_id}")
 
     return None
 
@@ -910,6 +1063,7 @@ _SCHEMA_CHANGE_TYPES = {
 async def get_endpoint_schema(
     id_or_slug: str,
     response: Response,
+    drifts_limit: Optional[int] = Query(None, ge=1, le=200),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -934,6 +1088,32 @@ async def get_endpoint_schema(
         ),
     )
     fields = list(result.scalars().all())
+    recent_drifts = None
+    if drifts_limit is not None:
+        drift_stmt = (
+            select(PayloadSchemaDrift)
+            .where(PayloadSchemaDrift.endpoint_id == endpoint.id)
+            .order_by(
+                desc(PayloadSchemaDrift.detected_at),
+                desc(PayloadSchemaDrift.id),
+            )
+            .limit(drifts_limit)
+        )
+        drift_rows = list((await db.execute(drift_stmt)).scalars().all())
+        recent_drifts = [
+            PayloadSchemaDriftResponse(
+                id=drift.id,
+                endpoint_id=drift.endpoint_id,
+                event_id=drift.event_id,
+                change_type=drift.change_type,
+                field_path=drift.field_path,
+                previous_types=_split_type_names(drift.previous_types),
+                current_types=_split_type_names(drift.current_types),
+                detected_at=drift.detected_at,
+                notified_at=drift.notified_at,
+            )
+            for drift in drift_rows
+        ]
     last_observed = max((field.last_seen for field in fields), default=None)
     response.headers["Cache-Control"] = "no-store"
     return EndpointSchemaResponse(
@@ -954,6 +1134,7 @@ async def get_endpoint_schema(
             )
             for field in fields
         ],
+        recent_drifts=recent_drifts,
     )
 
 
@@ -1116,10 +1297,15 @@ async def get_endpoint_circuit(
         is_flapping=ep_status.get("is_flapping", False),
     )
 
+    dests = list(endpoint.destinations)
+    dst_statuses = (
+        await asyncio.gather(*(circuit_breaker.get_status(f"dst_{dst.id}") for dst in dests))
+        if dests
+        else []
+    )
     destinations_cb = []
-    for dst in endpoint.destinations:
+    for dst, dst_status in zip(dests, dst_statuses):
         dst_key = f"dst_{dst.id}"
-        dst_status = await circuit_breaker.get_status(dst_key)
         destinations_cb.append(
             CircuitBreakerStatus(
                 key=dst_key,
@@ -1188,10 +1374,14 @@ async def get_endpoint_latency(
         **primary_stats,
     )
 
+    dests = list(endpoint.destinations)
+    dst_stats_list = (
+        await asyncio.gather(*(latency_sla.get_status_async(f"dst_{dst.id}") for dst in dests))
+        if dests
+        else []
+    )
     destinations_sla = []
-    for dst in endpoint.destinations:
-        dst_key = f"dst_{dst.id}"
-        dst_stats = await latency_sla.get_status_async(dst_key)
+    for dst, dst_stats in zip(dests, dst_stats_list):
         destinations_sla.append(
             LatencySlaStatus(
                 target_name=dst.name,
@@ -1706,6 +1896,8 @@ async def delete_destination(
 
     invalidate_endpoint_cache(slug, token)
     mtls_manager.invalidate(f"dst_{dst_id}")
+    await circuit_breaker.remove(f"dst_{dst_id}")
+    await latency_sla.reset_async(f"dst_{dst_id}")
     return None
 
 
@@ -1735,7 +1927,14 @@ async def list_events(
     stmt = (
         select(WebhookEvent)
         .where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
-        .options(selectinload(WebhookEvent.endpoint))
+        .options(
+            selectinload(WebhookEvent.endpoint),
+            # Skip the payload and query-param BLOBs/JSON in list responses;
+            # `EventResponse` reads only scalar columns plus `provider` and
+            # `event_type`, both safe without them.
+            defer(WebhookEvent.raw_payload),
+            defer(WebhookEvent.query_params),
+        )
         .order_by(WebhookEvent.created_at.desc())
     )
 
@@ -1754,6 +1953,16 @@ async def list_events(
 async def get_event_detail(
     event_id: str,
     response: Response,
+    preview_bytes: Optional[int] = Query(
+        None,
+        ge=1024,
+        le=1048576,
+        description="Truncate payload_preview to this many UTF-8 bytes.",
+    ),
+    include_attempt_bodies: bool = Query(
+        True,
+        description="Set false to omit delivery attempt response bodies.",
+    ),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -1762,6 +1971,11 @@ async def get_event_detail(
     Args:
         event_id: Webhook event ID.
         response: HTTP response for cache-control headers.
+        preview_bytes: Optional cap on the decrypted payload preview. When
+            set and the payload is larger, `payload_truncated` is true and
+            `payload_total_bytes` reports the full size.
+        include_attempt_bodies: When false, attempt `response_body` fields
+            are omitted (the drawer never renders them).
         user: Authenticated user.
         db: Async database session.
 
@@ -1785,6 +1999,21 @@ async def get_event_detail(
         raise HTTPException(status_code=404, detail="Webhook event not found")
 
     response.headers["Cache-Control"] = "no-store"
+
+    # One decrypt via the model property; truncate on UTF-8 bytes so the
+    # reported sizes match the wire payload, not the character count.
+    payload_text = event.payload_text
+    payload_raw = payload_text.encode("utf-8")
+    preview = payload_text
+    truncated = False
+    if preview_bytes is not None and len(payload_raw) > preview_bytes:
+        preview = payload_raw[:preview_bytes].decode("utf-8", errors="ignore")
+        truncated = True
+
+    attempts = [DeliveryAttemptResponse.model_validate(a) for a in event.attempts]
+    if not include_attempt_bodies:
+        attempts = [a.model_copy(update={"response_body": None}) for a in attempts]
+
     return EventDetailResponse(
         id=event.id,
         endpoint_id=event.endpoint_id,
@@ -1807,8 +2036,10 @@ async def get_event_detail(
         updated_at=event.updated_at,
         headers=event.headers or {},
         query_params=event.query_params or {},
-        payload_preview=event.payload_text,
-        attempts=[DeliveryAttemptResponse.model_validate(a) for a in event.attempts],
+        payload_preview=preview,
+        payload_truncated=truncated,
+        payload_total_bytes=len(payload_raw),
+        attempts=attempts,
     )
 
 
@@ -1894,6 +2125,8 @@ async def replay_single_event(
         update(WebhookEvent)
         .where(
             WebhookEvent.id == event_id,
+            # Bind the partition key so PostgreSQL prunes to one partition.
+            WebhookEvent.created_at == event.created_at,
             or_(
                 WebhookEvent.status.in_(claimable_states),
                 and_(
@@ -2037,38 +2270,56 @@ async def batch_replay_events(
     claimed_events: List[tuple[str, float]] = []
 
     # Space scheduled timestamps by interval_sec so the broker sends replayed
-    # events at effective_rate without overwhelming the target.
-    for i, candidate in enumerate(candidates):
-        eid = candidate[0]
-        delay_sec = i * interval_sec
-        scheduled_at = claim_now + timedelta(seconds=delay_sec)
+    # events at effective_rate without overwhelming the target. Claim in
+    # chunks with one CASE update per chunk instead of one UPDATE per event.
+    chunk_size = 100
+    for chunk_start in range(0, len(candidates), chunk_size):
+        chunk = candidates[chunk_start : chunk_start + chunk_size]
+        schedule_by_id: dict[str, datetime] = {}
+        for offset, candidate in enumerate(chunk):
+            index = chunk_start + offset
+            eid = candidate[0]
+            schedule_by_id[eid] = claim_now + timedelta(seconds=index * interval_sec)
 
+        next_retry_expr = case(
+            *[
+                (WebhookEvent.id == eid, scheduled_at)
+                for eid, scheduled_at in schedule_by_id.items()
+            ],
+            else_=WebhookEvent.next_retry_at,
+        )
         claim_stmt = (
             update(WebhookEvent)
             .where(
-                WebhookEvent.id == eid,
+                # Composite key match: exact row plus the partition key so
+                # PostgreSQL prunes partitions during the update.
+                tuple_(WebhookEvent.id, WebhookEvent.created_at).in_(
+                    [(eid, cand[1]) for cand, eid in zip(chunk, schedule_by_id)]
+                ),
                 WebhookEvent.status == EventStatus.DEAD_LETTER,
             )
             .values(
                 status=EventStatus.PENDING,
-                next_retry_at=scheduled_at,
+                next_retry_at=next_retry_expr,
                 manual_replay_count=WebhookEvent.manual_replay_count + 1,
             )
+            .returning(WebhookEvent.id)
+            .execution_options(synchronize_session=False)
         )
         claim_res = await db.execute(claim_stmt)
-        if claim_res.rowcount > 0:
-            claimed_events.append((eid, scheduled_at.timestamp()))
+        claimed_ids = set(claim_res.scalars().all())
+        await db.commit()
 
-    await db.commit()
+        for eid, scheduled_at in schedule_by_id.items():
+            if eid in claimed_ids:
+                claimed_events.append((eid, scheduled_at.timestamp()))
 
     # Queue each claimed event at its paced timestamp.
     broker = get_queue_broker()
-    for eid, exec_ts in claimed_events:
-        await broker.enqueue_scheduled(
-            eid,
-            execute_at_timestamp=exec_ts,
-            is_manual_replay=True,
-        )
+    await broker.enqueue_scheduled_batch(
+        claimed_events,
+        is_manual_replay=True,
+    )
 
     replayed_count = len(claimed_events)
     scheduled_window_sec = (
@@ -2192,16 +2443,13 @@ async def test_transformations(
     start_time = time.perf_counter()
     try:
         raw_input = payload.payload
-        if isinstance(raw_input, (dict, list)):
-            input_bytes = json.dumps(raw_input).encode("utf-8")
-        elif isinstance(raw_input, str):
-            input_bytes = raw_input.encode("utf-8")
-        else:
-            input_bytes = str(raw_input).encode("utf-8")
+        if not isinstance(raw_input, (dict, list, str)):
+            raw_input = str(raw_input)
 
         transformed_bytes, was_mod, err = apply_transformations(
-            input_bytes,
+            raw_input,
             payload.rules,
+            compact=False,
         )
         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 

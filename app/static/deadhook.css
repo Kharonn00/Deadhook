@@ -898,8 +898,7 @@ dialog.dh-cmd-palette {
   inset-inline: 0;
   inset-block-end: 0;
   z-index: var(--dh-z-nav);
-  background: rgba(9, 10, 15, 0.94);
-  backdrop-filter: blur(12px);
+  background: rgba(9, 10, 15, 0.97);
   border-top: 1px solid var(--dh-hairline);
   padding-bottom: max(0.35rem, env(safe-area-inset-bottom, 0px));
   padding-left: env(safe-area-inset-left, 0px);
@@ -1070,8 +1069,7 @@ dialog.dh-cmd-palette {
   overflow-x: auto;
   gap: 0.5rem;
   padding: 0.5rem;
-  background: rgba(13, 16, 23, 0.92);
-  backdrop-filter: blur(10px);
+  background: rgba(13, 16, 23, 0.97);
   border: 1px solid var(--dh-hairline);
   border-radius: var(--dh-radius-md);
 }
@@ -1416,8 +1414,8 @@ dialog.dh-cmd-palette {
 }
 
 @keyframes dhPacketFlow {
-  from { stroke-dashoffset: 56; }
-  to { stroke-dashoffset: 0; }
+  from { transform: translateX(-56px); }
+  to { transform: translateX(0); }
 }
 
 @keyframes dhNodePulse {
@@ -1461,6 +1459,9 @@ dialog.dh-cmd-palette {
   border: 1px solid var(--dh-hairline);
   border-radius: var(--dh-radius-sm);
   padding: 0.5rem 0.75rem;
+  /* Mobile CLS guard: rows animate in, so reserve the approximate height
+     of two rows to stop the footer from jumping when the log populates. */
+  min-block-size: 3.25rem;
 }
 
 .dh-sim-log-row {
@@ -1498,6 +1499,10 @@ dialog.dh-cmd-palette {
 @media (prefers-reduced-motion: no-preference) {
   .dh-signal-packet {
     animation: dhPacketFlow 1.4s linear infinite;
+  }
+
+  .dh-conduit-paused .dh-signal-packet {
+    animation-play-state: paused;
   }
 
   .dh-signal-conduit[data-flow-state="error"] .dh-signal-packet {

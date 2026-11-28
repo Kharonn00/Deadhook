@@ -188,6 +188,7 @@ async def run_tunnel(
     mode: str = "forward",
     timeout_sec: float = 10.0,
     verify_tls: bool = True,
+    concurrency: int = 8,
 ):
     """Connect to the tunnel WebSocket stream and process incoming frames.
 
@@ -243,41 +244,58 @@ async def run_tunnel(
                         "Waiting for webhooks... (Press Ctrl+C to quit)\n"
                     )
 
-                    async for message in ws:
-                        try:
-                            frame = json.loads(message)
-                        except Exception:
-                            continue
+                    _forward_sem = asyncio.Semaphore(max(1, min(int(concurrency), 50)))
+                    _in_flight: set[asyncio.Task] = set()
+                    _ws_send_lock = asyncio.Lock()
 
-                        msg_type = frame.get("type")
+                    try:
+                        async for message in ws:
+                            try:
+                                frame = json.loads(message)
+                            except Exception:
+                                continue
 
-                        if msg_type == "connected":
-                            # Ignore the initial server handshake frame.
-                            pass
+                            msg_type = frame.get("type")
 
-                        elif msg_type == "webhook_event":
-                            if forward_to and mode == "forward":
-                                result_frame = await forward_webhook(
-                                    http_client,
-                                    forward_to,
-                                    frame,
-                                    timeout_sec=timeout_sec,
+                            if msg_type == "connected":
+                                # Ignore the initial server handshake frame.
+                                pass
+
+                            elif msg_type == "webhook_event":
+                                if forward_to and mode == "forward":
+                                    async def _handle_forward(evt_frame: dict) -> None:
+                                        async with _forward_sem:
+                                            result_frame = await forward_webhook(
+                                                http_client,
+                                                forward_to,
+                                                evt_frame,
+                                                timeout_sec=timeout_sec,
+                                            )
+                                            async with _ws_send_lock:
+                                                await ws.send(json.dumps(result_frame))
+
+                                    task = asyncio.create_task(_handle_forward(frame))
+                                    _in_flight.add(task)
+                                    task.add_done_callback(_in_flight.discard)
+
+                            elif msg_type == "event_monitored":
+                                ts = time.strftime("%H:%M:%S")
+                                data = frame.get("data", {})
+                                evt_id = data.get("event_id")
+                                status = data.get("status")
+                                code = data.get("status_code")
+                                lat = data.get("latency_ms", 0)
+                                print(
+                                    f"[{CLR_GRAY}{ts}{CLR_RESET}] "
+                                    f"{CLR_CYAN}[MONITOR]{CLR_RESET} "
+                                    f"Event {evt_id}: {status} "
+                                    f"({format_status(code)}, {lat:.1f}ms)"
                                 )
-                                await ws.send(json.dumps(result_frame))
-
-                        elif msg_type == "event_monitored":
-                            ts = time.strftime("%H:%M:%S")
-                            data = frame.get("data", {})
-                            evt_id = data.get("event_id")
-                            status = data.get("status")
-                            code = data.get("status_code")
-                            lat = data.get("latency_ms", 0)
-                            print(
-                                f"[{CLR_GRAY}{ts}{CLR_RESET}] "
-                                f"{CLR_CYAN}[MONITOR]{CLR_RESET} "
-                                f"Event {evt_id}: {status} "
-                                f"({format_status(code)}, {lat:.1f}ms)"
-                            )
+                    finally:
+                        for task in list(_in_flight):
+                            task.cancel()
+                        if _in_flight:
+                            await asyncio.gather(*_in_flight, return_exceptions=True)
 
             except websockets.exceptions.InvalidStatusCode as err:
                 # Exit immediately when the server rejects credentials or access.
@@ -335,16 +353,16 @@ async def ping_server(server_url: str) -> bool:
         server_url: Base URL of the DeadHook server.
 
     Returns:
-        True when the server returns HTTP 200, 401, or 403; otherwise False.
+        True when the server returns HTTP 200; otherwise False.
     """
-    url = f"{server_url.rstrip('/')}/metrics"
+    url = f"{server_url.rstrip('/')}/healthz"
     print(f"Pinging DeadHook server at {CLR_CYAN}{url}{CLR_RESET}...")
     start = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             resp = await client.get(url)
             latency_ms = (time.perf_counter() - start) * 1000
-            if resp.status_code in (200, 401, 403):
+            if resp.status_code == 200:
                 print(
                     f"{CLR_GREEN}DeadHook server online{CLR_RESET} "
                     f"(HTTP {resp.status_code}, {latency_ms:.1f}ms)"
@@ -442,6 +460,13 @@ def build_cli_parser() -> argparse.ArgumentParser:
         "--insecure",
         action="store_true",
         help="Allow untrusted or self-signed TLS certificates.",
+    )
+    listen_p.add_argument(
+        "-c",
+        "--concurrency",
+        type=int,
+        default=8,
+        help="Maximum concurrent local forwarding requests (default: 8).",
     )
 
     # Subcommand: tail
@@ -691,6 +716,8 @@ def main(args: Optional[list[str]] = None):
     }
     if getattr(parsed_args, "insecure", False):
         tunnel_kwargs["verify_tls"] = False
+    if parsed_args.command == "listen" and getattr(parsed_args, "concurrency", 8) != 8:
+        tunnel_kwargs["concurrency"] = parsed_args.concurrency
 
     try:
         asyncio.run(run_tunnel(**tunnel_kwargs))

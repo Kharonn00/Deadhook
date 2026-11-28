@@ -113,11 +113,15 @@ async def test_worker_fetch_and_claim_postgresql_skip_locked():
     # Mock dialect name as postgresql
     mock_session.bind.dialect.name = "postgresql"
 
-    # Mock select result returning 2 event IDs. The first execute call is the
-    # pre-claim aging pass (audit CHN-1): give it rowcount 0 so no extra
-    # commit happens; the third call is the lease UPDATE.
+    # Mock select result returning 2 (id, created_at) rows. The PostgreSQL
+    # claim path selects the composite key for partition pruning. The first
+    # execute call is the pre-claim aging pass (audit CHN-1): give it rowcount
+    # 0 so no extra commit happens; the third call is the lease UPDATE.
     mock_result = MagicMock()
-    mock_result.scalars.return_value.all.return_value = ["evt_001", "evt_002"]
+    mock_result.all.return_value = [
+        ("evt_001", "2026-11-28T00:00:00+00:00"),
+        ("evt_002", "2026-11-28T00:00:01+00:00"),
+    ]
     aging_result = MagicMock()
     aging_result.rowcount = 0
     update_result = MagicMock()

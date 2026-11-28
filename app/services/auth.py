@@ -5,7 +5,10 @@ Each purpose has its own subkey, so a token for one purpose never verifies for
 another purpose.
 """
 
+import asyncio
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 import hashlib
 import hmac
 import ipaddress
@@ -81,6 +84,32 @@ def extract_host_name(host: Optional[str]) -> Optional[str]:
     return h or None
 
 
+@lru_cache(maxsize=16)
+def _compile_allowed_hosts(
+    base_url: str,
+    allowed_hosts: Tuple[str, ...],
+    debug: bool,
+) -> Tuple[Optional[str], bool, frozenset[str], Tuple[str, ...]]:
+    """Pre-parse host allowlist patterns for fast per-request Host validation."""
+    base_host = extract_host_name(urlparse(base_url).hostname)
+    is_wildcard = "*" in allowed_hosts
+    exact: set[str] = set()
+    wildcards: list[str] = []
+    for pattern in allowed_hosts:
+        pat_raw = pattern.strip().lower()
+        if not pat_raw or pat_raw == "*":
+            continue
+        if pat_raw.startswith("*."):
+            wildcards.append(pat_raw[1:])
+            continue
+        pat_clean = extract_host_name(pat_raw)
+        if pat_clean:
+            exact.add(pat_clean)
+    if debug:
+        exact.update(("localhost", "127.0.0.1", "::1", "testserver", "test"))
+    return base_host, is_wildcard, frozenset(exact), tuple(wildcards)
+
+
 def is_allowed_host(host: Optional[str]) -> bool:
     """Verify that a Host header value matches an allowed domain.
 
@@ -94,37 +123,26 @@ def is_allowed_host(host: Optional[str]) -> bool:
     if not host_clean:
         return False
 
-    base_host = extract_host_name(urlparse(settings.BASE_URL).hostname)
-    if base_host and host_clean == base_host:
-        return True
-
     allowed = getattr(settings, "ALLOWED_HOSTS", ["*"]) or ["*"]
     if isinstance(allowed, str):
-        allowed = [item.strip() for item in allowed.split(",") if item.strip()]
-    if "*" in allowed:
-        return True
+        allowed_tuple = tuple(item.strip() for item in allowed.split(",") if item.strip())
+    else:
+        allowed_tuple = tuple(str(item).strip() for item in allowed if str(item).strip())
 
-    for pattern in allowed:
-        pat_raw = pattern.strip().lower()
-        if not pat_raw:
-            continue
-        if pat_raw.startswith("*."):
-            if host_clean.endswith(pat_raw[1:]) and len(host_clean) > len(pat_raw) - 1:
-                return True
-            continue
-        pat_clean = extract_host_name(pat_raw)
-        if pat_clean and pat_clean == host_clean:
+    base_host, is_wildcard, exact, wildcards = _compile_allowed_hosts(
+        settings.BASE_URL,
+        allowed_tuple,
+        bool(settings.DEBUG),
+    )
+    if base_host and host_clean == base_host:
+        return True
+    if is_wildcard:
+        return True
+    if host_clean in exact:
+        return True
+    for suffix in wildcards:
+        if host_clean.endswith(suffix) and len(host_clean) > len(suffix):
             return True
-
-    if settings.DEBUG and host_clean in (
-        "localhost",
-        "127.0.0.1",
-        "::1",
-        "testserver",
-        "test",
-    ):
-        return True
-
     return False
 
 
@@ -179,6 +197,66 @@ def verify_password(password: str, hashed_value: str) -> bool:
         return secrets.compare_digest(computed_key, expected_key)
     except Exception:
         return False
+
+
+_SCRYPT_EXECUTOR: Optional[ThreadPoolExecutor] = None
+_SCRYPT_SEM_BY_LOOP: dict[int, asyncio.Semaphore] = {}
+
+
+def _get_scrypt_executor() -> ThreadPoolExecutor:
+    """Return a bounded 2-worker executor for CPU/memory-heavy scrypt calls."""
+    global _SCRYPT_EXECUTOR
+    if _SCRYPT_EXECUTOR is None:
+        _SCRYPT_EXECUTOR = ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="dh-scrypt",
+        )
+    return _SCRYPT_EXECUTOR
+
+
+def _get_scrypt_semaphore() -> asyncio.Semaphore:
+    """Bound queued scrypt operations per running event loop to cap RAM."""
+    loop = asyncio.get_running_loop()
+    loop_id = id(loop)
+    sem = _SCRYPT_SEM_BY_LOOP.get(loop_id)
+    if sem is None:
+        if len(_SCRYPT_SEM_BY_LOOP) > 16:
+            _SCRYPT_SEM_BY_LOOP.clear()
+        sem = asyncio.Semaphore(4)
+        _SCRYPT_SEM_BY_LOOP[loop_id] = sem
+    return sem
+
+
+def shutdown_scrypt_executor() -> None:
+    """Shut down the dedicated scrypt threadpool during application teardown."""
+    global _SCRYPT_EXECUTOR
+    if _SCRYPT_EXECUTOR is not None:
+        _SCRYPT_EXECUTOR.shutdown(wait=False, cancel_futures=True)
+        _SCRYPT_EXECUTOR = None
+    _SCRYPT_SEM_BY_LOOP.clear()
+
+
+async def hash_password_async(password: str) -> str:
+    """Offload scrypt password hashing to the bounded scrypt threadpool."""
+    loop = asyncio.get_running_loop()
+    sem = _get_scrypt_semaphore()
+    async with sem:
+        return await loop.run_in_executor(_get_scrypt_executor(), hash_password, password)
+
+
+async def verify_password_async(
+    password: str,
+    hashed_value: str,
+    verify_fn=None,
+) -> bool:
+    """Offload scrypt password verification to the bounded scrypt threadpool."""
+    fn = verify_fn or verify_password
+    loop = asyncio.get_running_loop()
+    sem = _get_scrypt_semaphore()
+    async with sem:
+        return await loop.run_in_executor(
+            _get_scrypt_executor(), fn, password, hashed_value
+        )
 
 
 def _derive_auth_key(purpose: str) -> bytes:
@@ -417,10 +495,17 @@ async def get_optional_user(
     if secret_key:
         key_hash = hash_api_key(secret_key)
         result = await db.execute(
-            select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True))
+            select(ApiKey, User)
+            .join(User, ApiKey.user_id == User.id)
+            .where(
+                ApiKey.key_hash == key_hash,
+                ApiKey.is_active.is_(True),
+                User.is_active.is_(True),
+            )
         )
-        api_key = result.scalar_one_or_none()
-        if api_key:
+        row = result.first()
+        if row:
+            api_key, user = row
             # Update `last_used_at` at most once per 60 seconds.
             # This reduces database write-lock contention.
             now = datetime.now(timezone.utc)
@@ -429,13 +514,13 @@ async def get_optional_user(
                 now
                 - (last_used if last_used.tzinfo else last_used.replace(tzinfo=timezone.utc))
             ).total_seconds() >= 60.0:
-                api_key.last_used_at = now
+                await db.execute(
+                    update(ApiKey)
+                    .where(ApiKey.id == api_key.id)
+                    .values(last_used_at=now)
+                )
                 await db.commit()
-
-            user_res = await db.execute(
-                select(User).where(User.id == api_key.user_id, User.is_active.is_(True))
-            )
-            return user_res.scalar_one_or_none()
+            return user
 
     return None
 

@@ -12,7 +12,7 @@ import asyncio
 import logging
 import math
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from typing import Deque, Dict, List, Optional, Set
 
 from app.config import settings
@@ -83,8 +83,9 @@ class _TargetWindow:
 class LatencySlaMonitor:
     """Collect delivery latency per target and report threshold breaches."""
 
-    def __init__(self) -> None:
-        self._windows: Dict[str, _TargetWindow] = {}
+    def __init__(self, max_entries: int = 10_000) -> None:
+        self._max_entries = max(100, int(max_entries))
+        self._windows: OrderedDict[str, _TargetWindow] = OrderedDict()
         # Keep strong references to in-flight alert tasks. The event loop can
         # collect a task that has no reference before the task finishes.
         self._alert_tasks: Set["asyncio.Task"] = set()
@@ -97,6 +98,11 @@ class LatencySlaMonitor:
         ):
             window = _TargetWindow()
             self._windows[key] = window
+            self._windows.move_to_end(key)
+            while len(self._windows) > self._max_entries:
+                self._windows.popitem(last=False)
+        else:
+            self._windows.move_to_end(key)
         return window
 
     def _stats(self, key: str, window: _TargetWindow, now: float) -> dict:

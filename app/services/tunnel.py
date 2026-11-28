@@ -38,6 +38,7 @@ class TunnelClient:
         self.user_id = user_id
         self.connected_at = datetime.now(timezone.utc)
         self.last_ping_at = datetime.now(timezone.utc)
+        self.send_lock = asyncio.Lock()
 
 
 class TunnelManager:
@@ -226,7 +227,8 @@ class TunnelManager:
         }
 
         try:
-            await client.websocket.send_text(json.dumps(frame))
+            async with client.send_lock:
+                await client.websocket.send_text(json.dumps(frame))
             # The future resolves when the CLI sends a delivery_result frame.
             # The timeout bounds the wait, because the target may not answer.
             result = await asyncio.wait_for(future, timeout=timeout_sec)
@@ -287,7 +289,8 @@ class TunnelManager:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
                 try:
-                    await client.websocket.send_text(json.dumps(pong))
+                    async with client.send_lock:
+                        await client.websocket.send_text(json.dumps(pong))
                 except Exception:
                     pass
 
@@ -307,7 +310,11 @@ class TunnelManager:
 
         for client in monitor_clients:
             try:
-                await client.websocket.send_text(raw_text)
+                async with client.send_lock:
+                    await asyncio.wait_for(
+                        client.websocket.send_text(raw_text),
+                        timeout=1.0,
+                    )
             except Exception:
                 pass
 

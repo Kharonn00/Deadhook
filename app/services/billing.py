@@ -10,7 +10,7 @@ import hmac
 import logging
 import secrets
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Protocol
 
 import httpx
 from sqlalchemy import select
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models import User
+from app.services.http_pool import get_saas_http_client
 from app.services.provider import PROVIDER_STRIPE, verify_provider_signature
 
 logger = logging.getLogger("billing")
@@ -135,8 +136,21 @@ def verify_stripe_signature(
         return False
 
 
+class BillingUserLike(Protocol):
+    """Structural type for the user scalars the billing service reads.
+
+    Callers may pass the ORM `User` or a detached snapshot namespace; only
+    these four attributes are read, and none after the HTTP call starts.
+    """
+
+    id: str
+    email: str
+    plan: str
+    stripe_customer_id: Optional[str]
+
+
 async def create_checkout_session(
-    user: User,
+    user: BillingUserLike,
     success_url: str,
     cancel_url: str,
 ) -> str:
@@ -180,7 +194,7 @@ async def create_checkout_session(
         data["customer"] = user.stripe_customer_id
         data.pop("customer_email", None)
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with get_saas_http_client("billing", timeout=10.0) as client:
         response = await client.post(
             endpoint,
             data=data,
@@ -196,7 +210,7 @@ async def create_checkout_session(
 
 
 async def create_customer_portal_session(
-    user: User,
+    user: BillingUserLike,
     return_url: str,
 ) -> str:
     """Create a Stripe Customer Portal Session for subscription management.
@@ -229,7 +243,7 @@ async def create_customer_portal_session(
         "return_url": return_url,
     }
 
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with get_saas_http_client("billing", timeout=10.0) as client:
         response = await client.post(
             endpoint,
             data=data,
@@ -273,7 +287,7 @@ async def cancel_stripe_subscription(subscription_id: str) -> bool:
         return False
 
     endpoint = f"https://api.stripe.com/v1/subscriptions/{subscription_id}"
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with get_saas_http_client("billing", timeout=10.0) as client:
         response = await client.delete(
             endpoint,
             auth=(settings.STRIPE_SECRET_KEY, ""),

@@ -2,6 +2,7 @@
 
 import json
 import logging
+from types import SimpleNamespace
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Header, Request, status
@@ -25,16 +26,40 @@ logger = logging.getLogger("billing")
 router = APIRouter(prefix="/api/billing", tags=["Stripe Billing"])
 
 
+def _billing_user_snapshot(user: User) -> SimpleNamespace:
+    """Snapshot the user scalars the billing service reads before HTTP I/O.
+
+    The billing calls run after the request's read transaction ends, so the
+    ORM user must not be touched again: expired attribute access would re-open
+    a transaction and re-pin a pool connection during the Stripe call.
+
+    Args:
+        user: Authenticated user ORM instance.
+
+    Returns:
+        A detached namespace with `id`, `email`, `plan`, and
+        `stripe_customer_id`.
+    """
+    return SimpleNamespace(
+        id=user.id,
+        email=user.email,
+        plan=user.plan,
+        stripe_customer_id=user.stripe_customer_id,
+    )
+
+
 @router.post("/checkout")
 async def create_checkout(
     request: Request,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a Stripe Checkout session for the Pro plan.
 
     Args:
         request: Incoming FastAPI request object.
         user: Authenticated user requesting the upgrade.
+        db: Shared request database session.
 
     Returns:
         dict: Dictionary containing the `checkout_url` redirect target.
@@ -42,13 +67,18 @@ async def create_checkout(
     Raises:
         HTTPException: With 503 when Stripe billing is unconfigured, or 500 on error.
     """
+    # Snapshot the scalars, then end the read transaction so the Stripe HTTP
+    # call runs without pinning a database pool connection.
+    billing_user = _billing_user_snapshot(user)
+    await db.rollback()
+
     base = settings.BASE_URL.rstrip("/")
     success_url = f"{base}/dashboard?billing=success"
     cancel_url = f"{base}/dashboard?billing=cancel"
 
     try:
         checkout_url = await create_checkout_session(
-            user=user,
+            user=billing_user,
             success_url=success_url,
             cancel_url=cancel_url,
         )
@@ -70,12 +100,14 @@ async def create_checkout(
 async def create_portal(
     request: Request,
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a Stripe Customer Portal session for the current user.
 
     Args:
         request: Incoming FastAPI request object.
         user: Authenticated user managing subscription settings.
+        db: Shared request database session.
 
     Returns:
         dict: Dictionary containing the `portal_url` redirect target.
@@ -83,12 +115,17 @@ async def create_portal(
     Raises:
         HTTPException: With 503 when Stripe billing is unconfigured, or 500 on error.
     """
+    # Snapshot the scalars, then end the read transaction so the Stripe HTTP
+    # call runs without pinning a database pool connection.
+    billing_user = _billing_user_snapshot(user)
+    await db.rollback()
+
     base = settings.BASE_URL.rstrip("/")
     return_url = f"{base}/dashboard"
 
     try:
         portal_url = await create_customer_portal_session(
-            user=user,
+            user=billing_user,
             return_url=return_url,
         )
         return {"portal_url": portal_url}

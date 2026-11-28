@@ -4,6 +4,7 @@ Signs and verifies CSRF state tokens, builds provider authorization URLs, and
 exchanges authorization codes for user profiles with verified email addresses.
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -138,7 +139,7 @@ def get_oauth_authorization_url(provider: str, state: str, redirect_uri: str) ->
 async def exchange_github_code(code: str, redirect_uri: str) -> Dict[str, Any]:
     """Exchange a GitHub authorization code for user profile and verified email."""
     token_url = "https://github.com/login/oauth/access_token"
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with get_saas_http_client("oauth", timeout=10.0) as client:
         # 1. Exchange code for access token
         resp = await client.post(
             token_url,
@@ -160,17 +161,18 @@ async def exchange_github_code(code: str, redirect_uri: str) -> Dict[str, Any]:
             err_desc = token_data.get("error_description") or "Missing access token in GitHub response"
             raise ValueError(err_desc)
 
-        # 2. Fetch user profile
+        # 2 & 3. Fetch user profile and verified emails concurrently
         auth_header = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
-        user_resp = await client.get("https://api.github.com/user", headers=auth_header)
+        user_resp, email_resp = await asyncio.gather(
+            client.get("https://api.github.com/user", headers=auth_header),
+            client.get("https://api.github.com/user/emails", headers=auth_header),
+        )
         if user_resp.status_code != 200:
             raise ValueError("Failed to retrieve user profile from GitHub")
         user_info = user_resp.json()
         github_user_id = str(user_info.get("id"))
         display_name = user_info.get("name") or user_info.get("login")
 
-        # 3. Fetch user emails to locate a verified address
-        email_resp = await client.get("https://api.github.com/user/emails", headers=auth_header)
         verified_email = None
         if email_resp.status_code == 200:
             emails = email_resp.json()
@@ -202,7 +204,7 @@ async def exchange_github_code(code: str, redirect_uri: str) -> Dict[str, Any]:
 async def exchange_google_code(code: str, redirect_uri: str) -> Dict[str, Any]:
     """Exchange a Google authorization code for verified user info."""
     token_url = "https://oauth2.googleapis.com/token"
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with get_saas_http_client("oauth", timeout=10.0) as client:
         # 1. Exchange code for tokens
         resp = await client.post(
             token_url,

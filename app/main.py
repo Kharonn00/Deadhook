@@ -1,6 +1,7 @@
 """Configure the DeadHook FastAPI application, middleware, lifespan, and probes."""
 
 import asyncio
+from functools import lru_cache
 import logging
 import mimetypes
 import os
@@ -11,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import MutableHeaders
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
@@ -22,7 +24,9 @@ import app.database as db_module
 from app.database import init_db
 from app.services.partition import ensure_monthly_partitions
 from app.services.redis_client import init_redis_client, close_redis_client
-from app.services.auth import is_allowed_host
+from app.services.auth import is_allowed_host, shutdown_scrypt_executor
+from app.services.http_pool import close_shared_http_clients
+from app.services.mtls import get_default_ssl_context
 from app.services.worker import retry_worker
 from app.services.archival import archival_sweeper
 from app.services.queue import get_queue_broker
@@ -88,6 +92,9 @@ async def lifespan(app: FastAPI):
 
     await init_redis_client()
 
+    # Warm the default TLS CA bundle once at startup instead of on first outbound call.
+    get_default_ssl_context()
+
     logger.info("Initializing DeadHook storage & database...")
     await init_db()
 
@@ -123,6 +130,8 @@ async def lifespan(app: FastAPI):
     await close_redis_client()
     # Wait for active latency SLA alert requests to finish before process exit.
     await latency_sla.flush()
+    await close_shared_http_clients()
+    shutdown_scrypt_executor()
     logger.info("DeadHook stopped.")
 
 
@@ -198,9 +207,15 @@ class RequestBodyLimitMiddleware:
             await self.app(scope, receive, send)
             return
 
+        method = scope.get("method", "GET")
+        has_body_header = False
         # Reject early when Content-Length already exceeds the body byte limit.
         for key, value in scope.get("headers", []):
-            if key.lower() == b"content-length":
+            key_lower = key.lower()
+            if key_lower == b"transfer-encoding":
+                has_body_header = True
+            elif key_lower == b"content-length":
+                has_body_header = True
                 try:
                     if int(value) > self.max_body_bytes:
                         response = JSONResponse(
@@ -217,6 +232,10 @@ class RequestBodyLimitMiddleware:
                 except ValueError:
                     pass
                 break
+
+        if method in ("GET", "HEAD", "OPTIONS") and not has_body_header:
+            await self.app(scope, receive, send)
+            return
 
         # Meter streamed chunks to prevent chunked transfer encoding bypasses.
         bytes_received = 0
@@ -328,88 +347,130 @@ class HostHeaderValidationMiddleware:
 app.add_middleware(HostHeaderValidationMiddleware)
 
 
-def _ws_connect_sources() -> str:
-    """Return allowed WebSocket origins for the CSP `connect-src` directive.
-
-    Returns:
-        Space-delimited CSP `connect-src` source list.
-    """
+@lru_cache(maxsize=16)
+def _ws_connect_sources_cached(base_url: str, debug: bool) -> str:
+    """Return allowed WebSocket origins for the CSP `connect-src` directive."""
     sources = ["'self'"]
-    parsed = urlparse(settings.BASE_URL)
+    parsed = urlparse(base_url)
     if parsed.netloc:
         ws_scheme = "wss" if parsed.scheme == "https" else "ws"
         sources.append(f"{ws_scheme}://{parsed.netloc}")
-    if settings.DEBUG:
+    if debug:
         sources.append("ws:")
     return " ".join(sources)
 
 
-@app.middleware("http")
-async def add_security_headers(request, call_next):
-    """Attach per-request CSP nonces, HSTS, and security headers to HTTP responses.
+def _ws_connect_sources() -> str:
+    """Return cached allowed WebSocket origins for the current settings."""
+    return _ws_connect_sources_cached(settings.BASE_URL, bool(settings.DEBUG))
 
-    Authenticated UI routes receive `no-store` cache headers and `noindex`.
-    OpenAPI docs routes use a separate CSP when enabled in `DEBUG` mode.
 
-    Args:
-        request: Incoming FastAPI HTTP request.
-        call_next: Next ASGI middleware or route handler.
+_NON_HTML_PREFIXES = ("/wh/", "/api/", "/static/")
+_NON_HTML_EXACT = ("/metrics", "/favicon.ico", "/robots.txt", "/sitemap.xml")
+_PROBE_PATHS = ("/healthz", "/readyz")
+_NO_STORE_HTML_PREFIXES = ("/dashboard", "/endpoints-ui", "/events/", "/guide", "/auth/")
+_DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+_COMPACT_API_CSP = "default-src 'none'; frame-ancestors 'none';"
+_PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()"
 
-    Returns:
-        HTTP response with security headers applied.
-    """
-    # Create a per-request CSP nonce so HTML templates avoid unsafe-inline scripts.
-    csp_nonce = secrets.token_urlsafe(16)
-    request.state.csp_nonce = csp_nonce
-    response = await call_next(request)
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = (
-        "camera=(), microphone=(), geolocation=(), payment=()"
-    )
-    connect_src = _ws_connect_sources()
-    if request.url.path.startswith(
-        ("/dashboard", "/endpoints-ui", "/events/", "/guide", "/auth/")
-    ):
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        response.headers.setdefault("Cache-Control", "no-store")
-        response.headers.setdefault("Pragma", "no-cache")
-    elif request.url.path in ("/docs", "/redoc", "/openapi.json"):
-        response.headers["X-Robots-Tag"] = "noindex, nofollow"
-    if request.url.path in ("/docs", "/redoc", "/openapi.json"):
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-            "style-src 'self' 'unsafe-inline' "
-            "https://fonts.googleapis.com https://cdn.jsdelivr.net; "
-            "font-src 'self' https://fonts.gstatic.com; "
-            "img-src 'self' data: https: https://fastapi.tiangolo.com; "
-            f"connect-src {connect_src}; "
-            "object-src 'none'; "
-            "base-uri 'self'; "
-            "frame-ancestors 'none';"
-        )
-    else:
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            f"script-src 'self' 'nonce-{csp_nonce}'; "
-            "style-src 'self' 'unsafe-inline'; "
-            "font-src 'self'; "
-            "img-src 'self' data: https:; "
-            "media-src 'self'; "
-            f"connect-src {connect_src}; "
-            "object-src 'none'; "
-            "base-uri 'self'; "
-            "form-action 'self'; "
-            "frame-ancestors 'none';"
-        )
-    # Send HSTS only outside DEBUG so local HTTP development remains accessible.
-    if not settings.DEBUG:
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=31536000; includeSubDomains"
-        )
-    return response
+
+class SecurityHeadersMiddleware:
+    """Pure ASGI middleware attaching CSP nonces, HSTS, and security headers."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        is_probe = path in _PROBE_PATHS
+        is_non_html = is_probe or path.startswith(_NON_HTML_PREFIXES) or path in _NON_HTML_EXACT
+        is_docs = path in _DOCS_PATHS
+        is_no_store_route = path.startswith(_NO_STORE_HTML_PREFIXES)
+        is_api_route = path.startswith(("/api/", "/auth/")) and not path.startswith("/api/ws/")
+
+        csp_nonce = ""
+        if not is_non_html:
+            csp_nonce = secrets.token_urlsafe(16)
+            scope.setdefault("state", {})["csp_nonce"] = csp_nonce
+
+        async def send_with_headers(message):
+            if message.get("type") == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Content-Type-Options"] = "nosniff"
+                headers["X-Frame-Options"] = "DENY"
+                headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                headers["Permissions-Policy"] = _PERMISSIONS_POLICY
+
+                if is_no_store_route:
+                    headers["X-Robots-Tag"] = "noindex, nofollow"
+                    headers.setdefault("Cache-Control", "no-store")
+                    headers.setdefault("Pragma", "no-cache")
+                elif is_docs:
+                    headers["X-Robots-Tag"] = "noindex, nofollow"
+
+                if is_api_route:
+                    headers.setdefault("Cache-Control", "no-store")
+
+                if is_probe:
+                    connect_src = _ws_connect_sources()
+                    headers["Content-Security-Policy"] = (
+                        "default-src 'self'; "
+                        f"connect-src {connect_src}; "
+                        "frame-ancestors 'none';"
+                    )
+                elif is_non_html:
+                    headers["Content-Security-Policy"] = _COMPACT_API_CSP
+                elif is_docs:
+                    connect_src = _ws_connect_sources()
+                    headers["Content-Security-Policy"] = (
+                        "default-src 'self'; "
+                        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+                        "style-src 'self' 'unsafe-inline' "
+                        "https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+                        "font-src 'self' https://fonts.gstatic.com; "
+                        "img-src 'self' data: https: https://fastapi.tiangolo.com; "
+                        f"connect-src {connect_src}; "
+                        "object-src 'none'; "
+                        "base-uri 'self'; "
+                        "frame-ancestors 'none';"
+                    )
+                else:
+                    connect_src = _ws_connect_sources()
+                    headers["Content-Security-Policy"] = (
+                        "default-src 'self'; "
+                        # All page scripts are external files (page-*.js), so
+                        # inline <script> is no longer permitted at all.
+                        "script-src 'self'; "
+                        "style-src 'self' 'unsafe-inline'; "
+                        "font-src 'self'; "
+                        "img-src 'self' data: https:; "
+                        "media-src 'self'; "
+                        f"connect-src {connect_src}; "
+                        "object-src 'none'; "
+                        "base-uri 'self'; "
+                        "form-action 'self'; "
+                        "frame-ancestors 'none';"
+                    )
+
+                if not settings.DEBUG:
+                    headers["Strict-Transport-Security"] = (
+                        "max-age=31536000; includeSubDomains"
+                    )
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+app.add_middleware(SecurityHeadersMiddleware)
+
+if settings.ENABLE_GZIP_COMPRESSION:
+    from starlette.middleware.gzip import GZipMiddleware
+
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 
 # Omit GZipMiddleware because the reverse proxy already compresses HTTP responses.

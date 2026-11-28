@@ -18,7 +18,7 @@ from app.config import Settings
 from app.main import (
     HostHeaderValidationMiddleware,
     RequestBodyLimitMiddleware,
-    add_security_headers,
+    SecurityHeadersMiddleware,
     app as deadhook_app,
 )
 from app.services.partition import drop_expired_partitions
@@ -175,6 +175,10 @@ async def test_partition_delete_sql_bounded():
             if "FROM pg_tables" in sql:
                 res = SimpleNamespace(fetchall=lambda: [("webhook_events_y2020m01",)])
                 return res
+            if "SELECT 1 FROM" in sql:
+                # In-flight probe: the fake partition holds no pending or
+                # retrying events, so the drop may proceed.
+                return SimpleNamespace(scalar_one_or_none=lambda: None)
             return SimpleNamespace()
 
         async def commit(self):

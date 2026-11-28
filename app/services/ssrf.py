@@ -243,15 +243,24 @@ def _format_netloc(ip: str, port: int, scheme: str) -> str:
     return f"{host_part}:{port}"
 
 
+_in_flight_dns: Dict[Tuple[str, int, int], asyncio.Task] = {}
+_last_dns_prune_at: float = 0.0
+
+
 def clear_dns_cache() -> None:
     """Clear all cached DNS resolutions (used for testing and cache reset)."""
     _resolution_cache.clear()
+    _in_flight_dns.clear()
 
 
 def _prune_resolution_cache(now: float) -> None:
     """Removes expired entries from DNS cache, and prunes oldest entries if over capacity."""
+    global _last_dns_prune_at
     ttl = getattr(settings, "DNS_CACHE_TTL_SEC", 30.0)
     max_entries = getattr(settings, "DNS_CACHE_MAX_ENTRIES", 1000)
+    if len(_resolution_cache) < max_entries and (now - _last_dns_prune_at) < max(ttl, 30.0):
+        return
+    _last_dns_prune_at = now
 
     # 1. Prune expired entries
     expired_keys = [k for k, (cached_at, _) in _resolution_cache.items() if (now - cached_at) >= ttl]
@@ -264,6 +273,43 @@ def _prune_resolution_cache(now: float) -> None:
         evict_count = max(1, len(sorted_keys) // 5)
         for k in sorted_keys[:evict_count]:
             _resolution_cache.pop(k, None)
+
+
+async def _do_resolve_public_ip(hostname: str, port: int, cache_key: Tuple[str, int]) -> str:
+    loop = asyncio.get_running_loop()
+    try:
+        addr_info = await asyncio.wait_for(
+            loop.getaddrinfo(
+                hostname,
+                port,
+                type=socket.SOCK_STREAM,
+                proto=socket.IPPROTO_TCP,
+            ),
+            timeout=5.0,
+        )
+    except asyncio.TimeoutError as exc:
+        raise ValueError(f"DNS resolution timed out for '{hostname}'") from exc
+    except socket.gaierror as exc:
+        raise ValueError(f"Cannot resolve target hostname '{hostname}': {exc}") from exc
+
+    resolved_ips = []
+    for entry in addr_info:
+        sockaddr = entry[4]
+        resolved_ips.append(str(sockaddr[0]))
+    if not resolved_ips:
+        raise ValueError(f"Cannot resolve target hostname '{hostname}': no addresses returned")
+
+    for ip_str in resolved_ips:
+        if is_private_ip(ip_str):
+            raise ValueError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}"
+            )
+
+    chosen_ip = next((ip for ip in resolved_ips if ":" not in ip), resolved_ips[0])
+    now = time.monotonic()
+    _prune_resolution_cache(now)
+    _resolution_cache[cache_key] = (now, chosen_ip)
+    return chosen_ip
 
 
 async def _resolve_public_ip(hostname: str, port: int) -> str:
@@ -286,34 +332,18 @@ async def _resolve_public_ip(hostname: str, port: int) -> str:
         _resolution_cache.pop(cache_key, None)
 
     record_dns_cache_miss()
-    loop = asyncio.get_running_loop()
+    loop_id = id(asyncio.get_running_loop())
+    flight_key = (cache_key[0], cache_key[1], loop_id)
+    owner_task = _in_flight_dns.get(flight_key)
+    is_owner = owner_task is None or owner_task.done()
+    if is_owner:
+        owner_task = asyncio.create_task(_do_resolve_public_ip(hostname, port, cache_key))
+        _in_flight_dns[flight_key] = owner_task
     try:
-        addr_info = await loop.getaddrinfo(
-            hostname,
-            port,
-            type=socket.SOCK_STREAM,
-            proto=socket.IPPROTO_TCP,
-        )
-    except socket.gaierror as exc:
-        raise ValueError(f"Cannot resolve target hostname '{hostname}': {exc}") from exc
-
-    resolved_ips = []
-    for entry in addr_info:
-        sockaddr = entry[4]
-        resolved_ips.append(str(sockaddr[0]))
-    if not resolved_ips:
-        raise ValueError(f"Cannot resolve target hostname '{hostname}': no addresses returned")
-
-    for ip_str in resolved_ips:
-        if is_private_ip(ip_str):
-            raise ValueError(
-                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}"
-            )
-
-    chosen_ip = next((ip for ip in resolved_ips if ":" not in ip), resolved_ips[0])
-    _prune_resolution_cache(now)
-    _resolution_cache[cache_key] = (now, chosen_ip)
-    return chosen_ip
+        return await asyncio.shield(owner_task)
+    finally:
+        if is_owner and _in_flight_dns.get(flight_key) is owner_task:
+            _in_flight_dns.pop(flight_key, None)
 
 
 async def resolve_and_validate(url: str, allow_private: bool = False) -> ResolvedTarget:

@@ -26,7 +26,9 @@ from sqlalchemy import (
     JSON,
     Enum as SAEnum,
     Index,
+    text,
 )
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Mapped, mapped_column, relationship, foreign
 
 from app.database import Base
@@ -314,6 +316,7 @@ class User(Base):
     stripe_customer_id: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
+        index=True,
     )
     stripe_subscription_id: Mapped[Optional[str]] = mapped_column(
         String(100),
@@ -644,12 +647,14 @@ class Endpoint(_OutboundTargetMixin, Base):
     )
 
     user: Mapped[Optional["User"]] = relationship("User", back_populates="endpoints")
+    # Loaded explicitly with `selectinload(Endpoint.destinations)` at every
+    # call site; model-level eager loading forced a second query on every
+    # endpoint read, including cache and poll paths that never touch it.
     destinations: Mapped[List["EndpointDestination"]] = relationship(
         "EndpointDestination",
         back_populates="endpoint",
         cascade="all, delete-orphan",
         order_by="EndpointDestination.created_at",
-        lazy="selectin",
     )
     events: Mapped[List["WebhookEvent"]] = relationship(
         "WebhookEvent",
@@ -840,7 +845,6 @@ class WebhookEvent(Base):
     endpoint_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("endpoints.id", ondelete="CASCADE"),
-        index=True,
         nullable=False,
     )
     destination_id: Mapped[Optional[str]] = mapped_column(
@@ -876,7 +880,6 @@ class WebhookEvent(Base):
             validate_strings=True,
         ),
         default=EventStatus.PENDING,
-        index=True,
         nullable=False,
     )
     attempts_count: Mapped[int] = mapped_column(Integer, default=0)
@@ -900,6 +903,15 @@ class WebhookEvent(Base):
     )
     schema_analyzed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True),
+        nullable=True,
+    )
+
+    # Persist the provider event type at ingest so list queries and dispatch
+    # filters skip repeated payload JSON parsing. Stored as a private attribute
+    # because the public name is a computed property with a legacy fallback.
+    _event_type: Mapped[Optional[str]] = mapped_column(
+        "event_type",
+        String(128),
         nullable=True,
     )
 
@@ -931,10 +943,11 @@ class WebhookEvent(Base):
         super().__init__(**kwargs)
 
     endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="events")
+    # Loaded explicitly with `selectinload(WebhookEvent.destination)` where
+    # dispatch and the event drawer need it.
     destination: Mapped[Optional["EndpointDestination"]] = relationship(
         "EndpointDestination",
         back_populates="events",
-        lazy="selectin",
     )
     # Join fan-out rows without a DB FK because PostgreSQL requires the full
     # composite key `(id, created_at)` for foreign keys.
@@ -949,7 +962,6 @@ class WebhookEvent(Base):
         primaryjoin="WebhookEvent.id == foreign(WebhookEvent.parent_event_id)",
         back_populates="parent_event",
         cascade="all, delete-orphan",
-        lazy="selectin",
     )
     attempts: Mapped[List["DeliveryAttempt"]] = relationship(
         "DeliveryAttempt",
@@ -1006,23 +1018,70 @@ class WebhookEvent(Base):
 
     @property
     def event_type(self) -> Optional[str]:
-        """Extract the provider event type from headers or payload bytes.
+        """Return the stored event type, or extract it from stored fields.
+
+        Prefer the persisted `event_type` column written at ingest. Legacy rows
+        fall back to header and payload parsing. The fallback reads
+        `raw_payload` only when it is already loaded; a deferred BLOB must not
+        trigger an implicit lazy load inside an async session
+        (`MissingGreenlet`), so header-only extraction uses an empty payload.
+        The provider lookup follows the same rule for the `endpoint`
+        relationship.
 
         Returns:
             Event type string, or `None` when the provider supplies none.
         """
-        from app.services.provider import extract_event_type
+        if self._event_type is not None:
+            return self._event_type
 
-        return extract_event_type(
-            self.provider,
-            self.headers or {},
-            self.decrypted_payload,
+        from app.services.provider import detect_provider, extract_event_type
+
+        state = sa_inspect(self)
+        payload = (
+            self.decrypted_payload
+            if "raw_payload" in state.dict
+            else b""
         )
+        if "endpoint" in state.dict:
+            provider = self.provider
+        else:
+            provider = detect_provider(self.headers or {})
+        return extract_event_type(provider, self.headers or {}, payload)
+
+    @event_type.setter
+    def event_type(self, val: Optional[str]) -> None:
+        """Store the event type and truncate it to the column limit.
+
+        Args:
+            val: Event type string, or `None` to clear the stored value.
+        """
+        self._event_type = None if val is None else val[:128]
 
     __table_args__ = (
-        Index("idx_worker_poll", "status", "next_retry_at"),
+        # Composite indexes replace the redundant single-column
+        # `endpoint_id` and `status` indexes dropped in 0018.
+        Index("idx_webhook_events_ep_created", "endpoint_id", "created_at"),
+        Index("idx_webhook_events_ep_status_created", "endpoint_id", "status", "created_at"),
+        # Partial indexes on PostgreSQL only. The `WHERE` clauses match the
+        # worker poll and schema-drift scans; SQLite ignores the dialect
+        # clause and keeps the full indexes created by 0012 and 0014.
+        Index(
+            "idx_worker_poll",
+            "status",
+            "next_retry_at",
+            postgresql_where=text("status IN ('pending', 'retrying')"),
+        ),
         Index("idx_retention_sweep", "status", "created_at"),
-        Index("idx_schema_pending", "schema_analyzed_at", "created_at"),
+        Index(
+            "idx_schema_pending",
+            "schema_analyzed_at",
+            "created_at",
+            postgresql_where=text(
+                "schema_analyzed_at IS NULL "
+                "AND parent_event_id IS NULL "
+                "AND is_duplicate = false"
+            ),
+        ),
     )
 
 
@@ -1100,6 +1159,15 @@ class DeliveryAttempt(Base):
             ondelete="CASCADE",
         ),
         Index("idx_delivery_attempts_event", "event_id", "event_created_at"),
+        # Covers success-rate lookups per event. `latency_ms` rides the index
+        # leaf on PostgreSQL only (`INCLUDE`), keeping the payload off the key.
+        Index(
+            "idx_delivery_attempts_event_success",
+            "event_id",
+            "event_created_at",
+            "is_success",
+            postgresql_include=["latency_ms"],
+        ),
     )
 
 
@@ -1156,6 +1224,18 @@ class EmailOtp(Base):
     )
 
     user: Mapped[Optional["User"]] = relationship("User")
+
+    # Composite index for the atomic `UPDATE ... WHERE is_used=false` OTP
+    # claims: code lookup first, then purpose, then claim state and expiry.
+    __table_args__ = (
+        Index(
+            "idx_email_otps_code_purpose",
+            "code_hash",
+            "purpose",
+            "is_used",
+            "expires_at",
+        ),
+    )
 
 
 class OAuthAccount(Base):
@@ -1265,6 +1345,12 @@ class PayloadSchemaDrift(Base):
             "endpoint_id",
             "field_path",
             "change_type",
+            "detected_at",
+        ),
+        # Covers the endpoint drift-history listing ordered by detection time.
+        Index(
+            "idx_payload_schema_drifts_ep_detected",
+            "endpoint_id",
             "detected_at",
         ),
     )

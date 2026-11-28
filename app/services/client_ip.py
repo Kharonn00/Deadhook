@@ -10,6 +10,7 @@ that is not a trusted proxy. A client can prepend arbitrary entries, so the
 right side is the part written by the trusted proxy.
 """
 
+from functools import lru_cache
 import ipaddress
 from typing import Optional
 
@@ -25,16 +26,26 @@ def _parse_ip(value: str) -> Optional[ipaddress._BaseAddress]:
         return None
 
 
+@lru_cache(maxsize=8)
+def _parse_trusted_cidrs(
+    cidrs: tuple[str, ...],
+) -> tuple[ipaddress._BaseNetwork, ...]:
+    parsed: list[ipaddress._BaseNetwork] = []
+    for entry in cidrs:
+        try:
+            parsed.append(ipaddress.ip_network(entry, strict=False))
+        except ValueError:
+            continue
+    return tuple(parsed)
+
+
 def _is_trusted_proxy(value: str) -> bool:
     address = _parse_ip(value)
     if address is None:
         return False
-    for entry in settings.trusted_proxy_cidrs:
-        try:
-            if address in ipaddress.ip_network(entry, strict=False):
-                return True
-        except ValueError:
-            continue
+    for network in _parse_trusted_cidrs(tuple(settings.trusted_proxy_cidrs)):
+        if address in network:
+            return True
     return False
 
 

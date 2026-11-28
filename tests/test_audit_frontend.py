@@ -23,20 +23,35 @@ APP_CORE_JS = REPO_ROOT / "app" / "static" / "js" / "app-core.js"
 async def test_auth_templates_use_shared_sanitize_next_path(client):
     """AUD-02: login, otp_login, two_factor, and register use DeadHookHud.sanitizeNextPath."""
     legacy_snippet = "!rawNext.startsWith('//') && !rawNext.startsWith('/\\\\')"
-    for route in ("/login", "/auth/otp", "/auth/2fa", "/register"):
+    route_js = {
+        "/login": "page-login.js",
+        "/auth/otp": "page-otp-login.js",
+        "/auth/2fa": "page-two-factor.js",
+        "/register": "page-register.js",
+    }
+    for route, js_name in route_js.items():
         res = await client.get(route)
         assert res.status_code == 200, f"{route} returned {res.status_code}"
-        assert "sanitizeNextPath" in res.text, f"{route} missing sanitizeNextPath"
-        assert legacy_snippet not in res.text, f"{route} still has legacy inline safeNext"
+        # Wave 3: page logic is externalized to versioned static JS files.
+        assert f"js/{js_name}" in res.text, f"{route} missing externalized script tag for {js_name}"
+        js_text = (REPO_ROOT / "app" / "static" / "js" / js_name).read_text(encoding="utf-8")
+        assert "sanitizeNextPath" in js_text, f"{js_name} missing sanitizeNextPath"
+        assert legacy_snippet not in js_text, f"{js_name} still has legacy inline safeNext"
 
 
 @pytest.mark.asyncio
 async def test_reset_and_verify_pages_strip_token_from_url(client):
     """AUD-39: reset_password and verify_email call history.replaceState on load."""
-    for route in ("/auth/reset-password?token=tok_secret_123", "/auth/verify-email?token=tok_secret_123"):
+    for route, js_name in (
+        ("/auth/reset-password?token=tok_secret_123", "page-reset-password.js"),
+        ("/auth/verify-email?token=tok_secret_123", "page-verify-email.js"),
+    ):
         res = await client.get(route)
         assert res.status_code == 200
-        assert "history.replaceState(null, '', window.location.pathname)" in res.text
+        # Wave 3: page logic is externalized; assert the tag and the file body.
+        assert f"js/{js_name}" in res.text, f"{route} missing externalized script tag for {js_name}"
+        js_text = (REPO_ROOT / "app" / "static" / "js" / js_name).read_text(encoding="utf-8")
+        assert "history.replaceState(null, '', window.location.pathname)" in js_text
 
 
 @pytest.mark.asyncio
@@ -396,18 +411,24 @@ if (toastEl.textContent.includes('[object Object]') || !toastEl.textContent.incl
 @pytest.mark.asyncio
 async def test_templates_use_centralized_error_helper(client, auth_client):
     """F-01: Auth, dashboard, and endpoints templates use readApiError rather than raw detail interpolation."""
-    for route in ("/register", "/login"):
-        res = await client.get(route)
+    route_js = {
+        "/register": ("page-register.js", False),
+        "/login": ("page-login.js", False),
+        "/dashboard": ("page-index.js", True),
+        "/endpoints-ui": ("page-endpoints.js", True),
+    }
+    for route, (js_name, authed) in route_js.items():
+        res = await (auth_client if authed else client).get(route)
         assert res.status_code == 200
-        assert "readApiError(" in res.text
-        assert "data.detail" not in res.text
-
-    for route in ("/dashboard", "/endpoints-ui"):
-        res = await auth_client.get(route)
-        assert res.status_code == 200
-        assert "readApiError(" in res.text
-        assert "err.detail" not in res.text
-        assert "data.detail" not in res.text
+        # Wave 3: page logic is externalized; the helper lives in the page JS file.
+        assert f"js/{js_name}" in res.text, f"{route} missing externalized script tag for {js_name}"
+        js_text = (REPO_ROOT / "app" / "static" / "js" / js_name).read_text(encoding="utf-8")
+        assert "readApiError(" in js_text, f"{js_name} missing readApiError"
+        assert "data.detail" not in js_text, f"{js_name} still interpolates data.detail"
+        assert "data.detail" not in res.text, f"{route} still interpolates data.detail"
+        if authed:
+            assert "err.detail" not in js_text, f"{js_name} still interpolates err.detail"
+            assert "err.detail" not in res.text, f"{route} still interpolates err.detail"
 
 
 @pytest.mark.asyncio
@@ -438,12 +459,14 @@ async def test_endpoints_ui_hides_ingest_token_and_hardens_dialogs(auth_client, 
     assert f'data-secret-url-copy="{ep.id}"' in res.text
 
     # F-03: Key & rotated signing secret modals clear inputs on open/close.
-    assert "clearKeyModalSecrets()" in res.text
-    assert "keyModal.addEventListener('close'" in res.text
-    assert "signingModal.addEventListener('close'" in res.text
+    # Wave 3: these live in the externalized page JS file now.
+    endpoints_js = (REPO_ROOT / "app" / "static" / "js" / "page-endpoints.js").read_text(encoding="utf-8")
+    assert "clearKeyModalSecrets()" in endpoints_js
+    assert "keyModal.addEventListener('close'" in endpoints_js
+    assert "signingModal.addEventListener('close'" in endpoints_js
 
     # F-04: Typed delete confirmation compares case-insensitively.
-    assert "delInput.value.trim().toLowerCase() !== expectedSlug" in res.text
+    assert "delInput.value.trim().toLowerCase() !== expectedSlug" in endpoints_js
 
 
 @pytest.mark.asyncio
@@ -488,7 +511,9 @@ async def test_dashboard_refresh_preserves_search_and_empty_state_copy(auth_clie
     assert res_search.status_code == 200
     assert 'id="dashboard-refresh-btn"' in res_search.text
     assert 'data-action="refresh-dashboard"' in res_search.text
-    assert "window.refreshDashboard" in res_search.text
+    # Wave 3: window.refreshDashboard now lives in the externalized page JS.
+    page_index_js = (REPO_ROOT / "app" / "static" / "js" / "page-index.js").read_text(encoding="utf-8")
+    assert "window.refreshDashboard" in page_index_js
     assert 'onclick="window.location.reload()"' not in res_search.text
     assert 'id="filter-q" name="q" type="search" value="evt_filter_keep_1"' in res_search.text
 
@@ -606,18 +631,24 @@ async def test_csp_uses_rotating_nonce_and_templates_have_no_inline_handlers(cli
     csp2 = r2.headers["Content-Security-Policy"]
     script_src1 = [p.strip() for p in csp1.split(";") if p.strip().startswith("script-src")][0]
     script_src2 = [p.strip() for p in csp2.split(";") if p.strip().startswith("script-src")][0]
+    # Wave 3 externalization: zero executable inline scripts remain, so the
+    # CSP drops the per-request nonce entirely — script-src is 'self' only.
+    assert script_src1 == "script-src 'self'"
+    assert script_src2 == "script-src 'self'"
     assert "'unsafe-inline'" not in script_src1
-    m1 = re.search(r"'nonce-([^']+)'", script_src1)
-    m2 = re.search(r"'nonce-([^']+)'", script_src2)
-    assert m1 and m2 and m1.group(1) != m2.group(1)
-    assert f'<script nonce="{m1.group(1)}">' in r1.text
+    assert "<script nonce=" not in r1.text
+    assert "js/page-login.js" in r1.text
 
     dash = await auth_client.get("/dashboard")
     dash_csp = dash.headers["Content-Security-Policy"]
-    dash_nonce = re.search(r"'nonce-([^']+)'", dash_csp).group(1)
-    assert f'<script nonce="{dash_nonce}">' in dash.text
+    dash_script_src = [p.strip() for p in dash_csp.split(";") if p.strip().startswith("script-src")][0]
+    assert dash_script_src == "script-src 'self'"
+    assert "<script nonce=" not in dash.text
+    assert "js/page-index.js" in dash.text
 
     templates_dir = REPO_ROOT / "app" / "templates"
     inline_re = re.compile(r"\bon(?:click|submit|change|input)\s*=", re.IGNORECASE)
     for tpl in templates_dir.glob("*.html"):
-        assert not inline_re.search(tpl.read_text(encoding="utf-8")), f"Inline handler found in {tpl.name}"
+        text = tpl.read_text(encoding="utf-8")
+        assert not inline_re.search(text), f"Inline handler found in {tpl.name}"
+        assert "<script nonce=" not in text, f"Inline nonce script found in {tpl.name}"
