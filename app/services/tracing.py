@@ -1,9 +1,9 @@
-"""OpenTelemetry and W3C Trace Context Distributed Tracing Service (Track 28).
+"""Create W3C trace contexts and export OpenTelemetry spans.
 
-This module implements:
-1. W3C Trace Context parsing, validation, and generation (traceparent and tracestate).
-2. Distributed span context propagation across ingest, queue, and outbound HTTP dispatch.
-3. Lightweight, asynchronous OpenTelemetry Protocol (OTLP/HTTP JSON) span exporter.
+This module does three tasks:
+- Parse and create W3C ``traceparent`` and ``tracestate`` values.
+- Carry span context across receive, queue, and outbound HTTP send steps.
+- Export spans to an OTLP/HTTP JSON collector without blocking requests.
 """
 
 from __future__ import annotations
@@ -24,13 +24,16 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# W3C Trace Context Regex: version (00) - trace_id (32 hex) - parent_id (16 hex) - trace_flags (2 hex)
-_TRACEPARENT_RE = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+# W3C format: version (2 hex), trace_id (32 hex), parent_id (16 hex), flags (2 hex).
+_TRACEPARENT_RE = re.compile(
+    r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$"
+)
 
 
 @dataclass(slots=True, frozen=True)
 class TraceContext:
-    """Immutable representation of a W3C trace context."""
+    """Hold an immutable W3C trace context."""
+
     trace_id: str
     span_id: str
     parent_id: Optional[str] = None
@@ -39,18 +42,18 @@ class TraceContext:
 
     @property
     def trace_flags(self) -> str:
-        """Returns 2-character hex trace flags."""
+        """Return the trace flags as two hex characters."""
         return "01" if self.sampled else "00"
 
     def to_traceparent(self) -> str:
-        """Formats the context into standard W3C traceparent string."""
+        """Return the context as a W3C ``traceparent`` string."""
         return f"00-{self.trace_id}-{self.span_id}-{self.trace_flags}"
 
 
 def generate_trace_id() -> str:
-    """Generates a random 128-bit trace ID (32 hex characters).
-    
-    Guarantees non-zero trace ID according to W3C specification.
+    """Create a random 128-bit trace ID as 32 hex characters.
+
+    The W3C specification rejects an all-zero trace ID, so the loop retries.
     """
     while True:
         tid = secrets.token_hex(16)
@@ -59,9 +62,9 @@ def generate_trace_id() -> str:
 
 
 def generate_span_id() -> str:
-    """Generates a random 64-bit span ID (16 hex characters).
-    
-    Guarantees non-zero span ID according to W3C specification.
+    """Create a random 64-bit span ID as 16 hex characters.
+
+    The W3C specification rejects an all-zero span ID, so the loop retries.
     """
     while True:
         sid = secrets.token_hex(8)
@@ -70,9 +73,13 @@ def generate_span_id() -> str:
 
 
 def parse_traceparent(header_val: Optional[str]) -> Optional[TraceContext]:
-    """Parses and validates a W3C traceparent header value.
-    
-    Returns None if the header is missing, malformed, all zeros, or invalid.
+    """Parse and verify a W3C ``traceparent`` header value.
+
+    Args:
+        header_val: The raw header value, or None.
+
+    Returns:
+        A TraceContext, or None if the value is missing, malformed, or all zeros.
     """
     if not header_val or not isinstance(header_val, str):
         return None
@@ -84,15 +91,15 @@ def parse_traceparent(header_val: Optional[str]) -> Optional[TraceContext]:
 
     version, trace_id, parent_id, flags = match.groups()
 
-    # Spec mandates: version ff is invalid; version 00 must be exactly 4 parts
+    # The specification reserves version "ff" as invalid.
     if version == "ff":
         return None
 
-    # Disallow all-zero identifiers
+    # The specification rejects all-zero identifiers.
     if trace_id == "0" * 32 or parent_id == "0" * 16:
         return None
 
-    # Last bit indicates sampled
+    # The lowest flag bit marks a sampled trace.
     sampled = (int(flags, 16) & 0x01) == 1
 
     return TraceContext(
@@ -107,7 +114,11 @@ _MAX_TRACESTATE_LEN = 512
 
 
 def _sanitize_tracestate(raw: Optional[str]) -> Optional[str]:
-    """Keep printable ASCII tracestate bounded to <=512 chars; return None if empty."""
+    """Keep printable ASCII characters and limit the value to 512 characters.
+
+    Returns:
+        The cleaned value, or None if nothing remains.
+    """
     if not raw or not isinstance(raw, str):
         return None
     cleaned = "".join(ch for ch in raw.strip() if 0x20 <= ord(ch) <= 0x7E)
@@ -119,10 +130,13 @@ def _sanitize_tracestate(raw: Optional[str]) -> Optional[str]:
 def extract_or_generate_trace_context(
     headers: Mapping[str, Any],
 ) -> Tuple[TraceContext, bool]:
-    """Extracts valid W3C traceparent from headers or generates a new root trace context.
-    
+    """Read a valid ``traceparent`` from headers, or create a new root context.
+
+    Args:
+        headers: The request headers.
+
     Returns:
-        (trace_context: TraceContext, is_new_root: bool)
+        A tuple of the trace context and a flag. The flag is True for a new root.
     """
     raw_header = None
     tracestate = None
@@ -156,7 +170,7 @@ def extract_or_generate_trace_context(
 
 
 def create_child_trace_context(parent_ctx: TraceContext) -> TraceContext:
-    """Creates a child trace context preserving trace_id and flags with a new span ID."""
+    """Create a child context with the parent trace ID, flags, and a new span ID."""
     return TraceContext(
         trace_id=parent_ctx.trace_id,
         span_id=generate_span_id(),
@@ -168,7 +182,8 @@ def create_child_trace_context(parent_ctx: TraceContext) -> TraceContext:
 
 @dataclass
 class Span:
-    """In-memory representation of an OpenTelemetry trace span."""
+    """Hold an in-memory OpenTelemetry trace span."""
+
     name: str
     trace_id: str
     span_id: str
@@ -182,27 +197,28 @@ class Span:
     events: List[Dict[str, Any]] = field(default_factory=list)
 
     def set_attribute(self, key: str, value: Any) -> None:
-        """Sets a span attribute."""
+        """Set one span attribute."""
         self.attributes[key] = value
 
     def set_status(self, code: str, message: Optional[str] = None) -> None:
-        """Sets the span status."""
+        """Set the span status code and the optional message."""
         self.status_code = code
         if message:
             self.status_message = message
 
     def finish(self, end_time_ns: Optional[int] = None) -> None:
-        """Marks the span as completed."""
+        """Mark the span as complete. Later calls do not change the end time."""
         if self.end_time_ns is None:
             self.end_time_ns = end_time_ns or time.time_ns()
 
     def to_otlp_dict(self) -> Dict[str, Any]:
-        """Converts the span to standard OpenTelemetry OTLP/HTTP JSON format."""
+        """Return the span in OTLP/HTTP JSON format."""
         status_code_map = {"UNSET": 0, "OK": 1, "ERROR": 2}
 
         otlp_attrs = []
         for k, v in self.attributes.items():
             attr_val: Dict[str, Any] = {}
+            # Test bool first: bool is a subclass of int in Python.
             if isinstance(v, bool):
                 attr_val = {"boolValue": v}
             elif isinstance(v, int):
@@ -210,7 +226,9 @@ class Span:
             elif isinstance(v, float):
                 attr_val = {"doubleValue": v}
             elif isinstance(v, (list, tuple)):
-                attr_val = {"arrayValue": {"values": [{"stringValue": str(item)} for item in v]}}
+                attr_val = {
+                    "arrayValue": {"values": [{"stringValue": str(item)} for item in v]}
+                }
             else:
                 attr_val = {"stringValue": str(v)}
             otlp_attrs.append({"key": k, "value": attr_val})
@@ -236,7 +254,10 @@ class Span:
 
 
 class OTLPExporter:
-    """Asynchronous, non-blocking OpenTelemetry Protocol (OTLP/HTTP JSON) span exporter."""
+    """Export spans to an OTLP/HTTP JSON collector in a background task.
+
+    The exporter never blocks the caller. It queues spans and sends them in batches.
+    """
 
     def __init__(
         self,
@@ -264,15 +285,16 @@ class OTLPExporter:
                     self._headers[k.strip()] = v.strip()
 
     def _ensure_queue(self) -> asyncio.Queue[Span]:
-        """Lazy queue initialization bound to current event loop."""
+        """Create the queue on first use so it binds to the running event loop."""
         if self._queue is None:
             self._queue = asyncio.Queue(maxsize=self._max_queue_size)
         return self._queue
 
     def record_span(self, span: Span) -> None:
-        """Enqueues a completed span without blocking.
-        
-        If the queue is full, the oldest span is discarded to prevent latency or memory starvation.
+        """Queue a finished span without blocking.
+
+        If the queue is full, delete the oldest span. This keeps latency and
+        memory use bounded.
         """
         if not settings.OTEL_ENABLED or not self.endpoint:
             return
@@ -300,13 +322,15 @@ class OTLPExporter:
             self._worker_task = loop.create_task(self._drain_loop())
 
     async def _drain_loop(self) -> None:
-        """Periodic background task draining and exporting queued spans."""
+        """Read queued spans in batches and export them until OTEL is disabled."""
         while settings.OTEL_ENABLED and self.endpoint:
             spans_batch: List[Span] = []
             queue = self._ensure_queue()
 
             try:
-                item = await asyncio.wait_for(queue.get(), timeout=self.flush_interval_sec)
+                item = await asyncio.wait_for(
+                    queue.get(), timeout=self.flush_interval_sec
+                )
                 spans_batch.append(item)
                 queue.task_done()
 
@@ -326,7 +350,10 @@ class OTLPExporter:
                 await self._export_batch(spans_batch)
 
     async def _export_batch(self, spans: List[Span]) -> None:
-        """Sends an OTLP/HTTP JSON payload to the collector."""
+        """Send one OTLP/HTTP JSON payload to the collector.
+
+        Export errors are logged and never raised. Tracing must not break delivery.
+        """
         if not self.endpoint:
             return
 
@@ -360,11 +387,12 @@ class OTLPExporter:
                 )
                 if res.status_code >= 400:
                     logger.warning(
-                        f"OTLP span export failed with HTTP {res.status_code}: {res.text[:200]}"
+                        f"OTLP span export failed with HTTP {res.status_code}: "
+                        f"{res.text[:200]}"
                     )
         except Exception as exc:
             logger.debug(f"OTLP span export exception: {exc}")
 
 
-# Global singleton exporter instance
+# Global singleton exporter instance.
 otlp_exporter = OTLPExporter()

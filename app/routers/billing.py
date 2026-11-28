@@ -1,3 +1,5 @@
+"""HTTP routes for Stripe billing checkout, customer portal, and webhooks."""
+
 import json
 import logging
 from typing import Optional
@@ -28,7 +30,18 @@ async def create_checkout(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> dict:
-    """Create a Stripe Checkout Session to upgrade to the $19/mo Pro plan."""
+    """Create a Stripe Checkout session for the Pro plan.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Authenticated user requesting the upgrade.
+
+    Returns:
+        dict: Dictionary containing the `checkout_url` redirect target.
+
+    Raises:
+        HTTPException: With 503 when Stripe billing is unconfigured, or 500 on error.
+    """
     base = settings.BASE_URL.rstrip("/")
     success_url = f"{base}/dashboard?billing=success"
     cancel_url = f"{base}/dashboard?billing=cancel"
@@ -58,7 +71,18 @@ async def create_portal(
     request: Request,
     user: User = Depends(get_current_user),
 ) -> dict:
-    """Create a Stripe Customer Portal link to manage subscription and payment methods."""
+    """Create a Stripe Customer Portal session for the current user.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Authenticated user managing subscription settings.
+
+    Returns:
+        dict: Dictionary containing the `portal_url` redirect target.
+
+    Raises:
+        HTTPException: With 503 when Stripe billing is unconfigured, or 500 on error.
+    """
     base = settings.BASE_URL.rstrip("/")
     return_url = f"{base}/dashboard"
 
@@ -86,7 +110,18 @@ async def simulate_plan_toggle(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Toggle between Free and Pro plan for instant local development and testing."""
+    """Toggle between Free and Pro plans in debug mode.
+
+    Args:
+        user: Authenticated user whose plan is toggled.
+        db: Async database session.
+
+    Returns:
+        dict: Updated plan status message and subscription fields.
+
+    Raises:
+        HTTPException: With 403 when `DEBUG` is false.
+    """
     if not settings.DEBUG:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -105,7 +140,11 @@ async def simulate_plan_toggle(
     await db.commit()
     await db.refresh(user)
     invalidate_user_endpoint_cache(user.id)
-    return {"message": msg, "plan": user.plan, "subscription_status": user.subscription_status}
+    return {
+        "message": msg,
+        "plan": user.plan,
+        "subscription_status": user.subscription_status,
+    }
 
 
 @router.post("/webhook")
@@ -114,8 +153,22 @@ async def stripe_billing_webhook(
     stripe_signature: Optional[str] = Header(None, alias="stripe-signature"),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Receive and process Stripe billing webhooks."""
-    MAX_BILLING_PAYLOAD_BYTES = 65536  # 64 KB maximum billing webhook payload
+    """Receive and process a Stripe billing webhook.
+
+    Args:
+        request: Incoming FastAPI request containing the raw Stripe event payload.
+        stripe_signature: Value of the `stripe-signature` header.
+        db: Async database session.
+
+    Returns:
+        dict: Confirmation object `{"received": True}`.
+
+    Raises:
+        HTTPException: With 413 when payload exceeds 64 KB, 503 when secret is unset
+            outside `DEBUG`, or 400 on invalid signature or processing failure.
+    """
+    # Limit billing webhook bodies to 64 KB before reading or parsing JSON.
+    MAX_BILLING_PAYLOAD_BYTES = 65536
 
     content_length = request.headers.get("content-length")
     if content_length:
@@ -123,7 +176,9 @@ async def stripe_billing_webhook(
             if int(content_length) > MAX_BILLING_PAYLOAD_BYTES:
                 raise HTTPException(
                     status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                    detail=f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)",
+                    detail=(
+                        f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)"
+                    ),
                 )
         except ValueError:
             pass
@@ -134,19 +189,27 @@ async def stripe_billing_webhook(
         if len(body_buffer) > MAX_BILLING_PAYLOAD_BYTES:
             raise HTTPException(
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)",
+                detail=(
+                    f"Billing webhook payload exceeds maximum size ({MAX_BILLING_PAYLOAD_BYTES} bytes)"
+                ),
             )
     raw_payload = bytes(body_buffer)
 
-    # Fail closed on missing or invalid signature
+    # Reject unconfigured webhook secrets outside DEBUG mode; verify signature if set.
     if not settings.STRIPE_WEBHOOK_SECRET:
         if not settings.DEBUG:
-            logger.critical("Stripe billing webhook received but STRIPE_WEBHOOK_SECRET is unconfigured.")
+            logger.critical(
+                "Stripe billing webhook received but STRIPE_WEBHOOK_SECRET is unconfigured."
+            )
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Billing webhook processor is unconfigured. Cryptographic verification is required in production.",
+                detail=(
+                    "Billing webhook processor is unconfigured. Cryptographic verification is required in production."
+                ),
             )
-        logger.warning("STRIPE_WEBHOOK_SECRET is unset. Allowing unverified billing event strictly in DEBUG mode.")
+        logger.warning(
+            "STRIPE_WEBHOOK_SECRET is unset. Allowing unverified billing event strictly in DEBUG mode."
+        )
     else:
         if not stripe_signature or not verify_stripe_signature(
             raw_payload,

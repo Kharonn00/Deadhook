@@ -1,1 +1,2 @@
-# DeadHook Routers
+"""HTTP and WebSocket router package for DeadHook."""
+

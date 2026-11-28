@@ -1,3 +1,9 @@
+"""Protect targets with a per-target circuit breaker.
+
+The breaker keeps state in memory or in Redis. Redis state uses atomic Lua
+scripts so that many processes share one view of each target.
+"""
+
 import asyncio
 import enum
 import logging
@@ -11,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 
 class CircuitState(str, enum.Enum):
-    """Possible operational states for a circuit breaker."""
+    """Define the operational states of a circuit breaker."""
+
     CLOSED = "closed"
     OPEN = "open"
     HALF_OPEN = "half_open"
@@ -26,23 +33,36 @@ def _flap_escalated_cooldown(
     window_sec: float,
     max_cooldown_sec: float,
 ) -> Tuple[int, float]:
-    """Compute the flap count and cooldown for a trip to OPEN (Track 34).
+    """Compute the flap count and cooldown for a trip to OPEN.
 
-    A re-trip within `window_sec` of the last CLOSED transition is part of a
-    flap cycle and doubles the recovery cooldown per cycle (2^flap_count),
-    capped at `max_cooldown_sec`, which acts as the freeze ceiling. A CLOSED
-    period longer than the window resets the cycle. This formula is mirrored
-    by the Lua scripts in this module; change both together.
+    A trip within `window_sec` of the last CLOSED transition belongs to a flap
+    cycle. Each cycle doubles the recovery cooldown (2^flap_count) up to
+    `max_cooldown_sec`. A CLOSED period longer than the window resets the cycle.
+
+    The Lua scripts in this module use the same formula. Update both together.
+
+    Args:
+        now: Current time in seconds.
+        closed_at: Time of the last CLOSED transition, or 0.0 if none.
+        flap_count: Current flap count.
+        recovery_sec: Base cooldown in seconds.
+        window_sec: Flap detection window in seconds.
+        max_cooldown_sec: Maximum cooldown in seconds.
+
+    Returns:
+        A tuple of the new flap count and the cooldown in seconds.
     """
     if closed_at > 0.0 and (now - closed_at) < window_sec:
         new_flap_count = flap_count + 1
     else:
         new_flap_count = 0
-    cooldown = min(recovery_sec * (2.0 ** new_flap_count), max_cooldown_sec)
+    cooldown = min(recovery_sec * (2.0**new_flap_count), max_cooldown_sec)
     return new_flap_count, cooldown
 
 
 class _CircuitEntry:
+    """Hold the in-memory state of one circuit."""
+
     __slots__ = (
         "state",
         "failure_count",
@@ -57,6 +77,11 @@ class _CircuitEntry:
     )
 
     def __init__(self, now: float):
+        """Create a CLOSED entry.
+
+        Args:
+            now: Current time in seconds, used as the first activity time.
+        """
         self.state: CircuitState = CircuitState.CLOSED
         self.failure_count: int = 0
         self.success_count: int = 0
@@ -69,7 +94,7 @@ class _CircuitEntry:
         self.flap_count: int = 0
 
 
-# Atomic Lua script for acquiring a permit from Redis
+# Lua script: acquire a permit atomically in Redis.
 _LUA_ACQUIRE_PERMIT = """
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
@@ -136,7 +161,7 @@ end
 return {1, "0.0", 0}
 """
 
-# Atomic Lua script for recording an attempt result into Redis
+# Lua script: store an attempt result atomically in Redis.
 _LUA_RECORD_RESULT = """
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
@@ -245,7 +270,7 @@ redis.call("EXPIRE", key, ttl_sec)
 return 1
 """
 
-# Atomic Lua script for resetting circuit breaker state in Redis
+# Lua script: reset the circuit state atomically in Redis.
 _LUA_RESET = """
 local key = KEYS[1]
 local now = ARGV[1]
@@ -265,7 +290,7 @@ redis.call("EXPIRE", key, ttl_sec)
 return 1
 """
 
-# Atomic Lua script for releasing a probe in Redis
+# Lua script: release a probe atomically in Redis.
 _LUA_RELEASE_PROBE = """
 local key = KEYS[1]
 local state = redis.call("HGET", key, "state")

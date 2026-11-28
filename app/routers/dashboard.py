@@ -1,3 +1,5 @@
+"""HTML, sitemap, and static metadata routes for the DeadHook web UI."""
+
 import asyncio
 import hashlib
 from datetime import timedelta
@@ -26,11 +28,28 @@ from app.config import settings
 
 router = APIRouter(include_in_schema=False)
 
+
 def _csp_context(request: Request) -> dict:
+    """Return the per-request CSP nonce for Jinja2 templates.
+
+    Args:
+        request: Incoming FastAPI request object.
+
+    Returns:
+        dict: Template context dictionary with `csp_nonce`.
+    """
     return {"csp_nonce": getattr(request.state, "csp_nonce", "")}
 
 
 def _mark_no_store(response: Response) -> Response:
+    """Set no-store cache headers on authenticated HTML responses.
+
+    Args:
+        response: Outgoing FastAPI response object.
+
+    Returns:
+        Response: The updated response with `Cache-Control` and `Pragma` headers.
+    """
     response.headers["Cache-Control"] = "no-store"
     response.headers["Pragma"] = "no-cache"
     return response
@@ -47,7 +66,14 @@ templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
 
 @lru_cache(maxsize=64)
 def _static_version(relative_path: str) -> str:
-    """Return a short content hash for one static asset without loading media into RAM."""
+    """Return a short content hash for a static asset.
+
+    Args:
+        relative_path: Asset path relative to `app/static`.
+
+    Returns:
+        str: First 10 hex characters of the SHA-256 digest, or `"0"` on error.
+    """
     try:
         with (BASE_DIR / "static" / relative_path).open("rb") as f:
             return hashlib.file_digest(f, "sha256").hexdigest()[:10]
@@ -55,11 +81,17 @@ def _static_version(relative_path: str) -> str:
         return "0"
 
 
-templates.env.globals["static_url"] = lambda name: f"/static/{name}?v={_static_version(name)}"
+templates.env.globals["static_url"] = (
+    lambda name: f"/static/{name}?v={_static_version(name)}"
+)
 
 
 def _common_context() -> dict:
-    """Return shared brand, retention, quota, and email flags for templates."""
+    """Return shared brand, retention, quota, and email flags for templates.
+
+    Returns:
+        dict: Common template context variables.
+    """
     return {
         "app_name": settings.APP_NAME,
         "base_url": settings.BASE_URL.rstrip("/"),
@@ -77,7 +109,11 @@ def _common_context() -> dict:
 
 @router.get("/robots.txt", response_class=PlainTextResponse)
 async def robots_txt():
-    """Return robots.txt instructions for search engine crawlers."""
+    """Return `robots.txt` directives for search engine crawlers.
+
+    Returns:
+        str: Plain-text crawler rules and sitemap location.
+    """
     base = settings.BASE_URL.rstrip("/")
     return (
         "User-agent: *\n"
@@ -90,22 +126,32 @@ async def robots_txt():
 
 @router.get("/sitemap.xml")
 async def sitemap_xml():
-    """Return XML sitemap for indexing public routes."""
+    """Return an XML sitemap for public routes.
+
+    Returns:
+        Response: XML sitemap response.
+    """
     base = settings.BASE_URL.rstrip("/")
-    # No <lastmod>: on Render every checkout file has the deploy time, so the
-    # value would claim that every page changed on every deploy. Omit it.
+    # Omit <lastmod> because Render checkout timestamps reset on every deploy.
     routes = ["/", "/privacy", "/terms", "/register"]
-    urls = "".join(f"<url><loc>{xml_escape(f'{base}{r}')}</loc></url>" for r in routes)
+    urls = "".join(
+        f"<url><loc>{xml_escape(f'{base}{r}')}</loc></url>" for r in routes
+    )
     return Response(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        f"{urls}</urlset>",
         media_type="application/xml",
     )
 
 
 @router.get("/favicon.ico", include_in_schema=False)
 async def favicon_ico():
-    """Return a real icon file for the legacy /favicon.ico path."""
+    """Return the favicon file or redirect to the SVG icon.
+
+    Returns:
+        Response: `FileResponse` for `favicon.ico`, or a 307 redirect to `favicon.svg`.
+    """
     icon = BASE_DIR / "static" / "favicon.ico"
     if icon.exists():
         return FileResponse(icon, media_type="image/x-icon")
@@ -118,7 +164,16 @@ async def landing_or_dashboard(
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Show the public marketing landing page to visitors, or dashboard to logged-in users."""
+    """Return the landing page for visitors or the dashboard for signed-in users.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+        db: Async database session.
+
+    Returns:
+        HTMLResponse: Rendered landing or dashboard template response.
+    """
     if user is None:
         return templates.TemplateResponse(
             request=request,
@@ -136,7 +191,15 @@ async def landing_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Always render the public landing page (even when signed in)."""
+    """Return the public landing page for all visitors.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        HTMLResponse: Rendered `landing.html` template response.
+    """
     return templates.TemplateResponse(
         request=request,
         name="landing.html",
@@ -153,7 +216,16 @@ async def dashboard_view(
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Direct route for the live dashboard console."""
+    """Return the live dashboard console or redirect to login.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+        db: Async database session.
+
+    Returns:
+        Response: Rendered dashboard page or redirect to `/login`.
+    """
     if user is None:
         next_param = quote(request.url.path, safe="")
         return RedirectResponse(url=f"/login?next={next_param}")
@@ -161,15 +233,28 @@ async def dashboard_view(
 
 
 async def render_dashboard(request: Request, user: Optional[User], db: AsyncSession):
-    """Helper to query metrics and render the dashboard index view."""
-    # 1. Fetch Stats scoped to user
+    """Read user metrics and render the dashboard console view.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Authenticated user, or `None`.
+        db: Async database session.
+
+    Returns:
+        Response: Rendered `index.html` response with no-store cache headers.
+    """
+    # Read per-status event counts scoped to the current user.
     user_ep_subquery = None
     if user:
         user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
 
-    status_counts_stmt = select(WebhookEvent.status, func.count(WebhookEvent.id)).group_by(WebhookEvent.status)
+    status_counts_stmt = select(
+        WebhookEvent.status, func.count(WebhookEvent.id)
+    ).group_by(WebhookEvent.status)
     if user_ep_subquery is not None:
-        status_counts_stmt = status_counts_stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+        status_counts_stmt = status_counts_stmt.where(
+            WebhookEvent.endpoint_id.in_(user_ep_subquery)
+        )
 
     counts_res = await db.execute(status_counts_stmt)
     counts_map = dict(counts_res.all())
@@ -182,9 +267,11 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
     total_events = sum(counts_map.values())
 
     resolved_total = delivered + dead_letter
-    success_rate = (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
+    success_rate = (
+        (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
+    )
 
-    # 2. Fetch Recent Events scoped to user (with optional query filters)
+    # Read recent events scoped to the current user with optional filters.
     filter_status = (request.query_params.get("status") or "").strip()
     filter_endpoint_id = (request.query_params.get("endpoint_id") or "").strip()
     filter_q = (request.query_params.get("q") or "").strip()
@@ -196,22 +283,30 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
         .limit(30)
     )
     if user_ep_subquery is not None:
-        events_stmt = events_stmt.where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
+        events_stmt = events_stmt.where(
+            WebhookEvent.endpoint_id.in_(user_ep_subquery)
+        )
     if filter_status:
         try:
-            events_stmt = events_stmt.where(WebhookEvent.status == EventStatus(filter_status))
+            events_stmt = events_stmt.where(
+                WebhookEvent.status == EventStatus(filter_status)
+            )
         except ValueError:
             filter_status = ""
     if filter_endpoint_id:
         events_stmt = events_stmt.where(WebhookEvent.endpoint_id == filter_endpoint_id)
     if filter_q:
-        escaped_q = filter_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        events_stmt = events_stmt.where(WebhookEvent.id.ilike(f"%{escaped_q}%", escape="\\"))
+        escaped_q = (
+            filter_q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        events_stmt = events_stmt.where(
+            WebhookEvent.id.ilike(f"%{escaped_q}%", escape="\\")
+        )
 
     events_res = await db.execute(events_stmt)
     events = events_res.scalars().all()
 
-    # 3. Fetch Endpoints scoped to user
+    # Read endpoints scoped to the current user.
     endpoints_stmt = select(Endpoint).order_by(desc(Endpoint.created_at))
     if user:
         endpoints_stmt = endpoints_stmt.where(Endpoint.user_id == user.id)
@@ -251,7 +346,15 @@ async def login_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the login form, or redirect to dashboard if authenticated."""
+    """Return the login page or redirect authenticated users to the dashboard.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        Response: Rendered `login.html` template or redirect to `/dashboard`.
+    """
     if user:
         return RedirectResponse(url="/dashboard")
     return templates.TemplateResponse(
@@ -273,7 +376,15 @@ async def register_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the registration form, or redirect to dashboard if authenticated."""
+    """Return the registration page or redirect authenticated users to the dashboard.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        Response: Rendered `register.html` template or redirect to `/dashboard`.
+    """
     if user:
         return RedirectResponse(url="/dashboard")
     return templates.TemplateResponse(
@@ -294,7 +405,15 @@ async def two_factor_challenge_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the 2FA challenge screen."""
+    """Return the 2FA challenge page or redirect authenticated users.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        Response: Rendered `two_factor.html` template or redirect to `/dashboard`.
+    """
     if user:
         return RedirectResponse(url="/dashboard")
     return templates.TemplateResponse(
@@ -309,7 +428,15 @@ async def otp_login_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the passwordless email OTP login screen."""
+    """Return the passwordless email OTP login page or redirect authenticated users.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        Response: Rendered `otp_login.html` template or redirect to `/dashboard`.
+    """
     if user:
         return RedirectResponse(url="/dashboard")
     return templates.TemplateResponse(
@@ -324,7 +451,15 @@ async def forgot_password_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the password reset request screen."""
+    """Return the password reset request page or redirect authenticated users.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        Response: Rendered `forgot_password.html` template or redirect to `/dashboard`.
+    """
     if user:
         return RedirectResponse(url="/dashboard")
     return templates.TemplateResponse(
@@ -339,7 +474,15 @@ async def reset_password_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the password reset confirmation form without consuming the token on GET."""
+    """Return the password reset confirmation form without claiming the token.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        HTMLResponse: Rendered `reset_password.html` template.
+    """
     return templates.TemplateResponse(
         request=request,
         name="reset_password.html",
@@ -356,7 +499,15 @@ async def verify_email_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Render the email verification confirmation page without consuming the token on GET."""
+    """Return the email verification confirmation page without claiming the token.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        HTMLResponse: Rendered `verify_email.html` template.
+    """
     return templates.TemplateResponse(
         request=request,
         name="verify_email.html",
@@ -375,6 +526,20 @@ async def event_detail_page(
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
+    """Return the event detail page for one webhook event.
+
+    Args:
+        event_id: Target `WebhookEvent` ID.
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+        db: Async database session.
+
+    Returns:
+        Response: Rendered `event_detail.html` response or redirect to `/login`.
+
+    Raises:
+        HTTPException: With 404 when the event does not exist or is unauthorized.
+    """
     if user is None:
         next_param = quote(request.url.path, safe="")
         return RedirectResponse(url=f"/login?next={next_param}")
@@ -404,6 +569,7 @@ async def event_detail_page(
     if active_rules:
         from app.services.transform import apply_transformations
         from app.services.crypto import decrypt_payload
+
         try:
             raw_bytes = decrypt_payload(event.raw_payload)
             mod_bytes, was_mod, _ = apply_transformations(raw_bytes, active_rules)
@@ -433,6 +599,16 @@ async def endpoints_page(
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
+    """Return the endpoint and account settings management page.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+        db: Async database session.
+
+    Returns:
+        Response: Rendered `endpoints.html` response or redirect to `/login`.
+    """
     if user is None:
         next_param = quote(request.url.path, safe="")
         return RedirectResponse(url=f"/login?next={next_param}")
@@ -460,7 +636,9 @@ async def endpoints_page(
     if endpoints:
         drift_cutoff = utcnow() - timedelta(days=7)
         drift_stmt = (
-            select(PayloadSchemaDrift.endpoint_id, func.count(PayloadSchemaDrift.id))
+            select(
+                PayloadSchemaDrift.endpoint_id, func.count(PayloadSchemaDrift.id)
+            )
             .where(
                 PayloadSchemaDrift.endpoint_id.in_([ep.id for ep in endpoints]),
                 PayloadSchemaDrift.detected_at >= drift_cutoff,
@@ -518,7 +696,15 @@ async def privacy_policy(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Public privacy policy describing data buffering, processing, and retention."""
+    """Return the public privacy policy page.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        HTMLResponse: Rendered `privacy.html` template.
+    """
     return templates.TemplateResponse(
         request=request,
         name="privacy.html",
@@ -534,7 +720,15 @@ async def terms_of_service(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Public terms of service describing acceptable use, quotas, and billing."""
+    """Return the public terms of service page.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        HTMLResponse: Rendered `terms.html` template.
+    """
     return templates.TemplateResponse(
         request=request,
         name="terms.html",
@@ -550,7 +744,15 @@ async def guide_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Interactive documentation and step-by-step developer guide."""
+    """Return the interactive developer guide page.
+
+    Args:
+        request: Incoming FastAPI request object.
+        user: Optional authenticated user.
+
+    Returns:
+        Response: Rendered `guide.html` response or redirect to `/login`.
+    """
     if user is None:
         return RedirectResponse(url="/login?next=/guide")
 

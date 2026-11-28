@@ -1,3 +1,9 @@
+"""Provide management API routes for endpoints, destinations, events, and replays.
+
+This module handles endpoint configuration, fan-out destinations, event inspection,
+replay scheduling, retention sweeps, schema drift queries, and credential checks.
+"""
+
 import asyncio
 import logging
 import os
@@ -66,14 +72,27 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Management API"])
 
 
-# Helper to format destination response with optional credential masking
-def _format_destination(d: EndpointDestination, mask_secret: bool = False) -> DestinationResponse:
+def _format_destination(
+    d: EndpointDestination,
+    mask_secret: bool = False,
+) -> DestinationResponse:
+    """Format a destination record into an API response with optional masking.
+
+    Args:
+        d: Destination ORM model instance.
+        mask_secret: When True, mask sensitive header values before returning.
+
+    Returns:
+        Serialized destination response model.
+    """
     d_headers = d.custom_headers
     if mask_secret and d_headers:
         display_d_headers = {}
         for k, v in d_headers.items():
             if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
-                display_d_headers[k] = f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+                display_d_headers[k] = (
+                    f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+                )
             else:
                 display_d_headers[k] = v
     else:
@@ -99,11 +118,16 @@ def _format_destination(d: EndpointDestination, mask_secret: bool = False) -> De
 
 
 def _mask_proxy_url(proxy_url: Optional[str]) -> Optional[str]:
-    """Masks proxy URL credentials before returning the URL in an API response.
+    """Mask proxy URL password before returning the URL in an API response.
 
-    Keeps the scheme, host, port, and path. Replaces the password with '****'.
-    An embedded username stays visible so operators can tell which proxy
-    account a route uses. A URL without credentials passes through unchanged.
+    Keep the scheme, username, host, port, and path visible so operators can
+    identify the proxy account. Return URLs without credentials unchanged.
+
+    Args:
+        proxy_url: Decrypted proxy URL string or None.
+
+    Returns:
+        Masked proxy URL string, or None when no proxy URL is set.
     """
     if not proxy_url:
         return proxy_url
@@ -118,16 +142,28 @@ def _mask_proxy_url(proxy_url: Optional[str]) -> Optional[str]:
             masked_netloc = f"{masked_netloc}:{parsed.port}"
         return urlunparse(parsed._replace(netloc=masked_netloc))
     except ValueError:
-        # Malformed URL: fall back to full masking instead of leaking input
+        # Mask the full string on malformed URLs so no credentials leak.
         return "********"
 
 
-# Helper to format endpoint response with full ingest URL
 def _format_endpoint(
     endpoint: Endpoint,
     mask_secret: bool = False,
     mask_signing_secret: bool = True,
 ) -> EndpointResponse:
+    """Format an endpoint record into an API response with optional secret masking.
+
+    Args:
+        endpoint: Endpoint ORM model instance.
+        mask_secret: When True, mask tokens, headers, and provider secrets.
+        mask_signing_secret: When True and mask_secret is True, mask signing_secret.
+
+    Returns:
+        Serialized endpoint response model.
+
+    Raises:
+        HTTPException: If decrypting the stored egress proxy URL fails.
+    """
     if mask_secret and endpoint.secret_token:
         secret_display = f"{endpoint.secret_token[:6]}...{endpoint.secret_token[-4:]}"
         ingest_url = f"{settings.BASE_URL}/wh/{secret_display}"
@@ -140,7 +176,9 @@ def _format_endpoint(
         display_headers = {}
         for k, v in headers.items():
             if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
-                display_headers[k] = f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+                display_headers[k] = (
+                    f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
+                )
             else:
                 display_headers[k] = v
     else:
@@ -148,19 +186,28 @@ def _format_endpoint(
 
     dests = []
     from sqlalchemy.orm import attributes
+
     if "destinations" in attributes.instance_state(endpoint).dict:
-        dests = [_format_destination(d, mask_secret=mask_secret) for d in (endpoint.destinations or [])]
+        dests = [
+            _format_destination(d, mask_secret=mask_secret)
+            for d in (endpoint.destinations or [])
+        ]
 
     if mask_secret and endpoint.provider_secret:
         ps = endpoint.provider_secret
-        provider_secret_display = f"{ps[:4]}...{ps[-4:]}" if len(ps) > 10 else "********"
+        provider_secret_display = (
+            f"{ps[:4]}...{ps[-4:]}" if len(ps) > 10 else "********"
+        )
     else:
         provider_secret_display = endpoint.provider_secret
 
-    # Mask the signing secret together with the other secrets by default. A
-    # rotation response sets mask_signing_secret=False because the caller must
-    # read the new value one time.
-    if mask_secret and mask_signing_secret and getattr(endpoint, "signing_secret", None):
+    # Mask signing_secret by default; rotation responses pass False so the
+    # caller can read the new secret one time.
+    if (
+        mask_secret
+        and mask_signing_secret
+        and getattr(endpoint, "signing_secret", None)
+    ):
         ss = endpoint.signing_secret
         signing_secret_display = f"{ss[:6]}...{ss[-4:]}" if len(ss) > 10 else "********"
     else:
@@ -170,9 +217,14 @@ def _format_endpoint(
     if endpoint.egress_proxy_url_encrypted:
         try:
             from app.services.crypto import decrypt_value
-            egress_proxy_display = _mask_proxy_url(decrypt_value(endpoint.egress_proxy_url_encrypted))
+
+            egress_proxy_display = _mask_proxy_url(
+                decrypt_value(endpoint.egress_proxy_url_encrypted),
+            )
         except Exception as exc:
-            logger.critical(f"Failed to decrypt egress proxy for endpoint {endpoint.id}: {exc}")
+            logger.critical(
+                f"Failed to decrypt egress proxy for endpoint {endpoint.id}: {exc}",
+            )
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Failed to decrypt stored egress proxy URL",
@@ -210,10 +262,14 @@ def _format_endpoint(
         has_mtls_ca_cert=bool(endpoint.mtls_ca_cert_pem),
         egress_proxy_url=egress_proxy_display,
         deduplication_enabled=bool(getattr(endpoint, "deduplication_enabled", False)),
-        deduplication_window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
+        deduplication_window_sec=int(
+            getattr(endpoint, "deduplication_window_sec", 300) or 300,
+        ),
         deduplication_header=getattr(endpoint, "deduplication_header", None),
         deduplication_json_path=getattr(endpoint, "deduplication_json_path", None),
-        deduplication_use_payload_hash=bool(getattr(endpoint, "deduplication_use_payload_hash", False)),
+        deduplication_use_payload_hash=bool(
+            getattr(endpoint, "deduplication_use_payload_hash", False),
+        ),
         has_active_tunnel=tunnel_manager.has_active_forwarder(endpoint.id),
         destinations=dests,
         created_at=endpoint.created_at,
@@ -221,20 +277,26 @@ def _format_endpoint(
     )
 
 
-# --- System Stats ---
-
 @router.get("/stats", response_model=SystemStatsResponse)
 async def get_system_stats(
     endpoint_id: Optional[str] = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Returns real-time system metrics, delivery rates, and DLQ counts scoped to user."""
+    """Return event counts, delivery rates, latency, and quota usage for the user.
+
+    Args:
+        endpoint_id: Optional endpoint ID to filter event and latency metrics.
+        user: Authenticated user from the request session or API key.
+        db: Async database session.
+
+    Returns:
+        Aggregated system metrics and daily quota usage for the user.
+    """
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
     if endpoint_id:
         user_ep_subquery = user_ep_subquery.where(Endpoint.id == endpoint_id)
 
-    # Counts by status
     status_counts_stmt = (
         select(WebhookEvent.status, func.count(WebhookEvent.id))
         .where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
@@ -253,19 +315,16 @@ async def get_system_stats(
     resolved_total = delivered + dead_letter
     success_rate = (delivered / resolved_total * 100.0) if resolved_total > 0 else 100.0
 
-    # Average latency of successful delivery attempts
-    user_evt_subquery = select(WebhookEvent.id).where(WebhookEvent.endpoint_id.in_(user_ep_subquery))
-    avg_latency_stmt = (
-        select(func.avg(DeliveryAttempt.latency_ms))
-        .where(
-            DeliveryAttempt.is_success == True,
-            DeliveryAttempt.event_id.in_(user_evt_subquery),
-        )
+    user_evt_subquery = select(WebhookEvent.id).where(
+        WebhookEvent.endpoint_id.in_(user_ep_subquery),
+    )
+    avg_latency_stmt = select(func.avg(DeliveryAttempt.latency_ms)).where(
+        DeliveryAttempt.is_success == True,
+        DeliveryAttempt.event_id.in_(user_evt_subquery),
     )
     avg_lat_res = await db.execute(avg_latency_stmt)
     avg_latency = avg_lat_res.scalar() or 0.0
 
-    # Total endpoints
     endpoints_stmt = select(func.count(Endpoint.id)).where(Endpoint.user_id == user.id)
     ep_res = await db.execute(endpoints_stmt)
     total_endpoints = ep_res.scalar() or 0
@@ -291,7 +350,14 @@ async def get_system_stats(
 
 
 def _require_verified_email(user: User) -> None:
-    """Raises 403 if email verification is required for endpoint/replay mutations."""
+    """Reject mutations with HTTP 403 when email verification is required.
+
+    Args:
+        user: Authenticated user performing a mutation.
+
+    Raises:
+        HTTPException: If email verification is enforced and the user is unverified.
+    """
     if settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS and not user.email_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -300,14 +366,24 @@ def _require_verified_email(user: User) -> None:
 
 
 async def _lock_user_for_plan_check(db: AsyncSession, user_id: str) -> Optional[User]:
-    """Locks the parent User row with FOR UPDATE to serialize concurrent plan-limit checks."""
+    """Claim the parent User row with FOR UPDATE to serialize plan-limit checks.
+
+    Args:
+        db: Async database session.
+        user_id: Identifier of the user row to lock.
+
+    Returns:
+        Locked User model instance, or None if not found.
+    """
     res = await db.execute(select(User).where(User.id == user_id).with_for_update())
     return res.scalar_one_or_none()
 
 
-# --- Endpoint CRUD ---
-
-@router.post("/endpoints", response_model=EndpointResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/endpoints",
+    response_model=EndpointResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def create_endpoint(
     payload: EndpointCreate,
     request: Request,
@@ -315,10 +391,24 @@ async def create_endpoint(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Creates a new destination endpoint and generates a unique webhook ingress URL."""
+    """Create a new endpoint and return its unmasked ingest URL and secrets.
+
+    Args:
+        payload: Endpoint creation parameters.
+        request: Incoming HTTP request for client IP extraction.
+        response: Optional HTTP response for cache-control headers.
+        user: Authenticated user creating the endpoint.
+        db: Async database session.
+
+    Returns:
+        Created endpoint response with unmasked secrets.
+
+    Raises:
+        HTTPException: If URL verification fails, slug conflicts, or plan limits apply.
+    """
     _require_verified_email(user)
 
-    # SSRF protection (F-5: async DNS resolution)
+    # Verify target URL via async DNS resolution to prevent SSRF.
     try:
         await resolve_and_validate_target_url(payload.target_url)
     except ValueError as exc:
@@ -328,28 +418,38 @@ async def create_endpoint(
         try:
             await resolve_and_validate_proxy(payload.egress_proxy_url)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid egress proxy URL: {str(exc)}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid egress proxy URL: {str(exc)}",
+            )
 
-    # Check slug uniqueness
     stmt = select(Endpoint).where(Endpoint.slug == payload.slug)
     res = await db.execute(stmt)
     if res.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail=f"Endpoint with slug '{payload.slug}' already exists")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Endpoint with slug '{payload.slug}' already exists",
+        )
 
-    # The ingest path accepts a token or a slug in the same segment. A slug
-    # equal to any ingest token would match two rows. Reject the overlap.
-    overlap_stmt = select(Endpoint.id).where(Endpoint.secret_token == payload.slug).limit(1)
+    # Reject slugs that match any existing secret_token because the ingest
+    # route reads both identifiers from the same URL path segment.
+    overlap_stmt = (
+        select(Endpoint.id).where(Endpoint.secret_token == payload.slug).limit(1)
+    )
     if (await db.execute(overlap_stmt)).scalar_one_or_none():
         raise HTTPException(
             status_code=400,
             detail="Endpoint slug must not match any existing ingest token",
         )
 
-    # Free tier limit: max 10 total endpoints, max 3 active endpoints (F-13)
+    # Lock the User row with FOR UPDATE so concurrent requests cannot bypass
+    # the free-plan limits of 10 total and 3 active endpoints.
     locked_user = await _lock_user_for_plan_check(db, user.id)
     is_free = getattr(locked_user or user, "plan", "free") == "free"
     if is_free:
-        total_count_stmt = select(func.count(Endpoint.id)).where(Endpoint.user_id == user.id)
+        total_count_stmt = select(func.count(Endpoint.id)).where(
+            Endpoint.user_id == user.id,
+        )
         total_count_res = await db.execute(total_count_stmt)
         total_count = total_count_res.scalar() or 0
         if total_count >= 10:
@@ -430,7 +530,9 @@ async def create_endpoint(
     )
 
     if response is not None:
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Cache-Control"] = (
+            "no-store, no-cache, must-revalidate, private"
+        )
 
     return _format_endpoint(endpoint, mask_secret=False)
 
@@ -442,7 +544,17 @@ async def list_endpoints(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists registered endpoints scoped strictly to the requesting user."""
+    """List endpoints owned by the authenticated user with masked secrets.
+
+    Args:
+        limit: Maximum number of endpoints to return.
+        offset: Number of endpoints to skip.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        List of endpoint responses ordered by creation time descending.
+    """
     stmt = (
         select(Endpoint)
         .where(Endpoint.user_id == user.id)
@@ -464,7 +576,21 @@ async def get_endpoint(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Gets endpoint by ID or slug with user authorization check."""
+    """Return one endpoint by ID or slug for the authenticated user.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        reveal: When True, return unmasked secrets and set no-store headers.
+        response: Optional HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Endpoint response with masked or revealed secrets.
+
+    Raises:
+        HTTPException: If the endpoint does not exist for this user.
+    """
     stmt = (
         select(Endpoint)
         .where(
@@ -493,7 +619,22 @@ async def update_endpoint(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Updates configuration for an existing endpoint with authorization check."""
+    """Update an existing endpoint and invalidate cached routing and TLS state.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        payload: Partial endpoint update fields.
+        request: Incoming HTTP request for client IP extraction.
+        response: Optional HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Updated endpoint response with masked secrets.
+
+    Raises:
+        HTTPException: If the endpoint is missing, URL fails, or limits apply.
+    """
     _require_verified_email(user)
 
     stmt = (
@@ -529,9 +670,13 @@ async def update_endpoint(
         try:
             await resolve_and_validate_target_url(update_data["target_url"])
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid target URL: {str(exc)}",
+            )
 
-    # Free tier limit on reactivation: max 3 active endpoints
+    # Lock the User row with FOR UPDATE before counting active endpoints on
+    # reactivation so concurrent requests cannot exceed the free-plan limit.
     is_free = getattr(user, "plan", "free") == "free"
     if update_data.get("is_active") is True and not endpoint.is_active:
         locked_user = await _lock_user_for_plan_check(db, user.id)
@@ -568,7 +713,10 @@ async def update_endpoint(
             try:
                 await resolve_and_validate_proxy(proxy_val)
             except ValueError as exc:
-                raise HTTPException(status_code=400, detail=f"Invalid egress proxy URL: {str(exc)}")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid egress proxy URL: {str(exc)}",
+                )
             endpoint.egress_proxy_url = proxy_val
         else:
             endpoint.egress_proxy_url_encrypted = None
@@ -595,8 +743,8 @@ async def update_endpoint(
         },
     )
 
-    # Audit REP-1: secret-mutating PUT changes get a distinct audit record.
-    # Field NAMES only; values are never logged.
+    # Record a dedicated audit event with changed field names only when secret
+    # fields change; secret values are never written to audit logs.
     if secret_fields_changed:
         record_audit_event(
             event_type=AuditEventType.ENDPOINT_SECRETS_UPDATED,
@@ -617,7 +765,9 @@ async def update_endpoint(
     mtls_manager.invalidate(f"ep_{endpoint.id}")
 
     if response is not None:
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Cache-Control"] = (
+            "no-store, no-cache, must-revalidate, private"
+        )
 
     return _format_endpoint(endpoint, mask_secret=True)
 
@@ -629,7 +779,20 @@ async def delete_endpoint(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Deletes an endpoint with authorization check."""
+    """Delete an endpoint and its events, attempts, and schema metadata.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        request: Incoming HTTP request for client IP extraction.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        None on successful deletion.
+
+    Raises:
+        HTTPException: If the endpoint does not exist for this user.
+    """
     stmt = select(Endpoint).where(
         or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
         Endpoint.user_id == user.id,
@@ -643,20 +806,17 @@ async def delete_endpoint(
     secret = endpoint.secret_token
     ep_id = endpoint.id
 
-    # Delete child events with one statement. The ORM cascade would load every
-    # event and its stored payload into memory before deleting the endpoint.
-    # The bulk delete keeps memory bounded for a large history. Delivery
-    # attempts cascade from the event foreign key.
+    # Delete child events in bulk before deleting the endpoint so ORM cascades
+    # do not load large payload histories into memory. Delivery attempts cascade
+    # from the event foreign key.
+    await db.execute(delete(WebhookEvent).where(WebhookEvent.endpoint_id == ep_id))
+    # Delete schema rows explicitly because no ORM cascade exists and SQLite
+    # test engines may not enforce foreign-key cascades.
     await db.execute(
-        delete(WebhookEvent).where(WebhookEvent.endpoint_id == ep_id)
-    )
-    # Schema metadata has no ORM relationship and the test engine does not
-    # enable SQLite foreign keys. Delete both tables explicitly.
-    await db.execute(
-        delete(PayloadSchemaField).where(PayloadSchemaField.endpoint_id == ep_id)
+        delete(PayloadSchemaField).where(PayloadSchemaField.endpoint_id == ep_id),
     )
     await db.execute(
-        delete(PayloadSchemaDrift).where(PayloadSchemaDrift.endpoint_id == ep_id)
+        delete(PayloadSchemaDrift).where(PayloadSchemaDrift.endpoint_id == ep_id),
     )
     await db.delete(endpoint)
     await db.commit()
@@ -683,7 +843,19 @@ async def _get_owned_endpoint(
     user: User,
     id_or_slug: str,
 ) -> Endpoint:
-    """Returns an endpoint owned by the current user or raises 404."""
+    """Read an endpoint owned by the user or raise HTTP 404.
+
+    Args:
+        db: Async database session.
+        user: Authenticated user.
+        id_or_slug: Endpoint ID or slug.
+
+    Returns:
+        Matching Endpoint ORM model instance.
+
+    Raises:
+        HTTPException: If no matching endpoint exists for this user.
+    """
     stmt = select(Endpoint).where(
         or_(Endpoint.id == id_or_slug, Endpoint.slug == id_or_slug),
         Endpoint.user_id == user.id,
@@ -695,7 +867,14 @@ async def _get_owned_endpoint(
 
 
 def _split_type_names(raw: Optional[str]) -> List[str]:
-    """Splits a stored comma-separated type set into a list."""
+    """Split a comma-separated schema type string into a clean list.
+
+    Args:
+        raw: Comma-separated type string or None.
+
+    Returns:
+        List of non-empty stripped type names.
+    """
     if not raw:
         return []
     return [part.strip() for part in raw.split(",") if part.strip()]
@@ -716,7 +895,17 @@ async def get_endpoint_schema(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Returns the stored payload schema baseline for one endpoint."""
+    """Return the stored payload schema baseline for one endpoint.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        response: HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Endpoint schema summary and field list.
+    """
     endpoint = await _get_owned_endpoint(db, user, id_or_slug)
     result = await db.execute(
         select(PayloadSchemaField)
@@ -724,7 +913,7 @@ async def get_endpoint_schema(
         .order_by(
             PayloadSchemaField.is_active.desc(),
             PayloadSchemaField.field_path.asc(),
-        )
+        ),
     )
     fields = list(result.scalars().all())
     last_observed = max((field.last_seen for field in fields), default=None)
@@ -763,12 +952,28 @@ async def list_endpoint_schema_drifts(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Returns recent schema drift rows for one endpoint, newest first."""
+    """Return recent schema drift records for one endpoint, newest first.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        response: HTTP response for cache-control headers.
+        limit: Maximum number of drift records to return.
+        offset: Number of drift records to skip.
+        change_type: Optional drift change type filter.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        List of schema drift response records.
+
+    Raises:
+        HTTPException: If change_type is not a recognized drift type.
+    """
     endpoint = await _get_owned_endpoint(db, user, id_or_slug)
     if change_type is not None and change_type not in _SCHEMA_CHANGE_TYPES:
         raise HTTPException(status_code=400, detail="Unknown change_type")
     stmt = select(PayloadSchemaDrift).where(
-        PayloadSchemaDrift.endpoint_id == endpoint.id
+        PayloadSchemaDrift.endpoint_id == endpoint.id,
     )
     if change_type is not None:
         stmt = stmt.where(PayloadSchemaDrift.change_type == change_type)
@@ -809,12 +1014,22 @@ async def reset_endpoint_schema(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Deletes the schema baseline and keeps the drift history."""
+    """Delete the endpoint schema baseline while keeping the drift history.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        request: Incoming HTTP request for client IP extraction.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Count of deleted baseline fields and status message.
+    """
     endpoint = await _get_owned_endpoint(db, user, id_or_slug)
     result = await db.execute(
         delete(PayloadSchemaField).where(
-            PayloadSchemaField.endpoint_id == endpoint.id
-        )
+            PayloadSchemaField.endpoint_id == endpoint.id,
+        ),
     )
     await db.commit()
     deleted = max(0, getattr(result, "rowcount", 0) or 0)
@@ -840,7 +1055,19 @@ async def get_endpoint_circuit(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieve circuit breaker status for an endpoint and all associated destinations."""
+    """Read circuit breaker state for an endpoint and its destinations.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Circuit breaker status for the primary target and all destinations.
+
+    Raises:
+        HTTPException: If the endpoint does not exist for this user.
+    """
     stmt = (
         select(Endpoint)
         .where(
@@ -889,7 +1116,7 @@ async def get_endpoint_circuit(
                 is_active=dst.is_active,
                 flap_count=dst_status.get("flap_count", 0),
                 is_flapping=dst_status.get("is_flapping", False),
-            )
+            ),
         )
 
     return EndpointCircuitResponse(
@@ -906,10 +1133,21 @@ async def get_endpoint_latency(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Retrieve rolling latency SLA statistics for an endpoint and all destinations.
+    """Read rolling latency SLA metrics for an endpoint and its destinations.
 
-    Statistics cover the deliveries that this process executed. A target without
-    samples reports `insufficient_data`.
+    Metrics cover deliveries executed by this process. Targets with no recorded
+    samples return `insufficient_data`.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Latency SLA metrics for the primary target and all destinations.
+
+    Raises:
+        HTTPException: If the endpoint does not exist for this user.
     """
     stmt = (
         select(Endpoint)
@@ -941,7 +1179,7 @@ async def get_endpoint_latency(
                 target_name=dst.name,
                 target_url=dst.target_url,
                 **dst_stats,
-            )
+            ),
         )
 
     return EndpointLatencyResponse(
@@ -953,14 +1191,33 @@ async def get_endpoint_latency(
     )
 
 
-@router.post("/endpoints/{id_or_slug}/circuit/reset", response_model=CircuitResetResponse)
+@router.post(
+    "/endpoints/{id_or_slug}/circuit/reset",
+    response_model=CircuitResetResponse,
+)
 async def reset_endpoint_circuit(
     id_or_slug: str,
-    destination_id: Optional[str] = Query(None, description="Optional fan-out destination ID to reset"),
+    destination_id: Optional[str] = Query(
+        None,
+        description="Optional fan-out destination ID to reset",
+    ),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Manually reset the circuit breaker for an endpoint target or destination back to CLOSED."""
+    """Reset the circuit breaker for an endpoint or destination to CLOSED.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        destination_id: Optional destination ID to reset instead of the primary target.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Circuit reset confirmation with the updated CLOSED state.
+
+    Raises:
+        HTTPException: If the endpoint or destination does not exist.
+    """
     stmt = (
         select(Endpoint)
         .where(
@@ -975,9 +1232,15 @@ async def reset_endpoint_circuit(
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
     if destination_id:
-        target_dst = next((d for d in endpoint.destinations if d.id == destination_id), None)
+        target_dst = next(
+            (d for d in endpoint.destinations if d.id == destination_id),
+            None,
+        )
         if not target_dst:
-            raise HTTPException(status_code=404, detail="Destination not found on this endpoint")
+            raise HTTPException(
+                status_code=404,
+                detail="Destination not found on this endpoint",
+            )
         reset_key = f"dst_{target_dst.id}"
         target_label = f"Destination '{target_dst.name}'"
     else:
@@ -993,7 +1256,10 @@ async def reset_endpoint_circuit(
     )
 
 
-@router.post("/endpoints/{id_or_slug}/rotate-signing-secret", response_model=EndpointResponse)
+@router.post(
+    "/endpoints/{id_or_slug}/rotate-signing-secret",
+    response_model=EndpointResponse,
+)
 async def rotate_endpoint_signing_secret(
     id_or_slug: str,
     request: Request,
@@ -1001,7 +1267,21 @@ async def rotate_endpoint_signing_secret(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Rotates the outbound X-DeadHook-Signature HMAC signing secret independently of the ingest secret token."""
+    """Create a new outbound HMAC signing secret for an endpoint.
+
+    Args:
+        id_or_slug: Endpoint ID or slug.
+        request: Incoming HTTP request for client IP extraction.
+        response: Optional HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Endpoint response with the new signing secret unmasked one time.
+
+    Raises:
+        HTTPException: If the endpoint does not exist for this user.
+    """
     stmt = (
         select(Endpoint)
         .where(
@@ -1032,20 +1312,33 @@ async def rotate_endpoint_signing_secret(
 
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
-    # Return the new signing secret in plain text one time. Mask the ingest
-    # token and every other stored secret.
+    # Return the new signing secret unmasked one time while keeping the ingest
+    # token and all other stored secrets masked.
     return _format_endpoint(endpoint, mask_secret=True, mask_signing_secret=False)
 
 
-# --- Endpoint Destinations (Multi-Destination Fan-Out) ---
-
-@router.get("/endpoints/{endpoint_id}/destinations", response_model=List[DestinationResponse])
+@router.get(
+    "/endpoints/{endpoint_id}/destinations",
+    response_model=List[DestinationResponse],
+)
 async def list_destinations(
     endpoint_id: str,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists all secondary fan-out destinations for an endpoint."""
+    """List secondary fan-out destinations for an endpoint.
+
+    Args:
+        endpoint_id: Endpoint ID or slug.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        List of destination responses with masked secrets.
+
+    Raises:
+        HTTPException: If the endpoint does not exist for this user.
+    """
     stmt = (
         select(Endpoint)
         .where(
@@ -1075,7 +1368,22 @@ async def create_destination(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Creates a secondary fan-out destination for an endpoint."""
+    """Create a secondary fan-out destination for an endpoint.
+
+    Args:
+        endpoint_id: Endpoint ID or slug.
+        payload: Destination creation parameters.
+        request: Incoming HTTP request for client IP extraction.
+        response: Optional HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Created destination response with unmasked headers.
+
+    Raises:
+        HTTPException: If the endpoint is missing, URL check fails, or limits apply.
+    """
     _require_verified_email(user)
 
     stmt = select(Endpoint).where(
@@ -1087,13 +1395,17 @@ async def create_destination(
     if not endpoint:
         raise HTTPException(status_code=404, detail="Endpoint not found")
 
-    # SSRF protection (F-5: async DNS resolution)
+    # Verify target URL via async DNS resolution to prevent SSRF.
     try:
         await resolve_and_validate_target_url(payload.target_url)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid destination target URL: {str(exc)}",
+        )
 
-    # Plan limit enforcement on fan-out destinations (M-06 & F-13)
+    # Lock the User row with FOR UPDATE so concurrent requests cannot exceed
+    # per-plan fan-out destination limits.
     locked_user = await _lock_user_for_plan_check(db, user.id)
     is_free = getattr(locked_user or user, "plan", "free") == "free"
     if is_free:
@@ -1163,16 +1475,21 @@ async def create_destination(
         },
     )
 
-    # Invalidate cached endpoint in memory so ingress picks up new destinations
+    # Clear the in-memory endpoint cache so inbound requests see the new route.
     invalidate_endpoint_cache(endpoint.slug, endpoint.secret_token)
 
     if response is not None:
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Cache-Control"] = (
+            "no-store, no-cache, must-revalidate, private"
+        )
 
     return _format_destination(dest, mask_secret=False)
 
 
-@router.put("/endpoints/{endpoint_id}/destinations/{destination_id}", response_model=DestinationResponse)
+@router.put(
+    "/endpoints/{endpoint_id}/destinations/{destination_id}",
+    response_model=DestinationResponse,
+)
 async def update_destination(
     endpoint_id: str,
     destination_id: str,
@@ -1182,7 +1499,23 @@ async def update_destination(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Updates a secondary fan-out destination."""
+    """Update a secondary fan-out destination for an endpoint.
+
+    Args:
+        endpoint_id: Endpoint ID or slug.
+        destination_id: Destination ID.
+        payload: Destination update fields.
+        request: Incoming HTTP request for client IP extraction.
+        response: Optional HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Updated destination response with masked secrets.
+
+    Raises:
+        HTTPException: If the destination is missing, URL fails, or limits apply.
+    """
     _require_verified_email(user)
 
     stmt = (
@@ -1204,7 +1537,10 @@ async def update_destination(
         try:
             await resolve_and_validate_target_url(payload.target_url)
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"Invalid destination target URL: {str(exc)}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid destination target URL: {str(exc)}",
+            )
         dest.target_url = payload.target_url
 
     if payload.name is not None:
@@ -1268,12 +1604,17 @@ async def update_destination(
     mtls_manager.invalidate(f"dst_{dest.id}")
 
     if response is not None:
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Cache-Control"] = (
+            "no-store, no-cache, must-revalidate, private"
+        )
 
     return _format_destination(dest, mask_secret=True)
 
 
-@router.delete("/endpoints/{endpoint_id}/destinations/{destination_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/endpoints/{endpoint_id}/destinations/{destination_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
 async def delete_destination(
     endpoint_id: str,
     destination_id: str,
@@ -1281,7 +1622,21 @@ async def delete_destination(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Deletes a secondary fan-out destination."""
+    """Delete a secondary fan-out destination from an endpoint.
+
+    Args:
+        endpoint_id: Endpoint ID or slug.
+        destination_id: Destination ID.
+        request: Incoming HTTP request for client IP extraction.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        None on successful deletion.
+
+    Raises:
+        HTTPException: If the destination does not exist for this user.
+    """
     stmt = (
         select(EndpointDestination)
         .join(Endpoint, EndpointDestination.endpoint_id == Endpoint.id)
@@ -1322,8 +1677,6 @@ async def delete_destination(
     return None
 
 
-# --- Webhook Events & Inspection ---
-
 @router.get("/events", response_model=List[EventResponse])
 async def list_events(
     endpoint_id: Optional[str] = None,
@@ -1333,7 +1686,19 @@ async def list_events(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lists webhooks with filtering by endpoint, status, and tenant isolation."""
+    """List webhook events owned by the user with optional filters.
+
+    Args:
+        endpoint_id: Optional endpoint ID filter.
+        status: Optional event status filter.
+        limit: Maximum number of events to return.
+        offset: Number of events to skip.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        List of webhook event responses ordered by creation time descending.
+    """
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
     stmt = (
         select(WebhookEvent)
@@ -1360,11 +1725,27 @@ async def get_event_detail(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Fetches complete webhook detail with tenant authorization check."""
+    """Read full details and delivery attempts for one webhook event.
+
+    Args:
+        event_id: Webhook event ID.
+        response: HTTP response for cache-control headers.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Detailed webhook event response including headers, payload, and attempts.
+
+    Raises:
+        HTTPException: If the event does not exist for this user.
+    """
     stmt = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
-        .options(selectinload(WebhookEvent.attempts), selectinload(WebhookEvent.endpoint))
+        .options(
+            selectinload(WebhookEvent.attempts),
+            selectinload(WebhookEvent.endpoint),
+        )
     )
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
@@ -1399,8 +1780,6 @@ async def get_event_detail(
     )
 
 
-# --- Replay Engine ---
-
 replay_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
 
 
@@ -1411,9 +1790,26 @@ async def replay_single_event(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """1-Click Replay: Atomically claims and re-queues a webhook event for delivery."""
+    """Atomically claim and queue one webhook event for immediate delivery.
+
+    Args:
+        event_id: Webhook event ID to replay.
+        force: When True, allow replaying an already delivered event.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Replay status response indicating replaying or in_flight.
+
+    Raises:
+        HTTPException: If rate-limited, missing, duplicate, or already delivered.
+    """
     _require_verified_email(user)
-    allowed, retry_after = await replay_limiter.acquire(f"user_replay:{user.id}", rate_per_minute=60, burst=15)
+    allowed, retry_after = await replay_limiter.acquire(
+        f"user_replay:{user.id}",
+        rate_per_minute=60,
+        burst=15,
+    )
     if not allowed:
         wait_sec = int(retry_after) + 1
         raise HTTPException(
@@ -1432,9 +1828,8 @@ async def replay_single_event(
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
         raise HTTPException(status_code=404, detail="Webhook event not found")
 
-    # Audit RES-2: duplicate rows are stubs without a payload. Replaying one
-    # would dispatch an empty body, so the route refuses and points at the
-    # original event, which the idempotency key identifies.
+    # Reject duplicate stubs because they store an empty payload; callers
+    # must replay the original event identified by the idempotency key.
     if getattr(event, "is_duplicate", False):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1450,9 +1845,9 @@ async def replay_single_event(
             detail="Event has already been delivered successfully. To re-dispatch, provide ?force=true.",
         )
 
-    # The event gets a short enqueue guard. The queue consumer may claim within
-    # the guard; the sweeper waits for the strict due time. A duplicate click
-    # inside the guard sees a future next_retry_at and reports in_flight.
+    # Set a short REPLAY_ENQUEUE_GUARD_SEC lease so the queue consumer can
+    # claim the event while the sweeper waits; a concurrent click sees a
+    # future next_retry_at and returns in_flight.
     claim_now = utcnow()
     enqueue_lease = claim_now + timedelta(seconds=settings.REPLAY_ENQUEUE_GUARD_SEC)
     claimable_states = [
@@ -1470,7 +1865,9 @@ async def replay_single_event(
             or_(
                 WebhookEvent.status.in_(claimable_states),
                 and_(
-                    WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
+                    WebhookEvent.status.in_(
+                        [EventStatus.PENDING, EventStatus.RETRYING],
+                    ),
                     or_(
                         WebhookEvent.next_retry_at.is_(None),
                         WebhookEvent.next_retry_at <= claim_now,
@@ -1495,7 +1892,7 @@ async def replay_single_event(
             message=f"Event {event.id} is already in flight",
         )
 
-    # Trigger replay asynchronously via broker with bounded worker concurrency
+    # Queue the event for immediate delivery through the broker.
     broker = get_queue_broker()
     await broker.enqueue_dispatch(event.id, is_manual_replay=True)
 
@@ -1512,9 +1909,25 @@ async def batch_replay_events(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Replays dead-lettered webhooks with tenant scoping, time window filtering, and rate pacing."""
+    """Claim and queue dead-letter events with paced rate scheduling.
+
+    Args:
+        payload: Batch replay filter, limit, and pacing parameters.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Summary of queued events, scheduling window, and effective rate.
+
+    Raises:
+        HTTPException: If rate-limited, status is not dead_letter, or endpoint missing.
+    """
     _require_verified_email(user)
-    allowed, retry_after = await replay_limiter.acquire(f"user_batch_replay:{user.id}", rate_per_minute=10, burst=2)
+    allowed, retry_after = await replay_limiter.acquire(
+        f"user_batch_replay:{user.id}",
+        rate_per_minute=10,
+        burst=2,
+    )
     if not allowed:
         wait_sec = int(retry_after) + 1
         raise HTTPException(
@@ -1542,13 +1955,10 @@ async def batch_replay_events(
             raise HTTPException(status_code=404, detail="Endpoint not found")
 
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
-    stmt = (
-        select(WebhookEvent.id, WebhookEvent.created_at)
-        .where(
-            WebhookEvent.status == target_status,
-            WebhookEvent.endpoint_id.in_(user_ep_subquery),
-            WebhookEvent.is_duplicate.is_(False),
-        )
+    stmt = select(WebhookEvent.id, WebhookEvent.created_at).where(
+        WebhookEvent.status == target_status,
+        WebhookEvent.endpoint_id.in_(user_ep_subquery),
+        WebhookEvent.is_duplicate.is_(False),
     )
 
     if payload.endpoint_id:
@@ -1577,7 +1987,6 @@ async def batch_replay_events(
             rate_per_sec=0.0,
         )
 
-    # Compute effective dispatch rate
     max_rate = getattr(settings, "BATCH_REPLAY_MAX_RATE_PER_SEC", 50.0)
     default_rate = getattr(settings, "BATCH_REPLAY_DEFAULT_RATE_PER_SEC", 5.0)
 
@@ -1595,6 +2004,8 @@ async def batch_replay_events(
 
     claimed_events: List[tuple[str, float]] = []
 
+    # Space scheduled timestamps by interval_sec so the broker sends replayed
+    # events at effective_rate without overwhelming the target.
     for i, candidate in enumerate(candidates):
         eid = candidate[0]
         delay_sec = i * interval_sec
@@ -1618,13 +2029,19 @@ async def batch_replay_events(
 
     await db.commit()
 
-    # Enqueue scheduled events to queue broker with rate pacing
+    # Queue each claimed event at its paced timestamp.
     broker = get_queue_broker()
     for eid, exec_ts in claimed_events:
-        await broker.enqueue_scheduled(eid, execute_at_timestamp=exec_ts, is_manual_replay=True)
+        await broker.enqueue_scheduled(
+            eid,
+            execute_at_timestamp=exec_ts,
+            is_manual_replay=True,
+        )
 
     replayed_count = len(claimed_events)
-    scheduled_window_sec = round((replayed_count - 1) * interval_sec, 2) if replayed_count > 1 else 0.0
+    scheduled_window_sec = (
+        round((replayed_count - 1) * interval_sec, 2) if replayed_count > 1 else 0.0
+    )
 
     record_batch_replay(replayed_count)
 
@@ -1636,8 +2053,6 @@ async def batch_replay_events(
     )
 
 
-# --- Data Retention & Archival Sweeper ---
-
 @router.post("/retention/sweep", response_model=RetentionSweepResponse)
 async def trigger_retention_sweep(
     dry_run: bool = False,
@@ -1645,8 +2060,25 @@ async def trigger_retention_sweep(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Executes a data retention sweep for the authenticated user's endpoints."""
-    allowed, retry_after = await limiter.acquire(f"retention_sweep:{user.id}", rate_per_minute=5, burst=2)
+    """Run a retention sweep for the authenticated user endpoints.
+
+    Args:
+        dry_run: When True, count expired events without deleting or archiving.
+        endpoint_id: Optional endpoint ID to limit the sweep scope.
+        user: Authenticated user.
+        db: Async database session.
+
+    Returns:
+        Retention sweep summary with scanned, deleted, and archived counts.
+
+    Raises:
+        HTTPException: If rate-limited or the endpoint does not exist.
+    """
+    allowed, retry_after = await limiter.acquire(
+        f"retention_sweep:{user.id}",
+        rate_per_minute=5,
+        burst=2,
+    )
     if not allowed:
         wait_sec = int(retry_after) + 1
         raise HTTPException(
@@ -1657,7 +2089,10 @@ async def trigger_retention_sweep(
 
     if endpoint_id:
         ep = await db.scalar(
-            select(Endpoint).where(Endpoint.id == endpoint_id, Endpoint.user_id == user.id)
+            select(Endpoint).where(
+                Endpoint.id == endpoint_id,
+                Endpoint.user_id == user.id,
+            ),
         )
         if not ep:
             raise HTTPException(status_code=404, detail="Endpoint not found")
@@ -1688,15 +2123,28 @@ async def trigger_retention_sweep(
     )
 
 
-# --- Payload Transformation Test Runner ---
-
 @router.post("/transform/test", response_model=TransformTestResponse)
 async def test_transformations(
     payload: TransformTestRequest,
     user: User = Depends(get_current_user),
 ):
-    """Tests declarative transformation rules on a sample JSON payload without persistence."""
-    allowed, retry_after = await limiter.acquire(f"sandbox:{user.id}", rate_per_minute=30, burst=10)
+    """Test transformation rules against a sample payload without storing state.
+
+    Args:
+        payload: Sample payload and declarative transformation rules.
+        user: Authenticated user.
+
+    Returns:
+        Transformed payload, modification flag, error string, and latency.
+
+    Raises:
+        HTTPException: If the sandbox rate limit is exceeded.
+    """
+    allowed, retry_after = await limiter.acquire(
+        f"sandbox:{user.id}",
+        rate_per_minute=30,
+        burst=10,
+    )
     if not allowed:
         wait_sec = int(retry_after) + 1
         raise HTTPException(
@@ -1719,7 +2167,10 @@ async def test_transformations(
         else:
             input_bytes = str(raw_input).encode("utf-8")
 
-        transformed_bytes, was_mod, err = apply_transformations(input_bytes, payload.rules)
+        transformed_bytes, was_mod, err = apply_transformations(
+            input_bytes,
+            payload.rules,
+        )
         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
         try:
@@ -1745,15 +2196,28 @@ async def test_transformations(
         )
 
 
-# --- Mutual TLS (mTLS) Credentials Validator ---
-
 @router.post("/mtls/validate", response_model=MTLSValidateResponse)
 async def validate_mtls(
     payload: MTLSValidateRequest,
     user: User = Depends(get_current_user),
 ):
-    """Validate client certificate and private key pairing and format without persistence."""
-    allowed, retry_after = await limiter.acquire(f"sandbox:{user.id}", rate_per_minute=30, burst=10)
+    """Verify client certificate, private key, and CA PEM formatting and pairing.
+
+    Args:
+        payload: Client certificate, private key, and optional CA certificate PEMs.
+        user: Authenticated user.
+
+    Returns:
+        Validation result with error details if verification fails.
+
+    Raises:
+        HTTPException: If the sandbox rate limit is exceeded.
+    """
+    allowed, retry_after = await limiter.acquire(
+        f"sandbox:{user.id}",
+        rate_per_minute=30,
+        burst=10,
+    )
     if not allowed:
         wait_sec = int(retry_after) + 1
         raise HTTPException(
@@ -1769,6 +2233,13 @@ async def validate_mtls(
         ca_pem=payload.ca_cert_pem,
     )
     if not is_valid:
-        return MTLSValidateResponse(valid=False, error=err, message="mTLS validation failed")
-    return MTLSValidateResponse(valid=True, error=None, message="mTLS credentials are valid and key pair matches")
-
+        return MTLSValidateResponse(
+            valid=False,
+            error=err,
+            message="mTLS validation failed",
+        )
+    return MTLSValidateResponse(
+        valid=True,
+        error=None,
+        message="mTLS credentials are valid and key pair matches",
+    )

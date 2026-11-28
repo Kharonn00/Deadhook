@@ -1,8 +1,9 @@
-"""PostgreSQL table partitioning service for high-volume webhook events.
+"""Create and delete PostgreSQL monthly partitions of the webhook event table.
 
-Provides monthly range partition creation and automated cleanup of expired partitions.
-Falls back safely to a no-op when running on SQLite.
+Create range partitions ahead of time and delete expired partitions.
+Return empty results without error when the database is SQLite.
 """
+
 from datetime import datetime, timezone, timedelta
 import logging
 import re
@@ -20,7 +21,7 @@ _PARTITION_ADVISORY_LOCK_KEY = 421087349102348102
 
 
 def is_partitioning_supported(session: AsyncSession) -> bool:
-    """Returns True if the active database dialect is PostgreSQL."""
+    """Return True when the active database dialect is PostgreSQL."""
     bind = session.bind
     if bind is None:
         return False
@@ -28,7 +29,15 @@ def is_partitioning_supported(session: AsyncSession) -> bool:
 
 
 def get_month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
-    """Calculates UTC start (inclusive) and end (exclusive) timestamps for a given calendar month."""
+    """Compute the UTC start and end timestamps of a calendar month.
+
+    Args:
+        year: Four-digit calendar year.
+        month: Month number from 1 to 12.
+
+    Returns:
+        A tuple of the inclusive start and the exclusive end timestamp.
+    """
     start_dt = datetime(year, month, 1, 0, 0, 0, tzinfo=timezone.utc)
     if month == 12:
         end_dt = datetime(year + 1, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
@@ -38,7 +47,7 @@ def get_month_bounds(year: int, month: int) -> Tuple[datetime, datetime]:
 
 
 def get_partition_name(year: int, month: int) -> str:
-    """Returns the standardized partition table name for a month."""
+    """Return the partition table name for a calendar month."""
     return f"webhook_events_y{year}m{month:02d}"
 
 
@@ -46,9 +55,14 @@ async def ensure_monthly_partitions(
     session: AsyncSession,
     months_ahead: Optional[int] = None,
 ) -> List[str]:
-    """Pre-creates range partitions for current and upcoming months in PostgreSQL.
+    """Create range partitions for the current and upcoming months.
 
-    Returns a list of partition names ensured.
+    Args:
+        session: Database session. Other dialects than PostgreSQL do nothing.
+        months_ahead: Number of future months. Defaults to the setting value.
+
+    Returns:
+        The names of the partitions that exist after the call.
     """
     if not is_partitioning_supported(session):
         return []
@@ -60,6 +74,8 @@ async def ensure_monthly_partitions(
     year = now.year
     month = now.month
 
+    # The session advisory lock stops concurrent processes from running
+    # the same DDL at the same time.
     await session.execute(text(f"SELECT pg_advisory_lock({_PARTITION_ADVISORY_LOCK_KEY})"))
     try:
         for _ in range(ahead + 1):
@@ -78,12 +94,11 @@ async def ensure_monthly_partitions(
                 await session.commit()
                 ensured.append(partition_name)
             except Exception as exc:
-                # A failed DDL statement aborts the PostgreSQL transaction, so
-                # roll back before the next partition is attempted.
+                # A failed DDL statement aborts the PostgreSQL transaction.
+                # Roll back before the next partition.
                 await session.rollback()
                 logger.error(f"Failed to create partition {partition_name}: {exc}")
 
-            # Advance to next month
             if month == 12:
                 year += 1
                 month = 1
@@ -102,9 +117,14 @@ async def drop_expired_partitions(
     session: AsyncSession,
     retention_months: Optional[int] = None,
 ) -> List[str]:
-    """Detaches and drops partitions older than the maximum retention horizon in PostgreSQL.
+    """Detach and delete partitions older than the retention limit.
 
-    Returns a list of dropped partition names.
+    Args:
+        session: Database session. Other dialects than PostgreSQL do nothing.
+        retention_months: Months to keep. Defaults to the setting value.
+
+    Returns:
+        The names of the deleted partitions.
     """
     if not is_partitioning_supported(session):
         return []
@@ -113,7 +133,6 @@ async def drop_expired_partitions(
     now = datetime.now(timezone.utc)
     cutoff_dt = now - timedelta(days=months * 30)
 
-    # Query all partition tables matching the naming pattern
     query = text(
         "SELECT tablename FROM pg_tables "
         "WHERE schemaname = 'public' AND tablename LIKE 'webhook_events_y%m%';"
@@ -134,7 +153,9 @@ async def drop_expired_partitions(
         if end_dt < cutoff_dt:
             logger.info(f"Partition {tbl_name} is older than retention cutoff ({cutoff_dt.isoformat()}). Purging.")
             try:
-                # 1. Delete matching delivery attempts bounded to this partition's month
+                # Delete only attempts in this month. The range keeps the
+                # delete pruned to one partition. Detach the partition
+                # before DROP so the parent table stays consistent.
                 await session.execute(
                     text(
                         "DELETE FROM delivery_attempts "
@@ -142,11 +163,9 @@ async def drop_expired_partitions(
                     ),
                     {"start_dt": start_dt, "end_dt": end_dt},
                 )
-                # 2. Detach partition
                 await session.execute(
                     text(f"ALTER TABLE webhook_events DETACH PARTITION {tbl_name};")
                 )
-                # 3. Drop table
                 await session.execute(text(f"DROP TABLE IF EXISTS {tbl_name};"))
                 await session.commit()
                 dropped.append(tbl_name)
@@ -159,7 +178,14 @@ async def drop_expired_partitions(
 
 
 async def run_partition_maintenance(session: AsyncSession) -> Dict[str, Any]:
-    """Executes full partition maintenance (pre-creation and cleanup)."""
+    """Create upcoming partitions and delete expired partitions.
+
+    Args:
+        session: Database session.
+
+    Returns:
+        A dict with the keys "supported", "ensured", and "dropped".
+    """
     if not is_partitioning_supported(session):
         return {"supported": False, "ensured": [], "dropped": []}
 

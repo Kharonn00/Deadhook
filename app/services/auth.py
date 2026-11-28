@@ -1,3 +1,10 @@
+"""Authentication helpers for passwords, sessions, API keys, TOTP, and email OTPs.
+
+All signed tokens use subkeys that `_derive_auth_key` computes from `SECRET_KEY`.
+Each purpose has its own subkey, so a token for one purpose never verifies for
+another purpose.
+"""
+
 import base64
 import hashlib
 import hmac
@@ -23,15 +30,23 @@ logger = logging.getLogger(__name__)
 
 
 def extract_host_name(host: Optional[str]) -> Optional[str]:
-    """Extract and normalize the hostname/IP from a Host header or allowlist entry.
+    """Extract and normalize the hostname or IP address from a host value.
 
     Supports domains, IPv4, bracketed IPv6 literals ([::1], [::1]:8001), and bare
-    IPv6 addresses (e.g. from urlparse().hostname). Returns None on malformed input.
+    IPv6 addresses (for example from `urlparse().hostname`).
+
+    Args:
+        host: A Host header value or an allowlist entry.
+
+    Returns:
+        The normalized host name, or None when the input is malformed.
     """
     if not host:
         return None
     h = host.strip().lower()
-    if not h or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/?@#" for ch in h):
+    if not h or any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/?@#" for ch in h
+    ):
         return None
 
     if h.startswith("["):
@@ -67,12 +82,18 @@ def extract_host_name(host: Optional[str]) -> Optional[str]:
 
 
 def is_allowed_host(host: Optional[str]) -> bool:
-    """Validate whether an incoming host header is an authorized domain (F-10)."""
+    """Verify that a Host header value matches an allowed domain.
+
+    Args:
+        host: The Host header value from the request.
+
+    Returns:
+        True when the host matches `BASE_URL`, `ALLOWED_HOSTS`, or a debug host.
+    """
     host_clean = extract_host_name(host)
     if not host_clean:
         return False
 
-    from urllib.parse import urlparse
     base_host = extract_host_name(urlparse(settings.BASE_URL).hostname)
     if base_host and host_clean == base_host:
         return True
@@ -95,14 +116,27 @@ def is_allowed_host(host: Optional[str]) -> bool:
         if pat_clean and pat_clean == host_clean:
             return True
 
-    if settings.DEBUG and host_clean in ("localhost", "127.0.0.1", "::1", "testserver", "test"):
+    if settings.DEBUG and host_clean in (
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "testserver",
+        "test",
+    ):
         return True
 
     return False
 
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using scrypt with a random 16-byte salt."""
+    """Hash a plaintext password with scrypt and a random 16-byte salt.
+
+    Args:
+        password: The plaintext password.
+
+    Returns:
+        A string in the format `scrypt$<salt hex>$<key hex>`.
+    """
     salt = secrets.token_bytes(16)
     key = hashlib.scrypt(
         password.encode("utf-8"),
@@ -117,7 +151,15 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, hashed_value: str) -> bool:
-    """Verify a plaintext password against an scrypt hash string."""
+    """Verify a plaintext password against an scrypt hash string.
+
+    Args:
+        password: The plaintext password.
+        hashed_value: The stored hash from `hash_password`.
+
+    Returns:
+        True when the password matches. False when it differs or the hash is malformed.
+    """
     try:
         algorithm, salt_hex, key_hex = hashed_value.split("$")
         if algorithm != "scrypt":
@@ -133,13 +175,24 @@ def verify_password(password: str, hashed_value: str) -> bool:
             maxmem=0,
             dklen=64,
         )
+        # Use a constant-time compare so timing does not reveal matching bytes.
         return secrets.compare_digest(computed_key, expected_key)
     except Exception:
         return False
 
 
 def _derive_auth_key(purpose: str) -> bytes:
-    """Derive a domain-separated cryptographic subkey from SECRET_KEY."""
+    """Compute a domain-separated subkey from `SECRET_KEY`.
+
+    Each purpose gets a different key. A token for one purpose cannot verify
+    for another purpose.
+
+    Args:
+        purpose: A short label such as `session` or `otp_pepper`.
+
+    Returns:
+        A 32-byte HMAC-SHA256 digest.
+    """
     return hmac.new(
         key=settings.SECRET_KEY.encode("utf-8"),
         msg=f"deadhook:auth:{purpose}".encode("utf-8"),
@@ -152,7 +205,16 @@ def create_session_token(
     expiry_seconds: Optional[int] = None,
     session_version: int = 1,
 ) -> str:
-    """Create a signed HMAC-SHA256 session token with embedded session version."""
+    """Create a signed HMAC-SHA256 session token with a session version.
+
+    Args:
+        user_id: The user ID to store in the `sub` claim.
+        expiry_seconds: Token lifetime. Defaults to `SESSION_EXPIRY_SECONDS`.
+        session_version: The user session version. A mismatch revokes the token.
+
+    Returns:
+        A string in the format `<base64url payload>.<hex signature>`.
+    """
     if expiry_seconds is None:
         expiry_seconds = settings.SESSION_EXPIRY_SECONDS
 
@@ -175,7 +237,14 @@ def create_session_token(
 
 
 def verify_session_token(token: str) -> Optional[dict]:
-    """Verify an HMAC session token and return the payload dictionary if valid."""
+    """Verify an HMAC session token and return its payload.
+
+    Args:
+        token: The token string from the session cookie.
+
+    Returns:
+        The payload dictionary, or None when the token is invalid or expired.
+    """
     try:
         parts = token.split(".")
         if len(parts) != 2:
@@ -188,23 +257,21 @@ def verify_session_token(token: str) -> Optional[dict]:
             digestmod=hashlib.sha256,
         ).hexdigest()
 
-        # Reject a signature that does not match the domain-separated key. The
-        # former root-key fallback accepted tokens signed with the raw secret,
-        # so a leaked SECRET_KEY could forge session tokens.
+        # Reject a signature that does not match the domain-separated key.
+        # A fallback to the raw key would let a leaked SECRET_KEY forge sessions.
+        # The compare is constant-time.
         if not secrets.compare_digest(signature, expected_sig):
             return None
 
-        # Add base64 padding if missing
         padding = "=" * (-len(payload_b64) % 4)
         payload_json = base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8")
         payload = json.loads(payload_json)
 
-        # Enforce token type: reject any non-session tokens (e.g. 2fa_pending)
+        # Reject tokens of other types, for example `2fa_pending`.
         token_type = payload.get("type", "session")
         if token_type != "session":
             return None
 
-        # Enforce integer session version
         if not isinstance(payload.get("ver"), int):
             return None
 
@@ -217,7 +284,11 @@ def verify_session_token(token: str) -> Optional[dict]:
 
 
 def generate_api_key() -> Tuple[str, str, str]:
-    """Generate a secret API key, its SHA-256 hash, and a preview prefix."""
+    """Create an API key, its SHA-256 hash, and a display prefix.
+
+    Returns:
+        A tuple of (secret key, key hash, key prefix).
+    """
     raw_token = secrets.token_urlsafe(32)
     secret_key = f"dh_live_{raw_token}"
     key_hash = hash_api_key(secret_key)
@@ -226,20 +297,32 @@ def generate_api_key() -> Tuple[str, str, str]:
 
 
 def hash_api_key(secret_key: str) -> str:
-    """Compute the SHA-256 hash of a raw API key."""
+    """Compute the SHA-256 hash of a raw API key.
+
+    Args:
+        secret_key: The raw API key. Surrounding whitespace is removed.
+
+    Returns:
+        The hex digest.
+    """
     return hashlib.sha256(secret_key.strip().encode("utf-8")).hexdigest()
 
 
 def validate_csrf_request(request: Request) -> bool:
-    """Validate CSRF protection via X-Requested-With header or verified Origin."""
+    """Verify CSRF protection with the X-Requested-With header or the Origin.
+
+    Args:
+        request: The incoming request.
+
+    Returns:
+        True when the header is present or the Origin matches this server.
+    """
     x_requested_with = request.headers.get("x-requested-with", "").lower()
     if x_requested_with == "xmlhttprequest":
         return True
 
     origin = request.headers.get("origin")
     if origin:
-        from urllib.parse import urlparse
-
         origin_clean = origin.rstrip("/").lower()
         parsed = urlparse(origin_clean)
         if parsed.scheme not in ("http", "https"):
@@ -257,7 +340,13 @@ def validate_csrf_request(request: Request) -> bool:
                 origin_host = extract_host_name(parsed.hostname)
                 if origin_host and origin_host == req_host:
                     return True
-        if settings.DEBUG and parsed.hostname in ("localhost", "127.0.0.1", "::1", "testserver", "test"):
+        if settings.DEBUG and parsed.hostname in (
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "testserver",
+            "test",
+        ):
             return True
 
     return False
@@ -267,13 +356,21 @@ async def get_optional_user(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> Optional[User]:
-    """Retrieve the authenticated user from a session cookie or API key.
-    
-    Returns None when unauthenticated.
+    """Read the authenticated user from a session cookie or an API key.
+
+    An API key header takes precedence over a session cookie. This way CLI
+    callers do not fail the CSRF check.
+
+    Args:
+        request: The incoming request.
+        db: The database session.
+
+    Returns:
+        The active user, or None when the request is not authenticated.
+
+    Raises:
+        HTTPException: 403 when a cookie-authenticated write fails the CSRF check.
     """
-    # Dual-auth precedence: API key headers intentionally take precedence over a
-    # session cookie so programmatic/CLI callers are not blocked by CSRF checks.
-    # 1. Check session cookie
     session_cookie = request.cookies.get(settings.SESSION_COOKIE_NAME)
     has_api_key = bool(
         request.headers.get("x-api-key")
@@ -295,16 +392,19 @@ async def get_optional_user(
                 )
                 user = result.scalar_one_or_none()
                 if user:
-                    # CSRF validation for state-changing requests authenticated via session cookie
+                    # Cookies travel with cross-site requests automatically.
+                    # Verify CSRF protection on every state-changing method.
                     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
                         if not validate_csrf_request(request):
                             raise HTTPException(
                                 status_code=status.HTTP_403_FORBIDDEN,
-                                detail="CSRF protection: X-Requested-With header required for state-changing cookie requests.",
+                                detail=(
+                                    "CSRF protection: X-Requested-With header "
+                                    "required for state-changing cookie requests."
+                                ),
                             )
                     return user
 
-    # 2. Check Authorization header or X-API-Key header
     api_key_header = request.headers.get("x-api-key")
     auth_header = request.headers.get("authorization")
 
@@ -321,10 +421,14 @@ async def get_optional_user(
         )
         api_key = result.scalar_one_or_none()
         if api_key:
-            # Batch last_used_at updates to reduce database write lock contention (F-14)
+            # Update `last_used_at` at most once per 60 seconds.
+            # This reduces database write-lock contention.
             now = datetime.now(timezone.utc)
             last_used = api_key.last_used_at
-            if not last_used or (now - (last_used if last_used.tzinfo else last_used.replace(tzinfo=timezone.utc))).total_seconds() >= 60.0:
+            if not last_used or (
+                now
+                - (last_used if last_used.tzinfo else last_used.replace(tzinfo=timezone.utc))
+            ).total_seconds() >= 60.0:
                 api_key.last_used_at = now
                 await db.commit()
 
@@ -339,7 +443,17 @@ async def get_optional_user(
 async def get_current_user(
     user: Optional[User] = Depends(get_optional_user),
 ) -> User:
-    """FastAPI dependency requiring an authenticated user."""
+    """Require an authenticated user as a FastAPI dependency.
+
+    Args:
+        user: The user from `get_optional_user`.
+
+    Returns:
+        The authenticated user.
+
+    Raises:
+        HTTPException: 401 when the request is not authenticated.
+    """
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -349,15 +463,24 @@ async def get_current_user(
     return user
 
 
-# --- Two-Factor Authentication (RFC 6238 TOTP) & Recovery Codes ---
+# --- Two-Factor Authentication (RFC 6238 TOTP) and Recovery Codes ---
+
 
 def create_2fa_pending_token(
     user_id: str, session_version: int, expiry_seconds: int = 300
 ) -> str:
-    """Create a short-lived HMAC token for the intermediate 2FA challenge state.
+    """Create a short-lived HMAC token for the intermediate 2FA challenge.
 
-    session_version is embedded so a pending challenge is refused after the
-    account's sessions were revoked (logout, 2FA enable/disable).
+    The token contains the session version. When the account sessions are
+    revoked (logout, 2FA enable or disable), the pending challenge fails.
+
+    Args:
+        user_id: The user ID to store in the `sub` claim.
+        session_version: The user session version.
+        expiry_seconds: Token lifetime in seconds.
+
+    Returns:
+        A string in the format `<base64url payload>.<hex signature>`.
     """
     payload = {
         "sub": user_id,
@@ -376,11 +499,17 @@ def create_2fa_pending_token(
 
 
 def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
-    """Verify a 2FA challenge token and return (user_id, session_version).
+    """Verify a 2FA challenge token.
 
-    Returns None when the token is invalid, expired, or missing the
-    session-version binding. Pre-upgrade tokens carry no version; their
-    5-minute TTL makes refusing them acceptable.
+    Tokens without a session version are rejected. Their 5-minute lifetime
+    makes this safe.
+
+    Args:
+        token: The token from `create_2fa_pending_token`.
+
+    Returns:
+        A tuple of (user ID, session version), or None when the token is
+        invalid, expired, or has no session version.
     """
     try:
         parts = token.split(".")
@@ -392,8 +521,7 @@ def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
             msg=b64.encode("utf-8"),
             digestmod=hashlib.sha256,
         ).hexdigest()
-        # Reject a signature that does not match the domain-separated key. The
-        # former root-key fallback accepted tokens signed with the raw secret.
+        # Reject a signature from any other key. Compare in constant time.
         if not secrets.compare_digest(sig, expected_sig):
             return None
         padding = "=" * (-len(b64) % 4)
@@ -404,8 +532,7 @@ def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
             return None
         sv = data.get("sv")
         if sv is None:
-            # Refuse tokens without the session-version binding outright, so
-            # no caller can authenticate a pre-binding legacy token.
+            # A token without the version binding cannot be revoked. Reject it.
             return None
         return data.get("sub"), int(sv)
     except Exception:
@@ -413,24 +540,44 @@ def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
 
 
 def generate_totp_secret() -> str:
-    """Generate a random 160-bit (20-byte) base32-encoded TOTP secret."""
+    """Create a random 160-bit (20-byte) base32 TOTP secret without padding."""
     raw_bytes = secrets.token_bytes(20)
     return base64.b32encode(raw_bytes).decode("utf-8").rstrip("=")
 
 
 def get_totp_uri(secret: str, email: str, issuer: str = "DeadHook") -> str:
-    """Construct an otpauth:// URI for authenticator applications."""
+    """Create an otpauth:// URI for authenticator applications.
+
+    Args:
+        secret: The base32 TOTP secret.
+        email: The account email shown in the authenticator.
+        issuer: The service name shown in the authenticator.
+
+    Returns:
+        The otpauth URI string.
+    """
     encoded_issuer = quote(issuer)
     encoded_email = quote(email)
-    return f"otpauth://totp/{encoded_issuer}:{encoded_email}?secret={secret}&issuer={encoded_issuer}&algorithm=SHA1&digits=6&period=30"
+    return (
+        f"otpauth://totp/{encoded_issuer}:{encoded_email}"
+        f"?secret={secret}&issuer={encoded_issuer}"
+        "&algorithm=SHA1&digits=6&period=30"
+    )
 
 
 def generate_totp_code(secret: str, time_step: Optional[int] = None) -> str:
-    """Compute standard RFC 6238 6-digit TOTP code for a time step."""
+    """Compute the RFC 6238 6-digit TOTP code for a time step.
+
+    Args:
+        secret: The base32 TOTP secret. Missing padding is added.
+        time_step: The 30-second step number. Defaults to the current step.
+
+    Returns:
+        The zero-padded 6-digit code.
+    """
     if time_step is None:
         time_step = int(time.time() // 30)
 
-    # Pad secret if padding is missing
     padded_secret = secret.upper()
     padding_needed = (-len(padded_secret)) % 8
     if padding_needed:
@@ -451,9 +598,17 @@ def verify_totp_code(
     drift: int = 1,
     last_used_step: Optional[int] = None,
 ) -> Tuple[bool, Optional[int]]:
-    """Verify a 6-digit code against a TOTP secret with drift tolerance and replay rejection.
+    """Verify a 6-digit TOTP code with clock drift and replay rejection.
 
-    Returns (is_valid, matched_step).
+    Args:
+        secret: The base32 TOTP secret.
+        code: The code that the user entered.
+        drift: The number of 30-second steps to accept before and after now.
+        last_used_step: The last accepted step. The function rejects this step
+            and all earlier steps.
+
+    Returns:
+        A tuple of (is valid, matched step). The step is None when invalid.
     """
     code_clean = code.strip()
     if len(code_clean) != 6 or not code_clean.isdigit():
@@ -462,6 +617,8 @@ def verify_totp_code(
     current_step = int(time.time() // 30)
     for offset in range(-drift, drift + 1):
         step = current_step + offset
+        # Replay rejection: a step that is not newer than the last used step
+        # means that the code was already accepted.
         if last_used_step is not None and step <= last_used_step:
             continue
         expected = generate_totp_code(secret, step)
@@ -471,12 +628,17 @@ def verify_totp_code(
 
 
 def _peppered_hash(secret_value: str) -> str:
-    """Compute keyed HMAC-SHA256 so a database dump cannot be brute-forced offline.
+    """Compute a keyed HMAC-SHA256 hash for OTPs and backup codes.
 
-    Uses a domain-separated subkey, not the raw SECRET_KEY. The raw key also
-    signs session tokens, so one leak would break every purpose at once. This
-    changes the digest: existing OTP and backup-code hashes no longer verify,
-    and users must re-enrol.
+    The key prevents offline brute force of a database dump. The function
+    uses a domain-separated subkey, not the raw `SECRET_KEY`, because the
+    raw key also signs session tokens.
+
+    Args:
+        secret_value: The code or token to hash. Surrounding whitespace is removed.
+
+    Returns:
+        The hex digest.
     """
     return hmac.new(
         _derive_auth_key("otp_pepper"),
@@ -486,7 +648,14 @@ def _peppered_hash(secret_value: str) -> str:
 
 
 def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
-    """Generate plaintext recovery codes (40-bit entropy) and their keyed HMAC-SHA256 hashes."""
+    """Create recovery codes (40-bit entropy) and their keyed hashes.
+
+    Args:
+        count: The number of codes to create.
+
+    Returns:
+        A tuple of (plaintext codes, hashed codes).
+    """
     plaintext_codes = []
     hashed_codes = []
     for _ in range(count):
@@ -499,12 +668,21 @@ def generate_backup_codes(count: int = 8) -> Tuple[List[str], List[str]]:
 
 
 def verify_and_consume_backup_code(user: User, code: str) -> bool:
-    """Verify an emergency backup code in constant time and consume it if valid."""
+    """Verify a backup code in constant time and delete it when valid.
+
+    Args:
+        user: The user that owns the backup codes.
+        code: The code that the user entered. Dashes are ignored.
+
+    Returns:
+        True when the code matched and was deleted from the user.
+    """
     cleaned = code.replace("-", "").strip().lower()
     code_hash = _peppered_hash(cleaned)
 
     existing_hashes = list(user.backup_codes)
     matched_idx: Optional[int] = None
+    # Compare against every hash without early exit to keep timing constant.
     for idx, stored_hash in enumerate(existing_hashes):
         if secrets.compare_digest(stored_hash, code_hash):
             matched_idx = idx
@@ -517,13 +695,14 @@ def verify_and_consume_backup_code(user: User, code: str) -> bool:
 
 # --- Passwordless Email One-Time PIN (OTP) ---
 
+
 def generate_email_otp() -> str:
-    """Generate a random 6-digit numeric PIN."""
+    """Create a random 6-digit numeric PIN."""
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
 def hash_otp_code(code: str) -> str:
-    """Compute keyed HMAC-SHA256 hash of a numeric PIN."""
+    """Compute the keyed HMAC-SHA256 hash of a numeric PIN."""
     return _peppered_hash(code)
 
 
@@ -534,8 +713,21 @@ async def create_email_otp(
     purpose: str = "login",
     ttl_minutes: int = 5,
 ) -> str:
-    """Generate and persist a 6-digit Email OTP with a 5-minute TTL."""
-    # Invalidate existing unused codes for this email and purpose
+    """Create and store a 6-digit email OTP.
+
+    The function marks all earlier unused codes for the same email and purpose
+    as used. The database stores only the hash.
+
+    Args:
+        session: The database session.
+        email: The recipient email address.
+        user_id: The owner user ID, if known.
+        purpose: The OTP purpose, for example `login`.
+        ttl_minutes: The code lifetime in minutes.
+
+    Returns:
+        The plaintext code. The caller must send it to the user.
+    """
     await session.execute(
         update(EmailOtp)
         .where(
@@ -563,8 +755,10 @@ async def create_email_otp(
     session.add(otp_record)
     await session.commit()
 
-    # Never log the plaintext OTP code; log only correlation metadata and a redacted address
-    masked_email = (email[:2] + "***@" + email.split("@", 1)[-1]) if "@" in email else "***"
+    # Never log the plaintext code. Log only the ID and a masked address.
+    masked_email = (
+        (email[:2] + "***@" + email.split("@", 1)[-1]) if "@" in email else "***"
+    )
     logger.info(
         f"[EMAIL OTP] Issued otp_id={otp_record.id} for {masked_email} "
         f"(purpose={purpose}, ttl={ttl_minutes}m)"
@@ -578,7 +772,19 @@ async def verify_email_otp(
     code: str,
     purpose: str = "login",
 ) -> Tuple[bool, Optional[User], str]:
-    """Verify an Email OTP against lockout limit and expiration without leaking account existence."""
+    """Verify an email OTP against the attempt limit and expiry.
+
+    Every failure returns the same error text. This prevents account enumeration.
+
+    Args:
+        session: The database session.
+        email: The email address that received the code.
+        code: The code that the user entered.
+        purpose: The OTP purpose, for example `login`.
+
+    Returns:
+        A tuple of (is valid, user, message). The user is None on failure.
+    """
     uniform_error = "Invalid or expired verification code."
     input_hash = hash_otp_code(code)
 
@@ -595,6 +801,7 @@ async def verify_email_otp(
     otp_record = res.scalars().first()
 
     if not otp_record:
+        # Run a dummy compare so response timing does not reveal a missing record.
         secrets.compare_digest(input_hash, _peppered_hash("000000"))
         return False, None, uniform_error
 
@@ -610,7 +817,8 @@ async def verify_email_otp(
         await session.commit()
         return False, None, uniform_error
 
-    # Atomic SQL increment to prevent race conditions on verification attempts
+    # Increment the attempt counter in SQL. Concurrent guesses cannot exceed
+    # the attempt limit, because the WHERE clause rechecks it.
     atomic_stmt = (
         update(EmailOtp)
         .where(
@@ -628,6 +836,8 @@ async def verify_email_otp(
     await session.refresh(otp_record)
 
     if secrets.compare_digest(otp_record.code_hash, input_hash):
+        # Atomic claim: only one concurrent request can set `is_used` to true.
+        # The other request gets rowcount 0 and fails.
         claim_res = await session.execute(
             update(EmailOtp)
             .where(
@@ -670,7 +880,13 @@ async def invalidate_email_otps(
     email: str,
     purpose: str,
 ) -> None:
-    """Mark unused OTP or action-token rows for an email and purpose as used."""
+    """Mark unused OTP or action-token rows for an email and purpose as used.
+
+    Args:
+        session: The database session.
+        email: The email address of the rows.
+        purpose: The OTP or action-token purpose.
+    """
     await session.execute(
         update(EmailOtp)
         .where(
@@ -691,7 +907,21 @@ async def create_email_action_token(
     purpose: str,
     ttl_minutes: int,
 ) -> str:
-    """Create a high-entropy single-use token stored hashed in email_otps."""
+    """Create a high-entropy single-use token and store its hash in email_otps.
+
+    The function marks earlier unused tokens for the same email and purpose
+    as used.
+
+    Args:
+        session: The database session.
+        user_id: The owner user ID.
+        email: The recipient email address.
+        purpose: The action-token purpose.
+        ttl_minutes: The token lifetime in minutes.
+
+    Returns:
+        The raw token. The caller must send it to the user.
+    """
     await session.execute(
         update(EmailOtp)
         .where(
@@ -719,7 +949,9 @@ async def create_email_action_token(
     session.add(record)
     await session.commit()
 
-    masked_email = (email[:2] + "***@" + email.split("@", 1)[-1]) if "@" in email else "***"
+    masked_email = (
+        (email[:2] + "***@" + email.split("@", 1)[-1]) if "@" in email else "***"
+    )
     logger.info(
         "[EMAIL TOKEN] Issued otp_id=%s for %s (purpose=%s, ttl=%sm)",
         record.id,
@@ -736,7 +968,16 @@ async def consume_email_action_token(
     token: str,
     purpose: str,
 ) -> Optional[User]:
-    """Claim a single-use action token atomically and return its active User."""
+    """Claim a single-use action token atomically and return its active user.
+
+    Args:
+        session: The database session.
+        token: The raw token from the email link.
+        purpose: The action-token purpose.
+
+    Returns:
+        The active user, or None when the token is invalid, used, or expired.
+    """
     cleaned = token.strip()
     if not cleaned or len(cleaned) > 256:
         return None
@@ -765,6 +1006,7 @@ async def consume_email_action_token(
         await session.commit()
         return None
 
+    # Atomic claim: the WHERE clause lets only one concurrent request win.
     claim_stmt = (
         update(EmailOtp)
         .where(

@@ -1,3 +1,5 @@
+"""WebSocket routes for CLI webhook tunnels and live dashboard event streams."""
+
 import json
 import logging
 from datetime import datetime, timezone
@@ -21,7 +23,16 @@ router = APIRouter(tags=["Tunnel"])
 
 
 def _origin_parts(url: str) -> tuple[str, str, int]:
+    """Extract normalized scheme, host, and port from a URL.
+
+    Args:
+        url: Raw HTTP or WebSocket origin URL.
+
+    Returns:
+        tuple[str, str, int]: Lowercased `(scheme, host, port)` tuple.
+    """
     from urllib.parse import urlparse
+
     parsed = urlparse(url.rstrip("/").lower())
     scheme = parsed.scheme
     host = (parsed.hostname or "").lower()
@@ -30,10 +41,17 @@ def _origin_parts(url: str) -> tuple[str, str, int]:
 
 
 def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
-    """Validates origin header against application BASE_URL to prevent CSWSH attacks."""
+    """Verify the WebSocket Origin header against allowed application hosts.
+
+    Args:
+        websocket: Incoming WebSocket connection.
+
+    Returns:
+        bool: True when the origin is valid or omitted by a non-browser client.
+    """
     origin = websocket.headers.get("origin")
     if not origin:
-        # Non-browser clients (CLI tools, tests) do not send Origin header
+        # Allow non-browser clients (such as CLI tools) that omit the Origin header.
         return True
 
     origin_clean = origin.rstrip("/").lower()
@@ -43,6 +61,7 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
         return True
 
     from urllib.parse import urlparse
+
     parsed = urlparse(origin_clean)
     origin_tuple = _origin_parts(origin_clean)
     base_tuple = _origin_parts(base_clean)
@@ -50,13 +69,18 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
     if not settings.DEBUG and origin_tuple == base_tuple:
         return True
 
+    # Trust X-Forwarded-Host only when the peer IP is a configured trusted proxy.
     host_header = None
     peer_host = websocket.client.host if websocket.client else ""
     if settings.TRUST_PROXY_HEADERS and peer_host and _is_trusted_proxy(peer_host):
-        host_header = websocket.headers.get("x-forwarded-host") or websocket.headers.get("host")
+        host_header = (
+            websocket.headers.get("x-forwarded-host")
+            or websocket.headers.get("host")
+        )
     else:
         host_header = websocket.headers.get("host")
 
+    # Prevent CSWSH by matching the Origin host against the validated request host.
     if host_header:
         req_host = extract_host_name(host_header)
         if req_host and is_allowed_host(host_header):
@@ -72,8 +96,18 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
     return False
 
 
-async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Optional[User]:
-    """Authenticate a WebSocket connection using API key header, auth header, or session cookie."""
+async def _authenticate_websocket(
+    websocket: WebSocket, db: AsyncSession
+) -> Optional[User]:
+    """Authenticate a WebSocket client using an API key or session cookie.
+
+    Args:
+        websocket: Incoming WebSocket connection.
+        db: Async database session.
+
+    Returns:
+        Optional[User]: Active `User` record when authentication succeeds, or `None`.
+    """
     secret_key: Optional[str] = None
     api_key_header = websocket.headers.get("x-api-key")
     auth_header = websocket.headers.get("authorization")
@@ -81,8 +115,12 @@ async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Opt
         secret_key = api_key_header
     elif auth_header and auth_header.lower().startswith("bearer "):
         secret_key = auth_header[7:].strip()
+    # Accept query-string credentials only in DEBUG mode.
     elif settings.DEBUG:
-        secret_key = websocket.query_params.get("api_key") or websocket.query_params.get("token")
+        secret_key = (
+            websocket.query_params.get("api_key")
+            or websocket.query_params.get("token")
+        )
 
     if not secret_key:
         session_cookie = websocket.cookies.get(settings.SESSION_COOKIE_NAME)
@@ -103,17 +141,33 @@ async def _authenticate_websocket(websocket: WebSocket, db: AsyncSession) -> Opt
     if secret_key:
         key_hash = hash_api_key(secret_key)
         result = await db.execute(
-            select(ApiKey).where(ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True))
+            select(ApiKey).where(
+                ApiKey.key_hash == key_hash, ApiKey.is_active.is_(True)
+            )
         )
         api_key = result.scalar_one_or_none()
         if api_key:
             now = datetime.now(timezone.utc)
             last_used = api_key.last_used_at
-            if not last_used or (now - (last_used if last_used.tzinfo else last_used.replace(tzinfo=timezone.utc))).total_seconds() >= 60.0:
+            # Throttle last_used_at writes to once per 60 seconds to reduce DB load.
+            if (
+                not last_used
+                or (
+                    now
+                    - (
+                        last_used
+                        if last_used.tzinfo
+                        else last_used.replace(tzinfo=timezone.utc)
+                    )
+                ).total_seconds()
+                >= 60.0
+            ):
                 api_key.last_used_at = now
                 await db.commit()
             user_res = await db.execute(
-                select(User).where(User.id == api_key.user_id, User.is_active.is_(True))
+                select(User).where(
+                    User.id == api_key.user_id, User.is_active.is_(True)
+                )
             )
             return user_res.scalar_one_or_none()
 
@@ -125,13 +179,15 @@ async def websocket_tunnel_endpoint(
     websocket: WebSocket,
     endpoint_identifier: str,
 ):
-    """Developer WebSocket tunnel gateway.
-    
-    Accepts live connections from the DeadHook CLI to route incoming webhooks
-    directly to local development targets.
+    """Stream incoming webhooks to a connected CLI tunnel client.
+
+    Args:
+        websocket: Incoming WebSocket connection from the CLI client.
+        endpoint_identifier: Target endpoint ID or slug.
     """
     await websocket.accept()
 
+    # Reject cross-origin browser connections before reading credentials.
     if not _is_valid_websocket_origin(websocket):
         await websocket.close(
             code=status.WS_1008_POLICY_VIOLATION,
@@ -143,7 +199,7 @@ async def websocket_tunnel_endpoint(
     if mode not in ("forward", "monitor"):
         mode = "forward"
 
-    # Authenticate and resolve endpoint with scoped DB session
+    # Authenticate the client and verify endpoint ownership in a scoped session.
     endpoint_id: Optional[str] = None
     endpoint_slug: Optional[str] = None
 
@@ -152,13 +208,16 @@ async def websocket_tunnel_endpoint(
         if not user:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
-                reason="Authentication required. Provide a valid API key or session cookie.",
+                reason=(
+                    "Authentication required. Provide a valid API key or session cookie."
+                ),
             )
             return
 
         result = await db.execute(
             select(Endpoint).where(
-                (Endpoint.id == endpoint_identifier) | (Endpoint.slug == endpoint_identifier),
+                (Endpoint.id == endpoint_identifier)
+                | (Endpoint.slug == endpoint_identifier),
                 Endpoint.is_active.is_(True),
             )
         )
@@ -174,7 +233,7 @@ async def websocket_tunnel_endpoint(
         endpoint_id = endpoint.id
         endpoint_slug = endpoint.slug
 
-    # Register client with in-memory tunnel manager
+    # Register the client with the in-memory tunnel manager.
     try:
         client_id = await tunnel_manager.register_client(
             endpoint_id=endpoint_id,
@@ -189,7 +248,7 @@ async def websocket_tunnel_endpoint(
         )
         return
 
-    # Send confirmation frame
+    # Send the initial handshake confirmation frame.
     connected_frame = {
         "type": "connected",
         "client_id": client_id,
@@ -200,7 +259,7 @@ async def websocket_tunnel_endpoint(
     }
     await websocket.send_text(json.dumps(connected_frame))
 
-    # Process incoming frames until disconnect
+    # Read incoming frames until the client disconnects.
     try:
         while True:
             raw_text = await websocket.receive_text()
@@ -220,13 +279,14 @@ async def websocket_tunnel_endpoint(
 
 @router.websocket("/api/ws/events")
 async def websocket_dashboard_events(websocket: WebSocket):
-    """Real-time event stream for web dashboard users.
-    
-    Streams live incoming events, delivery attempt updates, and status changes
-    to the active dashboard console without requiring browser polling.
+    """Stream real-time webhook events and delivery updates to dashboard clients.
+
+    Args:
+        websocket: Incoming WebSocket connection from the browser dashboard.
     """
     await websocket.accept()
 
+    # Reject cross-origin browser connections before reading credentials.
     if not _is_valid_websocket_origin(websocket):
         await websocket.close(
             code=status.WS_1008_POLICY_VIOLATION,
@@ -240,7 +300,9 @@ async def websocket_dashboard_events(websocket: WebSocket):
         if not user:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
-                reason="Authentication required. Provide a valid session cookie or API key.",
+                reason=(
+                    "Authentication required. Provide a valid session cookie or API key."
+                ),
             )
             return
         user_id = user.id
@@ -254,7 +316,7 @@ async def websocket_dashboard_events(websocket: WebSocket):
         )
         return
 
-    # Send handshake confirmation frame
+    # Send the initial stream handshake confirmation frame.
     connected_frame = {
         "type": "stream_connected",
         "client_id": client_id,

@@ -1,3 +1,12 @@
+"""Define SQLAlchemy ORM models for DeadHook tables and encrypted fields.
+
+This module declares tables for users, API keys, OAuth accounts, email OTPs,
+endpoints, fan-out destinations, events, delivery attempts, and schema drift.
+`WebhookEvent` uses a composite primary key `(id, created_at)` to support
+monthly range partitioning on PostgreSQL. `DeliveryAttempt` references both
+key columns so partition deletes cascade cleanly.
+"""
+
 import enum
 import json
 import logging
@@ -24,6 +33,11 @@ from app.database import Base
 
 
 def utcnow() -> datetime:
+    """Return the current timezone-aware UTC timestamp.
+
+    Returns:
+        Current UTC datetime with timezone info set to `timezone.utc`.
+    """
     return datetime.now(timezone.utc)
 
 
@@ -31,22 +45,44 @@ logger = logging.getLogger(__name__)
 
 
 def generate_id(prefix: str) -> str:
+    """Create a prefixed unique identifier using 16 random hex characters.
+
+    Args:
+        prefix: Short entity prefix such as `usr`, `ep`, or `evt`.
+
+    Returns:
+        Prefixed identifier formatted as `<prefix>_<16-hex-chars>`.
+    """
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
 
 
 def _encrypt_utf8(value: str) -> bytes:
-    """Encrypts a UTF-8 string value for storage in a binary column."""
+    """Encrypt a UTF-8 string for storage in a binary column.
+
+    Args:
+        value: Plaintext string to encrypt.
+
+    Returns:
+        Encrypted byte payload ready for database storage.
+    """
     from app.services.crypto import encrypt_payload
 
     return encrypt_payload(value.encode("utf-8"))
 
 
 def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
-    """Decrypts and decodes a stored value. Returns None on failure, with a log.
+    """Decrypt and decode a stored UTF-8 value.
 
-    PayloadIntegrityError means the ciphertext failed authentication (a key
-    change or tampering) and is logged critical. UnicodeDecodeError means the
-    plaintext is not valid UTF-8 and is logged warning.
+    This helper logs a critical error on `PayloadIntegrityError` and a warning
+    on `UnicodeDecodeError`. Both failure paths return `None` instead of
+    returning raw ciphertext.
+
+    Args:
+        blob: Encrypted bytes read from a binary column, or `None`.
+        what: Context label included in error log entries.
+
+    Returns:
+        Decoded UTF-8 string, or `None` when empty or unreadable.
     """
     if not blob:
         return None
@@ -66,17 +102,31 @@ def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
 
 
 def _encrypt_json(value: Any) -> bytes:
-    """Serializes a value to JSON and encrypts it for storage in a binary column."""
+    """Serialize a Python object to JSON and encrypt the bytes.
+
+    Args:
+        value: JSON-serializable object to store in a binary column.
+
+    Returns:
+        Encrypted UTF-8 JSON bytes.
+    """
     from app.services.crypto import encrypt_payload
 
     return encrypt_payload(json.dumps(value).encode("utf-8"))
 
 
 def _decrypt_json(blob: Optional[bytes], *, what: str) -> Any:
-    """Decrypts and parses a stored JSON value. Returns None on failure, with a log.
+    """Decrypt and parse a stored JSON value.
 
-    PayloadIntegrityError is logged critical. Unicode and JSON decode errors
-    are logged warning.
+    This helper logs a critical error on `PayloadIntegrityError` and a warning
+    on UTF-8 or JSON parse errors.
+
+    Args:
+        blob: Encrypted JSON bytes read from a binary column, or `None`.
+        what: Context label included in error log entries.
+
+    Returns:
+        Parsed JSON value, or `None` when empty or unreadable.
     """
     if not blob:
         return None
@@ -96,19 +146,16 @@ def _decrypt_json(blob: Optional[bytes], *, what: str) -> Any:
 
 
 class _OutboundTargetMixin:
-    """Shared accessors for outbound targets (Endpoint, EndpointDestination).
+    """Provide shared encrypted field accessors for outbound webhook targets.
 
-    Carries only the duplicated property and setter code. The encrypted
-    columns stay declared on each mapped class so CREATE TABLE column order
-    is unchanged.
+    `Endpoint` and `EndpointDestination` inherit these properties and setters.
+    Each concrete model declares its own columns to preserve table column
+    order across migrations.
     """
 
     if TYPE_CHECKING:
-        # Column attributes each concrete mapped class declares. Annotations
-        # under TYPE_CHECKING never reach SQLAlchemy declarative, so they add
-        # no columns; they only satisfy the type checker. The annotations use
-        # the same Mapped[...] types as the mapped classes so variable
-        # override invariance holds.
+        # Declare column stubs only for static analysis so SQLAlchemy does not
+        # add duplicate mapped columns on concrete subclasses.
         id: Mapped[str]
         custom_headers_encrypted: Mapped[Optional[bytes]]
         transformation_rules: Mapped[Optional[str]]
@@ -116,7 +163,11 @@ class _OutboundTargetMixin:
 
     @property
     def custom_headers(self) -> Dict[str, str]:
-        """Returns the decrypted custom outbound headers dictionary."""
+        """Decrypt and return the custom outbound headers mapping.
+
+        Returns:
+            Decrypted header dictionary, or an empty dictionary on failure.
+        """
         data = _decrypt_json(
             self.custom_headers_encrypted,
             what=f"Custom headers for {type(self).__name__} {self.id}",
@@ -124,22 +175,38 @@ class _OutboundTargetMixin:
         return data if data is not None else {}
 
     def decrypt_custom_headers_strict(self) -> Dict[str, str]:
-        """Decrypt custom_headers, raising PayloadIntegrityError if non-empty blob fails to decrypt."""
+        """Decrypt custom outbound headers and fail closed on corruption.
+
+        Returns:
+            Decrypted header dictionary, or an empty dictionary when unset.
+
+        Raises:
+            PayloadIntegrityError: If stored ciphertext fails decryption or
+                does not decode to a dictionary.
+        """
         if not self.custom_headers_encrypted:
             return {}
         data = _decrypt_json(
             self.custom_headers_encrypted,
             what=f"Custom headers for {type(self).__name__} {self.id}",
         )
+        # Fail closed when configured headers cannot decrypt so callers do not
+        # send requests without required authentication headers.
         if data is None or not isinstance(data, dict):
             from app.services.crypto import PayloadIntegrityError
+
             raise PayloadIntegrityError(
-                f"Custom headers for {type(self).__name__} {self.id} failed integrity check"
+                f"Custom headers for {type(self).__name__} {self.id} "
+                "failed integrity check"
             )
         return data
 
     def set_custom_headers(self, headers: Optional[Dict[str, str]]) -> None:
-        """Encrypts and stores custom headers dictionary."""
+        """Encrypt and store custom outbound headers.
+
+        Args:
+            headers: Header mapping to store, or `None`/empty to clear it.
+        """
         if not headers:
             self.custom_headers_encrypted = None
             return
@@ -147,7 +214,12 @@ class _OutboundTargetMixin:
 
     @property
     def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
-        """Returns the parsed transformation rules list."""
+        """Parse and return the stored payload transformation rules.
+
+        Returns:
+            List of transformation rule dictionaries, or `None` when unset or
+            invalid.
+        """
         if not self.transformation_rules:
             return None
         try:
@@ -161,7 +233,11 @@ class _OutboundTargetMixin:
             return None
 
     def set_transformation_rules(self, rules: Optional[List[Dict[str, Any]]]) -> None:
-        """Serializes and sets transformation rules."""
+        """Serialize and store payload transformation rules as JSON.
+
+        Args:
+            rules: Rule list to store, or `None`/empty to clear stored rules.
+        """
         if not rules:
             self.transformation_rules = None
             return
@@ -169,7 +245,11 @@ class _OutboundTargetMixin:
 
     @property
     def mtls_private_key(self) -> Optional[str]:
-        """Decrypts and returns the mTLS client private key PEM."""
+        """Decrypt and return the mTLS client private key in PEM format.
+
+        Returns:
+            PEM-encoded private key string, or `None` when unset or unreadable.
+        """
         return _decrypt_utf8(
             self.mtls_private_key_encrypted,
             what=f"mTLS private key for {type(self).__name__} {self.id}",
@@ -177,7 +257,11 @@ class _OutboundTargetMixin:
 
     @mtls_private_key.setter
     def mtls_private_key(self, val: Optional[str]) -> None:
-        """Encrypts and stores the mTLS client private key PEM."""
+        """Encrypt and store the mTLS client private key in PEM format.
+
+        Args:
+            val: PEM-encoded private key string, or blank/`None` to clear it.
+        """
         if not val or not val.strip():
             self.mtls_private_key_encrypted = None
             return
@@ -185,6 +269,11 @@ class _OutboundTargetMixin:
 
 
 class EventStatus(str, enum.Enum):
+    """Define lifecycle states for a stored webhook event.
+
+    Values stay lowercase to match the PostgreSQL `eventstatus` native enum.
+    """
+
     PENDING = "pending"
     DELIVERED = "delivered"
     RETRYING = "retrying"
@@ -194,29 +283,76 @@ class EventStatus(str, enum.Enum):
 
 
 class User(Base):
+    """Represent a registered account with billing and two-factor state.
+
+    Each user owns endpoints, API keys, and linked OAuth accounts. Encrypted
+    columns store active and pending TOTP secrets and hashed backup codes.
+    """
+
     __tablename__ = "users"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("usr"))
-    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("usr"),
+    )
+    email: Mapped[str] = mapped_column(
+        String(255),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
     hashed_password: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     full_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     plan: Mapped[str] = mapped_column(String(32), default="free")
-    stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    stripe_subscription_id: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
     subscription_status: Mapped[str] = mapped_column(String(50), default="active")
     session_version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
-    is_totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    totp_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
-    backup_codes_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
-    totp_secret_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
-    backup_codes_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    is_totp_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
+    totp_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
+    backup_codes_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
+    totp_secret_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
+    backup_codes_pending_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
     totp_last_used_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
+    )
 
-    # Relationships
     endpoints: Mapped[List["Endpoint"]] = relationship(
         "Endpoint",
         back_populates="user",
@@ -235,12 +371,23 @@ class User(Base):
 
     @property
     def totp_secret(self) -> Optional[str]:
-        """Decrypts and returns the TOTP base32 secret."""
-        return _decrypt_utf8(self.totp_secret_encrypted, what=f"TOTP secret for user {self.id}")
+        """Decrypt and return the active TOTP base32 secret.
+
+        Returns:
+            Base32 secret string, or `None` when unset or unreadable.
+        """
+        return _decrypt_utf8(
+            self.totp_secret_encrypted,
+            what=f"TOTP secret for user {self.id}",
+        )
 
     @totp_secret.setter
     def totp_secret(self, val: Optional[str]) -> None:
-        """Encrypts and stores the TOTP secret."""
+        """Encrypt and store the active TOTP base32 secret.
+
+        Args:
+            val: Base32 secret string, or `None`/empty to clear it.
+        """
         if not val:
             self.totp_secret_encrypted = None
             return
@@ -248,12 +395,24 @@ class User(Base):
 
     @property
     def backup_codes(self) -> List[str]:
-        """Decrypts and returns the list of hashed backup codes."""
-        codes = _decrypt_json(self.backup_codes_encrypted, what=f"Backup codes for user {self.id}")
+        """Decrypt and return the active hashed backup codes.
+
+        Returns:
+            List of hashed backup codes, or an empty list when unset or
+            unreadable.
+        """
+        codes = _decrypt_json(
+            self.backup_codes_encrypted,
+            what=f"Backup codes for user {self.id}",
+        )
         return codes if codes is not None else []
 
     def set_backup_codes(self, codes: Optional[List[str]]) -> None:
-        """Encrypts and stores the list of hashed backup codes."""
+        """Encrypt and store the active hashed backup codes.
+
+        Args:
+            codes: Hashed backup codes to store, or `None`/empty to clear them.
+        """
         if not codes:
             self.backup_codes_encrypted = None
             return
@@ -261,14 +420,23 @@ class User(Base):
 
     @property
     def totp_secret_pending(self) -> Optional[str]:
-        """Decrypts and returns the pending TOTP secret generated during setup."""
+        """Decrypt and return the pending TOTP secret created during setup.
+
+        Returns:
+            Pending base32 secret string, or `None` when unset or unreadable.
+        """
         return _decrypt_utf8(
-            self.totp_secret_pending_encrypted, what=f"Pending TOTP secret for user {self.id}"
+            self.totp_secret_pending_encrypted,
+            what=f"Pending TOTP secret for user {self.id}",
         )
 
     @totp_secret_pending.setter
     def totp_secret_pending(self, val: Optional[str]) -> None:
-        """Encrypts and stores the pending TOTP secret."""
+        """Encrypt and store the pending TOTP secret.
+
+        Args:
+            val: Pending base32 secret string, or `None`/empty to clear it.
+        """
         if not val:
             self.totp_secret_pending_encrypted = None
             return
@@ -276,14 +444,24 @@ class User(Base):
 
     @property
     def pending_backup_codes(self) -> List[str]:
-        """Decrypts and returns the pending hashed backup codes generated during setup."""
+        """Decrypt and return pending hashed backup codes created during setup.
+
+        Returns:
+            List of pending hashed backup codes, or an empty list when unset
+            or unreadable.
+        """
         codes = _decrypt_json(
-            self.backup_codes_pending_encrypted, what=f"Pending backup codes for user {self.id}"
+            self.backup_codes_pending_encrypted,
+            what=f"Pending backup codes for user {self.id}",
         )
         return codes if codes is not None else []
 
     def set_pending_backup_codes(self, codes: Optional[List[str]]) -> None:
-        """Encrypts and stores the pending hashed backup codes."""
+        """Encrypt and store the pending hashed backup codes.
+
+        Args:
+            codes: Pending hashed backup codes, or `None`/empty to clear them.
+        """
         if not codes:
             self.backup_codes_pending_encrypted = None
             return
@@ -291,9 +469,19 @@ class User(Base):
 
 
 class ApiKey(Base):
+    """Represent a hashed bearer credential owned by a user.
+
+    DeadHook stores only the SHA-256 hash and a display prefix so the raw API
+    key never appears in the database.
+    """
+
     __tablename__ = "api_keys"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("key"))
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("key"),
+    )
     user_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -301,20 +489,41 @@ class ApiKey(Base):
         nullable=False,
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    key_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    key_hash: Mapped[str] = mapped_column(
+        String(64),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
     key_prefix: Mapped[str] = mapped_column(String(16), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
-    # Relationships
     user: Mapped["User"] = relationship("User", back_populates="api_keys")
 
 
 class Endpoint(_OutboundTargetMixin, Base):
+    """Represent a registered inbound webhook endpoint and its delivery policy.
+
+    An endpoint receives requests on a unique token path and verifies optional
+    provider signatures. It then applies filters and deduplication before
+    sending events to its primary target URL or fan-out destinations.
+    """
+
     __tablename__ = "endpoints"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("ep"))
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("ep"),
+    )
     user_id: Mapped[Optional[str]] = mapped_column(
         String(36),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -322,39 +531,114 @@ class Endpoint(_OutboundTargetMixin, Base):
         nullable=True,
     )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
-    slug: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    slug: Mapped[str] = mapped_column(
+        String(100),
+        unique=True,
+        index=True,
+        nullable=False,
+    )
     target_url: Mapped[str] = mapped_column(String(2048), nullable=False)
-    secret_token: Mapped[str] = mapped_column(String(64), unique=True, index=True, default=lambda: uuid.uuid4().hex)
-    signing_secret: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, default=lambda: uuid.uuid4().hex)
+    secret_token: Mapped[str] = mapped_column(
+        String(64),
+        unique=True,
+        index=True,
+        default=lambda: uuid.uuid4().hex,
+    )
+    signing_secret: Mapped[Optional[str]] = mapped_column(
+        String(64),
+        nullable=True,
+        default=lambda: uuid.uuid4().hex,
+    )
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     max_retries: Mapped[int] = mapped_column(Integer, default=5)
     timeout_sec: Mapped[float] = mapped_column(Float, default=10.0)
-    rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
-    rate_limit_burst: Mapped[int] = mapped_column(Integer, default=10, server_default="10")
-    provider: Mapped[str] = mapped_column(String(32), default="generic", server_default="generic")
-    provider_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    rate_limit_per_minute: Mapped[int] = mapped_column(
+        Integer,
+        default=60,
+        server_default="60",
+    )
+    rate_limit_burst: Mapped[int] = mapped_column(
+        Integer,
+        default=10,
+        server_default="10",
+    )
+    provider: Mapped[str] = mapped_column(
+        String(32),
+        default="generic",
+        server_default="generic",
+    )
+    provider_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
     filter_events_include: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     filter_events_exclude: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    retention_days_delivered: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    retention_days_dead_letter: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    archive_cold_storage: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
-    custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    retention_days_delivered: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    retention_days_dead_letter: Mapped[Optional[int]] = mapped_column(
+        Integer,
+        nullable=True,
+    )
+    archive_cold_storage: Mapped[Optional[bool]] = mapped_column(
+        Boolean,
+        nullable=True,
+    )
+    custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
     transformation_rules: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    mtls_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    mtls_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
     mtls_certificate_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
     mtls_ca_cert_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    egress_proxy_url_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    deduplication_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    deduplication_window_sec: Mapped[int] = mapped_column(Integer, default=300, server_default="300")
-    deduplication_header: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
-    deduplication_json_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    deduplication_use_payload_hash: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    egress_proxy_url_encrypted: Mapped[Optional[str]] = mapped_column(
+        Text,
+        nullable=True,
+    )
+    deduplication_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
+    deduplication_window_sec: Mapped[int] = mapped_column(
+        Integer,
+        default=300,
+        server_default="300",
+    )
+    deduplication_header: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+    deduplication_json_path: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+    deduplication_use_payload_hash: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
+    )
 
-    # Relationships
     user: Mapped[Optional["User"]] = relationship("User", back_populates="endpoints")
     destinations: Mapped[List["EndpointDestination"]] = relationship(
         "EndpointDestination",
@@ -372,16 +656,24 @@ class Endpoint(_OutboundTargetMixin, Base):
 
     @property
     def provider_secret_configured(self) -> bool:
-        """True when a secret is stored, whether or not it can be decrypted."""
+        """Return whether an encrypted provider secret is stored.
+
+        Returns:
+            `True` when `provider_secret_encrypted` is non-empty, even if
+            decryption fails.
+        """
         return bool(self.provider_secret_encrypted)
 
     @property
     def provider_secret(self) -> Optional[str]:
-        """Decrypts and returns the provider signing secret.
+        """Decrypt and return the provider signing secret.
 
-        A legacy plaintext value returns as written. A value that fails
-        authentication returns None and logs a critical error. The raw
-        ciphertext is never returned as a secret.
+        Legacy plaintext values return as stored. Values that fail
+        authentication log a critical error and return `None` instead of raw
+        ciphertext.
+
+        Returns:
+            Provider signing secret string, or `None` when unset or unreadable.
         """
         return _decrypt_utf8(
             self.provider_secret_encrypted,
@@ -390,35 +682,60 @@ class Endpoint(_OutboundTargetMixin, Base):
 
     @provider_secret.setter
     def provider_secret(self, val: Optional[str]) -> None:
-        """Encrypts and stores the provider signing secret."""
+        """Encrypt and store the provider signing secret.
+
+        Args:
+            val: Provider signing secret string, or `None`/empty to clear it.
+        """
         if not val:
             self.provider_secret_encrypted = None
             return
         from app.services.crypto import encrypt_payload
+
         self.provider_secret_encrypted = encrypt_payload(val.encode("utf-8"))
 
     @property
     def egress_proxy_url(self) -> Optional[str]:
-        """Decrypts and returns the egress proxy URL."""
+        """Decrypt and return the egress proxy URL.
+
+        Returns:
+            Decrypted proxy URL string, or `None` when unset.
+        """
         if not self.egress_proxy_url_encrypted:
             return None
         from app.services.crypto import decrypt_value
+
         return decrypt_value(self.egress_proxy_url_encrypted)
 
     @egress_proxy_url.setter
     def egress_proxy_url(self, val: Optional[str]) -> None:
-        """Encrypts and stores the egress proxy URL."""
+        """Encrypt and store the egress proxy URL.
+
+        Args:
+            val: Proxy URL string, or blank/`None` to clear it.
+        """
         if not val or not val.strip():
             self.egress_proxy_url_encrypted = None
             return
         from app.services.crypto import encrypt_value
+
         self.egress_proxy_url_encrypted = encrypt_value(val.strip())
 
 
 class EndpointDestination(_OutboundTargetMixin, Base):
+    """Represent a fan-out delivery destination attached to an endpoint.
+
+    Each destination defines its own target URL, custom headers, payload
+    transformation rules, and optional mTLS credentials.
+    """
+
     __tablename__ = "endpoint_destinations"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("dst"))
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("dst"),
+    )
     endpoint_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("endpoints.id", ondelete="CASCADE"),
@@ -428,17 +745,36 @@ class EndpointDestination(_OutboundTargetMixin, Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     target_url: Mapped[str] = mapped_column(String(2048), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    custom_headers_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
     transformation_rules: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    mtls_enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    mtls_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
     mtls_certificate_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
+    mtls_private_key_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
+    )
     mtls_ca_cert_pem: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
+    )
 
-    # Relationships
-    endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="destinations")
+    endpoint: Mapped["Endpoint"] = relationship(
+        "Endpoint",
+        back_populates="destinations",
+    )
     events: Mapped[List["WebhookEvent"]] = relationship(
         "WebhookEvent",
         back_populates="destination",
@@ -446,9 +782,22 @@ class EndpointDestination(_OutboundTargetMixin, Base):
 
 
 class WebhookEvent(Base):
+    """Represent a buffered webhook event and its delivery lifecycle state.
+
+    This table uses a composite primary key `(id, created_at)` so PostgreSQL
+    can range-partition rows by month. `raw_payload` stores original bytes (or
+    their AES-256-GCM ciphertext) to prevent JSON re-serialization drift.
+    """
+
     __tablename__ = "webhook_events"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("evt"))
+    # Part of the composite primary key `(id, created_at)` for monthly
+    # range partitioning on PostgreSQL.
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("evt"),
+    )
     endpoint_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("endpoints.id", ondelete="CASCADE"),
@@ -461,7 +810,10 @@ class WebhookEvent(Base):
         nullable=True,
         index=True,
     )
-    destination_name: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    destination_name: Mapped[Optional[str]] = mapped_column(
+        String(100),
+        nullable=True,
+    )
     parent_event_id: Mapped[Optional[str]] = mapped_column(
         String(36),
         nullable=True,
@@ -474,6 +826,8 @@ class WebhookEvent(Base):
     query_params: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict)
     source_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
 
+    # Serialize enum values in lowercase to match the PostgreSQL
+    # `eventstatus` type instead of SQLAlchemy's default member-name casing.
     status: Mapped[EventStatus] = mapped_column(
         SAEnum(
             EventStatus,
@@ -487,29 +841,64 @@ class WebhookEvent(Base):
         nullable=False,
     )
     attempts_count: Mapped[int] = mapped_column(Integer, default=0)
-    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     manual_replay_count: Mapped[int] = mapped_column(Integer, default=0)
-    idempotency_key: Mapped[Optional[str]] = mapped_column(String(255), nullable=True, index=True)
-    is_duplicate: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    schema_analyzed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
+        index=True,
+    )
+    is_duplicate: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
+    schema_analyzed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True, default=utcnow, index=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    # Partition key paired with `id` in the composite primary key so
+    # PostgreSQL routes inserts and retention deletes to monthly partitions.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        primary_key=True,
+        default=utcnow,
+        index=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        onupdate=utcnow,
+    )
 
     def __init__(self, **kwargs):
+        """Create the event and assign `created_at` before database flush.
+
+        Assigning `created_at` eagerly supplies the full composite primary key
+        `(id, created_at)` before SQLAlchemy flushes the row.
+
+        Args:
+            **kwargs: Column and relationship values for the event.
+        """
         if "created_at" not in kwargs or kwargs["created_at"] is None:
             kwargs["created_at"] = utcnow()
         super().__init__(**kwargs)
 
-    # Relationships
     endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="events")
     destination: Mapped[Optional["EndpointDestination"]] = relationship(
         "EndpointDestination",
         back_populates="events",
         lazy="selectin",
     )
+    # Join fan-out rows without a DB FK because PostgreSQL requires the full
+    # composite key `(id, created_at)` for foreign keys.
     parent_event: Mapped[Optional["WebhookEvent"]] = relationship(
         "WebhookEvent",
         remote_side="WebhookEvent.id",
@@ -532,8 +921,14 @@ class WebhookEvent(Base):
 
     @property
     def decrypted_payload(self) -> bytes:
-        """Returns the decrypted payload bytes."""
+        """Decrypt and return the raw payload bytes.
+
+        Returns:
+            Decrypted payload bytes, or an error placeholder on integrity
+            failure.
+        """
         from app.services.crypto import decrypt_payload, PayloadIntegrityError
+
         try:
             return decrypt_payload(self.raw_payload)
         except PayloadIntegrityError:
@@ -541,7 +936,11 @@ class WebhookEvent(Base):
 
     @property
     def payload_text(self) -> str:
-        """Returns the payload as decoded text for dashboard previews (decrypting if stored encrypted)."""
+        """Decode the decrypted payload as UTF-8 text for UI display.
+
+        Returns:
+            UTF-8 payload text, or a byte-length placeholder for binary bodies.
+        """
         decrypted = self.decrypted_payload
         try:
             return decrypted.decode("utf-8")
@@ -550,17 +949,36 @@ class WebhookEvent(Base):
 
     @property
     def provider(self) -> str:
-        """Determines the provider from the endpoint setting or headers."""
-        if self.endpoint and self.endpoint.provider and self.endpoint.provider != "generic":
+        """Identify the webhook provider from the endpoint setting or headers.
+
+        Returns:
+            Normalized provider identifier such as `stripe`, `github`, or
+            `generic`.
+        """
+        if (
+            self.endpoint
+            and self.endpoint.provider
+            and self.endpoint.provider != "generic"
+        ):
             return self.endpoint.provider
         from app.services.provider import detect_provider
+
         return detect_provider(self.headers or {})
 
     @property
     def event_type(self) -> Optional[str]:
-        """Extracts the event type from headers or payload."""
+        """Extract the provider event type from headers or payload bytes.
+
+        Returns:
+            Event type string, or `None` when the provider supplies none.
+        """
         from app.services.provider import extract_event_type
-        return extract_event_type(self.provider, self.headers or {}, self.decrypted_payload)
+
+        return extract_event_type(
+            self.provider,
+            self.headers or {},
+            self.decrypted_payload,
+        )
 
     __table_args__ = (
         Index("idx_worker_poll", "status", "next_retry_at"),
@@ -570,9 +988,19 @@ class WebhookEvent(Base):
 
 
 class DeliveryAttempt(Base):
+    """Represent one outbound HTTP delivery attempt for a webhook event.
+
+    This table references the composite key `(event_id, event_created_at)` of
+    `WebhookEvent` so PostgreSQL cascades deletes across monthly partitions.
+    """
+
     __tablename__ = "delivery_attempts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("att"))
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("att"),
+    )
     event_id: Mapped[str] = mapped_column(
         String(36),
         index=True,
@@ -586,25 +1014,46 @@ class DeliveryAttempt(Base):
     )
     attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
     target_url: Mapped[str] = mapped_column(String(2048), nullable=False)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
+    finished_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     latency_ms: Mapped[float] = mapped_column(Float, default=0.0)
 
     response_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    response_headers: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
+    response_headers: Mapped[Optional[Dict[str, Any]]] = mapped_column(
+        JSON,
+        nullable=True,
+    )
     response_body: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_success: Mapped[bool] = mapped_column(Boolean, default=False)
     is_manual_replay: Mapped[bool] = mapped_column(Boolean, default=False)
 
     def __init__(self, **kwargs):
+        """Create the attempt and assign `event_created_at` before flush.
+
+        Assigning `event_created_at` eagerly populates the composite foreign
+        key to `webhook_events(id, created_at)` when callers omit it.
+
+        Args:
+            **kwargs: Column and relationship values for the delivery attempt.
+        """
         if "event_created_at" not in kwargs or kwargs["event_created_at"] is None:
             kwargs["event_created_at"] = utcnow()
         super().__init__(**kwargs)
 
-    # Relationships
-    event: Mapped["WebhookEvent"] = relationship("WebhookEvent", back_populates="attempts")
+    event: Mapped["WebhookEvent"] = relationship(
+        "WebhookEvent",
+        back_populates="attempts",
+    )
 
+    # Reference both composite primary key columns so PostgreSQL enforces
+    # cascading deletes on the partitioned `webhook_events` table.
     __table_args__ = (
         ForeignKeyConstraint(
             ["event_id", "event_created_at"],
@@ -616,9 +1065,19 @@ class DeliveryAttempt(Base):
 
 
 class EmailOtp(Base):
+    """Represent a single-use email verification or login code.
+
+    DeadHook stores only the hashed code and enforces attempt limits and
+    expiration windows before marking `is_used` atomically.
+    """
+
     __tablename__ = "email_otps"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("otp"))
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("otp"),
+    )
     user_id: Mapped[Optional[str]] = mapped_column(
         String(36),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -627,21 +1086,53 @@ class EmailOtp(Base):
     )
     email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
     code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    attempts_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
-    max_attempts: Mapped[int] = mapped_column(Integer, default=3, server_default="3")
-    purpose: Mapped[str] = mapped_column(String(32), default="login", server_default="login")
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True, nullable=False)
-    is_used: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    attempts_count: Mapped[int] = mapped_column(
+        Integer,
+        default=0,
+        server_default="0",
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer,
+        default=3,
+        server_default="3",
+    )
+    purpose: Mapped[str] = mapped_column(
+        String(32),
+        default="login",
+        server_default="login",
+    )
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        index=True,
+        nullable=False,
+    )
+    is_used: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="0",
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
 
-    # Relationships
     user: Mapped[Optional["User"]] = relationship("User")
 
 
 class OAuthAccount(Base):
+    """Represent an external OAuth identity linked to a local user.
+
+    A unique index on `(provider, provider_user_id)` prevents linking the same
+    external identity to multiple accounts.
+    """
+
     __tablename__ = "oauth_accounts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("oa"))
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("oa"),
+    )
     user_id: Mapped[str] = mapped_column(
         String(36),
         ForeignKey("users.id", ondelete="CASCADE"),
@@ -651,9 +1142,11 @@ class OAuthAccount(Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     provider_user_id: Mapped[str] = mapped_column(String(255), nullable=False)
     provider_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+    )
 
-    # Relationships
     user: Mapped["User"] = relationship("User", back_populates="oauth_accounts")
 
     __table_args__ = (
@@ -662,32 +1155,77 @@ class OAuthAccount(Base):
 
 
 class PayloadSchemaField(Base):
+    """Represent an observed JSON or form field path for an endpoint.
+
+    Workers update observation counts and missing streaks on each analyzed
+    root event to detect payload schema drift.
+    """
+
     __tablename__ = "payload_schema_fields"
 
-    endpoint_id: Mapped[str] = mapped_column(String(36), ForeignKey("endpoints.id", ondelete="CASCADE"), primary_key=True)
+    endpoint_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("endpoints.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
     field_path: Mapped[str] = mapped_column(String(512), primary_key=True)
     types: Mapped[str] = mapped_column(String(64), nullable=False, default="")
     is_baseline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
+    last_seen: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+    )
     seen_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     missing_streak: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
 
 class PayloadSchemaDrift(Base):
+    """Represent a detected payload schema drift for an endpoint.
+
+    Each row stores the field path, drift type, previous and current types,
+    and alert timestamp for cooldown limits.
+    """
+
     __tablename__ = "payload_schema_drifts"
 
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: generate_id("drf"))
-    endpoint_id: Mapped[str] = mapped_column(String(36), ForeignKey("endpoints.id", ondelete="CASCADE"), nullable=False, index=True)
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True,
+        default=lambda: generate_id("drf"),
+    )
+    endpoint_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("endpoints.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # Omit a foreign key so drift rows survive event retention deletes.
     event_id: Mapped[str] = mapped_column(String(36), nullable=False)
     change_type: Mapped[str] = mapped_column(String(32), nullable=False)
     field_path: Mapped[str] = mapped_column(String(512), nullable=False)
     previous_types: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     current_types: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
-    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True,
+    )
+    notified_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     __table_args__ = (
-        Index("idx_payload_schema_drifts_cooldown", "endpoint_id", "field_path", "change_type", "detected_at"),
+        Index(
+            "idx_payload_schema_drifts_cooldown",
+            "endpoint_id",
+            "field_path",
+            "change_type",
+            "detected_at",
+        ),
     )

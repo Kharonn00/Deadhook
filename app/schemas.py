@@ -1,3 +1,9 @@
+"""Define Pydantic request and response schemas for the DeadHook API.
+
+This module verifies inbound payloads, custom HTTP headers, and transformation rules,
+and defines typed API response models.
+"""
+
 import json
 import re
 from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_serializer, field_validator, model_validator
@@ -11,6 +17,18 @@ _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _validate_email(value: str) -> str:
+    """Verify email syntax and length limits.
+
+    Args:
+        value: Raw email address string.
+
+    Returns:
+        Trimmed email address string.
+
+    Raises:
+        ValueError: If the email is empty, exceeds 254 characters, or fails pattern
+            verification.
+    """
     cleaned = value.strip()
     if not cleaned or len(cleaned) > 254 or not _EMAIL_REGEX.match(cleaned):
         raise ValueError("Invalid email address format")
@@ -18,6 +36,17 @@ def _validate_email(value: str) -> str:
 
 
 def _validate_non_blank_text(v: Optional[str]) -> Optional[str]:
+    """Trim text and reject whitespace-only values.
+
+    Args:
+        v: Optional input text string.
+
+    Returns:
+        Trimmed text string, or None when input is None.
+
+    Raises:
+        ValueError: If the trimmed text is empty.
+    """
     if v is None:
         return None
     cleaned = v.strip()
@@ -32,9 +61,27 @@ EmailStr = Annotated[str, AfterValidator(_validate_email)]
 _HEADER_CONTROL_CHARS_REGEX = re.compile(r"[\r\n\x00-\x1f]")
 
 
-def _validate_custom_headers(v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+def _validate_custom_headers(
+    v: Optional[Dict[str, str]],
+) -> Optional[Dict[str, str]]:
+    """Verify custom HTTP header names and values for security constraints.
+
+    Rejects control characters, hop-by-hop framing headers, and reserved
+    `X-DeadHook-*` tracing headers.
+
+    Args:
+        v: Optional mapping of custom HTTP header names to values.
+
+    Returns:
+        Mapping with trimmed header keys, or the original falsy value.
+
+    Raises:
+        ValueError: If a header violates type, control-character, hop-by-hop, or
+            reserved-prefix rules.
+    """
     if not v:
         return v
+    # Reject hop-by-hop framing headers to prevent request smuggling.
     disallowed = {
         "host",
         "content-length",
@@ -54,34 +101,77 @@ def _validate_custom_headers(v: Optional[Dict[str, str]]) -> Optional[Dict[str, 
         k_clean = key.strip()
         if not k_clean:
             raise ValueError("Custom header key cannot be empty")
+        # Reject CR, LF, and control characters to prevent HTTP header injection.
         if _HEADER_CONTROL_CHARS_REGEX.search(k_clean):
-            raise ValueError(f"Custom header key '{k_clean}' contains invalid control characters")
+            raise ValueError(
+                f"Custom header key '{k_clean}' contains invalid control characters"
+            )
         if _HEADER_CONTROL_CHARS_REGEX.search(value):
-            raise ValueError(f"Custom header value for '{k_clean}' contains invalid control characters")
+            raise ValueError(
+                f"Custom header value for '{k_clean}' contains invalid control"
+                " characters"
+            )
         k_lower = k_clean.lower()
         if k_lower in disallowed:
-            raise ValueError(f"Custom header '{k_clean}' is prohibited (hop-by-hop framing header)")
+            raise ValueError(
+                f"Custom header '{k_clean}' is prohibited (hop-by-hop framing header)"
+            )
+        # Reject reserved prefixes to protect internal DeadHook tracing headers.
         if k_lower.startswith("x-deadhook-"):
-            raise ValueError(f"Custom header prefix 'X-DeadHook-' is reserved for system tracing")
+            raise ValueError(
+                f"Custom header prefix 'X-DeadHook-' is reserved for system tracing"
+            )
         cleaned_headers[k_clean] = value
     return cleaned_headers
 
 
-def _validate_transformation_rules(v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+def _validate_transformation_rules(
+    v: Optional[List[Dict[str, Any]]],
+) -> Optional[List[Dict[str, Any]]]:
+    """Verify declarative payload transformation rules and path limits.
+
+    Limits each target to 32 rules and verifies path depth and list index limits at
+    write time.
+
+    Args:
+        v: Optional list of transformation rule dictionaries.
+
+    Returns:
+        Verified list of transformation rules, or the original falsy value.
+
+    Raises:
+        ValueError: If rule count exceeds 32, an action is unknown, required keys
+            are missing, or a path fails syntax or limit verification.
+    """
     if not v:
         return v
     if len(v) > 32:
-        raise ValueError(f"Transformation rules count ({len(v)}) exceeds maximum allowed limit of 32")
-    valid_actions = {"extract_root", "rename", "remove", "delete", "set", "insert", "mask"}
+        raise ValueError(
+            f"Transformation rules count ({len(v)}) exceeds maximum allowed limit of 32"
+        )
+    valid_actions = {
+        "extract_root",
+        "rename",
+        "remove",
+        "delete",
+        "set",
+        "insert",
+        "mask",
+    }
     for rule in v:
         if not isinstance(rule, dict):
             raise ValueError("Each transformation rule must be an object")
         action = str(rule.get("action", "")).lower().strip()
         if action not in valid_actions:
-            raise ValueError(f"Unknown transformation action '{action}'. Valid actions: {', '.join(sorted(valid_actions))}")
+            raise ValueError(
+                f"Unknown transformation action '{action}'. "
+                f"Valid actions: {', '.join(sorted(valid_actions))}"
+            )
         if action == "extract_root" and not rule.get("path"):
             raise ValueError("Action 'extract_root' requires 'path'")
-        elif action == "rename" and (not rule.get("from_path") or not rule.get("to_path")):
+        elif action == "rename" and (
+            not rule.get("from_path") or not rule.get("to_path")
+        ):
             raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
         elif action in ("remove", "delete") and not rule.get("path"):
             raise ValueError("Action 'remove' requires 'path'")
@@ -90,7 +180,7 @@ def _validate_transformation_rules(v: Optional[List[Dict[str, Any]]]) -> Optiona
         elif action == "mask" and not rule.get("path"):
             raise ValueError("Action 'mask' requires 'path'")
 
-        # Validate path depth and list index bounds at write time
+        # Verify path depth and list index limits before storing rules.
         for key in ("path", "from_path", "to_path"):
             if rule.get(key):
                 parse_path(str(rule[key]))
@@ -103,58 +193,186 @@ ProviderPreset = Literal["generic", "stripe", "shopify", "github", "twilio"]
 
 
 class EndpointBase(BaseModel):
-    name: str = Field(..., min_length=1, max_length=120, examples=["Stripe Hoodie Payments"])
-    slug: str = Field(..., min_length=1, max_length=100, pattern="^[a-zA-Z0-9_-]+$", examples=["stripe-hoodies"])
-    target_url: str = Field(..., examples=["https://api.myhoodiestore.com/webhooks/stripe"])
+    """Define shared fields and rules for webhook endpoints."""
+
+    name: str = Field(
+        ...,
+        min_length=1,
+        max_length=120,
+        examples=["Stripe Hoodie Payments"],
+    )
+    slug: str = Field(
+        ...,
+        min_length=1,
+        max_length=100,
+        pattern="^[a-zA-Z0-9_-]+$",
+        examples=["stripe-hoodies"],
+    )
+    target_url: str = Field(
+        ...,
+        examples=["https://api.myhoodiestore.com/webhooks/stripe"],
+    )
     description: Optional[str] = Field(None, max_length=500)
     is_active: bool = True
     max_retries: int = Field(5, ge=0, le=20)
     timeout_sec: float = Field(10.0, ge=1.0, le=120.0)
-    rate_limit_per_minute: int = Field(60, ge=1, le=10000, description="Max delivery attempts per minute to target")
-    rate_limit_burst: int = Field(10, ge=1, le=1000, description="Max burst allowance for simultaneous deliveries")
-    provider: ProviderPreset = Field("generic", description="Webhook provider preset (generic, stripe, shopify, github, twilio)")
-    provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
-    signing_secret: Optional[str] = Field(None, max_length=64, description="Outbound signature signing secret")
-    filter_events_include: Optional[str] = Field(None, max_length=500, description="Comma-separated event patterns to forward (e.g. 'payment_intent.*, push')")
-    filter_events_exclude: Optional[str] = Field(None, max_length=500, description="Comma-separated event patterns to drop (e.g. 'charge.updated, ping')")
-    retention_days_delivered: Optional[int] = Field(None, ge=1, le=3650, description="Retention window for delivered events in days")
-    retention_days_dead_letter: Optional[int] = Field(None, ge=1, le=3650, description="Retention window for dead letter events in days")
-    archive_cold_storage: Optional[bool] = Field(None, description="Export records to JSONL prior to database deletion")
+    rate_limit_per_minute: int = Field(
+        60,
+        ge=1,
+        le=10000,
+        description="Max delivery attempts per minute to target",
+    )
+    rate_limit_burst: int = Field(
+        10,
+        ge=1,
+        le=1000,
+        description="Max burst allowance for simultaneous deliveries",
+    )
+    provider: ProviderPreset = Field(
+        "generic",
+        description=(
+            "Webhook provider preset (generic, stripe, shopify, github, twilio)"
+        ),
+    )
+    provider_secret: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Provider signing secret",
+    )
+    signing_secret: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="Outbound signature signing secret",
+    )
+    filter_events_include: Optional[str] = Field(
+        None,
+        max_length=500,
+        description=(
+            "Comma-separated event patterns to forward (e.g. 'payment_intent.*, push')"
+        ),
+    )
+    filter_events_exclude: Optional[str] = Field(
+        None,
+        max_length=500,
+        description=(
+            "Comma-separated event patterns to drop (e.g. 'charge.updated, ping')"
+        ),
+    )
+    retention_days_delivered: Optional[int] = Field(
+        None,
+        ge=1,
+        le=3650,
+        description="Retention window for delivered events in days",
+    )
+    retention_days_dead_letter: Optional[int] = Field(
+        None,
+        ge=1,
+        le=3650,
+        description="Retention window for dead letter events in days",
+    )
+    archive_cold_storage: Optional[bool] = Field(
+        None,
+        description="Export records to JSONL prior to database deletion",
+    )
     custom_headers: Optional[Dict[str, str]] = Field(
         default=None,
-        description="Optional custom headers for downstream delivery (e.g. {'Authorization': 'Bearer ...'})",
+        description=(
+            "Optional custom headers for downstream delivery "
+            "(e.g. {'Authorization': 'Bearer ...'})"
+        ),
     )
     transformation_rules: Optional[List[Dict[str, Any]]] = Field(
         default=None,
-        description="Declarative payload transformation rules applied before dispatch",
+        description=(
+            "Declarative payload transformation rules applied before dispatch"
+        ),
     )
-    mtls_enabled: bool = Field(default=False, description="Enable Mutual TLS client certificate presentation")
-    mtls_certificate_pem: Optional[str] = Field(default=None, max_length=65536, description="Client X.509 certificate chain (PEM format)")
-    mtls_private_key: Optional[str] = Field(default=None, max_length=65536, description="Client private key (PEM format)")
-    mtls_ca_cert_pem: Optional[str] = Field(default=None, max_length=65536, description="Optional custom CA certificate bundle (PEM format)")
+    mtls_enabled: bool = Field(
+        default=False,
+        description="Enable Mutual TLS client certificate presentation",
+    )
+    mtls_certificate_pem: Optional[str] = Field(
+        default=None,
+        max_length=65536,
+        description="Client X.509 certificate chain (PEM format)",
+    )
+    mtls_private_key: Optional[str] = Field(
+        default=None,
+        max_length=65536,
+        description="Client private key (PEM format)",
+    )
+    mtls_ca_cert_pem: Optional[str] = Field(
+        default=None,
+        max_length=65536,
+        description="Optional custom CA certificate bundle (PEM format)",
+    )
     egress_proxy_url: Optional[str] = Field(
         default=None,
         max_length=2048,
-        description="Encrypted static egress proxy URL for outbound delivery (e.g. http://proxy.corp:8080)",
+        description=(
+            "Encrypted static egress proxy URL for outbound delivery "
+            "(e.g. http://proxy.corp:8080)"
+        ),
     )
-    deduplication_enabled: bool = Field(default=False, description="Enable inbound webhook deduplication")
-    deduplication_window_sec: int = Field(default=300, ge=1, le=86400, description="Deduplication sliding window in seconds")
-    deduplication_header: Optional[str] = Field(default=None, max_length=100, description="Custom HTTP header for idempotency key")
-    deduplication_json_path: Optional[str] = Field(default=None, max_length=255, description="Dot-notation JSON path for idempotency key")
-    deduplication_use_payload_hash: bool = Field(default=False, description="Fallback to SHA-256 payload digest if no key is found")
+    deduplication_enabled: bool = Field(
+        default=False,
+        description="Enable inbound webhook deduplication",
+    )
+    deduplication_window_sec: int = Field(
+        default=300,
+        ge=1,
+        le=86400,
+        description="Deduplication sliding window in seconds",
+    )
+    deduplication_header: Optional[str] = Field(
+        default=None,
+        max_length=100,
+        description="Custom HTTP header for idempotency key",
+    )
+    deduplication_json_path: Optional[str] = Field(
+        default=None,
+        max_length=255,
+        description="Dot-notation JSON path for idempotency key",
+    )
+    deduplication_use_payload_hash: bool = Field(
+        default=False,
+        description="Fallback to SHA-256 payload digest if no key is found",
+    )
 
     @field_validator("custom_headers")
     @classmethod
-    def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    def validate_custom_headers(
+        cls, v: Optional[Dict[str, str]]
+    ) -> Optional[Dict[str, str]]:
+        """Verify custom HTTP headers against security rules.
+
+        Args:
+            v: Optional custom header mapping.
+
+        Returns:
+            Cleaned header mapping, or the original falsy value.
+        """
         return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
-    def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    def validate_rules(
+        cls, v: Optional[List[Dict[str, Any]]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Verify payload transformation rules and path limits.
+
+        Args:
+            v: Optional list of transformation rule dictionaries.
+
+        Returns:
+            Verified transformation rule list, or the original falsy value.
+        """
         return _validate_transformation_rules(v)
 
 
 class EndpointCreate(EndpointBase):
+    """Define the request payload to create a webhook endpoint."""
+
     signing_secret: Optional[str] = Field(
         None,
         min_length=32,
@@ -165,6 +383,14 @@ class EndpointCreate(EndpointBase):
     @field_validator("name", mode="after")
     @classmethod
     def validate_name_non_blank(cls, v: str) -> str:
+        """Trim the endpoint name and reject blank values.
+
+        Args:
+            v: Endpoint name string.
+
+        Returns:
+            Trimmed non-empty endpoint name.
+        """
         return _validate_non_blank_text(v) or ""
 
 
@@ -185,6 +411,8 @@ _ENDPOINT_NON_NULLABLE_FIELDS = {
 
 
 class EndpointUpdate(BaseModel):
+    """Define the partial update payload for a webhook endpoint."""
+
     name: Optional[str] = Field(None, min_length=1, max_length=120)
     target_url: Optional[str] = None
     description: Optional[str] = None
@@ -193,9 +421,23 @@ class EndpointUpdate(BaseModel):
     timeout_sec: Optional[float] = Field(None, ge=1.0, le=120.0)
     rate_limit_per_minute: Optional[int] = Field(None, ge=1, le=10000)
     rate_limit_burst: Optional[int] = Field(None, ge=1, le=1000)
-    provider: Optional[ProviderPreset] = Field(None, description="Webhook provider preset (generic, stripe, shopify, github, twilio)")
-    provider_secret: Optional[str] = Field(None, max_length=255, description="Provider signing secret")
-    signing_secret: Optional[str] = Field(None, min_length=32, max_length=64, description="Outbound signature signing secret")
+    provider: Optional[ProviderPreset] = Field(
+        None,
+        description=(
+            "Webhook provider preset (generic, stripe, shopify, github, twilio)"
+        ),
+    )
+    provider_secret: Optional[str] = Field(
+        None,
+        max_length=255,
+        description="Provider signing secret",
+    )
+    signing_secret: Optional[str] = Field(
+        None,
+        min_length=32,
+        max_length=64,
+        description="Outbound signature signing secret",
+    )
     filter_events_include: Optional[str] = Field(None, max_length=500)
     filter_events_exclude: Optional[str] = Field(None, max_length=500)
     retention_days_delivered: Optional[int] = Field(None, ge=1, le=3650)
@@ -207,7 +449,11 @@ class EndpointUpdate(BaseModel):
     mtls_certificate_pem: Optional[str] = Field(None, max_length=65536)
     mtls_private_key: Optional[str] = Field(None, max_length=65536)
     mtls_ca_cert_pem: Optional[str] = Field(None, max_length=65536)
-    egress_proxy_url: Optional[str] = Field(None, max_length=2048, description="Encrypted static egress proxy URL")
+    egress_proxy_url: Optional[str] = Field(
+        None,
+        max_length=2048,
+        description="Encrypted static egress proxy URL",
+    )
     deduplication_enabled: Optional[bool] = None
     deduplication_window_sec: Optional[int] = Field(None, ge=1, le=86400)
     deduplication_header: Optional[str] = Field(None, max_length=100)
@@ -216,21 +462,58 @@ class EndpointUpdate(BaseModel):
 
     @field_validator("custom_headers")
     @classmethod
-    def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    def validate_custom_headers(
+        cls, v: Optional[Dict[str, str]]
+    ) -> Optional[Dict[str, str]]:
+        """Verify custom HTTP headers against security rules.
+
+        Args:
+            v: Optional custom header mapping.
+
+        Returns:
+            Cleaned header mapping, or the original falsy value.
+        """
         return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
-    def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    def validate_rules(
+        cls, v: Optional[List[Dict[str, Any]]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Verify payload transformation rules and path limits.
+
+        Args:
+            v: Optional list of transformation rule dictionaries.
+
+        Returns:
+            Verified transformation rule list, or the original falsy value.
+        """
         return _validate_transformation_rules(v)
 
     @field_validator("name", mode="after")
     @classmethod
     def validate_name_non_blank(cls, v: Optional[str]) -> Optional[str]:
+        """Trim the optional endpoint name and reject blank values.
+
+        Args:
+            v: Optional endpoint name string.
+
+        Returns:
+            Trimmed endpoint name, or None when omitted.
+        """
         return _validate_non_blank_text(v)
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "EndpointUpdate":
+        """Reject explicit null values for non-nullable endpoint fields.
+
+        Returns:
+            Verified endpoint update payload.
+
+        Raises:
+            ValueError: If any non-nullable field is explicitly set to None.
+        """
+        # Reject explicit nulls so partial PATCH requests cannot clear required fields.
         for field in _ENDPOINT_NON_NULLABLE_FIELDS:
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"Field '{field}' cannot be null")
@@ -238,6 +521,8 @@ class EndpointUpdate(BaseModel):
 
 
 class EndpointResponse(EndpointBase):
+    """Define the API response model for a webhook endpoint."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -256,7 +541,10 @@ class EndpointResponse(EndpointBase):
 
 # --- Endpoint Destination Schemas ---
 
+
 class DestinationBase(BaseModel):
+    """Define shared fields and rules for fan-out destinations."""
+
     name: str = Field(..., min_length=1, max_length=100, examples=["Analytics Service"])
     target_url: str = Field(..., examples=["https://analytics.myapp.com/webhooks"])
     is_active: bool = True
@@ -266,28 +554,76 @@ class DestinationBase(BaseModel):
     )
     transformation_rules: Optional[List[Dict[str, Any]]] = Field(
         default=None,
-        description="Optional per-destination payload transformation rules applied before dispatch",
+        description=(
+            "Optional per-destination payload transformation rules applied before"
+            " dispatch"
+        ),
     )
-    mtls_enabled: bool = Field(default=False, description="Enable Mutual TLS client certificate presentation")
-    mtls_certificate_pem: Optional[str] = Field(default=None, max_length=65536, description="Client X.509 certificate chain (PEM format)")
-    mtls_private_key: Optional[str] = Field(default=None, max_length=65536, description="Client private key (PEM format)")
-    mtls_ca_cert_pem: Optional[str] = Field(default=None, max_length=65536, description="Optional custom CA certificate bundle (PEM format)")
+    mtls_enabled: bool = Field(
+        default=False,
+        description="Enable Mutual TLS client certificate presentation",
+    )
+    mtls_certificate_pem: Optional[str] = Field(
+        default=None,
+        max_length=65536,
+        description="Client X.509 certificate chain (PEM format)",
+    )
+    mtls_private_key: Optional[str] = Field(
+        default=None,
+        max_length=65536,
+        description="Client private key (PEM format)",
+    )
+    mtls_ca_cert_pem: Optional[str] = Field(
+        default=None,
+        max_length=65536,
+        description="Optional custom CA certificate bundle (PEM format)",
+    )
 
     @field_validator("custom_headers")
     @classmethod
-    def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    def validate_custom_headers(
+        cls, v: Optional[Dict[str, str]]
+    ) -> Optional[Dict[str, str]]:
+        """Verify custom HTTP headers against security rules.
+
+        Args:
+            v: Optional custom header mapping.
+
+        Returns:
+            Cleaned header mapping, or the original falsy value.
+        """
         return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
-    def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    def validate_rules(
+        cls, v: Optional[List[Dict[str, Any]]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Verify payload transformation rules and path limits.
+
+        Args:
+            v: Optional list of transformation rule dictionaries.
+
+        Returns:
+            Verified transformation rule list, or the original falsy value.
+        """
         return _validate_transformation_rules(v)
 
 
 class DestinationCreate(DestinationBase):
+    """Define the request payload to create a fan-out destination."""
+
     @field_validator("name", mode="after")
     @classmethod
     def validate_name_non_blank(cls, v: str) -> str:
+        """Trim the destination name and reject blank values.
+
+        Args:
+            v: Destination name string.
+
+        Returns:
+            Trimmed non-empty destination name.
+        """
         return _validate_non_blank_text(v) or ""
 
 
@@ -295,6 +631,8 @@ _DESTINATION_NON_NULLABLE_FIELDS = {"name", "target_url", "is_active", "mtls_ena
 
 
 class DestinationUpdate(BaseModel):
+    """Define the partial update payload for a fan-out destination."""
+
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     target_url: Optional[str] = None
     is_active: Optional[bool] = None
@@ -307,21 +645,58 @@ class DestinationUpdate(BaseModel):
 
     @field_validator("custom_headers")
     @classmethod
-    def validate_custom_headers(cls, v: Optional[Dict[str, str]]) -> Optional[Dict[str, str]]:
+    def validate_custom_headers(
+        cls, v: Optional[Dict[str, str]]
+    ) -> Optional[Dict[str, str]]:
+        """Verify custom HTTP headers against security rules.
+
+        Args:
+            v: Optional custom header mapping.
+
+        Returns:
+            Cleaned header mapping, or the original falsy value.
+        """
         return _validate_custom_headers(v)
 
     @field_validator("transformation_rules")
     @classmethod
-    def validate_rules(cls, v: Optional[List[Dict[str, Any]]]) -> Optional[List[Dict[str, Any]]]:
+    def validate_rules(
+        cls, v: Optional[List[Dict[str, Any]]]
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Verify payload transformation rules and path limits.
+
+        Args:
+            v: Optional list of transformation rule dictionaries.
+
+        Returns:
+            Verified transformation rule list, or the original falsy value.
+        """
         return _validate_transformation_rules(v)
 
     @field_validator("name", mode="after")
     @classmethod
     def validate_name_non_blank(cls, v: Optional[str]) -> Optional[str]:
+        """Trim the optional destination name and reject blank values.
+
+        Args:
+            v: Optional destination name string.
+
+        Returns:
+            Trimmed destination name, or None when omitted.
+        """
         return _validate_non_blank_text(v)
 
     @model_validator(mode="after")
     def reject_null_required_fields(self) -> "DestinationUpdate":
+        """Reject explicit null values for non-nullable destination fields.
+
+        Returns:
+            Verified destination update payload.
+
+        Raises:
+            ValueError: If any non-nullable field is explicitly set to None.
+        """
+        # Reject explicit nulls so partial PATCH requests cannot clear required fields.
         for field in _DESTINATION_NON_NULLABLE_FIELDS:
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"Field '{field}' cannot be null")
@@ -329,6 +704,8 @@ class DestinationUpdate(BaseModel):
 
 
 class DestinationResponse(DestinationBase):
+    """Define the API response model for a fan-out destination."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -343,7 +720,10 @@ class DestinationResponse(DestinationBase):
 
 # --- Delivery Attempt Schemas ---
 
+
 class DeliveryAttemptResponse(BaseModel):
+    """Define the API response model for a single delivery attempt."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -362,7 +742,10 @@ class DeliveryAttemptResponse(BaseModel):
 
 # --- Event Schemas ---
 
+
 class EventResponse(BaseModel):
+    """Define the summary API response model for a stored event."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -387,6 +770,8 @@ class EventResponse(BaseModel):
 
 
 class EventDetailResponse(EventResponse):
+    """Define the detailed API response model for a stored event."""
+
     model_config = ConfigDict(from_attributes=True)
 
     headers: Dict[str, Any]
@@ -396,19 +781,31 @@ class EventDetailResponse(EventResponse):
 
     @field_serializer("query_params")
     def serialize_query_params(self, value: Dict[str, Any]) -> Dict[str, Any]:
-        """Mask credential-bearing query parameters in every API response."""
+        """Mask credential-bearing query parameters in API responses.
+
+        Args:
+            value: Stored query parameter mapping.
+
+        Returns:
+            Query parameter mapping with sensitive values masked.
+        """
         return redact_query_params(value)
 
 
 # --- Replay Schemas ---
 
+
 class ReplayResponse(BaseModel):
+    """Define the API response returned after queueing a manual replay."""
+
     event_id: str
     status: str
     message: str
 
 
 class BatchReplayRequest(BaseModel):
+    """Define filters and pacing limits for a dead-letter batch replay."""
+
     endpoint_id: Optional[str] = None
     destination_id: Optional[str] = None
     status: Optional[EventStatus] = EventStatus.DEAD_LETTER
@@ -420,13 +817,34 @@ class BatchReplayRequest(BaseModel):
     @field_validator("status")
     @classmethod
     def validate_dead_letter_only(cls, v: Optional[EventStatus]) -> EventStatus:
+        """Reject any event status other than `DEAD_LETTER`.
+
+        Args:
+            v: Optional event status filter.
+
+        Returns:
+            `EventStatus.DEAD_LETTER`.
+
+        Raises:
+            ValueError: If a non-dead-letter status is provided.
+        """
         if v is not None and v != EventStatus.DEAD_LETTER:
-            raise ValueError("Batch replay is strictly restricted to dead_letter events")
+            raise ValueError(
+                "Batch replay is strictly restricted to dead_letter events"
+            )
         return EventStatus.DEAD_LETTER
 
     @field_validator("from_date", "to_date", mode="after")
     @classmethod
     def ensure_utc_timezone(cls, v: Optional[datetime]) -> Optional[datetime]:
+        """Normalize date filters to timezone-aware UTC timestamps.
+
+        Args:
+            v: Optional datetime boundary.
+
+        Returns:
+            UTC-aware datetime, or None when omitted.
+        """
         if v is not None:
             if v.tzinfo is None:
                 return v.replace(tzinfo=timezone.utc)
@@ -435,12 +853,22 @@ class BatchReplayRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_time_window(self) -> "BatchReplayRequest":
+        """Verify that `from_date` does not exceed `to_date`.
+
+        Returns:
+            Verified batch replay request.
+
+        Raises:
+            ValueError: If `from_date` is later than `to_date`.
+        """
         if self.from_date and self.to_date and self.from_date > self.to_date:
             raise ValueError("from_date must not be greater than to_date")
         return self
 
 
 class BatchReplayResponse(BaseModel):
+    """Define the API response returned after queueing a batch replay."""
+
     replayed_count: int
     message: str
     scheduled_window_sec: float = 0.0
@@ -449,7 +877,10 @@ class BatchReplayResponse(BaseModel):
 
 # --- Stats Schema ---
 
+
 class SystemStatsResponse(BaseModel):
+    """Define aggregate delivery metrics and daily quota status."""
+
     total_events: int
     delivered_events: int
     retrying_events: int
@@ -467,18 +898,25 @@ class SystemStatsResponse(BaseModel):
 
 # --- User & Auth Schemas ---
 
+
 class UserRegister(BaseModel):
+    """Define the request payload for new account registration."""
+
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=128)
     full_name: Optional[str] = Field(None, max_length=100)
 
 
 class UserLogin(BaseModel):
+    """Define the credential payload for password login."""
+
     email: str
     password: str
 
 
 class UserResponse(BaseModel):
+    """Define the API response model for an authenticated user."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: Optional[str] = None
@@ -493,15 +931,27 @@ class UserResponse(BaseModel):
 
 
 class ApiKeyCreate(BaseModel):
+    """Define the request payload to create an API key."""
+
     name: str = Field(..., min_length=1, max_length=100)
 
     @field_validator("name", mode="after")
     @classmethod
     def validate_name_non_blank(cls, v: str) -> str:
+        """Trim the API key name and reject blank values.
+
+        Args:
+            v: API key name string.
+
+        Returns:
+            Trimmed non-empty API key name.
+        """
         return _validate_non_blank_text(v) or ""
 
 
 class ApiKeyCreatedResponse(BaseModel):
+    """Define the one-time API response containing a new secret key."""
+
     id: str
     name: str
     key_prefix: str
@@ -510,6 +960,8 @@ class ApiKeyCreatedResponse(BaseModel):
 
 
 class ApiKeyResponse(BaseModel):
+    """Define the API response model for an existing API key."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
@@ -521,6 +973,8 @@ class ApiKeyResponse(BaseModel):
 
 
 class RetentionSweepResponse(BaseModel):
+    """Define summary counts from a data retention sweep."""
+
     total_scanned: int
     total_deleted: int
     total_archived: int
@@ -532,28 +986,61 @@ class RetentionSweepResponse(BaseModel):
 
 # --- Payload Transformation Schemas ---
 
+
 class TransformTestRequest(BaseModel):
-    payload: Any = Field(..., description="Sample JSON payload (object, array, or string)")
-    rules: List[Dict[str, Any]] = Field(..., description="List of declarative transformation rules")
+    """Define the request payload to test transformation rules."""
+
+    payload: Any = Field(
+        ...,
+        description="Sample JSON payload (object, array, or string)",
+    )
+    rules: List[Dict[str, Any]] = Field(
+        ...,
+        description="List of declarative transformation rules",
+    )
 
     @field_validator("payload")
     @classmethod
     def validate_payload_size(cls, v: Any) -> Any:
+        """Limit transform test payloads to 256 KB.
+
+        Args:
+            v: Sample JSON payload or string.
+
+        Returns:
+            Verified sample payload.
+
+        Raises:
+            ValueError: If the UTF-8 payload size exceeds 262144 bytes.
+        """
+        # Enforce the 256 KB limit to prevent memory exhaustion during test runs.
         if isinstance(v, str):
             raw_len = len(v.encode("utf-8"))
         else:
             raw_len = len(json.dumps(v).encode("utf-8"))
         if raw_len > 262144:
-            raise ValueError("Transform test payload exceeds maximum size of 256 KB (262144 bytes)")
+            raise ValueError(
+                "Transform test payload exceeds maximum size of 256 KB (262144 bytes)"
+            )
         return v
 
     @field_validator("rules")
     @classmethod
     def validate_rules(cls, v: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Verify transformation rules for the test request.
+
+        Args:
+            v: List of transformation rule dictionaries.
+
+        Returns:
+            Verified list of transformation rules.
+        """
         return _validate_transformation_rules(v) or []
 
 
 class TransformTestResponse(BaseModel):
+    """Define the result returned after testing transformation rules."""
+
     success: bool
     transformed_payload: Any
     was_modified: bool
@@ -563,52 +1050,74 @@ class TransformTestResponse(BaseModel):
 
 # --- Two-Factor & OTP Authentication Schemas ---
 
+
 class TwoFactorSetupResponse(BaseModel):
+    """Define the TOTP secret, URI, and backup codes for 2FA setup."""
+
     secret: str
     otpauth_uri: str
     backup_codes: List[str]
 
 
 class TwoFactorEnableRequest(BaseModel):
+    """Define the payload to verify and enable two-factor authentication."""
+
     secret: Optional[str] = Field(None, min_length=16, max_length=64)
     code: str = Field(..., min_length=6, max_length=6)
     password: Optional[str] = None
 
 
 class TwoFactorVerifyRequest(BaseModel):
+    """Define the code payload to verify a 2FA login challenge."""
+
     code: str = Field(..., min_length=6, max_length=16)
 
 
 class TwoFactorDisableRequest(BaseModel):
+    """Define the credentials required to disable two-factor authentication."""
+
     password: str = Field(..., min_length=1)
     code: str = Field(..., min_length=6, max_length=16)
 
 
 class OtpRequest(BaseModel):
+    """Define the email payload to request a one-time login code."""
+
     email: EmailStr
 
 
 class OtpVerifyRequest(BaseModel):
+    """Define the email and code payload to verify a login OTP."""
+
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
 
 
 class EmailVerifyRequest(BaseModel):
+    """Define the token payload to verify a user email address."""
+
     token: str = Field(..., min_length=16, max_length=256)
 
 
 class PasswordResetRequest(BaseModel):
+    """Define the email payload to request a password reset."""
+
     email: EmailStr
 
 
 class PasswordResetConfirmRequest(BaseModel):
+    """Define the token and new password to complete a password reset."""
+
     token: str = Field(..., min_length=16, max_length=256)
     new_password: str = Field(..., min_length=8, max_length=128)
 
 
-# --- Circuit Breaker Schemas (Track 18) ---
+# --- Circuit Breaker Schemas ---
+
 
 class CircuitBreakerStatus(BaseModel):
+    """Define circuit breaker state and counters for a single target."""
+
     key: str
     target_name: str
     target_url: str
@@ -624,6 +1133,8 @@ class CircuitBreakerStatus(BaseModel):
 
 
 class EndpointCircuitResponse(BaseModel):
+    """Define circuit breaker status for an endpoint and its destinations."""
+
     endpoint_id: str
     slug: str
     primary_target: CircuitBreakerStatus
@@ -631,15 +1142,20 @@ class EndpointCircuitResponse(BaseModel):
 
 
 class CircuitResetResponse(BaseModel):
+    """Define the API response returned after resetting a circuit breaker."""
+
     success: bool
     message: str
     key: str
     state: str
 
 
-# --- Latency SLA Schemas (Track 22) ---
+# --- Latency SLA Schemas ---
+
 
 class LatencySlaStatus(BaseModel):
+    """Define latency percentiles and SLA state for a target."""
+
     key: str
     target_name: str
     target_url: str
@@ -654,6 +1170,8 @@ class LatencySlaStatus(BaseModel):
 
 
 class EndpointLatencyResponse(BaseModel):
+    """Define latency SLA status for an endpoint and its destinations."""
+
     endpoint_id: str
     slug: str
     sla_enabled: bool
@@ -661,23 +1179,43 @@ class EndpointLatencyResponse(BaseModel):
     destinations: List[LatencySlaStatus] = Field(default_factory=list)
 
 
-# --- Mutual TLS (mTLS) Schemas (Track 19) ---
+# --- Mutual TLS (mTLS) Schemas ---
+
 
 class MTLSValidateRequest(BaseModel):
-    certificate_pem: str = Field(..., max_length=65536, description="Client X.509 certificate PEM")
-    private_key_pem: str = Field(..., max_length=65536, description="Client private key PEM")
-    ca_cert_pem: Optional[str] = Field(None, max_length=65536, description="Optional custom CA certificate PEM")
+    """Define PEM certificate inputs to verify mutual TLS."""
+
+    certificate_pem: str = Field(
+        ...,
+        max_length=65536,
+        description="Client X.509 certificate PEM",
+    )
+    private_key_pem: str = Field(
+        ...,
+        max_length=65536,
+        description="Client private key PEM",
+    )
+    ca_cert_pem: Optional[str] = Field(
+        None,
+        max_length=65536,
+        description="Optional custom CA certificate PEM",
+    )
 
 
 class MTLSValidateResponse(BaseModel):
+    """Define the API response returned after verifying mutual TLS."""
+
     valid: bool
     error: Optional[str] = None
     message: str
 
 
-# --- Payload Schema Drift Schemas (Track 31) ---
+# --- Payload Schema Drift Schemas ---
+
 
 class PayloadSchemaFieldResponse(BaseModel):
+    """Define tracking metadata for one observed payload field."""
+
     path: str
     types: List[str]
     is_baseline: bool
@@ -689,6 +1227,8 @@ class PayloadSchemaFieldResponse(BaseModel):
 
 
 class EndpointSchemaResponse(BaseModel):
+    """Define the observed payload schema summary for an endpoint."""
+
     endpoint_id: str
     field_count: int
     active_field_count: int
@@ -697,6 +1237,8 @@ class EndpointSchemaResponse(BaseModel):
 
 
 class PayloadSchemaDriftResponse(BaseModel):
+    """Define one detected schema drift entry for an endpoint."""
+
     id: str
     endpoint_id: str
     event_id: str
@@ -709,6 +1251,7 @@ class PayloadSchemaDriftResponse(BaseModel):
 
 
 class SchemaResetResponse(BaseModel):
+    """Define the API response returned after resetting an endpoint schema."""
+
     deleted_fields: int
     message: str
-

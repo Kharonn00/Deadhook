@@ -1,1 +1,1 @@
-# DeadHook Services
+"""DeadHook service layer."""

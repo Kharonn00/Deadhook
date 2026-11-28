@@ -1,7 +1,6 @@
-"""HTTP router exposing Prometheus metrics.
+"""HTTP router for Prometheus metrics scraping.
 
-Provides the GET /metrics endpoint for Prometheus scrapers and Grafana.
-Supports optional token authentication using METRICS_SECRET_TOKEN.
+Exposes `GET /metrics` with optional `METRICS_SECRET_TOKEN` authentication.
 """
 
 import secrets
@@ -19,10 +18,21 @@ def get_metrics(
     authorization: Optional[str] = Header(default=None),
     token: Optional[str] = Query(default=None),
 ):
-    """Expose Prometheus formatted metrics.
+    """Return Prometheus metrics in text exposition format.
 
-    If METRICS_SECRET_TOKEN is set in configuration, this endpoint requires
-    a valid Bearer token in the Authorization header.
+    Requires a valid Bearer token in `Authorization` when `METRICS_SECRET_TOKEN`
+    is configured.
+
+    Args:
+        authorization: Optional `Authorization` header containing a Bearer token.
+        token: Optional query parameter token accepted only in `DEBUG` mode.
+
+    Returns:
+        Response: Prometheus metrics payload with `CONTENT_TYPE_LATEST` media type.
+
+    Raises:
+        HTTPException: With 404 when metrics are disabled, 401 when the token is
+            missing or invalid, or 503 when no token is configured outside `DEBUG`.
     """
     if not settings.METRICS_ENABLED:
         raise HTTPException(
@@ -35,10 +45,14 @@ def get_metrics(
         provided_token = None
         if authorization and authorization.lower().startswith("bearer "):
             provided_token = authorization.split(" ", 1)[1].strip()
+        # Allow query-string token authentication only in DEBUG mode.
         elif token and settings.DEBUG:
             provided_token = token.strip()
 
-        if not provided_token or not secrets.compare_digest(provided_token, configured_token):
+        # Use constant-time comparison to prevent timing side-channel attacks.
+        if not provided_token or not secrets.compare_digest(
+            provided_token, configured_token
+        ):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing metrics scrape token",

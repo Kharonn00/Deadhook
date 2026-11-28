@@ -1,3 +1,5 @@
+"""Configure the DeadHook FastAPI application, middleware, lifespan, and probes."""
+
 import asyncio
 import logging
 import mimetypes
@@ -28,7 +30,6 @@ from app.services.latency_sla import latency_sla
 from app.services.broadcaster import broadcaster
 from app.routers import ingest, api, dashboard, auth, billing, metrics, tunnel
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -37,12 +38,11 @@ logger = logging.getLogger("deadhook")
 
 
 async def ensure_partitions_on_startup() -> None:
-    """Creates the current and upcoming PostgreSQL partitions before traffic.
+    """Create current and upcoming monthly PostgreSQL partitions before traffic arrives.
 
-    PostgreSQL routes rows to the DEFAULT partition when no month partition
-    covers them. Rows already in DEFAULT block CREATE TABLE ... PARTITION OF
-    for that month, so the month stays unpartitioned. Partitioning is an
-    optimisation: log the failure and keep serving.
+    PostgreSQL routes rows to the `DEFAULT` partition when no monthly partition
+    exists. Rows in `DEFAULT` prevent creating a partition for that month later.
+    Log any failure and continue startup because partitioning is an optimization.
     """
     try:
         async with db_module.AsyncSessionLocal() as session:
@@ -59,8 +59,21 @@ async def ensure_partitions_on_startup() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """Manage startup and shutdown for storage, broker, broadcaster, and workers.
+
+    Verify that multi-worker deployments use Redis for queue and state backends.
+    Start background retry and archival loops only in unified `server` mode.
+
+    Args:
+        app: FastAPI application instance.
+
+    Raises:
+        RuntimeError: If `WEB_CONCURRENCY > 1` uses local backends outside `DEBUG`.
+    """
     web_concurrency = settings.WEB_CONCURRENCY
-    if web_concurrency > 1 and (settings.QUEUE_BACKEND == "builtin" or settings.STATE_BACKEND == "memory"):
+    if web_concurrency > 1 and (
+        settings.QUEUE_BACKEND == "builtin" or settings.STATE_BACKEND == "memory"
+    ):
         message = (
             f"WEB_CONCURRENCY={web_concurrency} with process-local memory settings. "
             "Rate limiters, circuit breakers, and deduplication state are not shared "
@@ -108,12 +121,12 @@ async def lifespan(app: FastAPI):
     await broadcaster.stop()
     await broker.stop()
     await close_redis_client()
-    # Give in-flight latency SLA alerts a chance to reach the webhook.
+    # Wait for active latency SLA alert requests to finish before process exit.
     await latency_sla.flush()
     logger.info("DeadHook stopped.")
 
 
-# Python does not know font or streaming video MIME types on every platform.
+# Register font and media MIME types missing from some platform registries.
 mimetypes.add_type("font/woff2", ".woff2")
 mimetypes.add_type("font/woff", ".woff")
 mimetypes.add_type("video/mp4", ".mp4")
@@ -125,53 +138,79 @@ mimetypes.add_type("image/avif", ".avif")
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    description="DeadHook: The Smart Mailbox, Webhook Buffer, and Dead-Letter Queue.",
+    description=(
+        "DeadHook: The Smart Mailbox, Webhook Buffer, and Dead-Letter Queue."
+    ),
     lifespan=lifespan,
-    # Audit NET-1: the interactive API docs expose the full route surface and
-    # pull Swagger assets from a third-party CDN. Serve them in DEBUG only.
+    # Serve OpenAPI docs only in DEBUG to avoid exposing routes and CDN scripts.
     docs_url="/docs" if settings.DEBUG else None,
     redoc_url="/redoc" if settings.DEBUG else None,
     openapi_url="/openapi.json" if settings.DEBUG else None,
 )
 
-# CORS: Explicit origin allowlist (disallows wildcard with credentials)
+# Allow only explicit origins because CORS with credentials rejects wildcards.
 allowed_origins = [settings.BASE_URL]
 if settings.DEBUG:
-    allowed_origins.extend([
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "http://localhost:3000",
-        "http://localhost:8001",
-        "http://127.0.0.1:8001",
-        "http://localhost:8002",
-        "http://127.0.0.1:8002",
-    ])
+    allowed_origins.extend(
+        [
+            "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "http://localhost:3000",
+            "http://localhost:8001",
+            "http://127.0.0.1:8001",
+            "http://localhost:8002",
+            "http://127.0.0.1:8002",
+        ]
+    )
+
 
 class _BodyTooLargeException(Exception):
-    """Internal sentinel exception for request body exceeding configured cap."""
+    """Signal that an HTTP request body exceeded the configured byte limit."""
+
     pass
 
 
 class RequestBodyLimitMiddleware:
-    """Enforces request body size bounds across all HTTP endpoints (F-1)."""
+    """Reject HTTP requests whose body exceeds the configured byte limit."""
 
     def __init__(self, app: ASGIApp, max_body_bytes: int):
+        """Store the wrapped ASGI app and maximum request body size.
+
+        Args:
+            app: Wrapped ASGI application.
+            max_body_bytes: Maximum allowed request body size in bytes.
+        """
         self.app = app
         self.max_body_bytes = max_body_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        """Enforce the body byte limit on `Content-Length` and streamed chunks.
+
+        Meter the ASGI `receive` channel so chunked transfer encoding cannot
+        bypass the size limit.
+
+        Args:
+            scope: ASGI connection scope.
+            receive: ASGI receive callable.
+            send: ASGI send callable.
+        """
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        # Fast rejection on Content-Length header
+        # Reject early when Content-Length already exceeds the body byte limit.
         for key, value in scope.get("headers", []):
             if key.lower() == b"content-length":
                 try:
                     if int(value) > self.max_body_bytes:
                         response = JSONResponse(
                             status_code=413,
-                            content={"detail": f"Request body exceeds maximum allowed size of {self.max_body_bytes} bytes."},
+                            content={
+                                "detail": (
+                                    "Request body exceeds maximum allowed "
+                                    f"size of {self.max_body_bytes} bytes."
+                                ),
+                            },
                         )
                         await response(scope, receive, send)
                         return
@@ -179,7 +218,7 @@ class RequestBodyLimitMiddleware:
                     pass
                 break
 
-        # Metered receive channel to block chunked transfer encoding bypass
+        # Meter streamed chunks to prevent chunked transfer encoding bypasses.
         bytes_received = 0
 
         async def metered_receive():
@@ -206,7 +245,12 @@ class RequestBodyLimitMiddleware:
             if not response_started:
                 response = JSONResponse(
                     status_code=413,
-                    content={"detail": f"Request body exceeds maximum allowed size of {self.max_body_bytes} bytes."},
+                    content={
+                        "detail": (
+                            "Request body exceeds maximum allowed "
+                            f"size of {self.max_body_bytes} bytes."
+                        ),
+                    },
                 )
                 await response(scope, receive, send)
 
@@ -226,18 +270,32 @@ app.add_middleware(
 
 
 class HostHeaderValidationMiddleware:
-    """Rejects requests whose Host header is not an allowed domain (F-10).
+    """Reject HTTP and WebSocket requests whose `Host` header is not allowed.
 
-    /healthz and /readyz are exempt. A platform health probe can use an
-    internal host name that is not in ALLOWED_HOSTS. Neither response
-    carries tenant data.
+    Exempt `/healthz` and `/readyz` because platform probes may send internal
+    hostnames not listed in `ALLOWED_HOSTS`. Neither probe returns tenant data.
     """
 
     def __init__(self, app: ASGIApp):
+        """Store the wrapped ASGI application.
+
+        Args:
+            app: Wrapped ASGI application.
+        """
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
-        if scope["type"] not in ("http", "websocket") or scope.get("path") in ("/healthz", "/readyz"):
+        """Verify the `Host` header for HTTP and WebSocket connections.
+
+        Args:
+            scope: ASGI connection scope.
+            receive: ASGI receive callable.
+            send: ASGI send callable.
+        """
+        if scope["type"] not in ("http", "websocket") or scope.get("path") in (
+            "/healthz",
+            "/readyz",
+        ):
             await self.app(scope, receive, send)
             return
 
@@ -249,7 +307,13 @@ class HostHeaderValidationMiddleware:
 
         if not is_allowed_host(host):
             if scope["type"] == "websocket":
-                await send({"type": "websocket.close", "code": 1008, "reason": "Invalid Host header"})
+                await send(
+                    {
+                        "type": "websocket.close",
+                        "code": 1008,
+                        "reason": "Invalid Host header",
+                    }
+                )
                 return
             response = JSONResponse(
                 status_code=400,
@@ -265,6 +329,11 @@ app.add_middleware(HostHeaderValidationMiddleware)
 
 
 def _ws_connect_sources() -> str:
+    """Return allowed WebSocket origins for the CSP `connect-src` directive.
+
+    Returns:
+        Space-delimited CSP `connect-src` source list.
+    """
     sources = ["'self'"]
     parsed = urlparse(settings.BASE_URL)
     if parsed.netloc:
@@ -277,15 +346,32 @@ def _ws_connect_sources() -> str:
 
 @app.middleware("http")
 async def add_security_headers(request, call_next):
+    """Attach per-request CSP nonces, HSTS, and security headers to HTTP responses.
+
+    Authenticated UI routes receive `no-store` cache headers and `noindex`.
+    OpenAPI docs routes use a separate CSP when enabled in `DEBUG` mode.
+
+    Args:
+        request: Incoming FastAPI HTTP request.
+        call_next: Next ASGI middleware or route handler.
+
+    Returns:
+        HTTP response with security headers applied.
+    """
+    # Create a per-request CSP nonce so HTML templates avoid unsafe-inline scripts.
     csp_nonce = secrets.token_urlsafe(16)
     request.state.csp_nonce = csp_nonce
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=(), payment=()"
+    )
     connect_src = _ws_connect_sources()
-    if request.url.path.startswith(("/dashboard", "/endpoints-ui", "/events/", "/guide", "/auth/")):
+    if request.url.path.startswith(
+        ("/dashboard", "/endpoints-ui", "/events/", "/guide", "/auth/")
+    ):
         response.headers["X-Robots-Tag"] = "noindex, nofollow"
         response.headers.setdefault("Cache-Control", "no-store")
         response.headers.setdefault("Pragma", "no-cache")
@@ -295,7 +381,8 @@ async def add_security_headers(request, call_next):
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-            "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' "
+            "https://fonts.googleapis.com https://cdn.jsdelivr.net; "
             "font-src 'self' https://fonts.gstatic.com; "
             "img-src 'self' data: https: https://fastapi.tiangolo.com; "
             f"connect-src {connect_src}; "
@@ -317,34 +404,53 @@ async def add_security_headers(request, call_next):
             "form-action 'self'; "
             "frame-ancestors 'none';"
         )
+    # Send HSTS only outside DEBUG so local HTTP development remains accessible.
     if not settings.DEBUG:
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=31536000; includeSubDomains"
+        )
     return response
 
-# Compression: the live Render deployment already sends Content-Encoding: gzip for HTML
-# and CSS. A proxy sits in front of uvicorn and passes those bytes through, so app-level
-# compression only adds CPU work. Add GZipMiddleware only for direct self-hosting with no
-# compressing proxy.
+
+# Omit GZipMiddleware because the reverse proxy already compresses HTTP responses.
+# Add GZipMiddleware only when deploying uvicorn directly without a proxy.
 class VersionedStaticFiles(StaticFiles):
-    """Serve static files with cache headers. Give a long cache only to versioned URLs."""
+    """Serve static assets with cache lifetimes matched to asset versioning."""
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        """Return a static asset response with version-aware `Cache-Control` headers.
+
+        Cache font files for 30 days and `?v=` versioned assets as immutable
+        for 1 year. Cache unversioned assets for 1 hour.
+
+        Args:
+            path: Relative asset path under `app/static`.
+            scope: ASGI request scope.
+
+        Returns:
+            Static file response with `Cache-Control` set for non-error statuses.
+        """
         response = await super().get_response(path, scope)
         if response.status_code >= 400:
             return response
         if path.replace("\\", "/").startswith("fonts/"):
             response.headers["Cache-Control"] = "public, max-age=2592000"
-        elif any(part.startswith(b"v=") for part in scope.get("query_string", b"").split(b"&")):
+        elif any(
+            part.startswith(b"v=")
+            for part in scope.get("query_string", b"").split(b"&")
+        ):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         else:
             response.headers["Cache-Control"] = "public, max-age=3600"
         return response
 
 
-# Serve the CSS, JS and font files from app/static.
-app.mount("/static", VersionedStaticFiles(directory=str(Path(__file__).resolve().parent / "static")), name="static")
+app.mount(
+    "/static",
+    VersionedStaticFiles(directory=str(Path(__file__).resolve().parent / "static")),
+    name="static",
+)
 
-# Mount Routers
 app.include_router(auth.router)
 app.include_router(billing.router)
 app.include_router(ingest.router)
@@ -356,6 +462,11 @@ app.include_router(tunnel.router)
 
 @app.get("/healthz", tags=["System"])
 async def health_check():
+    """Return process liveness metadata without querying external dependencies.
+
+    Returns:
+        Dictionary with service status, name, version, and worker state.
+    """
     return {
         "status": "healthy",
         "service": settings.APP_NAME,
@@ -366,11 +477,13 @@ async def health_check():
 
 @app.get("/readyz", tags=["System"])
 async def readiness_check():
-    """Readiness probe: verifies the database accepts queries.
+    """Verify database reachability and return service readiness status.
 
-    /healthz stays a cheap liveness signal for the platform. Monitors that
-    need to know the service can serve traffic point at /readyz: a database
-    outage answers 503 instead of a stale 200.
+    Use `/readyz` for load-balancer readiness probes instead of `/healthz`.
+    Return HTTP 503 when `SELECT 1` fails or exceeds the 3-second timeout.
+
+    Returns:
+        Readiness dictionary on HTTP 200, or a `JSONResponse` on HTTP 503.
     """
 
     async def _probe() -> None:
@@ -379,9 +492,10 @@ async def readiness_check():
 
     try:
         await asyncio.wait_for(_probe(), timeout=3.0)
-    except Exception as exc:  # noqa: BLE001 - any failure means not ready
+    except Exception as exc:  # noqa: BLE001 - Treat any probe error as not ready.
         logger.warning(
-            "Readiness probe failed: database unreachable (%s)", type(exc).__name__
+            "Readiness probe failed: database unreachable (%s)",
+            type(exc).__name__,
         )
         return JSONResponse(
             status_code=503,
@@ -396,6 +510,7 @@ async def readiness_check():
 
 if __name__ == "__main__":
     import uvicorn
+
     uvicorn.run(
         "app.main:app",
         host=settings.APP_HOST,

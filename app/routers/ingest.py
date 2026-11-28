@@ -1,3 +1,9 @@
+"""Receive, verify, buffer, and queue inbound webhook payloads.
+
+Enforce payload size limits, rate limits, daily quotas, cryptographic
+signatures, and idempotency checks before storing events.
+"""
+
 import asyncio
 from dataclasses import dataclass
 import logging
@@ -32,30 +38,49 @@ router = APIRouter(tags=["Ingest Gateway"])
 
 
 def _sanitize_forwarded_component(raw_value: Optional[str]) -> Optional[str]:
-    """Return the first comma-separated value if free of delimiters/whitespace."""
+    """Return the first header value when free of delimiters and whitespace.
+
+    Args:
+        raw_value: Raw forwarded header string.
+
+    Returns:
+        Sanitized header component, or None when empty or unsafe.
+    """
     if not raw_value:
         return None
     first = raw_value.split(",")[0].strip()
     if not first:
         return None
-    if any(ch in first for ch in ("/", "?", "#")) or any(ch.isspace() for ch in first):
+    if any(ch in first for ch in ("/", "?", "#")) or any(
+        ch.isspace() for ch in first
+    ):
         return None
     return first
 
 
 def _build_effective_url(request: Request) -> str:
-    """Build the effective URL for Twilio signature verification.
+    """Compute the effective request URL for Twilio signature verification.
 
-    Honors X-Forwarded-Proto and X-Forwarded-Host only when
-    TRUST_PROXY_HEADERS is True and the direct peer is in TRUSTED_PROXY_CIDRS.
+    Use ``X-Forwarded-Proto`` and ``X-Forwarded-Host`` only when
+    ``TRUST_PROXY_HEADERS`` is enabled and the peer is in ``TRUSTED_PROXY_CIDRS``.
+
+    Args:
+        request: Incoming FastAPI request.
+
+    Returns:
+        Effective URL string with scheme, host, path, and query.
     """
     effective_url = str(request.url)
     peer = request.client.host if request.client else ""
     if not (settings.TRUST_PROXY_HEADERS and _is_trusted_proxy(peer)):
         return effective_url
 
-    fwd_proto = _sanitize_forwarded_component(request.headers.get("x-forwarded-proto"))
-    fwd_host = _sanitize_forwarded_component(request.headers.get("x-forwarded-host"))
+    fwd_proto = _sanitize_forwarded_component(
+        request.headers.get("x-forwarded-proto"),
+    )
+    fwd_host = _sanitize_forwarded_component(
+        request.headers.get("x-forwarded-host"),
+    )
     if fwd_proto or fwd_host:
         scheme = fwd_proto or request.url.scheme
         host = fwd_host or request.url.netloc
@@ -65,13 +90,14 @@ def _build_effective_url(request: Request) -> str:
     return effective_url
 
 
-MAX_BODY_BYTES = 1048576  # 1 MB maximum ingestion payload
+MAX_BODY_BYTES = 1048576  # 1 MB maximum payload size.
 ingest_ip_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
 
 
 @dataclass(slots=True, frozen=True)
 class CachedDestination:
-    """Immutable cached destination attributes for multi-destination fan-out."""
+    """Store immutable cached destination attributes for multi-destination fan-out."""
+
     id: str
     name: str
     target_url: str
@@ -80,7 +106,8 @@ class CachedDestination:
 
 @dataclass(slots=True, frozen=True)
 class CachedEndpoint:
-    """Immutable cached endpoint attributes required for ingest verification."""
+    """Store immutable cached endpoint attributes for ingest verification."""
+
     id: str
     slug: str
     secret_token: str
@@ -102,13 +129,20 @@ class CachedEndpoint:
     destinations: tuple[CachedDestination, ...] = ()
 
 
-# In-memory TTL cache for active endpoints: {token_or_slug: (CachedEndpoint, expiry_monotonic)}
+# In-memory TTL cache: {token_or_slug: (CachedEndpoint, expiry_monotonic)}.
 _ENDPOINT_CACHE: dict[str, tuple[CachedEndpoint, float]] = {}
 CACHE_TTL_SEC: float = 30.0
 
 
 def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
-    """Retrieves cached endpoint if present and not expired."""
+    """Read a cached endpoint if present and not expired.
+
+    Args:
+        token_or_slug: Endpoint secret token or URL slug.
+
+    Returns:
+        Cached endpoint record, or None when absent or expired.
+    """
     now = time.monotonic()
     entry = _ENDPOINT_CACHE.get(token_or_slug)
     if entry:
@@ -120,8 +154,18 @@ def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
 
 
 def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
-    """Caches endpoint attributes and active destinations under both slug and secret token."""
+    """Store endpoint attributes and active destinations in the TTL cache.
+
+    Cache the entry under both the endpoint slug and secret token.
+
+    Args:
+        endpoint: ORM endpoint record with loaded destinations and user.
+
+    Returns:
+        Immutable cached endpoint snapshot.
+    """
     from sqlalchemy.orm import attributes
+
     dests_raw = []
     if "destinations" in attributes.instance_state(endpoint).dict:
         dests_raw = endpoint.destinations or []
@@ -137,7 +181,10 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         if getattr(d, "is_active", True)
     )
     user_plan = "free"
-    if "user" in attributes.instance_state(endpoint).dict and endpoint.user is not None:
+    if (
+        "user" in attributes.instance_state(endpoint).dict
+        and endpoint.user is not None
+    ):
         user_plan = (endpoint.user.plan or "free").lower()
 
     cached_ep = CachedEndpoint(
@@ -152,13 +199,25 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
         user_plan=user_plan,
         name=endpoint.name or "",
         max_retries=getattr(endpoint, "max_retries", 5) or 5,
-        rate_limit_per_minute=getattr(endpoint, "rate_limit_per_minute", 60) or 60,
+        rate_limit_per_minute=(
+            getattr(endpoint, "rate_limit_per_minute", 60) or 60
+        ),
         rate_limit_burst=getattr(endpoint, "rate_limit_burst", 10) or 10,
-        deduplication_enabled=bool(getattr(endpoint, "deduplication_enabled", False)),
-        deduplication_window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
+        deduplication_enabled=bool(
+            getattr(endpoint, "deduplication_enabled", False),
+        ),
+        deduplication_window_sec=int(
+            getattr(endpoint, "deduplication_window_sec", 300) or 300,
+        ),
         deduplication_header=getattr(endpoint, "deduplication_header", None),
-        deduplication_json_path=getattr(endpoint, "deduplication_json_path", None),
-        deduplication_use_payload_hash=bool(getattr(endpoint, "deduplication_use_payload_hash", False)),
+        deduplication_json_path=getattr(
+            endpoint,
+            "deduplication_json_path",
+            None,
+        ),
+        deduplication_use_payload_hash=bool(
+            getattr(endpoint, "deduplication_use_payload_hash", False),
+        ),
         destinations=active_dests,
     )
     expiry = time.monotonic() + CACHE_TTL_SEC
@@ -169,8 +228,18 @@ def set_cached_endpoint(endpoint: Endpoint) -> CachedEndpoint:
     return cached_ep
 
 
-def invalidate_endpoint_cache(slug: Optional[str] = None, secret_token: Optional[str] = None) -> None:
-    """Invalidates cache entries for an endpoint by slug and/or secret token."""
+def invalidate_endpoint_cache(
+    slug: Optional[str] = None,
+    secret_token: Optional[str] = None,
+) -> None:
+    """Delete cached endpoint entries by slug, secret token, or both.
+
+    Clear the entire endpoint cache when both arguments are omitted.
+
+    Args:
+        slug: Optional endpoint URL slug.
+        secret_token: Optional endpoint secret token.
+    """
     if slug:
         _ENDPOINT_CACHE.pop(slug, None)
     if secret_token:
@@ -180,7 +249,11 @@ def invalidate_endpoint_cache(slug: Optional[str] = None, secret_token: Optional
 
 
 def invalidate_user_endpoint_cache(user_id: str) -> None:
-    """Remove all cached endpoints that belong to one user."""
+    """Delete all cached endpoints that belong to one user.
+
+    Args:
+        user_id: Owner user identifier.
+    """
     if not user_id:
         return
     for key, (cached_ep, _) in list(_ENDPOINT_CACHE.items()):
@@ -188,24 +261,37 @@ def invalidate_user_endpoint_cache(user_id: str) -> None:
             _ENDPOINT_CACHE.pop(key, None)
 
 
-@router.api_route("/wh/{token_or_slug}", methods=["POST", "PUT", "PATCH", "DELETE"])
-async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession = Depends(get_db)):
-    """High-throughput Ingestion Gateway.
-    
-    1. Enforces strict 1 MB body-size cap to protect memory.
-    2. Captures raw byte payload, headers, and query parameters.
-    3. Verifies cryptographic signature if endpoint has provider_secret configured.
-    4. Persists to durable storage immediately.
-    5. Triggers immediate background dispatch to downstream destination.
-    6. Responds HTTP 202 Accepted after a durable write and a queue enqueue.
-       Latency depends on the storage and queue backends. No fixed bound is
-       claimed.
+@router.api_route(
+    "/wh/{token_or_slug}",
+    methods=["POST", "PUT", "PATCH", "DELETE"],
+)
+async def ingest_webhook(
+    token_or_slug: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Receive, verify, store, and queue an inbound webhook payload.
+
+    Enforce a 1 MB payload limit and verify credentials or HMAC signatures.
+    Apply rate limits and quotas, store the encrypted event, and queue
+    delivery. Return HTTP 202 after durable storage and queuing.
+
+    Args:
+        token_or_slug: Endpoint secret token or URL slug.
+        request: Incoming FastAPI request.
+        db: Async database session.
+
+    Returns:
+        JSON response with HTTP 202 Accepted and event metadata.
+
+    Raises:
+        HTTPException: When rate limits, payload size, auth, or quotas fail.
     """
     start_time = time.perf_counter()
     provider_name = "generic"
     payload_size = 0
 
-    # Pre-authentication client IP rate limiter to protect against flood attacks
+    # Acquire pre-authentication client IP rate-limit token to block floods.
     client_ip = get_client_ip(request)
     ip_allowed, ip_retry_after = await ingest_ip_limiter.acquire(
         f"ingest_ip:{client_ip}",
@@ -213,11 +299,19 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         burst=30,
     )
     if not ip_allowed:
-        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, 0)
+        record_ingest(
+            provider_name,
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            time.perf_counter() - start_time,
+            0,
+        )
         wait_sec = int(ip_retry_after) + 1
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Too many webhook requests from this IP address. Retry after {wait_sec}s",
+            detail=(
+                "Too many webhook requests from this IP address. "
+                f"Retry after {wait_sec}s"
+            ),
             headers={"Retry-After": str(wait_sec)},
         )
 
@@ -225,23 +319,39 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     if content_length:
         try:
             if int(content_length) > MAX_BODY_BYTES:
-                record_ingest(provider_name, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, time.perf_counter() - start_time, 0)
+                record_ingest(
+                    provider_name,
+                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    time.perf_counter() - start_time,
+                    0,
+                )
                 raise HTTPException(
                     status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                    detail=f"Payload exceeds maximum allowed size ({MAX_BODY_BYTES} bytes)",
+                    detail=(
+                        "Payload exceeds maximum allowed size "
+                        f"({MAX_BODY_BYTES} bytes)"
+                    ),
                 )
         except ValueError:
             pass
 
-    # Read bytes incrementally up to MAX_BODY_BYTES to prevent memory exhaustion
+    # Read stream chunks up to MAX_BODY_BYTES to limit memory use.
     payload_buffer = bytearray()
     async for chunk in request.stream():
         payload_buffer.extend(chunk)
         if len(payload_buffer) > MAX_BODY_BYTES:
-            record_ingest(provider_name, status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, time.perf_counter() - start_time, len(payload_buffer))
+            record_ingest(
+                provider_name,
+                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                time.perf_counter() - start_time,
+                len(payload_buffer),
+            )
             raise HTTPException(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"Payload exceeds maximum allowed size ({MAX_BODY_BYTES} bytes)",
+                detail=(
+                    "Payload exceeds maximum allowed size "
+                    f"({MAX_BODY_BYTES} bytes)"
+                ),
             )
 
     raw_payload = bytes(payload_buffer)
@@ -251,7 +361,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     source_ip = get_client_ip(request)
     content_type = request.headers.get("content-type")
 
-    # Find endpoint via in-memory TTL cache, falling back to database query
+    # Read endpoint from TTL cache before querying the database.
     endpoint = get_cached_endpoint(token_or_slug)
     if not endpoint:
         stmt = (
@@ -260,25 +370,35 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 or_(
                     Endpoint.secret_token == token_or_slug,
                     Endpoint.slug == token_or_slug,
-                )
+                ),
             )
-            .options(selectinload(Endpoint.destinations), selectinload(Endpoint.user))
+            .options(
+                selectinload(Endpoint.destinations),
+                selectinload(Endpoint.user),
+            )
         )
         res = await db.execute(
-            stmt.order_by(Endpoint.created_at.asc(), Endpoint.id.asc()).limit(2)
+            stmt.order_by(Endpoint.created_at.asc(), Endpoint.id.asc()).limit(
+                2,
+            ),
         )
         matches = res.scalars().all()
 
         if not matches:
-            record_ingest(provider_name, status.HTTP_404_NOT_FOUND, time.perf_counter() - start_time, payload_size)
+            record_ingest(
+                provider_name,
+                status.HTTP_404_NOT_FOUND,
+                time.perf_counter() - start_time,
+                payload_size,
+            )
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Webhook endpoint not found",
             )
         db_endpoint = matches[0]
         if len(matches) > 1:
-            # Legacy data can contain a slug equal to another endpoint's token.
-            # Serve the oldest match instead of raising MultipleResultsFound.
+            # Legacy rows can have a slug equal to another endpoint token.
+            # Return the oldest match instead of raising MultipleResultsFound.
             logger.critical(
                 "Ambiguous ingest identifier matches more than one endpoint. "
                 "Serving endpoint '%s'. Rename the colliding slug.",
@@ -289,7 +409,12 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     provider_name = endpoint.provider or "generic"
 
     if not endpoint.is_active:
-        record_ingest(provider_name, status.HTTP_403_FORBIDDEN, time.perf_counter() - start_time, payload_size)
+        record_ingest(
+            provider_name,
+            status.HTTP_403_FORBIDDEN,
+            time.perf_counter() - start_time,
+            payload_size,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Webhook endpoint is inactive",
@@ -297,20 +422,29 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
 
     endpoint_secret = endpoint.provider_secret
 
-    # Fail closed when a stored secret cannot be read. A wrong or rotated
-    # encryption key must not downgrade the endpoint to token-only auth.
+    # Fail closed when a stored secret is unreadable.
+    # A wrong encryption key must not downgrade authentication to token-only.
     if endpoint.provider_secret_configured and endpoint_secret is None:
-        record_ingest(provider_name, status.HTTP_500_INTERNAL_SERVER_ERROR, time.perf_counter() - start_time, payload_size)
+        record_ingest(
+            provider_name,
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            time.perf_counter() - start_time,
+            payload_size,
+        )
         logger.critical(
-            f"Endpoint '{endpoint.slug}' has a stored signing secret that cannot be decrypted. "
-            f"Ingest refused to prevent a silent authentication downgrade."
+            f"Endpoint '{endpoint.slug}' has a stored signing secret that "
+            "cannot be decrypted. "
+            "Ingest refused to prevent a silent authentication downgrade.",
         )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Endpoint signing secret is unreadable. Contact the administrator.",
+            detail=(
+                "Endpoint signing secret is unreadable. "
+                "Contact the administrator."
+            ),
         )
 
-    # Address verification: generic endpoints without provider_secret require secret_token
+    # Verify secret token in constant time when no provider secret exists.
     used_debug_query_token = False
     if not endpoint_secret:
         provided_token = None
@@ -323,17 +457,26 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 if provided_token is not None:
                     used_debug_query_token = True
 
-        if not provided_token or not secrets.compare_digest(provided_token, endpoint.secret_token):
-            record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)
+        if not provided_token or not secrets.compare_digest(
+            provided_token,
+            endpoint.secret_token,
+        ):
+            record_ingest(
+                provider_name,
+                status.HTTP_401_UNAUTHORIZED,
+                time.perf_counter() - start_time,
+                payload_size,
+            )
             logger.warning(
-                f"Rejected unauthenticated ingest for generic endpoint '{endpoint.slug}' without matching secret token"
+                f"Rejected unauthenticated ingest for generic endpoint "
+                f"'{endpoint.slug}' without matching secret token",
             )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Authentication required for ingestion",
             )
 
-    # Cryptographic signature gate: verify provider HMAC if provider_secret is configured
+    # Verify the provider HMAC signature when a provider secret exists.
     if endpoint_secret:
         effective_url = _build_effective_url(request)
 
@@ -345,31 +488,45 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             url=effective_url,
         )
         if not is_valid:
-            record_ingest(provider_name, status.HTTP_401_UNAUTHORIZED, time.perf_counter() - start_time, payload_size)
+            record_ingest(
+                provider_name,
+                status.HTTP_401_UNAUTHORIZED,
+                time.perf_counter() - start_time,
+                payload_size,
+            )
             logger.warning(
-                f"Rejected forged or unverified webhook for endpoint '{endpoint.slug}' (provider: {endpoint.provider})"
+                f"Rejected forged or unverified webhook for endpoint "
+                f"'{endpoint.slug}' (provider: {endpoint.provider})",
             )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Cryptographic signature verification failed",
             )
 
-    # Ingress rate limit check per endpoint after authentication succeeds
+    # Acquire per-endpoint rate-limit token after authentication succeeds.
     allowed, retry_after = await limiter.acquire(
         endpoint.id,
         rate_per_minute=endpoint.rate_limit_per_minute,
         burst=endpoint.rate_limit_burst,
     )
     if not allowed:
-        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
+        record_ingest(
+            provider_name,
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            time.perf_counter() - start_time,
+            payload_size,
+        )
         wait_sec = int(retry_after) + 1
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limit exceeded for endpoint '{endpoint.slug}'. Retry after {wait_sec}s",
+            detail=(
+                f"Rate limit exceeded for endpoint '{endpoint.slug}'. "
+                f"Retry after {wait_sec}s"
+            ),
             headers={"Retry-After": str(wait_sec)},
         )
 
-    # Daily per-user ingest quota check (after auth and burst limits, before storage writes)
+    # Consume daily user quota after auth and rate limits, before writes.
     quota_result = await daily_quota.consume(
         db,
         user_id=endpoint.user_id,
@@ -379,22 +536,32 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     quota_headers = {
         "X-DeadHook-Quota-Limit": str(quota_result.limit),
         "X-DeadHook-Quota-Remaining": str(quota_result.remaining),
-        "X-DeadHook-Quota-Reset": str(int(quota_result.reset_at.timestamp())),
+        "X-DeadHook-Quota-Reset": str(
+            int(quota_result.reset_at.timestamp()),
+        ),
     }
     if not quota_result.allowed:
-        record_ingest(provider_name, status.HTTP_429_TOO_MANY_REQUESTS, time.perf_counter() - start_time, payload_size)
+        record_ingest(
+            provider_name,
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            time.perf_counter() - start_time,
+            payload_size,
+        )
         record_quota_exceeded(endpoint.user_plan)
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
-                f"Daily ingest quota exceeded ({quota_result.limit} events/day on "
-                f"{endpoint.user_plan} plan). Resets at "
+                f"Daily ingest quota exceeded ({quota_result.limit} "
+                f"events/day on {endpoint.user_plan} plan). Resets at "
                 f"{quota_result.reset_at.strftime('%Y-%m-%d %H:%M:%S UTC')}."
             ),
-            headers={"Retry-After": str(quota_result.retry_after_sec), **quota_headers},
+            headers={
+                "Retry-After": str(quota_result.retry_after_sec),
+                **quota_headers,
+            },
         )
 
-    # Redact sensitive bearer secrets before persisting headers and query parameters
+    # Mask sensitive headers and debug tokens before storing metadata.
     sensitive_ingest_headers = {
         "authorization",
         "cookie",
@@ -412,12 +579,15 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         stored_query_params = {
             k: v
             for k, v in query_params_dict.items()
-            if not (k == "token" and secrets.compare_digest(v, endpoint.secret_token))
+            if not (
+                k == "token"
+                and secrets.compare_digest(v, endpoint.secret_token)
+            )
         }
     else:
         stored_query_params = dict(query_params_dict)
 
-    # Distributed OpenTelemetry tracing context (Track 28)
+    # Extract or create W3C trace context for OpenTelemetry.
     trace_ctx, is_new_root = extract_or_generate_trace_context(headers_dict)
     stored_headers["traceparent"] = trace_ctx.to_traceparent()
     if trace_ctx.tracestate:
@@ -428,7 +598,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
         trace_id=trace_ctx.trace_id,
         span_id=trace_ctx.span_id,
         parent_span_id=trace_ctx.parent_id,
-        kind=2,  # SERVER
+        kind=2,  # OpenTelemetry SERVER span kind.
     )
     ingest_span.set_attribute("deadhook.endpoint_slug", endpoint.slug)
     ingest_span.set_attribute("deadhook.provider", provider_name)
@@ -437,7 +607,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     event_id = generate_id("evt")
     endpoint_slug = endpoint.slug
 
-    # Inbound deduplication & idempotency check (Track 20)
+    # Verify idempotency key to detect duplicate webhooks.
     idempotency_key: Optional[str] = None
     if getattr(endpoint, "deduplication_enabled", False):
         idempotency_key = extract_idempotency_key(
@@ -446,21 +616,26 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
             payload=raw_payload,
             custom_header=getattr(endpoint, "deduplication_header", None),
             json_path=getattr(endpoint, "deduplication_json_path", None),
-            use_payload_hash=bool(getattr(endpoint, "deduplication_use_payload_hash", False)),
+            use_payload_hash=bool(
+                getattr(endpoint, "deduplication_use_payload_hash", False),
+            ),
         )
         if idempotency_key:
-            is_dup, existing_event_id = await deduplication_store.check_and_record(
+            (
+                is_dup,
+                existing_event_id,
+            ) = await deduplication_store.check_and_record(
                 endpoint_id=endpoint.id,
                 idempotency_key=idempotency_key,
-                window_sec=int(getattr(endpoint, "deduplication_window_sec", 300) or 300),
+                window_sec=int(
+                    getattr(endpoint, "deduplication_window_sec", 300) or 300,
+                ),
                 event_id=event_id,
             )
             if is_dup:
                 record_event_duplicate(provider_name)
-                # Audit RES-2: the duplicate row is a stub. It stores no
-                # payload, so a duplicate storm cannot amplify storage. The
-                # idempotency key links the stub to the original event, whose
-                # payload remains intact.
+                # Store duplicate events as empty stubs to limit storage.
+                # The idempotency key links the stub to the original event.
                 dup_event = WebhookEvent(
                     id=event_id,
                     endpoint_id=endpoint.id,
@@ -476,12 +651,16 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     status=EventStatus.FILTERED,
                     idempotency_key=idempotency_key,
                     is_duplicate=True,
-                    last_error=f"Duplicate webhook ignored (idempotency key: {idempotency_key})",
+                    last_error=(
+                        "Duplicate webhook ignored "
+                        f"(idempotency key: {idempotency_key})"
+                    ),
                 )
                 db.add(dup_event)
                 try:
                     await db.commit()
                 except Exception:
+                    # Release daily quota unit when stub storage fails.
                     if quota_result.consumed:
                         await daily_quota.release(
                             user_id=endpoint.user_id,
@@ -490,7 +669,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                         )
                     raise
 
-                # Duplicate requests must not burn daily quota.
+                # Release daily quota unit because duplicates skip delivery.
                 if quota_result.consumed:
                     await daily_quota.release(
                         user_id=endpoint.user_id,
@@ -498,10 +677,14 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                         day_key=quota_result.day_key,
                     )
                     quota_headers["X-DeadHook-Quota-Remaining"] = str(
-                        min(quota_result.limit, quota_result.remaining + 1)
+                        min(quota_result.limit, quota_result.remaining + 1),
                     )
 
-                extracted_event_type = extract_event_type(provider_name, stored_headers, raw_payload)
+                extracted_event_type = extract_event_type(
+                    provider_name,
+                    stored_headers,
+                    raw_payload,
+                )
                 await broadcaster.broadcast_event(
                     user_id=endpoint.user_id,
                     event_data={
@@ -519,14 +702,30 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                             "idempotency_key": idempotency_key,
                             "http_method": request.method,
                             "attempts_count": 0,
-                            "max_retries": getattr(endpoint, "max_retries", 5) or 5,
-                            "created_at": dup_event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if dup_event.created_at else None,
+                            "max_retries": (
+                                getattr(endpoint, "max_retries", 5) or 5
+                            ),
+                            "created_at": (
+                                dup_event.created_at.strftime(
+                                    "%Y-%m-%d %H:%M:%S UTC",
+                                )
+                                if dup_event.created_at
+                                else None
+                            ),
                         },
                     },
                 )
 
-                record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
-                ingest_span.set_attribute("http.status_code", status.HTTP_202_ACCEPTED)
+                record_ingest(
+                    provider_name,
+                    status.HTTP_202_ACCEPTED,
+                    time.perf_counter() - start_time,
+                    payload_size,
+                )
+                ingest_span.set_attribute(
+                    "http.status_code",
+                    status.HTTP_202_ACCEPTED,
+                )
                 ingest_span.set_attribute("deadhook.duplicate", True)
                 ingest_span.set_status("OK")
                 ingest_span.finish()
@@ -546,12 +745,14 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                         "original_event_id": existing_event_id,
                         "idempotency_key": idempotency_key,
                         "endpoint": endpoint_slug,
-                        "message": "Duplicate webhook received; downstream dispatch skipped",
+                        "message": (
+                            "Duplicate webhook received; "
+                            "downstream dispatch skipped"
+                        ),
                     },
                 )
 
-    # Primary target webhook event. Encryption happens here, after the dedup
-    # gate, so rejected duplicates pay no encryption cost (audit RES-2).
+    # Encrypt payload after deduplication so duplicate stubs skip encryption.
     encrypted_payload = encrypt_payload(raw_payload)
     event = WebhookEvent(
         id=event_id,
@@ -571,7 +772,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     )
     db.add(event)
 
-    # Multi-destination fan-out: create atomic child events for all active secondary destinations (capped at 10)
+    # Create atomic fan-out child events for up to 10 active destinations.
     child_ids: list[str] = []
     child_events: list[WebhookEvent] = []
     for dest in endpoint.destinations[:10]:
@@ -599,7 +800,7 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
     try:
         await db.commit()
     except Exception:
-        # Return reserved idempotency and quota units when event storage fails.
+        # Release reserved quota and idempotency units on storage failure.
         if quota_result.consumed:
             await daily_quota.release(
                 user_id=endpoint.user_id,
@@ -607,18 +808,26 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 day_key=quota_result.day_key,
             )
         if idempotency_key:
-            await deduplication_store.release(endpoint.id, idempotency_key, event_id)
+            await deduplication_store.release(
+                endpoint.id,
+                idempotency_key,
+                event_id,
+            )
         raise
-    # Note: Event IDs are pre-generated, eliminating redundant db.refresh SELECT round-trips.
+    # Pre-created event IDs avoid extra SELECT round-trips from db.refresh.
 
-    # Enqueue root and all fan-out child events for delivery via the configured queue broker
+    # Queue the root event and all fan-out child events for delivery.
     broker = get_queue_broker()
     all_dispatch_ids = [event_id] + child_ids
     for eid in all_dispatch_ids:
         await broker.enqueue_dispatch(eid)
 
-    # Broadcast real-time ingestion update to web dashboard for root event
-    extracted_event_type = extract_event_type(provider_name, stored_headers, raw_payload)
+    # Send real-time root event notification to connected dashboard clients.
+    extracted_event_type = extract_event_type(
+        provider_name,
+        stored_headers,
+        raw_payload,
+    )
     await broadcaster.broadcast_event(
         user_id=endpoint.user_id,
         event_data={
@@ -635,12 +844,16 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                 "http_method": request.method,
                 "attempts_count": 0,
                 "max_retries": getattr(endpoint, "max_retries", 5) or 5,
-                "created_at": event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if event.created_at else None,
+                "created_at": (
+                    event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+                    if event.created_at
+                    else None
+                ),
             },
         },
     )
 
-    # Broadcast updates for each fan-out destination event
+    # Send real-time notifications for each fan-out destination event.
     for dest, cid in zip(endpoint.destinations, child_ids):
         await broadcaster.broadcast_event(
             user_id=endpoint.user_id,
@@ -659,12 +872,21 @@ async def ingest_webhook(token_or_slug: str, request: Request, db: AsyncSession 
                     "http_method": request.method,
                     "attempts_count": 0,
                     "max_retries": getattr(endpoint, "max_retries", 5) or 5,
-                    "created_at": event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if event.created_at else None,
+                    "created_at": (
+                        event.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
+                        if event.created_at
+                        else None
+                    ),
                 },
             },
         )
 
-    record_ingest(provider_name, status.HTTP_202_ACCEPTED, time.perf_counter() - start_time, payload_size)
+    record_ingest(
+        provider_name,
+        status.HTTP_202_ACCEPTED,
+        time.perf_counter() - start_time,
+        payload_size,
+    )
     ingest_span.set_attribute("http.status_code", status.HTTP_202_ACCEPTED)
     ingest_span.set_attribute("deadhook.duplicate", False)
     ingest_span.set_status("OK")
