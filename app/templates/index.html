@@ -1,3 +1,4 @@
+{# Authenticated dashboard. It shows KPI stats, a filterable event table, and a live WebSocket stream. #}
 {% extends "base.html" %}
 {% from "_hud_macros.html" import telemetry_badge, provider_badge %}
 {% block robots %}noindex,nofollow{% endblock %}
@@ -77,6 +78,7 @@
     <search>
         <form id="filter-form" method="GET" action="/dashboard" class="dh-card p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
+                {# Each chip link preserves the active endpoint and search query. #}
                 {% set statuses = [('', 'All'), ('delivered', 'Delivered'), ('retrying', 'Retrying'), ('dead_letter', 'DLQ'), ('pending', 'Pending'), ('filtered', 'Filtered')] %}
                 {% for val, label in statuses %}
                 {% set qns = namespace(sep='?', url='/dashboard') %}
@@ -117,6 +119,7 @@
 
     <!-- Responsive Event Telemetry Table -->
     {% if events %}
+    {# Row and cell ids let the WebSocket handler update a row in place. #}
     <div tabindex="0" role="region" aria-labelledby="events-table-caption" class="dh-table-wrapper">
         <table class="dh-table dh-table--responsive">
             <caption id="events-table-caption" class="dh-sr-only">Recent webhook events and delivery status</caption>
@@ -224,6 +227,7 @@
 </div>
 
 <!-- Native <dialog> Batch DLQ Replay Modal -->
+{# A light-dismiss fallback supports browsers without the closedby attribute. #}
 <dialog id="dlq-batch-dialog" closedby="any" aria-labelledby="dlq-dialog-title">
     <div class="dh-modal-panel">
         <div class="dh-hud-frame-head">
@@ -253,8 +257,10 @@
     </div>
 </dialog>
 
+{# CSP allows this inline script only through the per-request nonce. #}
 <script nonce="{{ csp_nonce }}">
     (function () {
+        {# Rebuilds the /dashboard URL while keeping status, endpoint, and search filters. #}
         function buildDashboardFilterUrl(overrides = {}) {
             const params = new URLSearchParams(window.location.search);
             const statusInput = document.querySelector('#filter-form input[name="status"]');
@@ -341,6 +347,7 @@
         });
 
         // Refresh KPI stats (maps SystemStatsResponse fields with backward-compatible fallbacks)
+        {# The API field names changed over time. The fallbacks keep older responses working. #}
         window.refreshDashboardStats = async function () {
             try {
                 const res = await fetch('/api/stats');
@@ -373,6 +380,7 @@
         }
 
         // Live WebSocket stream
+        {# The status dot and age text mirror the WebSocket state. #}
         const dot = document.getElementById('live-dot');
         const statusText = document.getElementById('live-status-text');
         const ageEl = document.getElementById('live-age');
@@ -419,6 +427,8 @@
                     window.refreshDashboardStats();
                 }
             };
+            {# Close code 1008 means the session expired. Show the banner and do not reconnect. #}
+            {# Any other close code retries the connection after 4 seconds. #}
             ws.onclose = (event) => {
                 if (dot) dot.setAttribute('data-state', 'error');
                 if (event && event.code === 1008) {

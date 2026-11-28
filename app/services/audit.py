@@ -75,7 +75,12 @@ class AuditEventType(str, Enum):
 
 
 def redact_sensitive_data(val: Any) -> Any:
-    """Recursively redacts dictionary keys containing sensitive names."""
+    """Recursively redacts dictionary keys containing sensitive names.
+
+    Redaction runs before every sink, so no logger or file can receive a
+    secret. Keys that end in _prefix stay visible, because a key prefix helps
+    support without exposing the key itself.
+    """
     if isinstance(val, dict):
         redacted = {}
         for k, v in val.items():
@@ -122,7 +127,9 @@ def record_audit_event(
     """Generates and writes an immutable structured audit log entry.
     
     Logs to the 'deadhook.audit' logger and appends to AUDIT_LOG_FILE if configured.
+    Timestamps use UTC, so aggregation across server time zones stays ordered.
     """
+    # Audit off: return a shell record so callers always receive an AuditRecord.
     if not settings.AUDIT_LOG_ENABLED:
         return AuditRecord(
             audit_id=f"aud_{secrets.token_hex(12)}",
@@ -160,7 +167,8 @@ def record_audit_event(
     # Log to dedicated logger
     logger.info(json_line)
 
-    # Append to dedicated audit file if configured
+    # Append to dedicated audit file if configured. The append never raises; a
+    # broken audit sink must not fail the user action that produced the record.
     if settings.AUDIT_LOG_FILE:
         try:
             log_path = Path(settings.AUDIT_LOG_FILE)

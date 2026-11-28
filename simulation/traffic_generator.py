@@ -1,3 +1,11 @@
+"""Simulated provider webhook payloads and HMAC signatures for DeadHook tests.
+
+This module builds webhook payloads in the wire format of Stripe, Shopify,
+GitHub, and Twilio. It also computes the matching signature headers, so the
+DeadHook HMAC gate accepts the requests. All payload data is fake. Never
+send it to a production endpoint.
+"""
+
 from urllib.parse import urlencode
 import argparse
 import base64
@@ -157,7 +165,12 @@ def generate_twilio_event(event_type: str = "completed") -> Dict[str, str]:
 
 
 def compute_twilio_signature(url: str, params: Dict[str, str], secret: str) -> str:
-    """Compute standard Twilio Base64 HMAC-SHA1 signature."""
+    """Compute standard Twilio Base64 HMAC-SHA1 signature.
+
+    Twilio signs the request URL and the sorted form parameters, not the raw
+    body. The url argument must match the URL that DeadHook sees. A mismatch
+    makes the target reject every request with a signature error.
+    """
     sorted_params = sorted(params.items(), key=lambda kv: kv[0])
     data_to_sign = url + "".join(k + v for k, v in sorted_params)
     mac = hmac.new(secret.encode("utf-8"), data_to_sign.encode("utf-8"), hashlib.sha1).digest()
@@ -170,7 +183,20 @@ def build_webhook_request(
     secret: str,
     target_url: str = "http://localhost:8000/wh/endpoint",
 ) -> Tuple[bytes, Dict[str, str]]:
-    """Builds provider-specific payload bytes and signature headers."""
+    """Builds provider-specific payload bytes and signature headers.
+
+    The signature covers the exact payload bytes. The caller must send those
+    bytes without a re-encode step, or the HMAC gate rejects the request.
+
+    Args:
+        provider: Provider format name (twilio, shopify, github, stripe).
+        event_type: Optional event type or topic override.
+        secret: Shared signing secret that the target endpoint expects.
+        target_url: Request URL. Twilio signatures bind to this value.
+
+    Returns:
+        Tuple of the payload bytes and the header dictionary.
+    """
     if provider == "twilio":
         status_val = event_type or "completed"
         params = generate_twilio_event(event_type=status_val)
@@ -233,7 +259,11 @@ def run_generator(
     event_type: Optional[str],
     provider: str = "stripe",
 ) -> None:
-    """Send simulated webhooks to the DeadHook ingest endpoint."""
+    """Send simulated webhooks to the DeadHook ingest endpoint.
+
+    The generator sends requests one at a time. Use this for functional
+    checks only; benchmark.py measures throughput and latency.
+    """
     print(f"=== Starting {provider.capitalize()} Webhook Traffic Generator ===")
     print(f"Target URL: {url}")
     print(f"Provider: {provider}")

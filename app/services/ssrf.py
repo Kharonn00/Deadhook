@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PORTS = {"http": 80, "https": 443}
 
+# The cache stores pins for a short TTL only. A stale pin can route traffic
+# to an address that the current DNS record no longer names. The timestamps
+# use time.monotonic(), so a wall-clock change cannot corrupt the TTL checks.
 _resolution_cache: Dict[Tuple[str, int], Tuple[float, str]] = {}
 
 
@@ -73,6 +76,8 @@ def is_private_ip(ip_str: str) -> bool:
     """Checks whether an IP address falls within private, link-local, or reserved ranges."""
     try:
         ip = ipaddress.ip_address(ip_str)
+        # An IPv6 address can encode an IPv4 address. Unwrap it, or a mapped
+        # private address would pass the v4 checks.
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
         if (
@@ -351,6 +356,7 @@ async def resolve_and_validate(url: str, allow_private: bool = False) -> Resolve
     )
 
 
+# Alias that keeps the previous cache-reset name working for callers.
 clear_resolution_cache = clear_dns_cache
 
 

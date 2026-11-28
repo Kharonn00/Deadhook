@@ -1,3 +1,16 @@
+"""Delivery dispatcher for the DeadHook pipeline.
+
+This file has one responsibility: one delivery attempt for one event.
+``dispatch_event`` decrypts the stored payload, applies the event filter and
+the transform rules, and sends the stored raw bytes to the target through
+httpx. It then records a DeliveryAttempt row and moves the event to
+DELIVERED, RETRYING, or DEAD_LETTER.
+
+Delivery always re-sends the stored raw payload bytes. The target can
+verify its provider signature against the original bytes, so the pipeline
+never re-serializes the body for delivery.
+"""
+
 import asyncio
 import logging
 import random
@@ -123,7 +136,12 @@ async def _fail_closed_dead_letter(
     effective_manual_replay: bool,
     attempt_number: Optional[int] = None,
 ) -> Tuple[bool, str]:
-    """Record a failed attempt, move event to DEAD_LETTER, and emit alert."""
+    """Records the failed attempt, dead-letters the event, and sends an alert.
+
+    Use this helper for fail-closed errors that occur before any HTTP
+    request: an integrity failure, a transform failure, or missing mTLS
+    material. A retry cannot fix these errors.
+    """
     perf_end = time.perf_counter()
     finished_at = utcnow()
     latency_ms = round((perf_end - perf_start) * 1000, 2)
@@ -177,7 +195,11 @@ def prepare_forward_headers(
     trace_context: Optional[TraceContext] = None,
 ) -> Dict[str, str]:
     """Prepares sanitized headers for forwarding, preserving provider webhook signatures
-    and injecting configured outbound custom authentication headers."""
+    and injecting configured outbound custom authentication headers.
+
+    Header keys are folded to lowercase in one map, so a later duplicate
+    key replaces an earlier one. httpx then sees one value per header.
+    """
     headers_by_lower: Dict[str, Tuple[str, str]] = {}
 
     def _set_header(k: str, v: str) -> None:
@@ -226,8 +248,13 @@ async def dispatch_event(
     is_manual_replay: bool = False,
     force_probe: bool = False,
 ) -> Tuple[bool, Optional[str]]:
-    """Executes a single delivery attempt for the given WebhookEvent.
-    
+    """Executes one delivery attempt for one event.
+
+    The gate order matters. The event filter drops unwanted events before
+    the rate limiter spends a token. The circuit breaker check precedes the
+    attempt counter increment, so a refused attempt consumes no retry. The
+    caller must hold the delivery lease already.
+
     Returns:
         (is_success: bool, error_message: Optional[str])
     """
@@ -255,6 +282,8 @@ async def dispatch_event(
     effective_manual_replay = is_manual_replay or bool(
         getattr(event, "manual_replay_count", 0) and event.manual_replay_count > 0
     )
+    # A manual replay bypasses the terminal-state guard and the event filter.
+    # The row's own replay flag must count here, not only the call flag.
 
     if not endpoint.is_active:
         logger.warning(f"Endpoint {endpoint.slug} is inactive. Skipping dispatch for {event_id}")
@@ -487,6 +516,9 @@ async def dispatch_event(
 
     event.attempts_count += 1
     attempt_num = event.attempts_count
+    # Increment before the transform step: a fail-closed transform failure
+    # records this attempt number. The egress concurrency guard decrements
+    # the counter again when it refuses a connection slot.
 
     # Resolve payload transformation rules (destination rules take priority if present)
     active_rules = None
@@ -552,6 +584,8 @@ async def dispatch_event(
         trace_context=delivery_trace_ctx,
     )
     if was_transformed:
+        # A transformed body no longer matches the provider Content-Type from
+        # ingest, so the dispatcher sets the JSON type explicitly.
         forward_headers = {
             k: v for k, v in forward_headers.items() if k.lower() != "content-type"
         }
@@ -736,6 +770,9 @@ async def dispatch_event(
                             status_code = response.status_code
                             resp_headers = dict(response.headers)
                             body_chunks = bytearray()
+                            # Keep only a bounded response body snippet. An
+                            # unbounded read could exhaust worker memory on a
+                            # large target response.
                             async for chunk in response.aiter_bytes():
                                 body_chunks.extend(chunk)
                                 if len(body_chunks) >= 4096:

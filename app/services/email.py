@@ -1,4 +1,9 @@
-"""Transactional email delivery service using a pluggable transport."""
+"""Transactional email delivery service using a pluggable transport.
+
+The transport raises on failure instead of hiding it. Routers log the failure
+and answer with one neutral response. Error detail would reveal which email
+addresses have accounts.
+"""
 
 from __future__ import annotations
 
@@ -74,6 +79,8 @@ class ResendEmailTransport:
             logger.error("Resend HTTP request failed: %s", type(exc).__name__)
             raise EmailDeliveryError("Failed to contact Resend email API.") from exc
 
+        # Resend returns 2xx when it accepts a message for its queue.
+        # Acceptance is not final delivery, so retries live with the provider.
         if response.status_code < 200 or response.status_code >= 300:
             logger.error("Resend API rejected message with HTTP %s", response.status_code)
             raise EmailDeliveryError(
@@ -102,7 +109,12 @@ def get_email_transport() -> Optional[EmailTransport]:
 
 
 async def send_email(message: EmailMessage) -> None:
-    """Send an EmailMessage through the active email transport."""
+    """Send an EmailMessage through the active email transport.
+
+    Raises EmailDeliveryError when no transport is configured. Callers log the
+    failure and answer with one neutral response, so the error cannot confirm
+    that an email address has an account.
+    """
     transport = get_email_transport()
     if transport is None:
         raise EmailDeliveryError("Email transport is not configured.")
@@ -116,7 +128,11 @@ def _support_reply_to() -> Optional[str]:
 
 
 def _render_email_shell(*, heading: str, body_html: str) -> str:
-    """Render a minimal HTML shell with escaped brand and support copy."""
+    """Render a minimal HTML shell with escaped brand and support copy.
+
+    html.escape treats settings values as data, so a value cannot inject
+    markup into the message body.
+    """
     brand = html.escape(settings.APP_NAME, quote=True)
     safe_heading = html.escape(heading, quote=True)
     support = _support_reply_to()
@@ -139,7 +155,11 @@ def _render_email_shell(*, heading: str, body_html: str) -> str:
 
 
 async def send_otp_email(to_email: str, code: str, ttl_minutes: int = 5) -> None:
-    """Send a single-use 6-digit login PIN email."""
+    """Send a single-use 6-digit login PIN email.
+
+    The PIN travels as plain text inside the message. TLS on the Resend HTTPS
+    call is the only protection, so the TTL must stay short.
+    """
     brand = settings.APP_NAME
     safe_code = html.escape(code, quote=True)
     support = _support_reply_to()

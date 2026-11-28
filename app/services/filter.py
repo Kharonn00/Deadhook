@@ -2,6 +2,9 @@
 
 Evaluates user-configured include and exclude rules for an endpoint.
 Operates as a non-mutating drop gate to preserve cryptographic HMAC signatures.
+
+The ingest gateway calls this gate before it stores an event.
+A dropped webhook payload produces no event row and no delivery attempt.
 """
 
 import fnmatch
@@ -50,6 +53,8 @@ def evaluate_event_filter(
     event_type = extract_event_type(endpoint.provider, headers, payload)
 
     # Handle payloads where event type cannot be identified
+    # An include list is a whitelist. Drop an event with no type, because the
+    # user asked for a known event type only.
     if not event_type:
         if include_patterns:
             return True, "Event dropped: Event type is missing or not identifiable"
@@ -60,6 +65,8 @@ def evaluate_event_filter(
         return True, f"Event dropped: '{event_type}' matched exclude rule"
 
     # Include rules: for GitHub, match against both '{event}' and '{event}.{action}'
+    # GitHub sends '{event}.{action}' event types, but users often write short
+    # patterns like 'push'. The base event keeps those patterns working.
     if include_patterns:
         include_candidates = [event_type]
         if (endpoint.provider or "").lower() == "github" and "." in event_type and event_type != "github.event":

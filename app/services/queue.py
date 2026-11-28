@@ -182,6 +182,12 @@ class BuiltinQueueBroker(BaseQueueBroker):
         self._loop: Optional[asyncio.AbstractEventLoop] = None
 
     def _get_semaphore(self) -> asyncio.Semaphore:
+        """Returns the concurrency semaphore for the running event loop.
+
+        Tests and restarts can run the broker on a new event loop. An old
+        semaphore breaks on a new loop, so the broker rebuilds it on a loop
+        change.
+        """
         current_loop = asyncio.get_running_loop()
         if self._semaphore is None or self._loop != current_loop:
             self._semaphore = asyncio.Semaphore(self.max_concurrency)
@@ -220,6 +226,11 @@ class BuiltinQueueBroker(BaseQueueBroker):
     async def _delayed_dispatch(
         self, event_id: str, delay: float, is_manual_replay: bool = False
     ) -> None:
+        """Waits for the delay, then dispatches through the guarded path.
+
+        The task holds one pending slot for the whole delay. A long delay
+        therefore counts against the spawner ceiling.
+        """
         if delay > 0:
             await asyncio.sleep(delay)
         await self._guarded_dispatch(event_id, is_manual_replay=is_manual_replay)
@@ -254,6 +265,9 @@ class BuiltinQueueBroker(BaseQueueBroker):
         return {"dispatch_queue": self._spawner.pending, "retry_queue": 0}
 
 
+# One Lua script promotes due retries. The script runs without interruption,
+# so no two workers can promote the same event twice. Plain ZREM plus LPUSH
+# calls would allow that duplicate promotion.
 LUA_PROMOTE_DUE_RETRIES = """
 local zset_key = KEYS[1]
 local queue_key = KEYS[2]
@@ -300,6 +314,10 @@ class RedisQueueBroker(BaseQueueBroker):
         )
 
     def _get_fallback_semaphore(self) -> asyncio.Semaphore:
+        """Returns the fallback semaphore for the running event loop.
+
+        See BuiltinQueueBroker._get_semaphore for the loop-rebuild rationale.
+        """
         current_loop = asyncio.get_running_loop()
         if self._fallback_sem is None or self._fallback_loop != current_loop:
             self._fallback_sem = asyncio.Semaphore(settings.BUILTIN_MAX_DISPATCH_CONCURRENCY)
@@ -371,7 +389,11 @@ class RedisQueueBroker(BaseQueueBroker):
         )
 
     async def enqueue_retry(self, event_id: str, execute_at_timestamp: float) -> bool:
-        """Adds event_id to the Redis retry sorted set with execution timestamp score."""
+        """Adds event_id to the Redis retry sorted set with the execution timestamp as score.
+
+        A False return means Redis failed. The database ``next_retry_at`` value
+        still schedules the retry, so the sweeper picks up the event.
+        """
         if self._client:
             try:
                 await self._client.zadd(self.retry_zset, {event_id: execute_at_timestamp})
@@ -470,7 +492,12 @@ _broker_instance: Optional[BaseQueueBroker] = None
 
 
 def get_queue_broker() -> BaseQueueBroker:
-    """Returns the configured queue broker instance."""
+    """Returns the process-wide broker instance.
+
+    Each API or worker process creates its own broker on first call. The
+    broker never shares in-process tasks across processes. ``set_queue_broker``
+    replaces the instance, mainly for tests.
+    """
     global _broker_instance
     if _broker_instance is None:
         backend = (settings.QUEUE_BACKEND or "builtin").lower()

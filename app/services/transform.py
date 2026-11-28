@@ -2,6 +2,9 @@
 
 Provides a declarative mutation engine for outbound webhook payloads.
 Preserves raw payload bytes in storage while modifying downstream dispatches.
+
+The dispatcher applies the rules of an endpoint before each delivery to a target.
+The stored event keeps the original payload bytes. Only the outbound copy changes.
 """
 
 import copy
@@ -78,6 +81,8 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
     """Sets a value at the specified path tokens, creating intermediate dicts as needed.
     
     Returns the root data object (which may be newly created if data was empty).
+    A path over a value with an unexpected container type is a silent no-op.
+    The caller decides between fail-closed and fail-open behavior.
     """
     if not path_tokens:
         return value
@@ -188,6 +193,7 @@ def apply_transformations(
             raw_bytes = payload if isinstance(payload, bytes) else payload.encode("utf-8")
             return raw_bytes, False, "Payload is not valid JSON; skipped transformations"
     else:
+        # Copy dict or list input. The caller keeps the original object unmutated.
         data = copy.deepcopy(payload)
 
     was_modified = False
@@ -253,6 +259,8 @@ def apply_transformations(
                     was_modified = True
 
     try:
+        # Reject a result over MAX_BODY_BYTES. The target would refuse the
+        # oversized body, so return the raw bytes and fail closed instead.
         transformed_bytes = json.dumps(data, indent=2).encode("utf-8")
         if len(transformed_bytes) > settings.MAX_BODY_BYTES:
             if isinstance(payload, bytes):

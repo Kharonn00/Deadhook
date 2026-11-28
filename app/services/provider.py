@@ -1,3 +1,9 @@
+"""Inbound webhook signature verification and event type extraction.
+
+Verifies HMAC signatures for Stripe, Shopify, GitHub, and Twilio payloads, and
+maps provider headers to a readable event type for routing.
+"""
+
 import base64
 import hashlib
 import hmac
@@ -33,7 +39,11 @@ def _get_header(headers: Dict[str, Any], key: str) -> Optional[str]:
 
 
 def detect_provider(headers: Dict[str, Any]) -> str:
-    """Detects webhook provider from incoming HTTP headers."""
+    """Detects webhook provider from incoming HTTP headers.
+
+    Detection only picks the verifier; verification still decides trust. A
+    provider header wins over the generic path.
+    """
     if not headers:
         return PROVIDER_GENERIC
 
@@ -75,6 +85,8 @@ def verify_twilio_signature(
         return False
 
     content_type = (_get_header(headers, "content-type") or "").lower()
+    # Twilio signs alphabetically sorted form parameters. The content type
+    # decides the parse; a JSON body has no parameters, so it skips the sort.
     params = []
 
     if payload:
@@ -141,6 +153,8 @@ def verify_provider_signature(
         if not timestamp or not signatures:
             return False
 
+        # The 300-second window bounds replay of a captured signature, because
+        # the signed payload is only valid near its timestamp.
         # Verify timestamp is within 300-second tolerance window
         try:
             ts_int = int(timestamp)
@@ -183,7 +197,8 @@ def verify_provider_signature(
             headers=headers,
         )
 
-    # Fail closed for unsupported or generic provider when a secret was supplied
+    # Fail closed for unsupported or generic provider when a secret was supplied.
+    # An unknown provider has no known signing scheme, so no signature can pass.
     return False
 
 
@@ -192,7 +207,11 @@ def extract_event_type(
     headers: Dict[str, Any],
     payload: bytes,
 ) -> Optional[str]:
-    """Extracts human-readable event type based on provider standards."""
+    """Extracts human-readable event type based on provider standards.
+
+    Every parse sits in a try block, so a malformed payload still routes to the
+    endpoint with a stable fallback type.
+    """
     norm_provider = (provider or PROVIDER_GENERIC).lower()
 
     if norm_provider == PROVIDER_STRIPE:

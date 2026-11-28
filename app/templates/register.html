@@ -1,3 +1,4 @@
+{# Registration page. New users create an account with an OAuth provider or with an email and a password. #}
 {% extends "base.html" %}
 
 {% block title %}Sign up free — DeadHook{% endblock %}
@@ -24,6 +25,7 @@
             </div>
             {% endif %}
 
+            {# The route handler sets the provider flags. The page hides the button of a provider that is not configured. #}
             {% if github_oauth_enabled or google_oauth_enabled %}
             <div class="space-y-2.5">
                 {% if github_oauth_enabled %}
@@ -245,6 +247,7 @@
                 });
                 if (res.ok) {
                     submitTextEl.textContent = 'Account Ready';
+                    {# sanitizeNextPath strips unsafe values from the ?next= parameter. #}
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
                         ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')

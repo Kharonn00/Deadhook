@@ -1,6 +1,7 @@
 {# Reusable Optical Obsidian HUD Jinja2 macros. #}
 
 {# Render a monospace telemetry status badge. #}
+{# The variant list is a whitelist. Unknown variants fall back to cyan. #}
 {% macro telemetry_badge(label, variant='cyan', extra_class='') %}
 {%- set valid_variants = ['cyan', 'violet', 'amber', 'crimson', 'muted'] -%}
 {%- set badge_variant = variant if variant in valid_variants else 'cyan' -%}
@@ -9,6 +10,7 @@
 
 {# Render a provider tag with a 12x12px monochrome vector mark. #}
 {% macro provider_badge(provider, show_label=True) %}
+{# Unknown provider names map to the generic mark. #}
 {%- set raw_provider = (provider or 'generic') | string | trim | lower -%}
 {%- set norm_provider = raw_provider if raw_provider in ['stripe', 'shopify', 'github', 'twilio'] else 'generic' -%}
 <span class="dh-provider-tag dh-provider-tag--{{ norm_provider }}">
@@ -39,6 +41,7 @@
 {% endmacro %}
 
 {# Render a key-value table row with automatic credential masking. #}
+{# A key on the exact list always masks. A key that contains a partial keyword also masks. #}
 {% macro masked_kv_row(key, value, force_mask=False, copyable=True) %}
 {%- set key_str = key | string -%}
 {%- set norm_key = key_str | trim | lower | replace('-', '_') -%}

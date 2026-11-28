@@ -2,6 +2,13 @@
 
 Protects downstream servers from being flooded with excessive concurrent connections.
 Prevents DeadHook from being used as a DDoS amplification proxy.
+
+The guard limits concurrency per destination domain, not per endpoint. An
+emitter or an attacker can create many endpoints that share one target, and
+a per-endpoint limit would not stop that fan-out. Callers acquire a slot
+before each dispatch and release it after the connection closes. A caller
+that cannot acquire a slot skips the dispatch. A slow target then delays one
+delivery and never blocks other domains.
 """
 
 import asyncio
@@ -27,6 +34,8 @@ class EgressDomainGuard:
     def _get_semaphore(self, domain: str, max_concurrent: int) -> asyncio.Semaphore:
         """Retrieves or creates the semaphore for the destination domain on the current loop."""
         current_loop = asyncio.get_running_loop()
+        # A semaphore binds to the event loop that created it. A new loop
+        # must get fresh state, or await calls raise a wrong-loop error.
         if self._loop != current_loop:
             self._semaphores.clear()
             self._active_counts.clear()
@@ -44,7 +53,11 @@ class EgressDomainGuard:
         max_concurrent: Optional[int] = None,
         timeout_sec: Optional[float] = None,
     ) -> bool:
-        """Attempts to acquire a connection slot for the domain within timeout."""
+        """Attempts to acquire a connection slot for the domain within timeout.
+
+        The timeout bounds the queue of waiting callers. Without it, a slow
+        target would grow the wait queue and delay the event loop.
+        """
         limit = max_concurrent or getattr(settings, "EGRESS_DOMAIN_MAX_CONCURRENT", 20)
         timeout = timeout_sec or getattr(settings, "EGRESS_DOMAIN_ACQUIRE_TIMEOUT_SEC", 2.0)
 

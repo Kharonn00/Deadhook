@@ -135,7 +135,12 @@ def dump_order(tables: list[str], edges: list[tuple[str, str]]) -> list[str]:
 
 
 def _prune_old_backups(out_dir: pathlib.Path, keep: int) -> None:
-    """Delete the oldest prod-* backup directories beyond the keep count."""
+    """Delete the oldest prod-* backup directories beyond the keep count.
+
+    Directory names carry UTC timestamps, so name order matches age order.
+    The prune runs after the new manifest is written. A failed prune then
+    leaves disk usage high but never damages a complete backup.
+    """
     backups = sorted(
         (p for p in out_dir.iterdir() if p.is_dir() and p.name.startswith("prod-")),
         key=lambda p: p.name,
@@ -153,6 +158,22 @@ async def run_backup(
     *,
     allow_insecure_tls: bool = False,
 ) -> int:
+    """Dump the row data of every public base table into one backup directory.
+
+    The DSN is read from a file and the run fails closed. The script refuses
+    a local host, an insecure sslmode, or a target directory that already
+    exists. Exit code 2 marks a refused or failed run; 0 marks a completed
+    backup.
+
+    Args:
+        dsn_path: File that holds the connection string.
+        out_dir: Parent directory for the timestamped backup directories.
+        keep: Number of backup directories to retain after the run.
+        allow_insecure_tls: Permit non-verifying sslmode values when true.
+
+    Returns:
+        0 when the backup completes, otherwise 2.
+    """
     if not dsn_path.exists():
         print("MISSING_FILE", dsn_path)
         return 2
@@ -169,6 +190,8 @@ async def run_backup(
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     target = out_dir / f"prod-{stamp}"
     try:
+        # exist_ok=False stops a second run in the same second. It prevents a
+        # second backup from writing into a partially filled directory.
         target.mkdir(parents=True, exist_ok=False)
         _chmod_best_effort(out_dir, 0o700)
         _chmod_best_effort(target, 0o700)
@@ -176,6 +199,7 @@ async def run_backup(
         print("REFUSED: backup directory already exists:", target.name)
         return 2
 
+    # The connect timeout stops a bad network path from hanging the run.
     conn = await asyncpg.connect(dsn, ssl=ssl_option, timeout=30)
     manifest_tables: dict[str, dict] = {}
     revision = None
@@ -260,6 +284,7 @@ async def run_backup(
 
 
 def main() -> int:
+    """Parse command line arguments and run one backup."""
     parser = argparse.ArgumentParser(
         description="Data-only backup of the production PostgreSQL database."
     )

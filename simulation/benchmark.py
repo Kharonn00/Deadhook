@@ -374,6 +374,8 @@ async def worker_loop(
             pacer_queue.task_done()
 
         # Build fresh payload and signature
+        # A fresh payload gives every event a unique ID. Reuse could make the
+        # target treat two requests as the same event.
         payload_bytes, headers = build_webhook_request(
             provider=provider,
             event_type=event_type,
@@ -413,6 +415,8 @@ async def rate_pacer(
 
     for i in range(total_tokens):
         await pacer_queue.put(True)
+        # The pacer schedules each token against absolute time. A delay behind
+        # the schedule shortens the next sleep, so load bursts cause no drift.
         expected_time = start_time + (i + 1) * interval
         now = time.perf_counter()
         sleep_duration = expected_time - now
@@ -473,6 +477,8 @@ async def run_benchmark(
     pacer_queue: Optional[asyncio.Queue] = None
     pacer_task: Optional[asyncio.Task] = None
     if rate_limit_rps and rate_limit_rps > 0:
+        # The bounded token queue makes the pacer wait when workers fall
+        # behind. The queue then never holds more than two tokens per worker.
         pacer_queue = asyncio.Queue(maxsize=concurrency * 2)
         pacer_task = asyncio.create_task(
             rate_pacer(pacer_queue, rate_limit_rps, total_requests)
@@ -493,6 +499,8 @@ async def run_benchmark(
 
     async with httpx.AsyncClient(limits=pool_limits, timeout=timeout) as client:
         # Launch workers
+        # One worker per queued request caps the task count. It also prevents
+        # idle workers when the request total is below the concurrency limit.
         worker_count = min(concurrency, total_requests)
         workers = [
             asyncio.create_task(
@@ -517,6 +525,8 @@ async def run_benchmark(
 
     elapsed = time.perf_counter() - t_start
 
+    # Workers drain the token queue before they stop. A cancel here only
+    # reaches a pacer that still holds tokens after an early worker failure.
     if pacer_task is not None and not pacer_task.done():
         pacer_task.cancel()
 
@@ -619,6 +629,7 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     """Entry point for command line execution."""
     args = parse_arguments()
+    # A rate limit of 0 means uncapped, so the run passes no pacer task.
     rate_limit = args.rate_limit if args.rate_limit > 0 else None
 
     asyncio.run(

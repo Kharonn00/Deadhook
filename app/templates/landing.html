@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
+    {# Public marketing page. It is standalone and does not extend base.html. #}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="view-transition" content="same-origin">
@@ -28,6 +29,7 @@
     <link rel="preload" href="/static/fonts/jetbrains-mono-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
     <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
+    {# Structured data helps search engines describe DeadHook. #}
     <script type="application/ld+json">
 {{ {
   "@context": "https://schema.org",
@@ -62,6 +64,7 @@
                 <a href="#pipeline" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">How It Works</a>
                 <a href="#features" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Features</a>
                 <a href="#pricing" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Pricing</a>
+                {# docs_enabled hides the /docs link when OpenAPI docs are off. #}
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">API Docs ↗</a>
                 {% endif %}
@@ -377,6 +380,7 @@
     </footer>
 
     <script src="{{ static_url('js/app-core.js') }}"></script>
+    {# CSP allows this inline simulator script only through the per-request nonce. #}
     <script nonce="{{ csp_nonce }}">
         (function () {
             const PROVIDERS = {
@@ -418,6 +422,7 @@
             let savedStatusPill = null;
             let payloadTypeRaf = null;
             let activeLogTyping = null;
+            {# Every animation checks prefersReduced first. Reduced motion gets instant updates. #}
             const prefersReduced = () => typeof window.matchMedia === 'function'
                 && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
             const simulatorEl = document.getElementById('simulator');
@@ -476,6 +481,7 @@
                 if (payloadPre) payloadPre.classList.remove('dh-type-caret');
             }
 
+            {# Types the highlighted payload with a requestAnimationFrame loop and a caret. #}
             function typeHighlightedJson(el, jsonObj, durationMs = 520) {
                 if (!el) return;
                 stopPayloadTyping();
@@ -548,6 +554,7 @@
                 payloadTypeRaf = window.requestAnimationFrame(tick);
             }
 
+            {# Finish any running log animation before a new row starts one. #}
             function flushActiveLogTyping() {
                 if (!activeLogTyping) return;
                 if (activeLogTyping.rafId !== null) {
@@ -593,6 +600,7 @@
                 state.rafId = window.requestAnimationFrame(tick);
             }
 
+            {# Keep the log at three rows. Type each new message in place. #}
             function appendSimLog(tagText, msgText, toneClass, latencyText) {
                 if (!simLogList) return;
                 flushActiveLogTyping();
@@ -755,6 +763,7 @@
                     replayBtn.disabled = false;
                 };
 
+                {# Reduced motion skips the 560 ms backoff delay and completes the buffering at once. #}
                 if (prefersReduced()) {
                     completeBuffering();
                 } else {
@@ -853,6 +862,7 @@
             });
 
             // Scroll-triggered telemetry reveal fallback for browsers without view() scroll-driven animations
+            {# Browsers without scroll-driven animations get an IntersectionObserver fallback. #}
             const revealEls = Array.from(document.querySelectorAll('.dh-reveal'));
             const supportsScrollDriven = typeof CSS !== 'undefined'
                 && typeof CSS.supports === 'function'

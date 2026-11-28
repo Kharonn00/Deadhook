@@ -1,5 +1,17 @@
 {% extends "base.html" %}
 {% from "_hud_macros.html" import telemetry_badge, provider_badge, help_tip %}
+
+{# =====================================================================
+   Operator console page for endpoint configuration.
+   It holds the registration form, endpoint cards, API keys, the retention
+   sweeper, and operator security.
+   The server renders each secret ingest URL in masked form.
+   The [REVEAL] button fetches the full URL from the API on demand.
+   One-time secrets appear in dialogs and are cleared when a dialog closes.
+   The delete dialog unlocks only when the typed text matches the endpoint
+   slug. A confirmed delete removes the endpoint and all of its event data.
+   ===================================================================== #}
+
 {% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}Endpoints &amp; Security | DeadHook Webhook Proxy{% endblock %}
@@ -492,6 +504,13 @@
                         <div class="bg-[#02050a] p-3 border border-white/10 space-y-1 min-w-0">
                             <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">[SECRET INGEST URL (RECOMMENDED)]</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
+                                {# Secret ingest URL masking:
+                                   The server sends only the masked URL, never the full one.
+                                   The data-masked attribute holds the masked text.
+                                   The data-revealed attribute tracks the state.
+                                   The script at the end of this file fetches the full URL on
+                                   the first reveal or copy. This keeps the secret out of the
+                                   initial page DOM. #}
                                 {% set masked_ingest = endpoint_masked_ingest_urls[ep.id] if endpoint_masked_ingest_urls is defined and ep.id in endpoint_masked_ingest_urls else (base_url ~ '/wh/••••••••') %}
                                 <code id="secret-url-{{ ep.id }}"
                                       data-masked="{{ masked_ingest }}"
@@ -814,6 +833,12 @@
 </dialog>
 
 <!-- Dialog for Safe Endpoint Deletion -->
+{# Delete confirmation contract:
+   The [DELETE ENDPOINT] button starts disabled.
+   An input handler enables it only after the typed value matches the
+   endpoint slug, without case sensitivity.
+   The confirmed delete removes the endpoint, its buffered events, and all
+   attempt logs. #}
 <dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head">
         <span id="delete-ep-title" class="dh-hud-frame-title">[CRITICAL // DELETE ENDPOINT]</span>
@@ -1879,6 +1904,10 @@
         }
     }
 
+    {# On-demand secret reveal:
+       The full ingest URL is never present in the server-rendered page.
+       The first reveal or copy fetches it with ?reveal=true.
+       A memory cache serves later copies. #}
     (function () {
         const revealedIngestUrls = new Map();
 

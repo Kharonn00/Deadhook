@@ -1,7 +1,13 @@
 // Shared client behavior for all DeadHook pages.
 // Top-level function declarations stay global for inline template handlers.
+// base.html loads this file through a script tag with a versioned query string.
+// The static_url helper appends a content hash, so browsers fetch a fresh copy after a change.
+// The script tag needs no nonce. Only inline scripts use a nonce under this CSP.
+// The window.DeadHookHud object exposes the shared helpers to every page.
 
 // Add X-Requested-With to same-origin fetch calls and show session banner on 401.
+// The header lets the backend tell an API call apart from a page navigation.
+// Auth pages skip the banner check. A 401 there is an expected login failure.
 (function () {
     const originalFetch = window.fetch;
     window.fetch = async function (url, options = {}) {
@@ -44,6 +50,8 @@
     };
 })();
 
+// The API returns plain strings, validation arrays, or nested detail objects.
+// The function maps each shape to one readable line for toasts and banners.
 function extractErrorMessage(data, fallback = 'Request failed.') {
     if (data === null || data === undefined) return fallback;
     if (typeof data === 'string') return data.trim() || fallback;
@@ -60,6 +68,8 @@ function extractErrorMessage(data, fallback = 'Request failed.') {
             return detail.trim() || fallback;
         }
         if (Array.isArray(detail)) {
+            // Pydantic prefixes each location with a wrapper such as body or query.
+            // The wrapper adds no meaning for users, so the code drops it.
             const wrappers = new Set(['body', 'query', 'path', 'header', 'cookie']);
             const parts = [];
             const seen = new Set();
@@ -80,6 +90,7 @@ function extractErrorMessage(data, fallback = 'Request failed.') {
                     const field = locParts.join('.');
                     entry = field ? `${field}: ${cleanMsg}` : cleanMsg;
                 }
+                // Repeated validation messages collapse into one entry.
                 if (entry && !seen.has(entry)) {
                     seen.add(entry);
                     parts.push(entry);
@@ -96,6 +107,8 @@ function extractErrorMessage(data, fallback = 'Request failed.') {
     return fallback;
 }
 
+// An error body may be JSON, plain text, or an HTML error page.
+// HTML output starts with a tag and holds no useful message, so it maps to the fallback.
 async function readApiError(res, fallback = 'Request failed.') {
     let rawText = '';
     try {
@@ -117,6 +130,7 @@ async function readApiError(res, fallback = 'Request failed.') {
 function showToast(message, type = 'success') {
     const toast = document.getElementById('toast');
     if (!toast) return;
+    // A new toast cancels the hide timer of the previous toast.
     if (window._toastTimer) {
         clearTimeout(window._toastTimer);
     }
@@ -129,6 +143,7 @@ function showToast(message, type = 'success') {
     toast.style.color = isOk ? '#6EE7B7' : '#FDA4AF';
     toast.classList.remove('translate-y-20', 'opacity-0', 'pointer-events-none');
     toast.classList.add('translate-y-0', 'opacity-100');
+    // Errors stay on screen longer than successes.
     const duration = isOk ? 3500 : 6000;
     window._toastTimer = setTimeout(() => {
         toast.classList.remove('translate-y-0', 'opacity-100');
@@ -136,6 +151,8 @@ function showToast(message, type = 'success') {
     }, duration);
 }
 
+// sessionStorage keeps the message alive across the reload.
+// The DOMContentLoaded handler in this file shows the message after the new page loads.
 function reloadWithToast(message, type = 'success') {
     try {
         sessionStorage.setItem('dh_flash', JSON.stringify({ message, type }));
@@ -152,6 +169,7 @@ async function copyToClipboard(text) {
     }
 }
 
+// Template literals build HTML markup. Every dynamic value passes through this escape first.
 function escapeHtml(str) {
     if (str === null || str === undefined) return '';
     return String(str)
@@ -197,6 +215,9 @@ function escapeHtml(str) {
         });
     }
 
+    // The animation reveals the final text from the left, and random glyphs cover the rest.
+    // A WeakMap tracks the active frame for each element, so a new call cancels the old loop.
+    // Users with reduced motion skip the animation and get the final text at once.
     function scramble(el, targetText, durationMs = 240) {
         if (!el) return;
         const nextText = targetText === null || targetText === undefined ? '' : String(targetText);
@@ -248,6 +269,7 @@ function escapeHtml(str) {
         };
         const toneSpec = toneMap[tone] || toneMap.amber;
 
+        // The function builds a fresh dialog for each call and removes it after the close event.
         return new Promise((resolve) => {
             const uid = 'dh-confirm-' + Math.random().toString(36).slice(2, 8);
             const dialog = document.createElement('dialog');
@@ -285,6 +307,9 @@ function escapeHtml(str) {
         });
     }
 
+    // The function accepts only a safe same-origin path for a redirect.
+    // Control characters and backslashes can bypass filters, so the check also runs on the decoded value.
+    // A path must start with one slash. A value like //host would leave this origin.
     function sanitizeNextPath(raw, fallback = '/dashboard') {
         if (typeof raw !== 'string' || !raw) return fallback;
         if (/[\x00-\x1f\x7f\\]/.test(raw)) return fallback;
@@ -304,6 +329,7 @@ function escapeHtml(str) {
         }
     }
 
+    // The banner rewrites the login link, so the user returns to the current page after login.
     function showSessionBanner() {
         const banner = document.getElementById('session-banner');
         if (!banner) return;
@@ -326,6 +352,7 @@ function escapeHtml(str) {
         return MASKED_TEXT;
     }
 
+    // Rebuilt HTML creates new buttons. The WeakSet stops a second listener on the same button.
     function bindSecretToggles(root = document) {
         const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
 
@@ -347,6 +374,7 @@ function escapeHtml(str) {
                     valEl.setAttribute('data-secret-state', 'masked');
                     btn.setAttribute('aria-pressed', 'false');
                     btn.textContent = '[REVEAL]';
+                    // A running scramble would overwrite the mask. The code cancels its frame first.
                     const activeRaf = scrambleRafMap.get(valEl);
                     if (activeRaf !== undefined) {
                         window.cancelAnimationFrame(activeRaf);
@@ -396,12 +424,14 @@ function escapeHtml(str) {
             : target;
         if (!el) return;
         el.classList.remove('dh-shake');
+        // The forced reflow restarts the CSS animation on repeat calls.
         void el.offsetWidth;
         el.classList.add('dh-shake');
         window.setTimeout(() => el.classList.remove('dh-shake'), 220);
     }
 
     // Syntax highlight JSON safely by tokenizing raw text before HTML-escaping.
+    // The tokenizer escapes each text slice, so a span never wraps unescaped input.
     function highlightJson(rawText, pretty = true) {
         let formatted = rawText === null || rawText === undefined ? '' : String(rawText);
         if (pretty) {
@@ -487,6 +517,7 @@ function escapeHtml(str) {
         meta.textContent = 'Fetching...';
         replayBtn.disabled = true;
         replayBtn.textContent = 'Replay Event';
+        // The drawer dialog is reused across opens. The reset clears the handler of the previous event.
         replayBtn.onclick = null;
 
         if (!dialog.open) dialog.showModal();
@@ -569,8 +600,10 @@ function escapeHtml(str) {
                 </div>
             `;
 
+            // The body markup is new, so the toggles need a fresh binding pass.
             bindSecretToggles(body);
 
+            // The code re-queries the body after the innerHTML rebuild. References to the old markup would be stale.
             const wrapBtn = body.querySelector('#dh-drawer-wrap-btn');
             const preEl = body.querySelector('#dh-drawer-payload-pre');
             wrapBtn?.addEventListener('click', () => {
@@ -707,6 +740,7 @@ function escapeHtml(str) {
         input.focus();
     }
 
+    // The shortcut works only on pages that render a palette trigger button.
     document.addEventListener('keydown', (e) => {
         if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
             if (document.getElementById('dh-cmd-trigger')) {
@@ -718,6 +752,7 @@ function escapeHtml(str) {
 
     document.addEventListener('DOMContentLoaded', () => {
         try {
+            // The flash message from reloadWithToast lives in sessionStorage. This read consumes it once.
             const raw = sessionStorage.getItem('dh_flash');
             if (raw) {
                 sessionStorage.removeItem('dh_flash');
@@ -761,6 +796,9 @@ function escapeHtml(str) {
         document.getElementById('dh-cmd-trigger')?.addEventListener('click', openCommandPalette);
         document.getElementById('dh-cmd-trigger-mobile')?.addEventListener('click', openCommandPalette);
 
+        // Pages can override the flow through window.handleLogout.
+        // The fallback posts the logout call and replaces the location.
+        // location.replace keeps the signed-in page out of the back history.
         document.querySelectorAll('[data-action="logout"]').forEach((btn) => {
             btn.addEventListener('click', async (e) => {
                 e.preventDefault();
@@ -774,6 +812,7 @@ function escapeHtml(str) {
         });
     });
 
+    // The single global object exposes the shared helpers to page scripts.
     window.DeadHookHud = {
         extractErrorMessage,
         readApiError,

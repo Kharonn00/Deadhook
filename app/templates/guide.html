@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 
+{# =====================================================================
+   Public developer guide page.
+   The anchor ids (#section-*, #input-ep-*) are a stable contract.
+   The help buttons on endpoints.html and the table of contents link to
+   these anchors.
+   tests/test_guide.py asserts the exact section text and every anchor id.
+   Do not rename an id or rewrite asserted text.
+   ===================================================================== #}
+
 {% block title %}DeadHook Developer Guide — Simple Reference Manual{% endblock %}
 {% block meta_description %}Clear, concise guide to DeadHook webhook buffering, signature checks, retries, Dead-Letter Queues, CLI forwarding, and endpoint settings.{% endblock %}
 

@@ -1,3 +1,9 @@
+"""Stripe billing webhook service.
+
+Applies verified Stripe events to user plan and subscription state, and
+deduplicates replayed Stripe events in a bounded in-memory cache.
+"""
+
 from collections import OrderedDict
 import hashlib
 import hmac
@@ -16,13 +22,18 @@ from app.services.provider import PROVIDER_STRIPE, verify_provider_signature
 
 logger = logging.getLogger("billing")
 
+# The dedup cache lives in one process. Multi-worker deploys rely on the plan
+# writes being idempotent, because each worker keeps its own cache.
 _EVENT_IDEMPOTENCY_MAX_SIZE = 2048
 _EVENT_IDEMPOTENCY_TTL_SEC = 3600.0
 _processed_stripe_events: OrderedDict[str, float] = OrderedDict()
 
 
 def _prune_processed_events(now: float) -> None:
-    """Evict expired or excess entries from the in-memory Stripe event idempotency cache."""
+    """Evict expired or excess entries from the in-memory Stripe event idempotency cache.
+
+    The size bound caps memory use when a flood of unknown event ids arrives.
+    """
     while _processed_stripe_events:
         oldest_id, expires_at = next(iter(_processed_stripe_events.items()))
         if expires_at <= now or len(_processed_stripe_events) > _EVENT_IDEMPOTENCY_MAX_SIZE:
@@ -42,7 +53,11 @@ def _is_duplicate_stripe_event(event_id: Optional[str]) -> bool:
 
 
 def _mark_stripe_event_processed(event_id: Optional[str]) -> None:
-    """Record a Stripe event id in the bounded TTL idempotency cache."""
+    """Record a Stripe event id in the bounded TTL idempotency cache.
+
+    time.monotonic ignores wall-clock changes, so a clock jump cannot extend or
+    shorten the TTL. move_to_end keeps the oldest entry first for pruning.
+    """
     if not event_id or not isinstance(event_id, str):
         return
     now = time.monotonic()
@@ -52,7 +67,11 @@ def _mark_stripe_event_processed(event_id: Optional[str]) -> None:
 
 
 class BillingNotConfiguredError(RuntimeError):
-    """Raise when Stripe billing keys or price IDs are unset in non-debug mode."""
+    """Raised when Stripe keys or price IDs are unset outside DEBUG.
+
+    Routers map this error to HTTP 503, so clients see a temporary server
+    condition, not an auth failure.
+    """
 
 
 def verify_stripe_signature(
@@ -61,7 +80,12 @@ def verify_stripe_signature(
     secret: str,
     tolerance_seconds: int = 300,
 ) -> bool:
-    """Verify that a Stripe webhook request has a valid HMAC-SHA256 signature."""
+    """Verify that a Stripe webhook request has a valid HMAC-SHA256 signature.
+
+    The default tolerance delegates to verify_provider_signature. A custom
+    tolerance needs a local parse, because that helper fixes a 300-second
+    window.
+    """
     if not sig_header or not secret:
         return False
 
@@ -117,8 +141,11 @@ async def create_checkout_session(
     cancel_url: str,
 ) -> str:
     """Create a Stripe Checkout Session for the $19/mo Pro subscription.
-    
-    Returns the URL where the user completes payment.
+
+    Returns the URL where the user completes payment. The function raises
+    BillingNotConfiguredError in production when Stripe keys are unset. In
+    DEBUG mode it returns a simulated URL, so local flows finish without
+    Stripe.
     """
     if not settings.STRIPE_SECRET_KEY or not settings.STRIPE_PRO_PRICE_ID:
         if not settings.DEBUG:
@@ -134,6 +161,8 @@ async def create_checkout_session(
         return f"{success_url}{sep}simulated=true&session_id=cs_sim_{user.id}"
 
     endpoint = "https://api.stripe.com/v1/checkout/sessions"
+    # Stripe echoes client_reference_id and metadata back on the completed
+    # session event, and process_billing_event uses them to find the user.
     data = {
         "mode": "subscription",
         "success_url": success_url,
@@ -145,6 +174,8 @@ async def create_checkout_session(
         "metadata[user_id]": user.id,
     }
 
+    # Stripe rejects a session request with both customer and customer_email,
+    # so a returning customer drops the email field.
     if user.stripe_customer_id:
         data["customer"] = user.stripe_customer_id
         data.pop("customer_email", None)
@@ -168,7 +199,12 @@ async def create_customer_portal_session(
     user: User,
     return_url: str,
 ) -> str:
-    """Create a Stripe Customer Portal Session for subscription management."""
+    """Create a Stripe Customer Portal Session for subscription management.
+
+    The portal needs stripe_customer_id, which checkout creates on the first
+    payment. A user without that record gets BillingNotConfiguredError outside
+    DEBUG.
+    """
     if not settings.STRIPE_SECRET_KEY:
         if not settings.DEBUG:
             raise BillingNotConfiguredError(
@@ -209,7 +245,11 @@ async def create_customer_portal_session(
 
 
 async def _commit_plan_change(db: AsyncSession, user_id: str) -> None:
-    """Commit a plan change and drop stale cached endpoints for that user."""
+    """Commit a plan change and drop stale cached endpoints for that user.
+
+    The commit must finish before the cache drop, or the relay could read old
+    plan limits for one request.
+    """
     await db.commit()
     from app.routers.ingest import invalidate_user_endpoint_cache
 
@@ -229,6 +269,7 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
     logger.info(f"Processing billing event: {event_type}")
 
     if event_type == "checkout.session.completed":
+        # A completed session with an unpaid status must never upgrade the plan.
         if "payment_status" in data_obj and data_obj["payment_status"] not in ("paid", "no_payment_required"):
             logger.info(
                 "Ignoring checkout.session.completed with unpaid payment_status=%s",
@@ -263,6 +304,8 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user:
+                # A subscription renewal gets a new id. The guard stops an old
+                # subscription id from overwriting the active one.
                 if (
                     event_type == "customer.subscription.updated"
                     and user.stripe_subscription_id
@@ -309,4 +352,6 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 await _commit_plan_change(db, user.id)
                 logger.info(f"User {user.id} downgraded to Free plan.")
 
+    # Mark processed on every path, so a Stripe retry of a handled event stays
+    # a no-op within the cache TTL.
     _mark_stripe_event_processed(event_id)

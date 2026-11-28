@@ -1,3 +1,9 @@
+"""AES-256-GCM encryption at rest for payloads, secrets, and stored values.
+
+The envelope format is DHG1: a magic prefix, a 96-bit nonce, ciphertext, and
+a 16-byte authentication tag. Every protected field fails closed. A decrypt
+failure raises instead of returning cleartext, corrupted bytes, or ciphertext.
+"""
 import hashlib
 import logging
 import os
@@ -80,6 +86,8 @@ def encrypt_payload(payload: bytes) -> bytes:
 
     try:
         cipher = _get_cipher()
+        # GCM loses its security guarantee when a nonce repeats under one
+        # key. Each encryption must draw a fresh nonce from os.urandom().
         nonce = os.urandom(NONCE_LENGTH)
         ciphertext = cipher.encrypt(nonce, payload, None)
         return MAGIC_PREFIX + nonce + ciphertext

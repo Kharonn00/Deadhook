@@ -2,6 +2,11 @@
 
 Analyzes structural changes in webhook payloads over time.
 Identifies added fields, removed fields, re-added fields, and data type changes.
+
+The retry worker calls this module after a claim transaction marks a batch.
+The analysis compares each webhook payload against the schema baseline of the
+endpoint. This module does not commit and does not send alerts. The caller
+commits the rows and delivers the drifts to the alert webhook.
 """
 
 import logging
@@ -42,6 +47,10 @@ async def analyze_event_schema(
 
     Identifies structural drifts: field_added, field_removed, field_readded, type_changed.
     Does not commit or notify; returns the newly created drift rows.
+
+    The add and drop thresholds suppress noise from one-off fields and from
+    sparse payloads. The cooldown window suppresses a repeat drift for the
+    same field and change type.
     """
     now = utcnow()
 
@@ -68,6 +77,7 @@ async def analyze_event_schema(
         return []
 
     # 4. Empty baseline: initialize schema fields
+    # The first webhook payload defines the baseline and produces no drifts.
     if not existing_fields:
         for path, types_set in extracted.items():
             new_field = PayloadSchemaField(
@@ -85,6 +95,8 @@ async def analyze_event_schema(
         return []
 
     # 7. Query recent drifts for cooldown filtering
+    # The set blocks a second drift row for the same field and change type
+    # inside the cooldown window. This protects the alert webhook from spam.
     cooldown_cutoff = now - timedelta(seconds=settings.SCHEMA_DRIFT_COOLDOWN_SEC)
     drift_stmt = select(PayloadSchemaDrift.field_path, PayloadSchemaDrift.change_type).where(
         PayloadSchemaDrift.endpoint_id == event.endpoint_id,
@@ -159,6 +171,8 @@ async def analyze_event_schema(
                 )
 
             # Check for type additions
+            # The types column stores a type-name set, never a value.
+            # The set grows slowly, so the row stays small.
             stored_types_set = _str_to_types(field.types)
             new_types = current_types_set - stored_types_set
             if new_types:
@@ -184,6 +198,8 @@ async def analyze_event_schema(
                 )
 
     # 6. Process missing fields
+    # A field stays active until the missing streak passes the drop threshold.
+    # This delay stops false removals from sparse webhook payloads.
     for path, field in existing_fields.items():
         if path not in extracted:
             if not field.is_active:

@@ -1,3 +1,12 @@
+"""Mock downstream target with chaos modes for DeadHook delivery testing.
+
+This FastAPI app stands in for a customer's target endpoint. It receives
+deliveries from the DeadHook dispatcher and answers with a status code that
+the selected chaos mode controls. Operators switch modes from the console
+page or the admin endpoints. The state lives in memory and resets on every
+server restart.
+"""
+
 import asyncio
 from html import escape as html_escape
 import logging
@@ -22,6 +31,13 @@ logger = logging.getLogger("hoodie_store")
 
 
 class ChaosMode(str, Enum):
+    """Downstream failure classes that the mock endpoint can simulate.
+
+    Each mode drives one dispatcher code path: 200 for delivery, 503 and 429
+    for retry with backoff, a slow body for timeout handling, and 400 for
+    an immediate move to the dead-letter queue.
+    """
+
     HEALTHY = "healthy"
     REBOOTING = "rebooting"
     RATE_LIMITED = "rate_limited"
@@ -227,7 +243,13 @@ async def orders_browser_redirect():
 @app.post("/webhooks/stripe")
 @app.post("/orders")
 async def receive_stripe_webhook(request: Request) -> Response:
-    """Receive and process a webhook from DeadHook."""
+    """Receive and process a webhook from DeadHook.
+
+    The x-deadhook headers come from the DeadHook dispatcher. They identify
+    the event and the delivery attempt across retries. The response status
+    code maps to the active chaos mode, so the caller sees one failure class
+    at a time.
+    """
     raw_body = await request.body()
     headers = dict(request.headers)
 
@@ -242,6 +264,8 @@ async def receive_stripe_webhook(request: Request) -> Response:
 
     current_mode = state.mode
     if current_mode == ChaosMode.FLAKY:
+        # FLAKY picks a fresh mode per request. It mimics a target that
+        # recovers between retries without an operator mode change.
         current_mode = random.choice([ChaosMode.HEALTHY, ChaosMode.REBOOTING])
 
     if current_mode == ChaosMode.HEALTHY:
@@ -289,6 +313,8 @@ async def receive_stripe_webhook(request: Request) -> Response:
 
     if current_mode == ChaosMode.SLOW:
         logger.warning("Simulating slow response (sleeping 15s to trigger DeadHook timeout)...")
+        # The delay exceeds the dispatcher timeout. The delivery then fails
+        # even though the store answers with a success status afterwards.
         await asyncio.sleep(15.0)
         status_code = 200
         state.record_attempt(

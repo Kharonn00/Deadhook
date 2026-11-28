@@ -1,3 +1,10 @@
+"""Alembic migration environment for the DeadHook database.
+
+This module wires Alembic to the async engine and the model metadata from
+app.models. It reads the connection string from app settings, so no URL
+lives in alembic.ini.
+"""
+
 import asyncio
 import logging
 from logging.config import fileConfig
@@ -7,10 +14,15 @@ from alembic import context
 
 from app.config import settings
 from app.database import Base
+# The model import fills Base.metadata. Alembic autogenerate then sees every
+# table; removal would leave the metadata empty.
 import app.models  # noqa: F401
 
 config = context.config
 
+# Alembic's config file sets WARN on the root logger. Apply it only when the
+# root logger has no handlers. This keeps the app's INFO level for its
+# loggers during migration runs.
 if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
@@ -50,6 +62,8 @@ async def run_async_migrations() -> None:
     from sqlalchemy.ext.asyncio import create_async_engine
 
     connect_args = {}
+    # The SQLite driver rejects cross-thread use. run_sync moves the sync
+    # work to a worker thread, so the flag must be off.
     if "sqlite" in settings.DATABASE_URL:
         connect_args["check_same_thread"] = False
 

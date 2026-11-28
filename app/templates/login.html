@@ -1,3 +1,4 @@
+{# Login page. Users sign in with an OAuth provider or with an email and a password. #}
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
@@ -24,6 +25,7 @@
             </div>
             {% endif %}
 
+            {# The route handler sets the provider flags. The page hides the button of a provider that is not configured. #}
             {% if github_oauth_enabled or google_oauth_enabled %}
             <div class="space-y-2.5">
                 {% if github_oauth_enabled %}
@@ -194,6 +196,8 @@
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));
                     submitTextEl.textContent = 'Authenticated';
+                    {# sanitizeNextPath strips unsafe values from the ?next= parameter. #}
+                    {# A 2FA requirement forwards the safe path to the challenge page. #}
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
                         ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')

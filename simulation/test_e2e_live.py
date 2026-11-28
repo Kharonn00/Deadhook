@@ -36,11 +36,23 @@ from sqlalchemy import select
 
 BASE_DEADHOOK = "http://localhost:8000"
 BASE_STORE = "http://localhost:8001"
+# These values must match the seed data of the local DeadHook instance.
 SECRET = "whsec_test_secret_12345"
 SLUG = "stripe-hoodie"
 
 
 async def get_event_from_db(event_id: str):
+    """Read one event row directly from the database.
+
+    The dispatcher writes delivery state through the app's session factory,
+    not through the HTTP API. Direct reads confirm the true event state.
+
+    Args:
+        event_id: Identifier of the webhook event row.
+
+    Returns:
+        The WebhookEvent row, or None when the event does not exist.
+    """
     async with AsyncSessionLocal() as session:
         stmt = select(WebhookEvent).where(WebhookEvent.id == event_id)
         res = await session.execute(stmt)
@@ -48,6 +60,14 @@ async def get_event_from_db(event_id: str):
 
 
 async def get_first_user():
+    """Read the first user row for test authentication.
+
+    The harness needs a session cookie for dashboard and replay calls. It
+    signs the token with the app's own settings, so no login step runs.
+
+    Returns:
+        The first User row, or None when the database has no users.
+    """
     async with AsyncSessionLocal() as session:
         stmt = select(User)
         res = await session.execute(stmt)
@@ -55,6 +75,13 @@ async def get_first_user():
 
 
 async def run_tests():
+    """Run the live chaos tests against local DeadHook and store servers.
+
+    Both servers and the database must run before a call. The tests change
+    endpoint filter rules and the store mode, so run this against a local
+    environment only. The sleeps give the asynchronous dispatcher time to
+    deliver or retry before each database check.
+    """
     print("=" * 75)
     print(">> STARTING DEADHOOK LIVE INTEGRATION & CHAOS TEST HARNESS")
     print("=" * 75)

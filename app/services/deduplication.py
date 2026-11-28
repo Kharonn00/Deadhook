@@ -25,6 +25,8 @@ from app.services.provider import (
 
 logger = logging.getLogger(__name__)
 
+# Bound the idempotency key length. An unbounded key would let an emitter
+# grow Redis keys and process memory without limit.
 MAX_KEY_LENGTH = 255
 DEFAULT_MAX_CACHE_ENTRIES = 50000
 
@@ -169,6 +171,8 @@ def extract_idempotency_key(
             if tw_hdr and tw_hdr.strip():
                 return tw_hdr.strip()[:MAX_KEY_LENGTH]
         if payload:
+            # Twilio sends application/x-www-form-urlencoded, not JSON. The
+            # SID fields are the provider's idempotency identifiers.
             try:
                 form_data = parse_qs(payload.decode("utf-8", errors="replace"))
                 for sid_key in ("MessageSid", "CallSid", "SmsSid"):
@@ -246,6 +250,8 @@ class DeduplicationStore:
                 redis_client = await _get_dedup_redis_client()
                 if redis_client is not None:
                     redis_key = _dedup_redis_key(endpoint_id, idempotency_key)
+                    # SET NX EX is one atomic operation. Two workers that
+                    # check the same key at the same instant cannot both win.
                     was_set = await redis_client.set(redis_key, event_id, nx=True, ex=safe_window)
                     if was_set:
                         return False, None

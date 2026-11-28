@@ -1,3 +1,10 @@
+"""mTLS client credentials for deliveries to targets that require them.
+
+The module validates a certificate and key pair, builds an SSLContext, and
+caches one context per target. OpenSSL needs file paths, so the build stages
+the PEM data in temporary files and deletes them at once. A target server
+that requests a client certificate receives the configured certificate.
+"""
 import hashlib
 import logging
 import os
@@ -27,6 +34,8 @@ def validate_mtls_credentials(
     if "-----BEGIN CERTIFICATE-----" not in cert_pem:
         return False, "Certificate PEM must contain '-----BEGIN CERTIFICATE-----'"
 
+    # The OpenSSL loader cannot supply a passphrase here, so an encrypted
+    # key cannot load. Reject it early with a clear message.
     if "-----BEGIN ENCRYPTED PRIVATE KEY-----" in key_pem:
         return False, "Encrypted private keys are not supported. Provide an unencrypted PEM private key."
 
@@ -81,6 +90,8 @@ def build_ssl_context(
             key_path = f_key.name
             f_key.write(key_pem.strip())
 
+        # Restrict the staged files to the owner. The key bytes are
+        # secrets at rest, even for this short window.
         if os.name != "nt":
             try:
                 os.chmod(cert_path, 0o600)
@@ -88,6 +99,8 @@ def build_ssl_context(
             except OSError:
                 pass
 
+        # The callback returns an empty passphrase for unencrypted keys.
+        # It stops OpenSSL from reading a passphrase from the terminal.
         ctx.load_cert_chain(certfile=cert_path, keyfile=key_path, password=lambda: b"")
     finally:
         if cert_path and os.path.exists(cert_path):
@@ -109,6 +122,10 @@ class MTLSManager:
     Manager for compiling and caching mTLS ssl.SSLContext instances.
 
     Caches compiled contexts in memory to eliminate per-request SSLContext instantiation overhead.
+
+    The cache stores a hash of the PEM inputs next to each context. A hash
+    mismatch means the endpoint rotated its certificate, so the manager
+    rebuilds the context. Callers do not need an explicit invalidation step.
     """
 
     def __init__(self):

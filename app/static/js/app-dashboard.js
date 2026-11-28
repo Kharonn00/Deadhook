@@ -1,11 +1,13 @@
 // Behavior for signed-in pages only. base.html loads this file when user is set.
 // Function declarations stay at the top level. Inline handlers can then call them.
+// The file loads after app-core.js and uses its helpers for toasts, errors, and dialogs.
 
 function triggerRowReplayFeedback(eventId) {
     const row = document.getElementById(`event-row-${eventId}`);
     if (row) {
         row.dataset.status = 'retrying';
         row.classList.remove('dh-row-arrival');
+        // The class removal and the forced reflow restart the row animation on repeat replays.
         void row.offsetWidth;
         row.classList.add('dh-row-arrival');
         window.setTimeout(() => {
@@ -25,6 +27,7 @@ function triggerRowReplayFeedback(eventId) {
 
 async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = false) {
     // Require confirmation for delivered events or mobile touch taps to prevent accidental replay.
+    // A delivered event needs the force flag on the replay URL.
     const isCoarseOrMobile = typeof window.matchMedia === 'function'
         && window.matchMedia('(pointer: coarse), (max-width: 767px)').matches;
     if (!skipConfirm && (alreadyDelivered || isCoarseOrMobile)) {
@@ -45,8 +48,10 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
         const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
         const res = await fetch(url, { method: 'POST' });
         if (res.ok) {
+            // A page without the table cannot show the row feedback. The code reloads and shows the toast then.
             if (document.getElementById('events-tbody')) {
                 triggerRowReplayFeedback(eventId);
+                // The drawer flow sets skipConfirm and suppresses the duplicate toast.
                 if (!skipConfirm) {
                     showToast(`Replay queued for ${eventId}`);
                 }
@@ -76,6 +81,7 @@ async function handleLogout() {
             }
         });
         if (res.ok) {
+            // The replace call drops the signed-in page from the session history.
             window.location.replace('/');
             return;
         }
@@ -83,12 +89,15 @@ async function handleLogout() {
     window.location.replace('/');
 }
 
+// A restored back-forward cache page can show stale session state. A reload refreshes the data.
 window.addEventListener('pageshow', (event) => {
     if (event.persisted) {
         window.location.reload();
     }
 });
 
+// One delegated listener replaces inline on* attributes. The strict CSP forbids those attributes.
+// The listener reads the target on each click, so rebuilt rows keep their behavior.
 document.addEventListener('click', (event) => {
     const actionEl = event.target instanceof Element ? event.target.closest('[data-action]') : null;
     if (!actionEl) return;
@@ -170,6 +179,7 @@ function updateTimeElements() {
     document.querySelectorAll('time[data-relative]').forEach((el) => {
         const ts = parseUtcTimestamp(el.getAttribute('datetime'));
         if (Number.isNaN(ts)) return;
+        // A small clock skew between the server and the client must not produce a negative age.
         const diffSec = Math.max(0, Math.round((now - ts) / 1000));
         el.textContent = formatRelativeTime(diffSec);
     });
@@ -189,6 +199,7 @@ function updateTimeElements() {
     });
 }
 
+// Page scripts call this after they rebuild a table with fresh datetime values.
 window.refreshRelativeTimes = updateTimeElements;
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -202,6 +213,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 1000);
 });
 
+// A returning tab refreshes the times at once, because the interval skipped its hidden ticks.
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) updateTimeElements();
 });

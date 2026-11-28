@@ -1,3 +1,15 @@
+"""Background delivery worker for the DeadHook pipeline.
+
+This file has one responsibility: claim events due for delivery and
+dispatch them. The worker sweeps the database for due events. It also
+drains the Redis dispatch queue when the queue backend is Redis.
+
+The delivery lease is the ``next_retry_at`` timestamp. The claim update
+sets it to the lease expiry. No second worker can claim the event while
+the lease is live. A stuck lease expires, and the sweeper then retries
+the event.
+"""
+
 import asyncio
 import logging
 import signal
@@ -45,6 +57,7 @@ def lease_duration_sec() -> float:
     return max(float(settings.WORKER_LEASE_DURATION_SEC), lease_floor_sec())
 
 
+# Report a misconfigured lease once at import time, before any worker starts.
 _configured_lease = float(settings.WORKER_LEASE_DURATION_SEC)
 if _configured_lease < lease_floor_sec():
     logger.warning(
@@ -54,7 +67,12 @@ if _configured_lease < lease_floor_sec():
 
 
 def _due_retries_where_clause(now):
-    """Build the due-retry eligibility filter shared across PostgreSQL and SQLite."""
+    """Builds the due-retry filter shared by the PostgreSQL and SQLite claim paths.
+
+    A PENDING event with no delivery time becomes due after a short grace
+    period, or at once when a user replayed it. The grace period stops the
+    sweeper from competing with the immediate dispatch path for a new event.
+    """
     unclaimed_pending_cutoff = now - timedelta(seconds=15.0)
     return or_(
         and_(
@@ -78,6 +96,13 @@ def _due_retries_where_clause(now):
 
 
 class RetryWorker:
+    """Background delivery worker for due events.
+
+    The worker runs up to three tasks: the retry sweep loop, the Redis queue
+    consumer, and the schema drift loop. ``stop`` cancels the tasks and waits
+    for each one to finish.
+    """
+
     def __init__(self):
         self.is_running = False
         self._task: Optional[asyncio.Task] = None
@@ -114,6 +139,12 @@ class RetryWorker:
         logger.info("DeadHook RetryWorker stopped.")
 
     async def _run_loop(self):
+        """Runs the database sweep until the worker stops.
+
+        The worker processes a batch before each sleep. The first maintenance
+        pass therefore runs before the first sleep. One unexpected error does
+        not stop the loop; the next poll starts a new batch.
+        """
         while self.is_running:
             try:
                 await self._process_due_retries()
@@ -416,6 +447,12 @@ class RetryWorker:
         return claimed_ids
 
     async def _process_due_retries(self):
+        """Claims one batch of due events and dispatches them concurrently.
+
+        The claim is the only duplicate-delivery guard. The semaphore bounds
+        concurrent HTTP work only. Each dispatch opens its own session, so a
+        failure in one event cannot roll back another event.
+        """
         start_time = time.perf_counter()
         claimed_ids = await self._fetch_and_claim_due_retries(settings.WORKER_BATCH_SIZE)
 
@@ -561,6 +598,8 @@ async def run_worker_daemon(
         try:
             loop.add_signal_handler(sig, _handle_stop_signal)
         except (NotImplementedError, AttributeError):
+            # Some platforms do not support loop signal handlers. Shutdown then
+            # depends on the KeyboardInterrupt path below.
             pass
 
     logger.info("DeadHook worker daemon is running. Waiting for webhook tasks...")

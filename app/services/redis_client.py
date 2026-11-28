@@ -48,6 +48,8 @@ async def init_redis_client() -> None:
             socket_connect_timeout=3.0,
             socket_timeout=3.0,
             retry_on_timeout=True,
+            # The periodic health check drops dead connections before a
+            # command fails on them.
             health_check_interval=30,
         )
         await _redis_client.ping()
@@ -55,6 +57,8 @@ async def init_redis_client() -> None:
     except (RedisError, OSError) as exc:
         _redis_client = None
         msg = f"Failed to connect to Redis at {settings.REDIS_URL}: {exc}"
+        # Fail closed in production. A silent fallback to process-local
+        # memory would split limiter and dedup state across workers.
         if not settings.DEBUG:
             raise RuntimeError(f"Fail-closed: {msg}") from exc
         logger.warning(f"{msg}. Operating with in-memory fallback.")

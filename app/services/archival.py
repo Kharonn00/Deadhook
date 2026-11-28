@@ -1,3 +1,10 @@
+"""Retention sweeper with optional cold-storage archival for events.
+
+The sweeper deletes expired events in bounded batches. It archives Pro
+events to daily JSONL files before deletion. Free endpoints use short
+retention and no archival. The sweeper runs one pass at boot, then sleeps.
+"""
+
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -32,7 +39,11 @@ class SweepSummary:
 
 
 def _append_jsonl_records_sync(file_path: Path, lines: List[str]) -> None:
-    """Synchronous file write executed in a threadpool with restricted owner-only permissions."""
+    """Synchronous file write in a threadpool with owner-only permissions.
+
+    The thread offload keeps the event loop free during large writes.
+    The 0o600 mode protects archived webhook payload data at rest.
+    """
     file_path.parent.mkdir(parents=True, exist_ok=True)
     try:
         file_path.parent.chmod(0o700)
@@ -56,6 +67,8 @@ async def export_events_to_jsonl(
 ) -> Path:
     """Writes event records and delivery attempts to daily JSONL files.
 
+    The record redacts sensitive headers before the write. Append mode can
+    duplicate lines if a later delete fails and the sweep reruns.
     Raises an exception if the file write fails.
     """
     date_str = utcnow().strftime("%Y-%m-%d")
@@ -105,7 +118,11 @@ async def export_events_to_jsonl(
 
 
 def decode_archived_payload(payload_encrypted_hex: Optional[str]) -> bytes:
-    """Decodes and decrypts an archived webhook payload from cold storage."""
+    """Decodes and decrypts an archived webhook payload from cold storage.
+
+    The function records an audit event first, because access to archived
+    payload data is a sensitive action.
+    """
     if not payload_encrypted_hex:
         return b""
     raw_encrypted = bytes.fromhex(payload_encrypted_hex)
@@ -139,6 +156,7 @@ async def execute_retention_sweep(
     now = utcnow()
 
     # 1. Fetch relevant endpoints
+    # Eager-load each user to read the plan without a query per endpoint.
     query = select(Endpoint).options(selectinload(Endpoint.user))
     if endpoint_id:
         query = query.where(Endpoint.id == endpoint_id)
@@ -208,6 +226,7 @@ async def execute_retention_sweep(
         endpoint_filter = or_(*conditions)
 
         # Process in batches
+        # Oldest events first keeps the working set and archive files stable.
         while True:
             stmt = (
                 select(WebhookEvent)
@@ -253,6 +272,7 @@ async def execute_retention_sweep(
             delete_stmt = delete_stmt.execution_options(synchronize_session=False)
             del_result = await session.execute(delete_stmt)
             await session.commit()
+            # A commit per batch keeps the write transaction and lock short.
 
             deleted_count = del_result.rowcount
             summary.total_deleted += deleted_count

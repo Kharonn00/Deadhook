@@ -1,5 +1,14 @@
 {% extends "base.html" %}
 {% from "_hud_macros.html" import telemetry_badge, provider_badge, masked_kv_row %}
+
+{# =====================================================================
+   Single event inspector page.
+   It shows the event status, the payload, the inbound headers, and the
+   delivery attempt timeline.
+   The payload viewer offers raw, pretty JSON, and transform diff modes.
+   The header rows mask secret values until an operator reveals them.
+   ===================================================================== #}
+
 {% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}{{ event.id }} | DeadHook Webhook Inspector{% endblock %}
@@ -16,6 +25,10 @@
             <span class="text-cyan-300 font-semibold break-all" aria-current="page">{{ event.id }}</span>
         </nav>
         <div class="flex flex-wrap items-center gap-2.5">
+            {# Replay guards:
+               A duplicate event renders a disabled replay button.
+               A delivered event carries data-already-delivered, and the global
+               script asks for confirmation before it sends the replay. #}
             {% if event.is_duplicate %}
             <button type="button" disabled title="Duplicate stub" class="dh-btn-primary dh-touch">
                 [↺ REPLAY WEBHOOK]
@@ -190,6 +203,11 @@
             <div id="headers-kv-table" tabindex="0" role="region" aria-label="Inbound HTTP headers" class="bg-[#02050a] overflow-x-auto max-h-96">
                 <table class="dh-kv-table w-full text-left font-mono text-xs">
                     <tbody>
+                        {# Header masking:
+                           The macro masks each value by default.
+                           Headers with auth, cookie, bearer, or hmac in the name
+                           stay forced to a masked row. The [REVEAL ALL SECRETS]
+                           button toggles every row at once. #}
                         {% for k, v in event.headers.items() %}
                         {% set k_norm = (k | string | trim | lower | replace('-', '_')) %}
                         {% set extra_mask = ('cookie' in k_norm) or ('auth' in k_norm) or ('bearer' in k_norm) or ('hmac' in k_norm) %}
@@ -339,6 +357,9 @@
     </section>
 </div>
 
+{# The raw payload and the transformed payload travel to the script as JSON
+   in script tags. The viewer builds its raw, pretty, and diff views from
+   these sources, so the exact bytes stay untouched. #}
 <script id="raw-payload-source" type="application/json">{{ event.payload_text | tojson }}</script>
 <script id="transformed-payload-source" type="application/json">{{ transformed_payload_text | tojson }}</script>
 

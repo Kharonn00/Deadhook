@@ -1,3 +1,4 @@
+{# Email verification page. The user confirms an email address with a single-use token. #}
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
@@ -45,6 +46,7 @@
     (function () {
         const form = document.getElementById('verify-email-form');
         const tokenInput = document.getElementById('verify-token');
+        {# replaceState removes the token from the address bar on page load. #}
         if (window.history && typeof window.history.replaceState === 'function') {
             window.history.replaceState(null, '', window.location.pathname);
         }

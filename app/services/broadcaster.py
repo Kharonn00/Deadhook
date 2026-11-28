@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Frames held per client before the oldest frame is dropped.
 CLIENT_QUEUE_MAX_SIZE = 100
+# The cap bounds concurrent sockets for one user and stops socket leaks.
 MAX_WS_CONNECTIONS_PER_USER = 10
 
 
@@ -84,6 +85,8 @@ class DashboardBroadcaster:
                 pubsub = client.pubsub()
                 await pubsub.subscribe("deadhook:broadcast:events")
                 while self.is_running:
+                    # The 1 second timeout lets the loop check is_running
+                    # between messages instead of blocking forever.
                     msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
                     if msg and msg.get("type") == "message":
                         raw = msg.get("data")
@@ -91,6 +94,8 @@ class DashboardBroadcaster:
                             raw = raw.decode("utf-8")
                         try:
                             payload = json.loads(raw)
+                            # Redis also delivers the publisher's own message,
+                            # so skip the echo to avoid a double broadcast.
                             if payload.get("sender_id") != self._instance_id:
                                 user_id = payload.get("user_id")
                                 event_data = payload.get("event_data", {})
@@ -133,7 +138,11 @@ class DashboardBroadcaster:
         return client_id
 
     async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
-        """Close and unregister all active dashboard sockets for a user."""
+        """Close and unregister all active dashboard sockets for a user.
+
+        Code 1008 marks a policy failure: logout, a password reset, or key
+        revocation. The drain task stops first, then the socket closes.
+        """
         if not user_id:
             return 0
         async with self._lock:

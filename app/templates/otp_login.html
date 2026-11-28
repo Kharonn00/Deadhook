@@ -1,3 +1,4 @@
+{# Passwordless login page. The user requests a one-time PIN and then enters it to sign in. #}
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
@@ -43,6 +44,7 @@
                 <span class="dh-badge dh-badge--muted">
                     TTL: <span id="otp-countdown" class="tabular-nums font-bold text-cyan-300 ml-1">05:00</span>
                 </span>
+                {# The badge counts attempts for display only. The server enforces the real limit. #}
                 <span id="otp-attempts-badge" class="dh-badge dh-badge--cyan">3/3 ATTEMPTS</span>
             </div>
 
@@ -171,6 +173,8 @@
                 });
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));
+                    {# sanitizeNextPath strips unsafe values from the ?next= parameter. #}
+                    {# A 2FA requirement forwards the safe path to the challenge page. #}
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
                         ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')

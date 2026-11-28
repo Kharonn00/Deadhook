@@ -1,3 +1,10 @@
+"""CLI WebSocket tunnel: relays buffered webhook payloads to a local listener.
+
+A developer runs 'deadhook listen' locally. The service validates the API key
+and the Host header, then forwards webhook payloads over one WebSocket.
+Auth or policy failures close the socket with code 1008.
+"""
+
 import asyncio
 import base64
 import json
@@ -11,6 +18,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
+# The cap bounds memory and sockets for one user across all endpoints.
 MAX_WS_CONNECTIONS_PER_USER = 10
 
 
@@ -33,7 +41,11 @@ class TunnelClient:
 
 
 class TunnelManager:
-    """Manages active developer WebSocket tunnel connections per endpoint."""
+    """Manages active developer WebSocket tunnel connections per endpoint.
+
+    State lives in process memory because delivery is endpoint-scoped and
+    low-latency. The init warning covers split-process deployments.
+    """
 
     def __init__(self):
         # endpoint_id -> Dict[client_id, TunnelClient]
@@ -64,6 +76,7 @@ class TunnelManager:
         client = TunnelClient(client_id, websocket, mode, user_id=user_id)
 
         async with self._lock:
+            # The lock makes the per-user count and the registration atomic.
             if user_id:
                 user_count = sum(
                     1
@@ -98,7 +111,11 @@ class TunnelManager:
         return client_id
 
     async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
-        """Close and unregister all active tunnel sockets for a user."""
+        """Close and unregister all active tunnel sockets for a user.
+
+        Code 1008 marks a policy failure: logout, a password reset, or key
+        revocation. Abandoned deliveries fail fast so callers do not wait.
+        """
         if not user_id:
             return 0
         removed: list[TunnelClient] = []
@@ -186,7 +203,9 @@ class TunnelManager:
         if not client:
             raise ConnectionError(f"No active tunnel forwarder for endpoint {endpoint_id}")
 
+        # A unique delivery id lets the CLI answer for exactly one payload.
         delivery_id = f"del_{uuid.uuid4().hex[:12]}"
+        # The tunnel uses JSON text frames, so raw bytes need base64 encoding.
         b64_payload = base64.b64encode(raw_payload).decode("ascii")
 
         loop = asyncio.get_running_loop()
@@ -208,7 +227,10 @@ class TunnelManager:
 
         try:
             await client.websocket.send_text(json.dumps(frame))
+            # The future resolves when the CLI sends a delivery_result frame.
+            # The timeout bounds the wait, because the target may not answer.
             result = await asyncio.wait_for(future, timeout=timeout_sec)
+            # The CLI result is untrusted input, so clamp it to valid values.
             raw_code = result.get("status_code", 200)
             try:
                 status_code = int(raw_code)
@@ -232,6 +254,7 @@ class TunnelManager:
 
             return status_code, body, error, latency_ms
         finally:
+            # Remove the registration even on timeout, to stop a state leak.
             self._pending_deliveries.pop(delivery_id, None)
             self._delivery_clients.pop(delivery_id, None)
 

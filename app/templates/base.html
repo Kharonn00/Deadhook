@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
+    {# Shared HTML shell for every DeadHook page. #}
+    {# It branches on the session user into an authenticated shell or a public shell. #}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="view-transition" content="same-origin">
@@ -26,6 +28,7 @@
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
     <link rel="preload" href="/static/fonts/plus-jakarta-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/fonts/jetbrains-mono-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+    {# static_url appends a version query. Browsers then fetch fresh assets after each deploy. #}
     <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
     <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
     {% block head_extra %}{% endblock %}
@@ -34,6 +37,7 @@
     <div class="dh-grid-backdrop" aria-hidden="true"></div>
     <a href="#main" class="dh-skip">Skip to main content</a>
 
+    {# The user flag selects the authenticated command shell or the public auth shell. #}
     {% if user %}
     <!-- Unified Command Shell (Authenticated) -->
     <div class="relative z-10 flex-1 flex flex-col lg:flex-row min-h-[100dvh]">
@@ -79,6 +83,7 @@
                    class="flex items-center gap-2.5 px-3 py-2.5 rounded-md transition {% if nav_active == 'guide' %}bg-cyan-500/10 text-cyan-300 border border-cyan-400/30{% else %}text-slate-300 hover:bg-white/[0.04] hover:text-white border border-transparent{% endif %}">
                     <span>Developer Guide</span>
                 </a>
+                {# docs_enabled hides every /docs link when OpenAPI docs are off. #}
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener"
                    class="flex items-center justify-between px-3 py-2.5 rounded-md text-slate-400 hover:bg-white/[0.04] hover:text-cyan-300 transition">
@@ -129,10 +134,12 @@
 
         <div class="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
             <main id="main" tabindex="-1" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 focus:outline-none">
+                {# The WebSocket close handler shows this banner when the session expires. #}
                 <div id="session-banner" role="alert" hidden class="dh-session-banner dh-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
                     <span>Session expired — live stream paused.</span>
                     <a href="/login?next=/dashboard" class="dh-btn-amber dh-touch shrink-0">Log in again</a>
                 </div>
+                {# This banner shows only when the user is unverified and the email backend is configured. #}
                 {% if not user.email_verified and email_configured %}
                 <div id="verify-email-banner" class="mb-4 dh-card p-3.5 border-amber-400/35 bg-amber-500/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
                     <span>Email address not verified yet ({{ user.email }}). Check your inbox for the verification link.</span>
@@ -140,6 +147,7 @@
                         Resend verification email
                     </button>
                 </div>
+                {# CSP allows this inline script only through the per-request nonce. #}
                 <script nonce="{{ csp_nonce }}">
                     (function () {
                         const btn = document.getElementById('resend-verify-btn');
@@ -235,6 +243,7 @@
     </header>
 
     <main id="main" tabindex="-1" class="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
+        {# The public shell renders the content block by default. A page can override public_content instead. #}
         {% block public_content %}{{ self.content() }}{% endblock %}
     </main>
 
@@ -255,6 +264,7 @@
 
     <div id="toast" role="status" aria-live="polite" class="dh-hud-toast translate-y-20 opacity-0 pointer-events-none"></div>
 
+    {# app-core.js loads on every page. The dashboard script loads only for signed-in users. #}
     <script src="{{ static_url('js/app-core.js') }}"></script>
     {% if user %}
     <script src="{{ static_url('js/app-dashboard.js') }}"></script>

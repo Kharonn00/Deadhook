@@ -1,3 +1,4 @@
+{# Two-factor challenge page. The user verifies a TOTP code or a recovery PIN. #}
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
@@ -95,6 +96,7 @@
                 });
                 if (res.ok) {
                     submitTextEl.textContent = 'Authenticated';
+                    {# sanitizeNextPath strips unsafe values from the ?next= parameter. #}
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
                         ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')

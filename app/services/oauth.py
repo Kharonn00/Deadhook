@@ -1,3 +1,9 @@
+"""OAuth 2.0 sign-in service for GitHub and Google.
+
+Signs and verifies CSRF state tokens, builds provider authorization URLs, and
+exchanges authorization codes for user profiles with verified email addresses.
+"""
+
 import base64
 import hashlib
 import hmac
@@ -27,7 +33,11 @@ def is_oauth_configured(provider: str) -> bool:
 
 
 def sanitize_redirect_path(target: Optional[str]) -> str:
-    """Allow only same-origin relative paths starting with a single slash."""
+    """Allow only same-origin relative paths starting with a single slash.
+
+    Control characters, a backslash, a scheme, or a leading double slash can
+    send a browser to another origin. Each check rejects one such trick.
+    """
     if not target or not isinstance(target, str):
         return "/dashboard"
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in target) or "\\" in target:
@@ -49,7 +59,12 @@ def create_oauth_state(
     nonce: Optional[str] = None,
     link_user_id: Optional[str] = None,
 ) -> str:
-    """Create a signed HMAC state parameter to protect against CSRF attacks."""
+    """Create a signed HMAC state parameter to protect against CSRF attacks.
+
+    The HMAC key comes from _derive_auth_key, so a leaked database alone cannot
+    forge state. The expiry caps the replay window at 10 minutes. The optional
+    link_user_id binds the state to an account link flow.
+    """
     payload: Dict[str, Any] = {
         "provider": provider.lower().strip(),
         "redirect": sanitize_redirect_path(redirect_to),
@@ -69,7 +84,11 @@ def create_oauth_state(
 
 
 def verify_oauth_state(state: str, expected_provider: str) -> Optional[Dict[str, Any]]:
-    """Verify state token signature and expiration."""
+    """Verify state token signature and expiration.
+
+    compare_digest keeps the signature check constant time. Any parse error or
+    wrong provider returns None, so a forged state cannot reach the callback.
+    """
     try:
         parts = state.split(".")
         if len(parts) != 2:
@@ -134,6 +153,8 @@ async def exchange_github_code(code: str, redirect_uri: str) -> Dict[str, Any]:
         if resp.status_code != 200:
             raise ValueError(f"GitHub token exchange failed: HTTP {resp.status_code}")
         token_data = resp.json()
+        # GitHub can answer HTTP 200 with an error body, so the token field is
+        # the real success signal, not the status code alone.
         access_token = token_data.get("access_token")
         if not access_token:
             err_desc = token_data.get("error_description") or "Missing access token in GitHub response"
@@ -165,6 +186,8 @@ async def exchange_github_code(code: str, redirect_uri: str) -> Dict[str, Any]:
 
         # Strict security: Only accept verified email addresses from the user/emails endpoint.
         # Never fall back to user_info.get("email"), which contains unverified profile text.
+        # Sign-in matches on the email, so an unverified address could attach the
+        # GitHub profile to another user's account.
         if not verified_email:
             raise ValueError("GitHub account has no verified email address.")
 

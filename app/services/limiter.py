@@ -1,3 +1,10 @@
+"""Token bucket rate limiting for inbound and egress traffic.
+
+The limiter caps how fast one identifier can consume tokens. It serves
+in-memory buckets in a single process and Redis buckets across workers. The
+Redis path runs one Lua script per acquire, so the read, refill, and write
+steps stay atomic between concurrent workers.
+"""
 import asyncio
 import logging
 import math
@@ -11,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 
 class _Bucket:
+    # __slots__ keeps each bucket small. The dict can hold one bucket per
+    # endpoint, IP address, or user.
     __slots__ = ("tokens", "last_refill")
 
     def __init__(self, tokens: float, last_refill: float):
@@ -19,6 +28,8 @@ class _Bucket:
 
 
 # Atomic Lua script for token bucket rate limiting in Redis
+# The script takes the timestamp from the caller. All app instances must
+# share one clock source, or a skewed instance refills buckets wrongly.
 _LUA_ACQUIRE_TOKEN = """
 local key = KEYS[1]
 local now = tonumber(ARGV[1])
@@ -99,6 +110,9 @@ class TokenBucketLimiter:
                 client = get_redis_client()
                 if client is not None:
                     now = time.time()
+                    # Keep the key alive for the time a full refill needs,
+                    # plus a margin. A short TTL would drop the bucket and
+                    # reset the refill state mid-stream.
                     ttl_sec = int(max(self._idle_ttl, math.ceil(safe_burst / refill_rate) + 60))
                     res = await client.eval(
                         _LUA_ACQUIRE_TOKEN,
@@ -118,6 +132,9 @@ class TokenBucketLimiter:
                     # In production, fail-closed to prevent abuse during Redis outages
                     return False, 1.0
 
+        # Debug builds fall through to the local memory path after a Redis
+        # failure, so a developer can run without Redis. Production fails
+        # closed above instead.
         # In-memory execution path
         async with self._lock:
             now = time.monotonic()

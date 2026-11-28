@@ -47,6 +47,8 @@ def get_client_ip(request: Request) -> str:
         return peer
 
     forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    # A request can carry the header more than once. Joining the values
+    # keeps the hop order across all headers.
     hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
     for hop in reversed(hops):
         address = _parse_ip(hop)
@@ -54,4 +56,6 @@ def get_client_ip(request: Request) -> str:
             continue
         if not _is_trusted_proxy(str(address)):
             return str(address)
+    # Every hop is a trusted proxy, so no entry names the client. The peer
+    # address is then the best available answer.
     return peer

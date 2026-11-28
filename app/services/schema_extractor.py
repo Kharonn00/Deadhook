@@ -2,6 +2,10 @@
 
 Extracts structural paths and data types from JSON and URL-encoded form payloads.
 Does not store or log payload values.
+
+The schema drift analyzer is the only consumer of this module.
+The caps bound the work for one webhook payload. A poisoned payload cannot
+exhaust memory or starve the analysis of the rest of a batch.
 """
 
 import json
@@ -45,6 +49,7 @@ def extract_payload_schema(
     """Extracts field paths and data types from a webhook payload.
 
     Returns None for invalid, empty, oversized, or unsupported payloads.
+    The caps limit the payload size, the field count, and the path depth.
     """
     if payload is None:
         return None
@@ -88,6 +93,9 @@ def extract_payload_schema(
         try:
             parsed_json = json.loads(text)
         except (json.JSONDecodeError, ValueError, RecursionError):
+            # json.loads raises RecursionError on deeply nested input.
+            # Catch it, so a poisoned webhook payload cannot stop the analysis
+            # of the remaining events in a batch.
             return None
     elif is_form:
         try:
@@ -115,6 +123,8 @@ def extract_payload_schema(
 
     fields: dict[str, set[str]] = {}
 
+    # The field cap and the path length cap bound the memory of the result.
+
     def _add_path(path: str, type_name: str) -> bool:
         if len(path) > 512:
             return False
@@ -133,6 +143,9 @@ def extract_payload_schema(
         return fields
 
     # Handle JSON schema extraction
+    # The depth cap stops deep recursion on deeply nested payloads.
+    # All array elements share one path with an "[]" suffix. The schema does
+    # not track indexes, so one large array cannot create many paths.
     def _traverse(val: Any, path: str, depth: int) -> None:
         if len(path) > 512:
             return

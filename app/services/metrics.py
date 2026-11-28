@@ -2,6 +2,11 @@
 
 All metric names follow Prometheus naming conventions.
 Labels use low-cardinality values to avoid memory leaks.
+
+This module owns the counters and histograms behind the /metrics surface.
+The ingest gateway, dispatcher, queue broker, and retry worker call the
+recorder functions here. Each recorder checks METRICS_ENABLED and catches
+all exceptions, so a metrics failure cannot break the delivery path.
 """
 
 import logging
@@ -174,6 +179,9 @@ DNS_CACHE_MISSES_TOTAL = Counter(
 
 # --- Helper Functions for Instrumentation ---
 
+# Each recorder checks METRICS_ENABLED first and then catches every exception.
+# The ingest and delivery paths must stay alive when the metrics layer fails.
+
 def record_ingest(
     provider: Optional[str],
     status_code: int,
@@ -184,6 +192,7 @@ def record_ingest(
     if not settings.METRICS_ENABLED:
         return
     try:
+        # Map an unknown provider to "generic" to bound the label cardinality.
         norm_provider = (provider or "generic").lower()
         INGEST_REQUESTS_TOTAL.labels(provider=norm_provider, status_code=str(status_code)).inc()
         INGEST_DURATION_SECONDS.labels(provider=norm_provider).observe(duration_sec)
@@ -197,6 +206,7 @@ def record_quota_exceeded(plan: Optional[str]) -> None:
     if not settings.METRICS_ENABLED:
         return
     try:
+        # Collapse the plan to "pro" or "free" to bound the label cardinality.
         norm_plan = "pro" if (plan or "").lower() == "pro" else "free"
         INGEST_QUOTA_EXCEEDED_TOTAL.labels(plan=norm_plan).inc()
     except Exception as exc:

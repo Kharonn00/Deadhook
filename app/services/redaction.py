@@ -40,6 +40,10 @@ _SENSITIVE_PARTS = (
 
 def is_sensitive_key(key: str) -> bool:
     """Return True when a query parameter name can carry a credential."""
+    # Header and query names vary in case and separator. The match
+    # normalizes hyphens and ignores case, so one list covers both.
+    # The substring test also matches benign keys. A false positive hides
+    # one value; a false negative leaks a credential.
     normalized = key.strip().lower().replace("-", "_")
     if not normalized:
         return False
