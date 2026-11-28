@@ -7,7 +7,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![Tests](https://img.shields.io/badge/tests-467%20passed-brightgreen.svg)]()
 [![Live Service](https://img.shields.io/badge/service-live%20on%20railway-brightgreen)](https://deadhook.dev/)
-[![License](https://img.shields.io/badge/license-MIT-purple.svg)]()
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-purple.svg)](LICENSE)
 
 ---
 
@@ -354,4 +354,9 @@ Current baseline: **467 passed, 4 skipped** (the 4 skips are environment-gated: 
 
 ## 📄 License
 
-This project is open-source under the MIT License.
+DeadHook is dual-licensed:
+
+1. **Open Source (`AGPL-3.0-only`)**: You may copy, modify, and run DeadHook under the terms of the [GNU Affero General Public License v3.0](LICENSE). If you modify DeadHook or run a modified version as a network service (SaaS), you must disclose your source code under `AGPL-3.0-only`.
+2. **Commercial License**: If you want to use DeadHook in a closed-source product or offer a proprietary hosted service without disclosing your source code, contact [support@deadhook.dev](mailto:support@deadhook.dev) for a commercial license.
+
+External contributions require a signed Contributor License Agreement (CLA). See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
