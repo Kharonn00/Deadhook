@@ -16,7 +16,7 @@ import struct
 import time
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Tuple, List
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select, update

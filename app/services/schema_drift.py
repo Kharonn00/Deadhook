@@ -94,7 +94,7 @@ async def analyze_event_schema(
             session.add(new_field)
         return []
 
-    # 7. Query recent drifts for cooldown filtering
+    # 5. Query recent drifts for cooldown filtering
     # The set blocks a second drift row for the same field and change type
     # inside the cooldown window. This protects the alert webhook from spam.
     cooldown_cutoff = now - timedelta(seconds=settings.SCHEMA_DRIFT_COOLDOWN_SEC)
@@ -130,7 +130,7 @@ async def analyze_event_schema(
         session.add(drift)
         new_drifts.append(drift)
 
-    # 5. Process current payload paths
+    # 6. Process current payload paths
     for path, current_types_set in extracted.items():
         if path not in existing_fields:
             # New path observed
@@ -197,7 +197,7 @@ async def analyze_event_schema(
                     current_types=_types_to_str(current_types_set),
                 )
 
-    # 6. Process missing fields
+    # 7. Process missing fields
     # A field stays active until the missing streak passes the drop threshold.
     # This delay stops false removals from sparse webhook payloads.
     for path, field in existing_fields.items():

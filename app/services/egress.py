@@ -124,6 +124,9 @@ class EgressDomainGuard:
         """Reset all tracking semaphores and counts."""
         self._semaphores.clear()
         self._active_counts.clear()
+        # Drop waiting counts too. A stale count would block the eviction check
+        # in release() and keep an unused domain entry in memory.
+        self._waiting_counts.clear()
         self._loop = None
 
 

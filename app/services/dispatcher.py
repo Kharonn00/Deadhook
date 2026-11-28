@@ -686,6 +686,8 @@ async def dispatch_event(
                 )
 
             if mtls_required and ssl_ctx is None:
+                if is_probe:
+                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
                 return await _fail_closed_dead_letter(
                     session=session,
                     event=event,
@@ -717,6 +719,8 @@ async def dispatch_event(
             if guard_domain:
                 slot_acquired = await egress_guard.acquire(guard_domain)
                 if not slot_acquired:
+                    if is_probe:
+                        await circuit_breaker.release_probe_if_in_flight(circuit_key)
                     event.attempts_count = max(0, event.attempts_count - 1)
                     event.status = EventStatus.RETRYING
                     event.next_retry_at = utcnow() + timedelta(seconds=1.5)
