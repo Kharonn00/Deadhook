@@ -94,6 +94,35 @@ def is_private_ip(ip_str: str) -> bool:
         return True
 
 
+def _validate_target_scheme(scheme: str, allow_private: bool = False) -> None:
+    """Validate that an outbound target URL uses an allowed scheme.
+
+    Rejects non-HTTP(S) schemes always, and rejects plain HTTP in production
+    unless private targets are explicitly permitted.
+
+    Args:
+        scheme: Parsed URL scheme string.
+        allow_private: Whether private/local targets are allowed.
+
+    Raises:
+        ValueError: If the scheme is disallowed.
+    """
+    if scheme not in ("http", "https"):
+        raise ValueError(
+            f"Disallowed URL scheme: '{scheme}'. Only HTTP and HTTPS are permitted."
+        )
+    if (
+        scheme == "http"
+        and settings.is_production
+        and not allow_private
+        and not settings.ALLOW_PRIVATE_TARGETS
+    ):
+        raise ValueError(
+            "Plain HTTP target URLs are not permitted in production. "
+            "Use HTTPS or a CLI tunnel."
+        )
+
+
 def validate_target_url(url: str, allow_private: bool = False) -> str:
     """Validates that a destination URL is safe to dispatch to.
     
@@ -107,8 +136,7 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
         return url
 
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"Disallowed URL scheme: '{parsed.scheme}'. Only HTTP and HTTPS are permitted.")
+    _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username or parsed.password:
         raise ValueError("Target URL must not contain embedded user credentials.")
@@ -151,8 +179,7 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
         return url_clean
 
     parsed = urlparse(url_clean)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"Disallowed URL scheme: '{parsed.scheme}'. Only HTTP and HTTPS are permitted.")
+    _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username or parsed.password:
         raise ValueError("Target URL must not contain embedded user credentials.")
@@ -182,14 +209,13 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
     return url_clean
 
 
-def _parse_target(url: str):
+def _parse_target(url: str, allow_private: bool = False):
     """Parses the URL and checks its shape. Raises ValueError on a bad URL."""
     if not url:
         raise ValueError("Target URL cannot be empty.")
 
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise ValueError(f"Disallowed URL scheme: '{parsed.scheme}'. Only HTTP and HTTPS are permitted.")
+    _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username or parsed.password:
         raise ValueError("Target URL must not contain embedded user credentials.")
@@ -297,7 +323,7 @@ async def resolve_and_validate(url: str, allow_private: bool = False) -> Resolve
     The connect URL uses the pinned IP. The Host header and the TLS SNI name keep
     the logical hostname.
     """
-    parsed, hostname, port, scheme = _parse_target(url)
+    parsed, hostname, port, scheme = _parse_target(url, allow_private=allow_private)
     host_header = _format_host_header(hostname, port, scheme)
 
     try:

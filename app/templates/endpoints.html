@@ -763,6 +763,17 @@
                 </div>
             </div>
             {% endif %}
+            <div class="pt-5 border-t border-white/[0.08] space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                        <div class="dh-label text-rose-300 mb-1">[DANGER ZONE // ACCOUNT DELETION]</div>
+                        <p class="text-xs text-slate-400">Permanently delete your account, cancel any active Stripe subscription, close tunnels, revoke API keys, and drop all endpoints and webhook history.</p>
+                    </div>
+                    <button type="button" data-action="open-delete-account" class="dh-btn-crimson dh-btn-micro dh-touch shrink-0">
+                        [DELETE ACCOUNT]
+                    </button>
+                </div>
+            </div>
         </div>
     </section>
 </div>
@@ -858,6 +869,40 @@
         <div class="flex justify-end gap-2 pt-2">
             <button type="button" data-action="close-delete-ep" class="dh-btn-ghost dh-touch">[CANCEL]</button>
             <button id="delete-ep-confirm-btn" type="button" disabled data-action="confirm-delete-ep" class="dh-btn-crimson dh-touch">[DELETE ENDPOINT]</button>
+        </div>
+    </div>
+</dialog>
+
+<!-- Dialog for Permanent Account Deletion -->
+<dialog id="delete-account-modal" closedby="any" aria-labelledby="delete-account-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+    <div class="dh-hud-frame-head">
+        <span id="delete-account-title" class="dh-hud-frame-title">[CRITICAL // DELETE ACCOUNT]</span>
+        <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+    </div>
+    <div class="p-5 space-y-4">
+        <div class="p-3 bg-rose-950/40 border border-rose-500/40 text-rose-200 font-mono text-xs space-y-1">
+            <p class="font-semibold">[PERMANENT DESTRUCTIVE ACTION]</p>
+            <p>Deleting your account (<strong class="text-white">{{ user.email }}</strong>) cancels any active Stripe subscription, terminates active CLI tunnels and dashboard sessions, revokes API keys, and permanently deletes all endpoints, webhook events, and delivery logs.</p>
+        </div>
+        <div>
+            <label for="delete-account-email" class="dh-label">[TYPE YOUR ACCOUNT EMAIL TO CONFIRM]</label>
+            <input type="email" id="delete-account-email" autocomplete="off" placeholder="{{ user.email }}" class="dh-input">
+        </div>
+        {% if has_password %}
+        <div>
+            <label for="delete-account-password" class="dh-label">[CURRENT PASSWORD]</label>
+            <input type="password" id="delete-account-password" autocomplete="current-password" class="dh-input">
+        </div>
+        {% endif %}
+        {% if user.is_totp_enabled %}
+        <div>
+            <label for="delete-account-totp" class="dh-label">[6-DIGIT TOTP OR BACKUP PIN]</label>
+            <input type="text" id="delete-account-totp" autocomplete="off" placeholder="123456 or xxxx-xxxx" class="dh-input">
+        </div>
+        {% endif %}
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" class="dh-btn-ghost dh-touch">[CANCEL]</button>
+            <button id="delete-account-confirm-btn" type="button" data-action="confirm-delete-account" class="dh-btn-crimson dh-touch">[PERMANENTLY DELETE ACCOUNT]</button>
         </div>
     </div>
 </dialog>
@@ -1090,7 +1135,7 @@
             window.history.replaceState({}, '', window.location.pathname + window.location.hash);
         }
 
-        ['delete-ep-modal', 'dest-modal', 'transform-modal', 'schema-modal'].forEach((id) => {
+        ['delete-ep-modal', 'delete-account-modal', 'dest-modal', 'transform-modal', 'schema-modal'].forEach((id) => {
             const dlg = document.getElementById(id);
             if (dlg) {
                 window.DeadHookHud?.enableLightDismissFallback(dlg);
@@ -1129,6 +1174,14 @@
                     valEl.value = '';
                     valEl.removeAttribute('value');
                 }
+            });
+        }
+
+        const deleteAccountModal = document.getElementById('delete-account-modal');
+        if (deleteAccountModal) {
+            deleteAccountModal.addEventListener('close', () => {
+                if (deleteAccountModal.open) return;
+                clearDeleteAccountInputs();
             });
         }
 
@@ -1237,6 +1290,12 @@
                     break;
                 case 'confirm-delete-ep':
                     confirmDeleteEndpoint();
+                    break;
+                case 'open-delete-account':
+                    openDeleteAccountModal();
+                    break;
+                case 'confirm-delete-account':
+                    confirmDeleteAccount();
                     break;
                 case 'close-add-dest':
                     closeAddDestinationModal();
@@ -1823,6 +1882,69 @@
             }
         } catch (err) {
             showToast('Network error deleting endpoint', 'error');
+        }
+    }
+
+    function clearDeleteAccountInputs() {
+        ['delete-account-email', 'delete-account-password', 'delete-account-totp'].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.value = '';
+        });
+    }
+
+    function openDeleteAccountModal() {
+        clearDeleteAccountInputs();
+        openDialogEl(document.getElementById('delete-account-modal'));
+        document.getElementById('delete-account-email')?.focus();
+    }
+
+    async function confirmDeleteAccount() {
+        const confirmEmail = (document.getElementById('delete-account-email')?.value || '').trim();
+        if (!confirmEmail) {
+            showToast('Enter your account email to confirm deletion', 'error');
+            document.getElementById('delete-account-email')?.focus();
+            return;
+        }
+        const passwordEl = document.getElementById('delete-account-password');
+        const totpEl = document.getElementById('delete-account-totp');
+        const payload = { confirm_email: confirmEmail };
+        if (passwordEl) {
+            if (!passwordEl.value) {
+                showToast('Enter your current password', 'error');
+                passwordEl.focus();
+                return;
+            }
+            payload.password = passwordEl.value;
+        }
+        if (totpEl) {
+            const totpCode = totpEl.value.trim();
+            if (!totpCode) {
+                showToast('Enter your 2FA code or recovery PIN', 'error');
+                totpEl.focus();
+                return;
+            }
+            payload.totp_code = totpCode;
+        }
+
+        const btn = document.getElementById('delete-account-confirm-btn');
+        if (btn) btn.disabled = true;
+        try {
+            const res = await fetch('/api/auth/account', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            if (res.ok) {
+                clearDeleteAccountInputs();
+                try { sessionStorage.removeItem('dh_flash'); } catch (_) {}
+                window.location.replace('/');
+                return;
+            }
+            showToast(await readApiError(res, 'Failed to delete account'), 'error');
+        } catch (err) {
+            showToast('Network error deleting account', 'error');
+        } finally {
+            if (btn) btn.disabled = false;
         }
     }
 

@@ -86,6 +86,9 @@ templates.env.globals["static_url"] = (
 )
 
 
+LEGAL_EFFECTIVE_DATE = "November 28, 2026"
+
+
 def _common_context() -> dict:
     """Return shared brand, retention, quota, and email flags for templates.
 
@@ -98,10 +101,14 @@ def _common_context() -> dict:
         "docs_enabled": bool(settings.DEBUG),
         "support_email": (settings.SUPPORT_EMAIL or "").strip() or None,
         "email_configured": is_email_configured(),
+        "legal_effective_date": LEGAL_EFFECTIVE_DATE,
         "free_delivered_days": settings.RETENTION_FREE_DELIVERED_DAYS,
         "free_dlq_days": settings.RETENTION_FREE_DEAD_LETTER_DAYS,
         "pro_delivered_days": settings.RETENTION_DEFAULT_DELIVERED_DAYS,
         "pro_dlq_days": settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS,
+        "partition_retention_months": settings.PARTITION_RETENTION_MONTHS,
+        "schema_drift_retention_days": settings.SCHEMA_DRIFT_RETENTION_DAYS,
+        "session_expiry_days": max(1, settings.SESSION_EXPIRY_SECONDS // 86400),
         "free_daily_quota": settings.INGEST_DAILY_QUOTA_FREE,
         "pro_daily_quota": settings.INGEST_DAILY_QUOTA_PRO,
     }

@@ -244,6 +244,53 @@ async def create_customer_portal_session(
         return portal_data["url"]
 
 
+async def cancel_stripe_subscription(subscription_id: str) -> bool:
+    """Cancel an active Stripe subscription before deleting a user account.
+
+    Args:
+        subscription_id: Stripe subscription identifier (`sub_...`).
+
+    Returns:
+        `True` when Stripe confirms cancellation or reports 404 (already canceled).
+        `False` when `subscription_id` is empty or Stripe keys are unset in DEBUG mode.
+
+    Raises:
+        BillingNotConfiguredError: Outside DEBUG mode when `STRIPE_SECRET_KEY` is unset.
+        RuntimeError: When Stripe returns an unexpected HTTP error status.
+    """
+    if not subscription_id:
+        return False
+
+    if not settings.STRIPE_SECRET_KEY:
+        if not settings.DEBUG:
+            raise BillingNotConfiguredError(
+                "Stripe billing is not configured on this server."
+            )
+        logger.info(
+            "Stripe keys unset in DEBUG mode. Skipping subscription cancel for %s",
+            subscription_id,
+        )
+        return False
+
+    endpoint = f"https://api.stripe.com/v1/subscriptions/{subscription_id}"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        response = await client.delete(
+            endpoint,
+            auth=(settings.STRIPE_SECRET_KEY, ""),
+        )
+        if response.status_code in (200, 404):
+            return True
+        logger.error(
+            "Failed to cancel Stripe subscription %s: HTTP %s %s",
+            subscription_id,
+            response.status_code,
+            response.text,
+        )
+        raise RuntimeError(
+            f"Stripe subscription cancellation failed: HTTP {response.status_code}"
+        )
+
+
 async def _commit_plan_change(db: AsyncSession, user_id: str) -> None:
     """Commit a plan change and drop stale cached endpoints for that user.
 

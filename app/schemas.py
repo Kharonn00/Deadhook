@@ -914,6 +914,14 @@ class UserLogin(BaseModel):
     password: str
 
 
+class AccountDeleteRequest(BaseModel):
+    """Define the request payload for self-service account deletion."""
+
+    confirm_email: EmailStr
+    password: Optional[str] = Field(None, max_length=128)
+    totp_code: Optional[str] = Field(None, max_length=16)
+
+
 class UserResponse(BaseModel):
     """Define the API response model for an authenticated user."""
 

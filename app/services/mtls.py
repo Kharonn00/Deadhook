@@ -14,6 +14,22 @@ from typing import Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+_default_ssl_context: Optional[ssl.SSLContext] = None
+
+
+def get_default_ssl_context() -> ssl.SSLContext:
+    """Return a cached SSLContext that enforces TLS 1.2 or higher.
+
+    Returns:
+        Shared `ssl.SSLContext` configured for server certificate verification.
+    """
+    global _default_ssl_context
+    if _default_ssl_context is None:
+        ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        _default_ssl_context = ctx
+    return _default_ssl_context
+
 
 def validate_mtls_credentials(
     cert_pem: str,
@@ -70,6 +86,7 @@ def build_ssl_context(
     Temporary files used for OpenSSL loading are immediately deleted.
     """
     ctx = ssl.create_default_context(purpose=ssl.Purpose.SERVER_AUTH)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     # 1. Load custom CA bundle in memory if provided
     if ca_pem and ca_pem.strip():

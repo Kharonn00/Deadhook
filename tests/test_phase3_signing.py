@@ -87,7 +87,9 @@ async def test_dispatcher_does_not_sign_without_a_signing_secret(setup_test_db):
             select(WebhookEvent.endpoint_id).where(WebhookEvent.id == event_id)
         )
         await session.execute(
-            update(Endpoint).where(Endpoint.id == endpoint_id).values(signing_secret=None)
+            update(Endpoint)
+            .where(Endpoint.id == endpoint_id)
+            .values(signing_secret_encrypted=None, _signing_secret_legacy=None)
         )
         await session.commit()
 
@@ -143,7 +145,7 @@ def test_migration_0013_rotates_legacy_signing_secrets(tmp_path):
     finally:
         conn.close()
 
-    _run_alembic(env, "upgrade", "head")
+    _run_alembic(env, "upgrade", "0013_rotate_legacy_secrets")
 
     conn = sqlite3.connect(db_path)
     try:
@@ -159,3 +161,46 @@ def test_migration_0013_rotates_legacy_signing_secrets(tmp_path):
     assert rows["ep_legacy_null"] is not None
     assert len(rows["ep_legacy_null"]) == 64
     assert rows["ep_modern"] == "dedicated_value"
+
+
+def test_migration_0017_encrypts_signing_secrets(tmp_path):
+    """Verify migration 0017 encrypts signing_secret values and clears plaintext."""
+    from app.services.crypto import decrypt_payload
+
+    db_path = tmp_path / "encrypt_sig.db"
+    env = {
+        **os.environ,
+        "DEBUG": "true",
+        "DATABASE_URL": f"sqlite+aiosqlite:///{db_path.as_posix()}",
+    }
+    _run_alembic(env, "upgrade", "0012_partition_webhook_events")
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute(
+            "INSERT INTO endpoints (id, name, slug, target_url, secret_token, signing_secret) "
+            "VALUES (?,?,?,?,?,?)",
+            ("ep_modern", "Modern", "modern", "http://x/3", "tok_modern", "dedicated_value_1234567890123456"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    _run_alembic(env, "upgrade", "head")
+
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = list(
+            conn.execute("SELECT id, signing_secret, signing_secret_encrypted FROM endpoints")
+        )
+    finally:
+        conn.close()
+
+    assert len(rows) == 1
+    ep_id, plain_col, enc_col = rows[0]
+    assert ep_id == "ep_modern"
+    assert plain_col is None
+    assert enc_col is not None
+    assert bytes(enc_col).startswith(b"DHG1")
+    assert decrypt_payload(bytes(enc_col)).decode("utf-8") == "dedicated_value_1234567890123456"

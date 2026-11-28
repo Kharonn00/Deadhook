@@ -4,6 +4,7 @@ import logging
 import httpx
 from typing import Optional
 from app.config import settings
+from app.services.mtls import get_default_ssl_context
 from app.services.ssrf import resolve_and_validate
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,11 @@ async def _post_alert_webhook(payload: dict, alert_label: str) -> bool:
 
     try:
         # Do not follow redirects. A redirect could bypass the SSRF check.
-        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+        async with httpx.AsyncClient(
+            timeout=5.0,
+            follow_redirects=False,
+            verify=get_default_ssl_context(),
+        ) as client:
             resp = await client.post(
                 resolved.connect_url,
                 json=payload,

@@ -151,6 +151,19 @@ async def drop_expired_partitions(
         start_dt, end_dt = get_month_bounds(year, month)
 
         if end_dt < cutoff_dt:
+            inflight_res = await session.execute(
+                text(
+                    f"SELECT 1 FROM {tbl_name} "
+                    "WHERE status IN ('pending', 'retrying') LIMIT 1;"
+                )
+            )
+            if inflight_res.scalar_one_or_none() is not None:
+                logger.warning(
+                    f"Skipping drop of expired partition {tbl_name}: "
+                    "active pending or retrying events remain."
+                )
+                continue
+
             logger.info(f"Partition {tbl_name} is older than retention cutoff ({cutoff_dt.isoformat()}). Purging.")
             try:
                 # Delete only attempts in this month. The range keeps the

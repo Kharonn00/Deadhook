@@ -71,6 +71,7 @@ class AuditEventType(str, Enum):
     PASSWORD_RESET_COMPLETED = "auth.password_reset_completed"
     OAUTH_LINKED = "auth.oauth_linked"
     OAUTH_UNLINKED = "auth.oauth_unlinked"
+    ACCOUNT_DELETED = "auth.account_deleted"
     PAYLOAD_ARCHIVE_ACCESSED = "payload.archive_accessed"
 
 

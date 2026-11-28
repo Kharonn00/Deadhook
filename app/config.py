@@ -309,6 +309,18 @@ class Settings(BaseSettings):
         return list(value)
 
     @property
+    def is_production(self) -> bool:
+        """Return whether production security rules apply.
+
+        Returns:
+            `True` when `ENVIRONMENT` is `'production'` or when `DEBUG` is
+            `False` outside the `'test'` environment.
+        """
+        return (self.ENVIRONMENT == "production") or (
+            not self.DEBUG and self.ENVIRONMENT != "test"
+        )
+
+    @property
     def cookie_secure(self) -> bool:
         """Return the `Secure` flag for session cookies.
 
@@ -493,9 +505,7 @@ class Settings(BaseSettings):
             )
         # Enforce production rules whenever DEBUG is False outside tests.
         # Without this, ENVIRONMENT=development with DEBUG=False skips these guards.
-        is_production = (self.ENVIRONMENT == "production") or (
-            not self.DEBUG and self.ENVIRONMENT != "test"
-        )
+        is_production = self.is_production
         if self.EMAIL_PROVIDER == "resend":
             if not (self.RESEND_API_KEY or "").strip():
                 raise ValueError(

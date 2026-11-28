@@ -72,6 +72,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Management API"])
 
 
+_PRO_TRANSFORMS_DETAIL = (
+    "Payload transformations require a Pro plan. Upgrade to Pro to save transformation rules."
+)
+
+
 def _format_destination(
     d: EndpointDestination,
     mask_secret: bool = False,
@@ -472,6 +477,11 @@ async def create_endpoint(
                 )
 
     archive_cold_storage = False if is_free else payload.archive_cold_storage
+    if is_free and payload.transformation_rules:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_PRO_TRANSFORMS_DETAIL,
+        )
 
     endpoint = Endpoint(
         user_id=user.id,
@@ -702,6 +712,14 @@ async def update_endpoint(
         endpoint.set_custom_headers(custom_hdrs)
     if "transformation_rules" in update_data:
         rules = update_data.pop("transformation_rules")
+        if rules:
+            locked_user = await _lock_user_for_plan_check(db, user.id)
+            is_free_for_transforms = getattr(locked_user or user, "plan", "free") == "free"
+            if is_free_for_transforms:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=_PRO_TRANSFORMS_DETAIL,
+                )
         endpoint.set_transformation_rules(rules)
     if "mtls_private_key" in update_data:
         pk_val = update_data.pop("mtls_private_key")
@@ -1440,6 +1458,12 @@ async def create_destination(
                     detail="Maximum of 10 active fan-out destinations reached for this endpoint.",
                 )
 
+    if is_free and payload.transformation_rules:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=_PRO_TRANSFORMS_DETAIL,
+        )
+
     dest = EndpointDestination(
         endpoint_id=endpoint.id,
         name=payload.name,
@@ -1570,6 +1594,14 @@ async def update_destination(
         dest.is_active = payload.is_active
     if payload.custom_headers is not None:
         dest.set_custom_headers(payload.custom_headers)
+    if payload.transformation_rules:
+        locked_user = await _lock_user_for_plan_check(db, user.id)
+        is_free_for_transforms = getattr(locked_user or user, "plan", "free") == "free"
+        if is_free_for_transforms:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=_PRO_TRANSFORMS_DETAIL,
+            )
     if payload.transformation_rules is not None:
         dest.set_transformation_rules(payload.transformation_rules)
     if payload.mtls_enabled is not None:

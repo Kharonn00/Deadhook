@@ -11,6 +11,7 @@ from contextlib import nullcontext
 from typing import List, Optional
 from urllib.parse import quote
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, or_, select, update
@@ -19,9 +20,21 @@ from sqlalchemy.orm import selectinload
 
 from app.config import settings
 from app.database import get_db
-from app.models import ApiKey, User, OAuthAccount
+from app.models import (
+    ApiKey,
+    DeliveryAttempt,
+    EmailOtp,
+    Endpoint,
+    EndpointDestination,
+    OAuthAccount,
+    PayloadSchemaDrift,
+    PayloadSchemaField,
+    User,
+    WebhookEvent,
+)
 from app.services.client_ip import get_client_ip
 from app.schemas import (
+    AccountDeleteRequest,
     ApiKeyCreate,
     ApiKeyCreatedResponse,
     ApiKeyResponse,
@@ -77,6 +90,9 @@ from app.services.oauth import (
 )
 from app.services.limiter import TokenBucketLimiter
 from app.services.audit import record_audit_event, AuditEventType
+from app.services.billing import BillingNotConfiguredError, cancel_stripe_subscription
+from app.services.mtls import mtls_manager
+from app.routers.ingest import invalidate_endpoint_cache, invalidate_user_endpoint_cache
 
 router = APIRouter(tags=["Authentication & API Keys"])
 logger = logging.getLogger(__name__)
@@ -1381,6 +1397,212 @@ async def get_me(user: User = Depends(get_current_user)) -> User:
         Authenticated user record.
     """
     return user
+
+
+@router.delete("/api/auth/account")
+async def delete_account(
+    payload: AccountDeleteRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Permanently delete the authenticated user account and all owned data.
+
+    Requires CSRF protection, typed email confirmation, current password (when
+    a local password exists), and a TOTP or backup code (when 2FA is enabled).
+    Cancels any active Stripe subscription before deleting database records.
+
+    Args:
+        payload: Confirmation email and step-up credentials.
+        request: Incoming HTTP request.
+        response: Outgoing HTTP response.
+        user: Authenticated user.
+        db: Database session.
+
+    Returns:
+        Confirmation message dictionary.
+    """
+    _enforce_csrf(request)
+    client_ip = get_client_ip(request)
+    for limiter_key, rate, burst in (
+        (f"acct_del:{user.id}", 5, 3),
+        (f"acct_del_ip:{client_ip}", 10, 5),
+    ):
+        await _enforce_rate_limit(
+            limiter_key,
+            rate_per_minute=rate,
+            burst=burst,
+            detail_prefix="Too many account deletion attempts.",
+        )
+
+    if not secrets.compare_digest(
+        payload.confirm_email.strip().lower(),
+        user.email.strip().lower(),
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirmation email does not match your account email.",
+        )
+
+    if user.hashed_password:
+        if not payload.password or not verify_password(
+            payload.password,
+            user.hashed_password,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Incorrect password.",
+            )
+
+    if user.is_totp_enabled:
+        code = (payload.totp_code or "").strip()
+        is_valid = False
+        if code and user.totp_secret:
+            is_valid, _ = verify_totp_code(
+                user.totp_secret,
+                code,
+                last_used_step=user.totp_last_used_step,
+            )
+        if not is_valid and code:
+            is_valid = verify_and_consume_backup_code(user, code)
+        if not is_valid:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Invalid authentication code or recovery PIN.",
+            )
+
+    stripe_canceled = False
+    sub_status = (user.subscription_status or "").lower()
+    if user.stripe_subscription_id and sub_status in (
+        "active",
+        "trialing",
+        "past_due",
+        "unpaid",
+        "incomplete",
+    ):
+        try:
+            stripe_canceled = await cancel_stripe_subscription(
+                user.stripe_subscription_id
+            )
+        except (BillingNotConfiguredError, RuntimeError, httpx.HTTPError) as exc:
+            logger.error(
+                "Aborting account deletion for user %s due to Stripe error: %s",
+                user.id,
+                exc,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=(
+                    "Could not cancel your active Stripe subscription. "
+                    "Cancel in the billing portal first or contact support."
+                ),
+            )
+
+    user_id = user.id
+    user_email = user.email
+
+    ep_rows = (
+        await db.execute(
+            select(Endpoint.id, Endpoint.slug, Endpoint.secret_token).where(
+                Endpoint.user_id == user_id
+            )
+        )
+    ).all()
+    ep_ids = [row[0] for row in ep_rows]
+    ep_cache_keys = [(row[1], row[2]) for row in ep_rows]
+
+    dst_ids: List[str] = []
+    if ep_ids:
+        dst_ids = list(
+            (
+                await db.execute(
+                    select(EndpointDestination.id).where(
+                        EndpointDestination.endpoint_id.in_(ep_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        event_id_subq = select(WebhookEvent.id).where(
+            WebhookEvent.endpoint_id.in_(ep_ids)
+        )
+        await db.execute(
+            delete(DeliveryAttempt).where(
+                DeliveryAttempt.event_id.in_(event_id_subq)
+            )
+        )
+        await db.execute(
+            delete(WebhookEvent).where(WebhookEvent.endpoint_id.in_(ep_ids))
+        )
+        await db.execute(
+            delete(PayloadSchemaField).where(
+                PayloadSchemaField.endpoint_id.in_(ep_ids)
+            )
+        )
+        await db.execute(
+            delete(PayloadSchemaDrift).where(
+                PayloadSchemaDrift.endpoint_id.in_(ep_ids)
+            )
+        )
+        await db.execute(
+            delete(EndpointDestination).where(
+                EndpointDestination.endpoint_id.in_(ep_ids)
+            )
+        )
+        await db.execute(delete(Endpoint).where(Endpoint.id.in_(ep_ids)))
+
+    await db.execute(
+        delete(EmailOtp).where(
+            or_(EmailOtp.user_id == user_id, EmailOtp.email == user_email)
+        )
+    )
+    await db.execute(delete(ApiKey).where(ApiKey.user_id == user_id))
+    await db.execute(delete(OAuthAccount).where(OAuthAccount.user_id == user_id))
+    await db.execute(delete(User).where(User.id == user_id))
+    await db.commit()
+
+    await _disconnect_user_sockets(user_id)
+    invalidate_user_endpoint_cache(user_id)
+    for slug, secret_token in ep_cache_keys:
+        invalidate_endpoint_cache(slug=slug, secret_token=secret_token)
+    for ep_id in ep_ids:
+        mtls_manager.invalidate(f"ep_{ep_id}")
+    for dst_id in dst_ids:
+        mtls_manager.invalidate(f"dst_{dst_id}")
+
+    for cookie_name in (
+        settings.SESSION_COOKIE_NAME,
+        "deadhook_2fa_pending",
+        "deadhook_oauth_nonce",
+    ):
+        response.delete_cookie(
+            key=cookie_name,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+    response.headers["Cache-Control"] = (
+        "no-store, no-cache, must-revalidate, private"
+    )
+
+    record_audit_event(
+        event_type=AuditEventType.ACCOUNT_DELETED,
+        actor_user_id=user_id,
+        actor_email=user_email,
+        actor_ip=client_ip,
+        resource_type="user",
+        resource_id=user_id,
+        details={
+            "endpoints_deleted": len(ep_ids),
+            "stripe_subscription_canceled": stripe_canceled,
+        },
+    )
+
+    return {"message": "Account and all associated data permanently deleted."}
 
 
 # --- API Key Management ---

@@ -10,7 +10,7 @@
         <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[GOVERNANCE // TERMS OF SERVICE]</p>
         <h1 class="text-3xl font-extrabold text-white tracking-tight">Terms of Service</h1>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>Effective Date: November 20, 2026 · {{ app_name or 'DeadHook' }} Service Agreement</span>
+            <span>Effective Date: {{ legal_effective_date | default('November 28, 2026') }} · {{ app_name or 'DeadHook' }} Service Agreement</span>
             <div class="flex flex-wrap items-center gap-1.5">
                 <span class="dh-badge dh-badge--cyan">WEBHOOK PROXY</span>
                 <span class="dh-badge dh-badge--cyan">BOUNDED RETENTION</span>
@@ -75,8 +75,8 @@
             <div class="dh-hud-frame-body p-6 space-y-3">
                 <h2 class="text-lg font-bold text-white">4. Plan Limits and Billing</h2>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">Free Plan:</strong> Includes up to {{ "{:,}".format(free_daily_quota | default(1000)) }} inbound webhooks per UTC day and up to 3 active endpoints (10 total endpoints).</li>
-                    <li><strong class="text-white">Pro Plan ($19/month):</strong> Includes up to {{ "{:,}".format(pro_daily_quota | default(50000)) }} inbound webhooks per UTC day, multi-destination fan-out, and payload transforms.</li>
+                    <li><strong class="text-white">Free Plan:</strong> Includes up to {{ "{:,}".format(free_daily_quota | default(1000)) }} inbound webhooks per UTC day, up to 3 active endpoints (10 total endpoints), and up to 1 active secondary fan-out destination per endpoint (3 total destinations).</li>
+                    <li><strong class="text-white">Pro Plan ($19/month):</strong> Includes up to {{ "{:,}".format(pro_daily_quota | default(50000)) }} inbound webhooks per UTC day, unlimited endpoints, up to 10 active fan-out destinations per endpoint, and declarative JSON payload transforms.</li>
                     <li><strong class="text-white">Quota Enforcement:</strong> Requests above your daily plan limit return HTTP 429 until the next UTC day.</li>
                     <li><strong class="text-white">Billing &amp; Cancellation:</strong> Stripe processes Pro subscriptions. You can cancel or manage billing anytime through the Stripe Customer Portal, and paid access continues until the end of the current billing period.</li>
                 </ul>
@@ -91,7 +91,7 @@
             <div class="dh-hud-frame-body p-6 space-y-3">
                 <h2 class="text-lg font-bold text-white">5. Data Retention and Deletion</h2>
                 <p>
-                    Buffered webhook records expire automatically after {{ free_delivered_days | default(1) }} day ({{ (free_delivered_days | default(1)) * 24 }} hours) for delivered/filtered events and {{ free_dlq_days | default(7) }} days for DLQ events on Free accounts, or {{ pro_delivered_days | default(14) }} days delivered/filtered and {{ pro_dlq_days | default(90) }} days DLQ on Pro accounts.
+                    Buffered webhook records expire automatically after {{ free_delivered_days | default(1) }} day ({{ (free_delivered_days | default(1)) * 24 }} hours) for delivered/filtered events and {{ free_dlq_days | default(7) }} days for DLQ and manually resolved events on Free accounts, or {{ pro_delivered_days | default(14) }} days delivered/filtered and {{ pro_dlq_days | default(90) }} days DLQ and manually resolved on Pro accounts. Monthly PostgreSQL event partitions older than {{ partition_retention_months | default(4) }} months (~{{ (partition_retention_months | default(4)) * 30 }} days) are also dropped during maintenance once no pending or retrying events remain in that partition.
                 </p>
             </div>
         </section>

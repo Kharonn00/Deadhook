@@ -1,9 +1,9 @@
 import json
 import pytest
 from unittest.mock import AsyncMock, patch
-from sqlalchemy import select
+from sqlalchemy import select, update
 
-from app.models import Endpoint, WebhookEvent, EventStatus
+from app.models import Endpoint, WebhookEvent, EventStatus, User
 from app.services.transform import (
     parse_path,
     get_path,
@@ -120,8 +120,14 @@ async def test_transform_test_api_route(auth_client):
 
 
 @pytest.mark.asyncio
-async def test_endpoint_and_destination_crud_transform_rules(auth_client):
+async def test_endpoint_and_destination_crud_transform_rules(auth_client, auth_user):
     """Verify transformation rules persistence in Endpoint and EndpointDestination."""
+    async with TestSessionLocal() as session:
+        await session.execute(
+            update(User).where(User.id == auth_user.id).values(plan="pro")
+        )
+        await session.commit()
+
     ep_payload = {
         "name": "Transform Test Endpoint",
         "slug": "transform-test-ep",
@@ -161,8 +167,14 @@ async def test_endpoint_and_destination_crud_transform_rules(auth_client):
 
 
 @pytest.mark.asyncio
-async def test_dispatcher_with_transformations(auth_client):
+async def test_dispatcher_with_transformations(auth_client, auth_user):
     """Verify that dispatcher delivers transformed JSON but preserves raw DB storage."""
+    async with TestSessionLocal() as session:
+        await session.execute(
+            update(User).where(User.id == auth_user.id).values(plan="pro")
+        )
+        await session.commit()
+
     # 1. Create endpoint with transform rule
     ep_payload = {
         "name": "Dispatch Transform EP",
@@ -228,3 +240,82 @@ async def test_dispatcher_with_transformations(auth_client):
         stored_dict = json.loads(decrypted_stored.decode("utf-8"))
         assert "account_id" in stored_dict
         assert "accountId" not in stored_dict
+
+
+@pytest.mark.asyncio
+async def test_free_plan_rejects_saving_transformation_rules(auth_client):
+    """Verify Free users cannot save non-empty rules, but can clear rules and test transforms."""
+    rule = [{"action": "mask", "path": "secret"}]
+    ep_res = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Free Transform Blocked",
+            "slug": "free-transform-blocked",
+            "target_url": "https://api.example.com/webhook",
+            "transformation_rules": rule,
+        },
+    )
+    assert ep_res.status_code == 403
+    assert "Pro plan" in ep_res.json()["detail"]
+
+    # Create endpoint without rules, then verify PUT with rules is blocked and PUT [] is allowed.
+    ok_ep = await auth_client.post(
+        "/api/endpoints",
+        json={
+            "name": "Free Endpoint",
+            "slug": "free-ep-no-rules",
+            "target_url": "https://api.example.com/webhook",
+        },
+    )
+    assert ok_ep.status_code == 201
+    ep_id = ok_ep.json()["id"]
+
+    put_blocked = await auth_client.put(
+        f"/api/endpoints/{ep_id}",
+        json={"transformation_rules": rule},
+    )
+    assert put_blocked.status_code == 403
+
+    put_clear = await auth_client.put(
+        f"/api/endpoints/{ep_id}",
+        json={"transformation_rules": []},
+    )
+    assert put_clear.status_code == 200
+
+    dst_blocked = await auth_client.post(
+        f"/api/endpoints/{ep_id}/destinations",
+        json={
+            "name": "Free Dest Blocked",
+            "target_url": "https://secondary.example.com/webhook",
+            "transformation_rules": rule,
+        },
+    )
+    assert dst_blocked.status_code == 403
+
+    ok_dst = await auth_client.post(
+        f"/api/endpoints/{ep_id}/destinations",
+        json={
+            "name": "Free Dest",
+            "target_url": "https://secondary.example.com/webhook",
+        },
+    )
+    assert ok_dst.status_code == 201
+    dst_id = ok_dst.json()["id"]
+
+    dst_put_blocked = await auth_client.put(
+        f"/api/endpoints/{ep_id}/destinations/{dst_id}",
+        json={"transformation_rules": rule},
+    )
+    assert dst_put_blocked.status_code == 403
+
+    dst_put_clear = await auth_client.put(
+        f"/api/endpoints/{ep_id}/destinations/{dst_id}",
+        json={"transformation_rules": []},
+    )
+    assert dst_put_clear.status_code == 200
+
+    test_res = await auth_client.post(
+        "/api/transform/test",
+        json={"payload": {"secret": "abc"}, "rules": rule},
+    )
+    assert test_res.status_code == 200

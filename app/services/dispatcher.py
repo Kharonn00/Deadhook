@@ -39,7 +39,7 @@ from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
 from app.services.circuit_breaker import circuit_breaker, CircuitState
 from app.services.latency_sla import latency_sla
-from app.services.mtls import mtls_manager
+from app.services.mtls import mtls_manager, get_default_ssl_context
 from app.services.tracing import (
     extract_or_generate_trace_context,
     create_child_trace_context,
@@ -596,6 +596,20 @@ async def dispatch_event(
     # dedicated signing secret only. The ingest token travels in the URL, so it
     # must never be a signing key.
     signing_secret = endpoint.signing_secret
+    if signing_secret is None and endpoint.signing_secret_configured:
+        if is_probe:
+            await circuit_breaker.release_probe_if_in_flight(circuit_key)
+        return await _fail_closed_dead_letter(
+            session=session,
+            event=event,
+            endpoint=endpoint,
+            started_at=started_at,
+            perf_start=perf_start,
+            error_msg="Endpoint signing secret could not be decrypted",
+            reason="signing_secret_decrypt_error",
+            effective_manual_replay=effective_manual_replay,
+            attempt_number=attempt_num,
+        )
     if signing_secret:
         from app.services.signature import generate_deadhook_signature
         forward_headers["X-DeadHook-Signature"] = generate_deadhook_signature(
@@ -700,7 +714,7 @@ async def dispatch_event(
                     attempt_number=attempt_num,
                 )
 
-            client_verify = ssl_ctx if ssl_ctx is not None else True
+            client_verify = ssl_ctx if ssl_ctx is not None else get_default_ssl_context()
             # Enforce overall cumulative deadline across redirect hops
             attempt_deadline = time.monotonic() + (timeout * (max_hops + 1))
 

@@ -544,10 +544,14 @@ class Endpoint(_OutboundTargetMixin, Base):
         index=True,
         default=lambda: uuid.uuid4().hex,
     )
-    signing_secret: Mapped[Optional[str]] = mapped_column(
+    _signing_secret_legacy: Mapped[Optional[str]] = mapped_column(
+        "signing_secret",
         String(64),
         nullable=True,
-        default=lambda: uuid.uuid4().hex,
+    )
+    signing_secret_encrypted: Mapped[Optional[bytes]] = mapped_column(
+        LargeBinary,
+        nullable=True,
     )
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -653,6 +657,41 @@ class Endpoint(_OutboundTargetMixin, Base):
         cascade="all, delete-orphan",
         order_by="desc(WebhookEvent.created_at)",
     )
+
+    def __init__(self, **kwargs):
+        """Create the endpoint and generate an encrypted signing secret by default."""
+        if (
+            "signing_secret" not in kwargs
+            and "signing_secret_encrypted" not in kwargs
+            and "_signing_secret_legacy" not in kwargs
+        ):
+            kwargs["signing_secret"] = uuid.uuid4().hex
+        super().__init__(**kwargs)
+
+    @property
+    def signing_secret_configured(self) -> bool:
+        """Return whether an outbound signing secret is stored."""
+        return bool(self.signing_secret_encrypted or self._signing_secret_legacy)
+
+    @property
+    def signing_secret(self) -> Optional[str]:
+        """Decrypt and return the outbound HMAC signing secret."""
+        if self.signing_secret_encrypted is not None:
+            return _decrypt_utf8(
+                self.signing_secret_encrypted,
+                what=f"Signing secret for endpoint {self.id}",
+            )
+        return self._signing_secret_legacy
+
+    @signing_secret.setter
+    def signing_secret(self, val: Optional[str]) -> None:
+        """Encrypt and store the outbound HMAC signing secret."""
+        if not val:
+            self.signing_secret_encrypted = None
+            self._signing_secret_legacy = None
+            return
+        self.signing_secret_encrypted = _encrypt_utf8(val)
+        self._signing_secret_legacy = None
 
     @property
     def provider_secret_configured(self) -> bool:

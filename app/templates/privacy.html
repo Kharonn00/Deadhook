@@ -10,10 +10,10 @@
         <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[GOVERNANCE // DATA &amp; CRYPTOGRAPHY DOSSIER]</p>
         <h1 class="text-3xl font-extrabold text-white tracking-tight">Privacy Policy &amp; Data Handling</h1>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>Effective Date: October 30, 2026 · Transparency &amp; Webhook Data Governance</span>
+            <span>Effective Date: {{ legal_effective_date | default('November 28, 2026') }} · Transparency &amp; Webhook Data Governance</span>
             <div class="flex flex-wrap items-center gap-1.5">
                 <span class="dh-badge dh-badge--cyan">AES-256-GCM</span>
-                <span class="dh-badge dh-badge--cyan">TLS 1.3</span>
+                <span class="dh-badge dh-badge--cyan">TLS 1.2 / 1.3</span>
                 <span class="dh-badge dh-badge--cyan">SSRF PINNING</span>
                 <span class="dh-badge dh-badge--cyan">0700/0600</span>
             </div>
@@ -37,6 +37,13 @@
                     Webhook payloads received on ingestion endpoints may contain personal data, customer records, or financial transaction
                     identifiers emitted by upstream services. {{ app_name or 'DeadHook' }} does not sell, profile, or monetize webhook contents.
                 </p>
+                <p><strong class="text-white">Data Categories Processed:</strong></p>
+                <ul class="list-disc list-inside space-y-2 text-slate-300">
+                    <li><strong class="text-white">Account &amp; Billing Records:</strong> Email address, scrypt password hash, optional full name, Stripe customer and subscription IDs, and encrypted 2FA TOTP secrets and recovery codes.</li>
+                    <li><strong class="text-white">Optional OAuth Links:</strong> When you sign in with or link GitHub or Google, we store the provider name, provider user ID, and provider email.</li>
+                    <li><strong class="text-white">Webhook Payloads &amp; Metadata:</strong> Raw request bytes, HTTP method, HTTP headers (sensitive auth headers redacted before database write), query parameters (redacted on read and archive export), sender IP (<code class="font-mono text-cyan-300">source_ip</code>), and downstream delivery attempt headers and response body snippets (up to 4 KB).</li>
+                    <li><strong class="text-white">Schema Drift &amp; Security Telemetry:</strong> Observed JSON/form field paths and data types (never field values), rate-limit IP buckets, and structured security audit events (<code class="font-mono text-cyan-300">actor_email</code>, <code class="font-mono text-cyan-300">actor_ip</code>).</li>
+                </ul>
             </div>
         </section>
 
@@ -50,15 +57,15 @@
                     <h2 class="text-lg font-bold text-white">2. Cryptographic Security &amp; Encryption at Rest</h2>
                     <div class="flex flex-wrap gap-1.5">
                         <span class="dh-badge dh-badge--cyan">AES-256-GCM</span>
-                        <span class="dh-badge dh-badge--cyan">TLS 1.3</span>
+                        <span class="dh-badge dh-badge--cyan">TLS 1.2 / 1.3</span>
                         <span class="dh-badge dh-badge--cyan">SSRF PINNING</span>
                     </div>
                 </div>
                 <p>To safeguard sensitive payload contents and credentials:</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">Payload Encryption at Rest:</strong> Webhook raw byte payloads are encrypted at rest using AES-256-GCM before database commit.</li>
-                    <li><strong class="text-white">Credential Protection:</strong> Provider signing secrets and outbound custom authentication headers (Bearer tokens, API keys) are stored encrypted using AES-256-GCM.</li>
-                    <li><strong class="text-white">Transport Layer Security (TLS):</strong> All inbound and outbound webhook transmissions require HTTPS with modern cipher suites (TLS 1.3).</li>
+                    <li><strong class="text-white">AES-256-GCM Encryption at Rest:</strong> Raw webhook payloads (<code class="font-mono text-cyan-300">raw_payload</code>), provider verification secrets, outbound HMAC signing secrets, custom outbound headers, mTLS private keys, egress proxy URLs, and 2FA TOTP secrets/backup codes are encrypted at rest with AES-256-GCM before database commit.</li>
+                    <li><strong class="text-white">Operational Metadata &amp; Redaction:</strong> Routing tokens (<code class="font-mono text-cyan-300">secret_token</code>), public mTLS/CA certificates, <code class="font-mono text-cyan-300">source_ip</code>, <code class="font-mono text-cyan-300">last_error</code>, HTTP headers, query parameters, and delivery response snippets are stored without payload-level encryption so indexing, filtering, and inspection work. Sensitive ingest and response headers are redacted before write, and sensitive query parameters are redacted at read time and export.</li>
+                    <li><strong class="text-white">Transport Layer Security (TLS):</strong> Inbound HTTPS terminates at our production edge proxy (Railway). Production outbound webhook deliveries require HTTPS (or an authenticated CLI WebSocket tunnel) with TLS 1.2 or higher and negotiate TLS 1.3 whenever the target supports it. Plain HTTP targets are allowed only in local development and test environments.</li>
                     <li><strong class="text-white">SSRF Defense:</strong> Target URLs configured for delivery are strictly validated with DNS IP pinning to block private, loopback, link-local, and cloud metadata IP ranges.</li>
                 </ul>
             </div>
@@ -77,10 +84,11 @@
                 <p>Webhook data is retained only for the duration necessary to guarantee delivery reliability:</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li><strong class="text-white">Successfully Delivered &amp; Filtered Webhooks:</strong> Retained for {{ pro_delivered_days | default(14) }} days on Pro plans (or {{ free_delivered_days | default(1) }} day / {{ (free_delivered_days | default(1)) * 24 }} hours on the Free plan) before automated purge.</li>
-                    <li><strong class="text-white">Dead-Letter Queue (DLQ):</strong> Permanently exhausted or rejected webhooks are retained for {{ free_dlq_days | default(7) }} days on Free plans and {{ pro_dlq_days | default(90) }} days on Pro plans to facilitate inspection and replay.</li>
-                    <li><strong class="text-white">In-Flight Safety:</strong> Webhooks currently pending or retrying are never deleted during retention sweeps.</li>
-                    <li><strong class="text-white">Cold Storage Exports:</strong> If enabled, archived records are written to restricted files with owner-only filesystem permissions (0700/0600).</li>
-                    <li><strong class="text-white">Infrastructure Subprocessors:</strong> Core service operations rely on our managed PostgreSQL database host, Resend (transactional account authentication emails), Stripe (subscription billing), and optional GitHub or Google OAuth sign-in when chosen by the user.</li>
+                    <li><strong class="text-white">Dead-Letter Queue (DLQ) &amp; Manually Resolved Webhooks:</strong> Exhausted, rejected, and manually resolved webhooks are retained for {{ free_dlq_days | default(7) }} days on Free plans and {{ pro_dlq_days | default(90) }} days on Pro plans to facilitate inspection and replay.</li>
+                    <li><strong class="text-white">Monthly Partition Drops &amp; In-Flight Safety:</strong> Webhooks currently pending or retrying are never deleted during retention sweeps. Monthly PostgreSQL event partitions older than {{ partition_retention_months | default(4) }} months (~{{ (partition_retention_months | default(4)) * 30 }} days) are dropped during maintenance only after confirming no pending or retrying events remain in that partition.</li>
+                    <li><strong class="text-white">Schema Drift, Backups &amp; Audit Logs:</strong> Schema drift alerts and inactive field records are retained for {{ schema_drift_retention_days | default(90) }} days (active baseline paths remain until endpoint deletion). Production database backup scripts retain up to 14 rolling snapshots, and structured security audit logs have no automated purge.</li>
+                    <li><strong class="text-white">Cold Storage Exports (Operator-Configured, Pro Only):</strong> When enabled by the service operator (<code class="font-mono text-cyan-300">RETENTION_ARCHIVE_COLD_STORAGE</code>, disabled by default), archived Pro endpoint records are exported to JSONL files with owner-only permissions (0700/0600) and redacted headers/query parameters.</li>
+                    <li><strong class="text-white">Infrastructure Subprocessors:</strong> Core operations rely on Railway (application hosting and managed PostgreSQL), Resend (transactional account authentication emails), Stripe (subscription billing), and optional GitHub or Google OAuth sign-in when chosen by the user. When configured by the operator, DLQ/SLA/schema alerts send metadata to <code class="font-mono text-cyan-300">ALERT_WEBHOOK_URL</code> (such as Discord or Slack) and traces export to <code class="font-mono text-cyan-300">OTEL_EXPORTER_OTLP_ENDPOINT</code>.</li>
                 </ul>
             </div>
         </section>
@@ -96,8 +104,20 @@
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li><strong class="text-white">On-Demand Deletion:</strong> Deleting an endpoint permanently purges all associated webhook events, delivery attempts, and credentials from active databases.</li>
                     <li><strong class="text-white">Manual Retention Sweeps:</strong> Operators can trigger immediate retention sweeps via the REST API (<code class="font-mono text-cyan-300">POST /api/retention/sweep</code>) or web console.</li>
-                    <li><strong class="text-white">Account Deletion:</strong> Closing an account terminates all active tunnels, deletes stored API keys, and drops all associated event records.</li>
+                    <li><strong class="text-white">Self-Service Account Deletion:</strong> Closing your account in <a href="/endpoints-ui#sec-security" class="text-cyan-300 hover:text-white underline">Security &amp; 2FA</a> or via <code class="font-mono text-cyan-300">DELETE /api/auth/account</code> cancels any active Stripe subscription, terminates active tunnels and dashboard WebSockets, revokes API keys, and permanently deletes all endpoints, events, delivery logs, OAuth links, and schema records.</li>
                 </ul>
+                <div class="pt-3 border-t border-white/[0.08] space-y-2">
+                    <h3 class="text-base font-bold text-white">Cookies &amp; Browser Storage</h3>
+                    <p>
+                        {{ app_name or 'DeadHook' }} uses strictly necessary security cookies and transient browser storage. We do not use advertising or third-party tracking cookies.
+                    </p>
+                    <ul class="list-disc list-inside space-y-1.5 text-slate-300">
+                        <li><code class="font-mono text-cyan-300">deadhook_session</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> in production): Signed session cookie, valid for {{ session_expiry_days | default(7) }} days.</li>
+                        <li><code class="font-mono text-cyan-300">deadhook_2fa_pending</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> in production): Short-lived 2FA challenge cookie (300 seconds).</li>
+                        <li><code class="font-mono text-cyan-300">deadhook_oauth_nonce</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> in production): OAuth CSRF state cookie (600 seconds).</li>
+                        <li><code class="font-mono text-cyan-300">sessionStorage</code> key <code class="font-mono text-cyan-300">dh_flash</code>: One-time UI notification text cleared immediately after page reload.</li>
+                    </ul>
+                </div>
             </div>
         </section>
 
