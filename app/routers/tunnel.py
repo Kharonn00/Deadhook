@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 import app.database as db_module
 from app.models import ApiKey, Endpoint, User
-from app.services.auth import hash_api_key, verify_session_token, is_allowed_host
+from app.services.auth import extract_host_name, hash_api_key, verify_session_token, is_allowed_host
 from app.services.client_ip import _is_trusted_proxy
 from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
@@ -58,14 +58,15 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
         host_header = websocket.headers.get("host")
 
     if host_header:
-        req_host = host_header.split(":")[0].lower()
-        if is_allowed_host(req_host):
-            if parsed.hostname and parsed.hostname.lower() == req_host:
+        req_host = extract_host_name(host_header)
+        if req_host and is_allowed_host(host_header):
+            origin_host = extract_host_name(parsed.hostname)
+            if origin_host and origin_host == req_host:
                 if settings.DEBUG or origin_tuple[0] == base_tuple[0]:
                     return True
 
     if settings.DEBUG:
-        if parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
+        if parsed.hostname in ("localhost", "127.0.0.1", "::1", "testserver", "test"):
             return True
 
     return False

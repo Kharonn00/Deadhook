@@ -2,26 +2,38 @@ import logging
 import httpx
 from typing import Optional
 from app.config import settings
-from app.services.ssrf import resolve_and_validate_target_url
+from app.services.ssrf import resolve_and_validate
 
 logger = logging.getLogger(__name__)
 
 
 async def _post_alert_webhook(payload: dict, alert_label: str) -> bool:
-    """Validate ALERT_WEBHOOK_URL against SSRF and POST the alert payload."""
-    webhook_url = settings.ALERT_WEBHOOK_URL
+    """Validate ALERT_WEBHOOK_URL against SSRF with IP pinning and POST the alert payload."""
+    webhook_url = (settings.ALERT_WEBHOOK_URL or "").strip()
     if not webhook_url:
         return False
 
     try:
-        validated_url = await resolve_and_validate_target_url(webhook_url)
+        resolved = await resolve_and_validate(webhook_url)
     except ValueError as exc:
         logger.warning(f"Skipping {alert_label} alert: invalid ALERT_WEBHOOK_URL ({exc})")
         return False
 
+    headers = {"host": resolved.host_header} if resolved.pinned else None
+    extensions = (
+        {"sni_hostname": resolved.sni_hostname}
+        if resolved.pinned and resolved.sni_hostname
+        else None
+    )
+
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.post(validated_url, json=payload)
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            resp = await client.post(
+                resolved.connect_url,
+                json=payload,
+                headers=headers,
+                extensions=extensions,
+            )
             if resp.status_code >= 400:
                 logger.warning(f"Failed to send {alert_label} alert: HTTP {resp.status_code}")
                 return False

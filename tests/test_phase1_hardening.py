@@ -13,6 +13,7 @@ import pytest
 
 from app.config import Settings, settings
 from app.main import app
+from app.services.auth import extract_host_name, is_allowed_host
 
 
 def _production_settings(**overrides):
@@ -80,3 +81,40 @@ async def test_host_header_allows_wildcard_subdomain_and_strips_port(monkeypatch
 
     with_port = await _get("/definitely-not-a-route", "http://deadhook.test:8080")
     assert with_port.status_code == 404
+
+
+def test_is_allowed_host_supports_bracketed_ipv6_and_rejects_malformed(monkeypatch):
+    monkeypatch.setattr(settings, "DEBUG", False)
+    monkeypatch.setattr(settings, "BASE_URL", "https://deadhook.test")
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", ["[::1]", "2001:db8::1"])
+
+    assert extract_host_name("[::1]:8001") == "::1"
+    assert extract_host_name("[0:0:0:0:0:0:0:1]:8001") == "::1"
+    assert is_allowed_host("[::1]:8001") is True
+    assert is_allowed_host("[::1]") is True
+    assert is_allowed_host("[0:0:0:0:0:0:0:1]:8001") is True
+    assert is_allowed_host("[2001:db8::1]:443") is True
+    assert is_allowed_host("[2001:db8::2]:443") is False
+
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", ["*"])
+    for bad in ("[::1", "[::1]:abc", "[::1]:99999", "[::1]evil", "[not-ipv6]:8000", "deadhook.test:abc", "deadhook.test:"):
+        assert extract_host_name(bad) is None
+        assert is_allowed_host(bad) is False
+
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", ["deadhook.test"])
+    assert is_allowed_host("[::1]:8001") is True
+
+
+@pytest.mark.asyncio
+async def test_host_header_middleware_allows_bracketed_ipv6(monkeypatch):
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", ["[::1]"])
+    monkeypatch.setattr(settings, "BASE_URL", "https://deadhook.test")
+    monkeypatch.setattr(settings, "DEBUG", False)
+
+    ok_resp = await _get("/definitely-not-a-route", "http://[::1]:8001")
+    assert ok_resp.status_code == 404
+
+    bad_resp = await _get("/definitely-not-a-route", "http://[2001:db8::2]:8001")
+    assert bad_resp.status_code == 400
+    assert bad_resp.json()["detail"] == "Invalid Host header"

@@ -13,13 +13,14 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.dialects import postgresql
 
 from app import database
 from app.config import settings
 from app.models import Endpoint, WebhookEvent, EventStatus, utcnow
 from app.services.dispatcher import dispatch_event
 from app.services.queue import _dispatch_in_background
-from app.services.worker import RetryWorker, claim_event_lease
+from app.services.worker import RetryWorker, _due_retries_where_clause, claim_event_lease
 from tests.conftest import TestSessionLocal
 
 
@@ -227,3 +228,75 @@ async def test_sweeper_force_rejects_events_older_than_max_retry_age(
     assert aged.status == EventStatus.DEAD_LETTER
     assert aged.next_retry_at is None
     assert "MAX_EVENT_RETRY_AGE_SEC" in (aged.last_error or "")
+
+
+@pytest.mark.asyncio
+async def test_manual_replay_future_or_live_lease_not_claimed_and_pg_sql_requires_due(
+    setup_test_db, auth_user, monkeypatch
+):
+    """Future-scheduled batch replays and live-leased manual replays must not be stolen or starve due rows."""
+    monkeypatch.setattr("app.services.worker.AsyncSessionLocal", TestSessionLocal)
+    now = utcnow()
+
+    live_lease_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=now + timedelta(seconds=510),
+        manual_replay_count=1,
+    )
+    future_batch_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=now + timedelta(seconds=60),
+        manual_replay_count=1,
+    )
+    due_replay_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=now - timedelta(seconds=1),
+        manual_replay_count=1,
+    )
+    null_replay_id = await _seed_event(
+        auth_user,
+        status=EventStatus.PENDING,
+        next_retry_at=None,
+        manual_replay_count=1,
+    )
+
+    async with TestSessionLocal() as session:
+        matched_ids = set(
+            (await session.scalars(select(WebhookEvent.id).where(_due_retries_where_clause(now)))).all()
+        )
+    assert matched_ids == {due_replay_id, null_replay_id}
+    assert live_lease_id not in matched_ids
+    assert future_batch_id not in matched_ids
+
+    # PostgreSQL SQL compilation check: FOR UPDATE SKIP LOCKED + next_retry_at <= or IS NULL
+    pg_stmt = (
+        select(WebhookEvent.id)
+        .where(_due_retries_where_clause(now))
+        .order_by(WebhookEvent.next_retry_at.asc())
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    pg_sql = str(pg_stmt.compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE SKIP LOCKED" in pg_sql
+    assert "next_retry_at <=" in pg_sql
+    assert "next_retry_at IS NULL" in pg_sql
+
+    # batch_size=1 must claim the due row without being starved by future/live-lease rows
+    worker = RetryWorker()
+    worker.is_running = True
+    claimed = await worker._fetch_and_claim_due_retries(batch_size=1)
+    assert len(claimed) == 1
+    assert claimed[0] in {due_replay_id, null_replay_id}
+
+    async with TestSessionLocal() as session:
+        live_row = await session.scalar(select(WebhookEvent).where(WebhookEvent.id == live_lease_id))
+        future_row = await session.scalar(select(WebhookEvent).where(WebhookEvent.id == future_batch_id))
+        assert live_row is not None and live_row.next_retry_at is not None
+        assert future_row is not None and future_row.next_retry_at is not None
+        live_at = live_row.next_retry_at if live_row.next_retry_at.tzinfo else live_row.next_retry_at.replace(tzinfo=timezone.utc)
+        future_at = future_row.next_retry_at if future_row.next_retry_at.tzinfo else future_row.next_retry_at.replace(tzinfo=timezone.utc)
+        assert live_at > now + timedelta(seconds=400)
+        assert future_at < now + timedelta(seconds=120)

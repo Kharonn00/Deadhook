@@ -507,20 +507,22 @@ async def dispatch_event(
         try:
             dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
         except Exception as exc:
+            dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
+        if transform_err:
             if has_sensitive_rules:
+                if is_probe:
+                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
                 return await _fail_closed_dead_letter(
                     session=session,
                     event=event,
                     endpoint=endpoint,
                     started_at=started_at,
                     perf_start=perf_start,
-                    error_msg=f"Transformation failed (fail-closed for remove/mask rule): {exc}",
+                    error_msg=f"Transformation failed (fail-closed for remove/mask rule): {transform_err}",
                     reason="transform_error",
                     effective_manual_replay=effective_manual_replay,
                     attempt_number=attempt_num,
                 )
-            dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
-        if transform_err:
             logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
 
     timeout = endpoint.timeout_sec or settings.DEFAULT_TIMEOUT_SEC

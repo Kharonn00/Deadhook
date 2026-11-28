@@ -1,11 +1,13 @@
+import asyncio
 import logging
 import secrets
+from contextlib import nullcontext
 from typing import List, Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import RedirectResponse
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -75,6 +77,7 @@ logger = logging.getLogger(__name__)
 
 # In-memory limiter for brute-force and credential-stuffing defense
 auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+_sqlite_oauth_unlink_lock = asyncio.Lock()
 
 # Timing side-channel mitigation for account enumeration
 DUMMY_PASSWORD_HASH = hash_password("dummy_password_timing_mitigation_pad")
@@ -706,6 +709,11 @@ async def setup_two_factor(
         burst=5,
         detail_prefix="Too many two-factor setup attempts.",
     )
+    if (settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()) and not user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email address before configuring two-factor authentication.",
+        )
 
     secret = generate_totp_secret()
     uri = get_totp_uri(secret, user.email)
@@ -747,6 +755,11 @@ async def enable_two_factor(
         burst=5,
         detail_prefix="Too many two-factor verification attempts.",
     )
+    if (settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()) and not user.email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Verify your email address before configuring two-factor authentication.",
+        )
 
     pending_secret = user.totp_secret_pending
     if not pending_secret:
@@ -1220,34 +1233,82 @@ async def oauth_unlink_provider(
             detail=f"Unsupported OAuth provider: {provider}",
         )
 
-    oa_res = await db.execute(
-        select(OAuthAccount).where(OAuthAccount.user_id == user.id)
-    )
-    user_links = oa_res.scalars().all()
-    target_link = next((link for link in user_links if link.provider == p), None)
-    if not target_link:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"{p.capitalize()} account is not linked.",
-        )
+    user_id = user.id
+    bind = db.bind or getattr(db, "_bind", None)
+    dialect_name = bind.dialect.name if bind and hasattr(bind, "dialect") else ""
+    if dialect_name == "sqlite":
+        # Release the read snapshot opened by get_current_user before serializing writes.
+        await db.rollback()
 
-    if not user.hashed_password and len(user_links) <= 1:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot unlink your only sign-in method. Set a password or link another provider first.",
-        )
+    async with (_sqlite_oauth_unlink_lock if dialect_name == "sqlite" else nullcontext()):
+        locked_user = (
+            await db.execute(
+                select(User)
+                .where(User.id == user_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if not locked_user or not locked_user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Authentication required.",
+            )
 
-    await db.delete(target_link)
-    await db.commit()
-    record_audit_event(
-        AuditEventType.OAUTH_UNLINKED,
-        actor_user_id=user.id,
-        actor_ip=get_client_ip(request),
-        resource_type="oauth_account",
-        resource_id=target_link.id,
-        details={"provider": p},
-    )
-    return {"message": f"{p.capitalize()} account unlinked."}
+        oa_res = await db.execute(
+            select(OAuthAccount).where(OAuthAccount.user_id == locked_user.id)
+        )
+        user_links = oa_res.scalars().all()
+        target_link = next((link for link in user_links if link.provider == p), None)
+        if not target_link:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"{p.capitalize()} account is not linked.",
+            )
+
+        if not locked_user.hashed_password and len(user_links) <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot unlink your only sign-in method. Set a password or link another provider first.",
+            )
+
+        target_link_id = target_link.id
+        if locked_user.hashed_password:
+            del_stmt = delete(OAuthAccount).where(
+                OAuthAccount.id == target_link_id,
+                OAuthAccount.user_id == locked_user.id,
+            )
+        else:
+            other_link_exists = (
+                select(OAuthAccount.id)
+                .where(
+                    OAuthAccount.user_id == locked_user.id,
+                    OAuthAccount.id != target_link_id,
+                )
+                .exists()
+            )
+            del_stmt = delete(OAuthAccount).where(
+                OAuthAccount.id == target_link_id,
+                OAuthAccount.user_id == locked_user.id,
+                other_link_exists,
+            )
+        del_res = await db.execute(del_stmt)
+        if del_res.rowcount == 0:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot unlink your only sign-in method. Set a password or link another provider first.",
+            )
+        await db.commit()
+        record_audit_event(
+            AuditEventType.OAUTH_UNLINKED,
+            actor_user_id=locked_user.id,
+            actor_ip=get_client_ip(request),
+            resource_type="oauth_account",
+            resource_id=target_link_id,
+            details={"provider": p},
+        )
+        return {"message": f"{p.capitalize()} account unlinked."}
 
 
 async def _handle_oauth_link_callback(
@@ -1393,6 +1454,7 @@ async def oauth_callback(
     oa = oa_res.scalar_one_or_none()
 
     user = None
+    reclaimed_unverified_user_id: Optional[str] = None
     if oa:
         user = oa.user
     else:
@@ -1405,9 +1467,14 @@ async def oauth_callback(
             if existing_user.hashed_password and not existing_user.email_verified:
                 # Reclaim an unverified local squatter account when a verified
                 # OAuth provider proves ownership of the email address.
-                # Leave endpoints intact; only deactivate API keys created by
-                # the unverified account.
+                # Leave endpoints intact; clear password, 2FA state, and API keys.
                 existing_user.hashed_password = None
+                existing_user.is_totp_enabled = False
+                existing_user.totp_secret_encrypted = None
+                existing_user.backup_codes_encrypted = None
+                existing_user.totp_secret_pending_encrypted = None
+                existing_user.backup_codes_pending_encrypted = None
+                existing_user.totp_last_used_step = None
                 existing_user.session_version = (existing_user.session_version or 1) + 1
                 existing_user.email_verified = True
                 await db.execute(
@@ -1415,6 +1482,7 @@ async def oauth_callback(
                     .where(ApiKey.user_id == existing_user.id, ApiKey.is_active.is_(True))
                     .values(is_active=False)
                 )
+                reclaimed_unverified_user_id = existing_user.id
                 user = existing_user
             elif existing_user.hashed_password and existing_user.email_verified:
                 # Pre-hijack protection: refuse to auto-link an OAuth provider to
@@ -1449,6 +1517,11 @@ async def oauth_callback(
         )
         db.add(new_oa)
         await db.commit()
+        if reclaimed_unverified_user_id:
+            await invalidate_email_otps(db, email=user.email, purpose="login")
+            await invalidate_email_otps(db, email=user.email, purpose="verify_email")
+            await invalidate_email_otps(db, email=user.email, purpose="password_reset")
+            await _disconnect_user_sockets(reclaimed_unverified_user_id)
 
     if not user or not user.is_active:
         return RedirectResponse(url="/login?error=Account+is+inactive", status_code=status.HTTP_302_FOUND)

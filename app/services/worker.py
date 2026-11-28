@@ -53,6 +53,30 @@ if _configured_lease < lease_floor_sec():
     )
 
 
+def _due_retries_where_clause(now):
+    """Build the due-retry eligibility filter shared across PostgreSQL and SQLite."""
+    unclaimed_pending_cutoff = now - timedelta(seconds=15.0)
+    return or_(
+        and_(
+            WebhookEvent.status == EventStatus.RETRYING,
+            WebhookEvent.next_retry_at <= now,
+        ),
+        and_(
+            WebhookEvent.status == EventStatus.PENDING,
+            or_(
+                WebhookEvent.next_retry_at <= now,
+                and_(
+                    WebhookEvent.next_retry_at.is_(None),
+                    or_(
+                        WebhookEvent.manual_replay_count > 0,
+                        WebhookEvent.created_at <= unclaimed_pending_cutoff,
+                    ),
+                ),
+            ),
+        ),
+    )
+
+
 class RetryWorker:
     def __init__(self):
         self.is_running = False
@@ -307,25 +331,7 @@ class RetryWorker:
         now = utcnow()
         lease_duration = lease_duration_sec()
         lease_expiry = now + timedelta(seconds=lease_duration)
-        unclaimed_pending_cutoff = now - timedelta(seconds=15.0)
-
-        where_clause = or_(
-            and_(
-                WebhookEvent.status == EventStatus.RETRYING,
-                WebhookEvent.next_retry_at <= now,
-            ),
-            and_(
-                WebhookEvent.status == EventStatus.PENDING,
-                or_(
-                    WebhookEvent.manual_replay_count > 0,
-                    and_(
-                        WebhookEvent.next_retry_at.is_(None),
-                        WebhookEvent.created_at <= unclaimed_pending_cutoff,
-                    ),
-                    WebhookEvent.next_retry_at <= now,
-                ),
-            ),
-        )
+        where_clause = _due_retries_where_clause(now)
 
         async with AsyncSessionLocal() as session:
             bind = session.bind or getattr(session, "_bind", None)

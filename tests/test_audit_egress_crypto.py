@@ -351,3 +351,153 @@ async def test_broadcaster_and_tunnel_disconnect_user_and_cap():
     closed_t = await tm.disconnect_user("usr_cap", code=1008)
     assert closed_t == MAX_WS_CONNECTIONS_PER_USER
     assert all(ws.close.await_count == 1 for ws in t_sockets)
+
+
+# ---------------------------------------------------------------------------
+# Audit Remediation: Transform fail-closed & ALERT_WEBHOOK_URL IP pinning
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sensitive_action", ["remove", "delete", "mask"])
+async def test_transform_sensitive_rules_fail_closed_on_non_json_and_oversize(
+    monkeypatch, sensitive_action
+):
+    monkeypatch.setattr(settings, "ALLOW_PRIVATE_TARGETS", True)
+    rules = [{"action": sensitive_action, "path": "ssn"}]
+
+    async with db_module.AsyncSessionLocal() as session:
+        ep = Endpoint(
+            user_id="usr_transform_fc",
+            name="Transform Fail Closed",
+            slug=f"transform-fc-{sensitive_action}",
+            target_url="https://example.com/hook",
+            transformation_rules=json.dumps(rules),
+            is_active=True,
+            max_retries=3,
+        )
+        session.add(ep)
+        await session.commit()
+        await session.refresh(ep)
+
+        non_json_evt = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+            raw_payload=b"ssn=123-45-6789&card=4111111111111111",
+            status=EventStatus.PENDING,
+            attempts_count=0,
+        )
+        oversized_evt = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"Content-Type": "application/json"},
+            raw_payload=json.dumps({"ssn": "123-45-6789", "pad": "x" * 120}).encode("utf-8"),
+            status=EventStatus.PENDING,
+            attempts_count=0,
+        )
+        session.add_all([non_json_evt, oversized_evt])
+        await session.commit()
+        await session.refresh(non_json_evt)
+        await session.refresh(oversized_evt)
+        non_json_id = non_json_evt.id
+        oversized_id = oversized_evt.id
+
+    with patch("httpx.AsyncClient.send") as mock_send:
+        async with db_module.AsyncSessionLocal() as session:
+            ok1, err1 = await dispatch_event(session, non_json_id)
+        assert ok1 is False
+        assert "fail-closed" in (err1 or "")
+        mock_send.assert_not_called()
+
+        monkeypatch.setattr(settings, "MAX_BODY_BYTES", 64)
+        async with db_module.AsyncSessionLocal() as session:
+            ok2, err2 = await dispatch_event(session, oversized_id)
+        assert ok2 is False
+        assert "fail-closed" in (err2 or "")
+        mock_send.assert_not_called()
+
+    from sqlalchemy import select
+    async with db_module.AsyncSessionLocal() as session:
+        for eid in (non_json_id, oversized_id):
+            row = await session.scalar(select(WebhookEvent).where(WebhookEvent.id == eid))
+            assert row is not None
+            assert row.status == EventStatus.DEAD_LETTER
+            assert row.next_retry_at is None
+            att = await session.scalar(select(DeliveryAttempt).where(DeliveryAttempt.event_id == eid))
+            assert att is not None
+            assert att.is_success is False
+
+
+@pytest.mark.asyncio
+async def test_transform_non_sensitive_rule_allows_non_json_passthrough(monkeypatch):
+    monkeypatch.setattr(settings, "ALLOW_PRIVATE_TARGETS", True)
+    rules = [{"action": "rename", "from_path": "old_id", "to_path": "new_id"}]
+
+    async with db_module.AsyncSessionLocal() as session:
+        ep = Endpoint(
+            user_id="usr_transform_pass",
+            name="Transform Rename Passthrough",
+            slug="transform-rename-passthrough",
+            target_url="https://example.com/hook",
+            transformation_rules=json.dumps(rules),
+            is_active=True,
+            max_retries=3,
+        )
+        session.add(ep)
+        await session.commit()
+        await session.refresh(ep)
+
+        evt = WebhookEvent(
+            endpoint_id=ep.id,
+            http_method="POST",
+            headers={"Content-Type": "text/plain"},
+            raw_payload=b"plain text notification",
+            status=EventStatus.PENDING,
+            attempts_count=0,
+        )
+        session.add(evt)
+        await session.commit()
+        await session.refresh(evt)
+        evt_id = evt.id
+
+    with patch("httpx.AsyncClient.send", new=AsyncMock(return_value=http_response(200, content=b"ok"))) as mock_send:
+        async with db_module.AsyncSessionLocal() as session:
+            ok, err = await dispatch_event(session, evt_id)
+
+    assert ok is True, err
+    assert mock_send.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_alert_webhook_pins_ip_host_and_sni_and_rejects_tunnel(monkeypatch):
+    monkeypatch.setattr(settings, "ALLOW_PRIVATE_TARGETS", False)
+    clear_resolution_cache()
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", port))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(settings, "ALERT_WEBHOOK_URL", "https://alerts.example.com/hook")
+
+    captured = []
+
+    async def mock_send(self, request, **kwargs):
+        captured.append(request)
+        return http_response(200, content=b"ok")
+
+    with patch.object(httpx.AsyncClient, "send", mock_send):
+        await send_dead_letter_alert("evt_pin", "ep", "https://target.example/wh", 1, 500, "err")
+
+    assert len(captured) == 1
+    req = captured[0]
+    assert str(req.url) == "https://93.184.216.34/hook"
+    assert req.headers["host"] == "alerts.example.com"
+    assert req.extensions.get("sni_hostname") == "alerts.example.com"
+
+    # Non-HTTP schemes such as tunnel:// and private IPs must be rejected without sending
+    for bad_url in ("tunnel://alerts", "http://127.0.0.1:9999/hook"):
+        monkeypatch.setattr(settings, "ALERT_WEBHOOK_URL", bad_url)
+        with patch.object(httpx.AsyncClient, "send") as blocked_send:
+            await send_dead_letter_alert("evt_bad", "ep", "https://target.example/wh", 1, 500, "err")
+        blocked_send.assert_not_called()

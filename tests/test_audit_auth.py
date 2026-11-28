@@ -696,3 +696,188 @@ async def test_oauth_unlink_prevents_lockout_and_unlinks_when_password_present(
             select(OAuthAccount).where(OAuthAccount.user_id == "usr_pw_oauth")
         )
         assert remaining is None
+
+
+@pytest.mark.asyncio
+async def test_oauth_reclaim_unverified_squatter_clears_2fa_and_revokes_sockets(
+    client, monkeypatch, setup_test_db
+):
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "gh_id")
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "gh_secret")
+
+    from app.services import broadcaster as b_mod
+    from app.services import tunnel as t_mod
+
+    disconnect_calls = []
+
+    async def fake_b_disc(user_id: str, code: int = 1008) -> int:
+        disconnect_calls.append(("broadcaster", user_id, code))
+        return 1
+
+    async def fake_t_disc(user_id: str, code: int = 1008) -> int:
+        disconnect_calls.append(("tunnel", user_id, code))
+        return 1
+
+    monkeypatch.setattr(b_mod.broadcaster, "disconnect_user", fake_b_disc, raising=False)
+    monkeypatch.setattr(t_mod.tunnel_manager, "disconnect_user", fake_t_disc, raising=False)
+
+    _, key_hash, key_prefix = generate_api_key()
+    _, hashed_codes = generate_backup_codes(4)
+    async with TestSessionLocal() as session:
+        squatter = User(
+            id="usr_squatter_2fa",
+            email="reclaim2fa@example.com",
+            hashed_password=hash_password("SquatterPass123!"),
+            email_verified=False,
+            is_active=True,
+            is_totp_enabled=True,
+            totp_last_used_step=12345,
+            session_version=1,
+        )
+        squatter.totp_secret = generate_totp_secret()
+        squatter.set_backup_codes(hashed_codes)
+        squatter.totp_secret_pending = generate_totp_secret()
+        squatter.set_pending_backup_codes(hashed_codes)
+        session.add(squatter)
+        await session.flush()
+        session.add(
+            ApiKey(
+                id="key_squatter_2fa",
+                user_id=squatter.id,
+                name="Squatter Key",
+                key_hash=key_hash,
+                key_prefix=key_prefix,
+                is_active=True,
+            )
+        )
+        await session.commit()
+
+    async def fake_exchange(code, redirect_uri):
+        return {
+            "provider": "github",
+            "provider_user_id": "gh_reclaim_2fa",
+            "email": "reclaim2fa@example.com",
+            "name": "Real Owner",
+        }
+
+    monkeypatch.setattr("app.routers.auth.exchange_github_code", fake_exchange)
+    nonce = "r" * 32
+    state = create_oauth_state("github", redirect_to="/dashboard", nonce=nonce)
+    client.cookies.set("deadhook_oauth_nonce", nonce)
+    resp = await client.get(
+        f"/auth/oauth/github/callback?code=abc&state={state}",
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/dashboard"
+    assert settings.SESSION_COOKIE_NAME in resp.cookies
+    assert "deadhook_2fa_pending" not in resp.cookies
+
+    async with TestSessionLocal() as session:
+        reclaimed = await session.get(User, "usr_squatter_2fa")
+        assert reclaimed is not None
+        assert reclaimed.hashed_password is None
+        assert reclaimed.email_verified is True
+        assert reclaimed.session_version == 2
+        assert reclaimed.is_totp_enabled is False
+        assert reclaimed.totp_secret_encrypted is None
+        assert reclaimed.backup_codes_encrypted is None
+        assert reclaimed.totp_secret_pending_encrypted is None
+        assert reclaimed.backup_codes_pending_encrypted is None
+        assert reclaimed.totp_last_used_step is None
+        sq_key = await session.get(ApiKey, "key_squatter_2fa")
+        assert sq_key is not None and sq_key.is_active is False
+
+    assert ("broadcaster", "usr_squatter_2fa", 1008) in disconnect_calls
+    assert ("tunnel", "usr_squatter_2fa", 1008) in disconnect_calls
+
+
+@pytest.mark.asyncio
+async def test_2fa_setup_and_enable_require_verified_email_when_active(
+    auth_client, auth_user, monkeypatch
+):
+    monkeypatch.setattr(settings, "REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS", True)
+
+    setup_blocked = await auth_client.post("/api/auth/2fa/setup")
+    assert setup_blocked.status_code == 403
+
+    enable_blocked = await auth_client.post(
+        "/api/auth/2fa/enable",
+        json={"code": "123456", "password": "Password123!"},
+    )
+    assert enable_blocked.status_code == 403
+
+    monkeypatch.setattr(settings, "REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS", False)
+    monkeypatch.setattr(settings, "EMAIL_PROVIDER", "resend")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "re_test_key")
+    monkeypatch.setattr(settings, "EMAIL_FROM", "DeadHook <noreply@example.com>")
+
+    setup_resend_blocked = await auth_client.post("/api/auth/2fa/setup")
+    assert setup_resend_blocked.status_code == 403
+
+    async with TestSessionLocal() as session:
+        u = await session.get(User, auth_user.id)
+        u.email_verified = True
+        await session.commit()
+
+    setup_ok = await auth_client.post("/api/auth/2fa/setup")
+    assert setup_ok.status_code == 200
+    secret = setup_ok.json()["secret"]
+    enable_ok = await auth_client.post(
+        "/api/auth/2fa/enable",
+        json={"code": generate_totp_code(secret), "password": "Password123!"},
+    )
+    assert enable_ok.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_concurrent_oauth_unlink_prevents_last_signin_lockout(setup_test_db):
+    async with TestSessionLocal() as session:
+        user = User(
+            id="usr_oauth_race",
+            email="oauth-race@example.com",
+            hashed_password=None,
+            is_active=True,
+            email_verified=True,
+            session_version=1,
+        )
+        session.add(user)
+        await session.flush()
+        session.add_all([
+            OAuthAccount(
+                user_id=user.id,
+                provider="github",
+                provider_user_id="gh_race_1",
+                provider_email="oauth-race@example.com",
+            ),
+            OAuthAccount(
+                user_id=user.id,
+                provider="google",
+                provider_user_id="gg_race_1",
+                provider_email="oauth-race@example.com",
+            ),
+        ])
+        await session.commit()
+
+    session_tok = create_session_token("usr_oauth_race", session_version=1)
+
+    async def _unlink(provider: str):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport,
+            base_url="http://test",
+            cookies={settings.SESSION_COOKIE_NAME: session_tok},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        ) as c:
+            return await c.post(f"/api/auth/oauth/{provider}/unlink")
+
+    responses = await asyncio.gather(_unlink("github"), _unlink("google"))
+    assert sorted(r.status_code for r in responses) == [200, 400]
+
+    async with TestSessionLocal() as session:
+        remaining = (
+            await session.execute(
+                select(OAuthAccount).where(OAuthAccount.user_id == "usr_oauth_race")
+            )
+        ).scalars().all()
+        assert len(remaining) == 1

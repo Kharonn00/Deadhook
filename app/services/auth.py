@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import secrets
@@ -21,31 +22,80 @@ from app.models import ApiKey, User, EmailOtp, utcnow
 logger = logging.getLogger(__name__)
 
 
+def extract_host_name(host: Optional[str]) -> Optional[str]:
+    """Extract and normalize the hostname/IP from a Host header or allowlist entry.
+
+    Supports domains, IPv4, bracketed IPv6 literals ([::1], [::1]:8001), and bare
+    IPv6 addresses (e.g. from urlparse().hostname). Returns None on malformed input.
+    """
+    if not host:
+        return None
+    h = host.strip().lower()
+    if not h or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/?@#" for ch in h):
+        return None
+
+    if h.startswith("["):
+        end = h.find("]")
+        if end == -1:
+            return None
+        addr = h[1:end]
+        rest = h[end + 1 :]
+        if rest:
+            if not rest.startswith(":"):
+                return None
+            port_str = rest[1:]
+            if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+                return None
+        try:
+            return ipaddress.IPv6Address(addr).compressed
+        except ValueError:
+            return None
+
+    if h.count(":") > 1:
+        try:
+            return ipaddress.IPv6Address(h).compressed
+        except ValueError:
+            return None
+
+    if ":" in h:
+        name, port_str = h.rsplit(":", 1)
+        if not name or not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+            return None
+        h = name
+
+    return h or None
+
+
 def is_allowed_host(host: Optional[str]) -> bool:
     """Validate whether an incoming host header is an authorized domain (F-10)."""
-    if not host:
-        return False
-    host_clean = host.split(":")[0].strip().lower()
+    host_clean = extract_host_name(host)
     if not host_clean:
         return False
 
     from urllib.parse import urlparse
-    base_host = (urlparse(settings.BASE_URL).hostname or "").lower()
+    base_host = extract_host_name(urlparse(settings.BASE_URL).hostname)
     if base_host and host_clean == base_host:
         return True
 
     allowed = getattr(settings, "ALLOWED_HOSTS", ["*"]) or ["*"]
+    if isinstance(allowed, str):
+        allowed = [item.strip() for item in allowed.split(",") if item.strip()]
     if "*" in allowed:
         return True
 
     for pattern in allowed:
-        pat_clean = pattern.strip().lower()
-        if pat_clean == host_clean:
-            return True
-        if pat_clean.startswith("*.") and host_clean.endswith(pat_clean[1:]):
+        pat_raw = pattern.strip().lower()
+        if not pat_raw:
+            continue
+        if pat_raw.startswith("*."):
+            if host_clean.endswith(pat_raw[1:]) and len(host_clean) > len(pat_raw) - 1:
+                return True
+            continue
+        pat_clean = extract_host_name(pat_raw)
+        if pat_clean and pat_clean == host_clean:
             return True
 
-    if settings.DEBUG and host_clean in ("localhost", "127.0.0.1", "testserver", "test"):
+    if settings.DEBUG and host_clean in ("localhost", "127.0.0.1", "::1", "testserver", "test"):
         return True
 
     return False
@@ -202,11 +252,12 @@ def validate_csrf_request(request: Request) -> bool:
             return True
         host_header = request.headers.get("host")
         if host_header:
-            req_host = host_header.split(":")[0].lower()
-            if is_allowed_host(req_host):
-                if parsed.hostname and parsed.hostname.lower() == req_host:
+            req_host = extract_host_name(host_header)
+            if req_host and is_allowed_host(host_header):
+                origin_host = extract_host_name(parsed.hostname)
+                if origin_host and origin_host == req_host:
                     return True
-        if settings.DEBUG and parsed.hostname in ("localhost", "127.0.0.1", "testserver", "test"):
+        if settings.DEBUG and parsed.hostname in ("localhost", "127.0.0.1", "::1", "testserver", "test"):
             return True
 
     return False
