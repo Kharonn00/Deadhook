@@ -5,22 +5,20 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)]()
-[![Live Demo](https://img.shields.io/badge/demo-live%20on%20render-brightgreen)](https://deadhook.onrender.com/)
+[![Tests](https://img.shields.io/badge/tests-467%20passed-brightgreen.svg)]()
+[![Live Service](https://img.shields.io/badge/service-live%20on%20railway-brightgreen)](https://deadhook.dev/)
 [![License](https://img.shields.io/badge/license-MIT-purple.svg)]()
 
 ---
 
-## 🌐 Live Demo & Cloud Service
+## 🌐 Live Cloud Service (Railway)
 
-DeadHook is deployed and operational on Render:
-- **Live Application & Dashboard**: [https://deadhook.onrender.com/](https://deadhook.onrender.com/)
-- **Interactive Developer Guide**: [https://deadhook.onrender.com/guide](https://deadhook.onrender.com/guide)
-- **API Documentation**: [https://deadhook.onrender.com/docs](https://deadhook.onrender.com/docs) (served only when the deployment runs with `DEBUG=True`; hardened production builds disable it)
-- **Health Latency Probe**: [https://deadhook.onrender.com/healthz](https://deadhook.onrender.com/healthz)
-
-> [!NOTE]
-> On the free tier, the instance sleeps after 15 minutes of inactivity. Please allow 30 to 50 seconds for initial startup on your first visit.
+DeadHook is deployed and operational on Railway:
+- **Live Application & Dashboard**: [https://deadhook.dev/](https://deadhook.dev/)
+- **Interactive Developer Guide**: [https://deadhook.dev/guide](https://deadhook.dev/guide)
+- **API Documentation**: `/docs` (served only when the deployment runs with `DEBUG=True`; hardened production builds disable it)
+- **Liveness Probe**: [https://deadhook.dev/healthz](https://deadhook.dev/healthz)
+- **Readiness Probe**: [https://deadhook.dev/readyz](https://deadhook.dev/readyz) (verifies database connectivity with a 3-second timeout)
 
 ---
 
@@ -80,12 +78,14 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Worker Leases**: High-concurrency worker leases using `SELECT ... FOR UPDATE SKIP LOCKED` on PostgreSQL to prevent double-delivery.
 - **Bounded Dispatch Backlog**: Pending in-process dispatch tasks are capped (`BUILTIN_MAX_PENDING_TASKS`, default 5000). At the ceiling the broker refuses new tasks; refused events stay due in the database and the retry worker sweeps them.
 - **Retry Window Ceiling**: Events older than `MAX_EVENT_RETRY_AGE_SEC` (default 24h) are dead-lettered with an explicit reason instead of retrying forever when delivery gates (open circuit, throttling) keep rescheduling them.
+- **Daily Ingest Quotas & Retention**: Enforces per-user UTC daily ingest limits (`1,000` Free / `50,000` Pro) with `429` responses and `X-DeadHook-Quota-*` headers, and releases quota on duplicate webhooks. Retention keeps `14d` delivered / `90d` DLQ events for Pro (`1d` / `7d` for Free).
 
 ### 🔒 Enterprise Security & Network Boundaries
 - **Mutual TLS (mTLS)**: Authenticates downstream servers using client certificates and private keys encrypted at rest with AES-256-GCM.
 - **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
 - **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
-- **Multi-Factor & Passwordless Auth**: RFC 6238 TOTP authentication with backup codes, email OTP (request route fails closed until a mail transport is configured), GitHub/Google OAuth, and instant session version invalidation. Pending 2FA challenges are bound to the session version.
+- **Multi-Factor, Email & OAuth**: RFC 6238 TOTP authentication with backup codes, Resend HTTPS email transport (`EMAIL_PROVIDER=resend`) for email verification, password reset, and login OTP, GitHub/Google OAuth sign-in and account linking/unlinking, and instant session version invalidation.
+- **Browser & Header Hardening**: Enforces per-request CSP script nonces on HTML responses, `Cache-Control: no-store` on authenticated routes, and `Host` header validation on HTTP and WebSocket scopes.
 - **Login Throttling**: Per-IP and per-account token buckets on `/auth/login` resist both single-source and distributed password spraying.
 
 ### ⚡ Distributed State & Process Decoupling
@@ -183,6 +183,18 @@ deadhook worker --batch-size 50 --poll-interval 1.0 --metrics-port 9100
 - **Developer Guide**: [http://localhost:8000/guide](http://localhost:8000/guide)
 - **API Documentation**: [http://localhost:8000/docs](http://localhost:8000/docs)
 - **Health Check**: [http://localhost:8000/healthz](http://localhost:8000/healthz)
+- **Readiness Check**: [http://localhost:8000/readyz](http://localhost:8000/readyz)
+
+### 4. Production Deployment (Docker & Railway)
+
+DeadHook ships with a two-stage [Dockerfile](Dockerfile) (Node 22 Tailwind CSS build + Python 3.12 non-root runtime) and [railway.toml](railway.toml) (`healthcheckPath = "/readyz"`):
+- Set `PROCESS_MODE=server` for a single-replica monolith with PostgreSQL, or run `PROCESS_MODE=worker` on a separate worker service (clear the healthcheck path in Railway settings for worker-only services).
+- Production startup (`ENVIRONMENT=production` or `DEBUG=False`) fails closed if `DATABASE_URL` is not PostgreSQL, `COOKIE_SECURE=false`, `ENCRYPT_PAYLOADS_AT_REST=false`, `ALLOWED_HOSTS=["*"]`, `METRICS_SECRET_TOKEN` is unset, or `WEB_CONCURRENCY > 1` uses local queue/state backends.
+- Create consistent PostgreSQL backups with `scripts/backup_prod_db.py`:
+
+```bash
+./.venv/Scripts/python.exe scripts/backup_prod_db.py <dsn-file> [--out-dir DIR] [--keep N]
+```
 
 ---
 
@@ -212,6 +224,9 @@ deadhook db current
 
 | Category | Method | Route | Description |
 |---|---|---|---|
+| **System** | `GET` | `/healthz` | Liveness probe |
+| | `GET` | `/readyz` | Readiness probe (`SELECT 1` DB check, 3s timeout) |
+| | `GET` | `/api/stats` | System metrics and daily user ingest quota usage |
 | **Ingress** | `POST/PUT/PATCH/DELETE` | `/wh/{token_or_slug}` | Webhook ingress gateway (durable ACK) |
 | **Endpoints** | `POST` | `/api/endpoints` | Register a new webhook endpoint |
 | | `GET` | `/api/endpoints` | List all registered endpoints |
@@ -238,8 +253,18 @@ deadhook db current
 | | `POST` | `/api/retention/sweep` | Trigger data retention sweep and JSONL export |
 | **Auth & Security** | `POST` | `/auth/register` | Register a new user account |
 | | `POST` | `/auth/login` | Authenticate with email and password |
+| | `POST` | `/auth/2fa` | Complete pending TOTP or backup-code 2FA login |
+| | `POST` | `/auth/logout` | Invalidate session and disconnect active WebSockets |
+| | `GET` | `/auth/me` | Return current authenticated user profile |
+| | `POST` | `/auth/verify-email` | Verify account email with OTP code |
+| | `POST` | `/auth/verify-email/resend` | Resend email verification OTP |
+| | `POST` | `/auth/password-reset/request` | Request password reset OTP email |
+| | `POST` | `/auth/password-reset/confirm` | Confirm password reset and rotate session version |
 | | `POST` | `/auth/otp/request` | Request email OTP (503 until a mail transport is configured) |
 | | `POST` | `/auth/otp/verify` | Verify email OTP and establish session |
+| | `GET` | `/auth/oauth/{provider}` | Start GitHub or Google OAuth sign-in |
+| | `GET` | `/auth/oauth/{provider}/link` | Link GitHub or Google OAuth to current account |
+| | `POST` | `/api/auth/oauth/{provider}/unlink` | Unlink OAuth provider (guarded against lockout) |
 | | `POST` | `/api/auth/2fa/setup` | Generate TOTP secret and recovery codes |
 | | `POST` | `/api/auth/2fa/enable` | Confirm and activate TOTP 2FA |
 | | `POST` | `/api/auth/2fa/disable` | Disable TOTP 2FA |
@@ -248,6 +273,7 @@ deadhook db current
 | | `DELETE` | `/api/keys/{key_id}` | Revoke an API key |
 | **Billing & Metrics** | `POST` | `/api/billing/checkout` | Create Stripe checkout session for Pro upgrade |
 | | `POST` | `/api/billing/portal` | Access Stripe customer billing portal |
+| | `POST` | `/api/billing/webhook` | Handle Stripe billing webhook events |
 | | `GET` | `/metrics` | Prometheus metrics scrape endpoint |
 | **WebSockets** | `WS` | `/api/ws/tunnel/{endpoint}` | CLI developer forwarding tunnel |
 | | `WS` | `/api/ws/events` | Live console real-time event feed |
@@ -271,15 +297,15 @@ python simulation/traffic_generator.py --provider github --url http://localhost:
 
 ---
 
-## 🧪 Automated Testing Suite (325 Tests)
+## 🧪 Automated Testing Suite (467 Tests)
 
-DeadHook maintains comprehensive automated test coverage across 46 specialized test modules:
+DeadHook maintains comprehensive automated test coverage across 56 specialized test modules:
 
 ```bash
 pytest -v
 ```
 
-Current baseline: **325 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
+Current baseline: **467 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
 
 | Test Module | Coverage Scope |
 |---|---|
@@ -300,6 +326,10 @@ Current baseline: **325 passed, 4 skipped** (the 4 skips are environment-gated: 
 | `test_tracing.py` | W3C `traceparent` context propagation and OTLP exporter payload formatting |
 | `test_audit_logging.py` | Append-only immutable JSON audit trails |
 | `test_audit_remediation.py` | Security audit remediation checks (F-01 through F-20, U-01 through U-05) |
+| `test_audit_api_billing.py` to `test_audit_redis_state.py` | Independent audit remediation across API/billing, auth, config/data, egress/crypto, frontend, ingest/worker, and Redis state |
+| `test_ingest_quota.py` | Daily per-user ingest quota enforcement, duplicate release, and cold-start seeding |
+| `test_railway_prep.py` | Railway container config, `RAILWAY_PUBLIC_DOMAIN`, and Resend email settings |
+| `test_step3_launch_blockers.py` | Email verification, password reset, billing fail-closed guards, and legal pages |
 | `test_secret_handling.py` | Secret generation, masking, and rotation handling |
 | `test_ssrf_resolution.py` | DNS pre-resolution and IP pinning (`resolve_and_validate`) |
 | `test_custom_headers.py` | AES-256-GCM encryption and cross-origin redirect stripping |
