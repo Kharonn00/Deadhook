@@ -181,7 +181,7 @@
                         {% endif %}
                     </td>
                     <td data-label="{{ t('dashboard.table.col_ingested') }}" class="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
-                        <time datetime="{{ evt.created_at.isoformat() }}Z" data-format="tooltip">{{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</time>
+                        <time datetime="{{ evt.created_at.isoformat() }}" data-dh-time data-dh-time-mode="datetime">{{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</time>
                     </td>
                     <td data-label="{{ t('dashboard.table.col_actions') }}" class="text-right">
                         <div class="inline-flex flex-wrap items-center justify-end gap-1.5">

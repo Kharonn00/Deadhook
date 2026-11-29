@@ -91,7 +91,7 @@
 {# Render a CSP-safe native language switcher menu. #}
 {# Tier 1 pages emit real hreflang links; Tier 2 pages emit preference buttons. #}
 {% macro language_switcher(panel_dir='down', panel_align='left') %}
-<details class="dh-lang-menu" data-locale-mode="{{ 'url' if locale_url_mode else 'pref' }}">
+<details class="dh-lang-menu">
   <summary class="dh-lang-trigger dh-btn-ghost dh-btn-micro dh-touch" aria-label="{{ t('lang.switcher_aria') }}">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="10"/>
@@ -117,4 +117,36 @@
     {% endfor %}
   </div>
 </details>
+{% endmacro %}
+
+{# Load compiled client translations and shared helpers in strict execution order. #}
+{# Page-specific scripts stay in the calling template and must come after this. #}
+{% macro i18n_scripts() %}
+<script src="{{ i18n_bundle_url }}"></script>
+<script src="{{ static_url('js/app-i18n.js') }}"></script>
+<script src="{{ static_url('js/app-core.js') }}"></script>
+{% endmacro %}
+
+{# Shared auth card shell: badge, heading, subtitle, and the two alert slots. #}
+{# The page passes pre-translated strings and renders its body through caller(). #}
+{# Page scripts target #error-alert and #info-alert by id; keep both ids stable. #}
+{% macro auth_card(badge, heading, subtitle, info_tone='cyan', show_info_alert=True) %}
+<div class="max-w-md mx-auto py-8 sm:py-12">
+    <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
+        <div class="space-y-2">
+            <span class="dh-badge dh-badge--cyan">{{ badge }}</span>
+            <h1 class="text-2xl font-bold text-white tracking-tight">{{ heading }}</h1>
+            <p class="text-sm text-slate-400">{{ subtitle }}</p>
+        </div>
+
+        <div id="error-alert" role="alert"
+             class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
+        {% if show_info_alert %}
+        <div id="info-alert" role="status"
+             class="hidden w-full dh-badge dh-badge--{{ info_tone }} dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
+        {% endif %}
+
+        {{ caller() }}
+    </section>
+</div>
 {% endmacro %}

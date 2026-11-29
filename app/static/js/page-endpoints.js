@@ -272,8 +272,9 @@
                 if (cbBadge) {
                     if (pt.state === 'open') {
                         const secs = Math.round(pt.cooldown_remaining_sec || 0);
+                        const fmtSecs = window.DeadHookI18n ? window.DeadHookI18n.formatNumber(secs) : String(secs);
                         cbBadge.className = 'dh-badge dh-badge--crimson';
-                        cbBadge.textContent = _epT('client_app.endpoints.circuit_open', { seconds: secs }, `CIRCUIT: OPEN (${secs}s)`);
+                        cbBadge.textContent = _epT('client_app.endpoints.circuit_open', { seconds: fmtSecs }, `CIRCUIT: OPEN (${secs}s)`);
                     } else if (pt.state === 'half_open') {
                         cbBadge.className = 'dh-badge dh-badge--amber';
                         cbBadge.textContent = _epT('client_app.endpoints.circuit_probing', null, 'CIRCUIT: PROBING');

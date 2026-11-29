@@ -19,9 +19,9 @@
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <nav aria-label="{{ t('event_detail.breadcrumb.aria_label') }}" class="font-mono text-xs tracking-[0.08em] uppercase text-slate-400 flex items-center gap-2 flex-wrap">
             <a href="/" class="hover:text-cyan-300 transition">{{ t('event_detail.breadcrumb.console') }}</a>
-            <span class="text-slate-600">/</span>
+            <span class="text-slate-600" aria-hidden="true">/</span>
             <span>{{ t('event_detail.breadcrumb.events') }}</span>
-            <span class="text-slate-600">/</span>
+            <span class="text-slate-600" aria-hidden="true">/</span>
             <span class="text-cyan-300 font-semibold break-all" aria-current="page">{{ event.id }}</span>
         </nav>
         <div class="flex flex-wrap items-center gap-2.5">
@@ -106,13 +106,13 @@
                 {% if event.next_retry_at %}
                 <div class="text-amber-300">
                     {{ t('event_detail.overview.label_next_retry') }}
-                    <time datetime="{{ event.next_retry_at.isoformat() }}Z" data-format="tooltip">{{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
+                    <time datetime="{{ event.next_retry_at.isoformat() }}" data-dh-time data-dh-time-mode="datetime">{{ event.next_retry_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
                     <time data-countdown datetime="{{ event.next_retry_at.isoformat() }}" class="text-amber-200 ml-1"></time>
                 </div>
                 {% endif %}
                 <div class="text-slate-400">
                     {{ t('event_detail.overview.label_ingested') }}
-                    <time datetime="{{ event.created_at.isoformat() }}Z" data-format="tooltip">{{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
+                    <time datetime="{{ event.created_at.isoformat() }}" data-dh-time data-dh-time-mode="datetime">{{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
                     (<time data-relative datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>)
                 </div>
             </div>
@@ -144,7 +144,10 @@
                             {{ telemetry_badge(child.status.value | upper, 'muted') }}
                         {% endif %}
                     </div>
-                    <div class="font-mono text-xs text-white font-semibold truncate">{{ t('event_detail.fanout.label_tgt') }} {{ child.destination_name or t('event_detail.fanout.default_destination') }}</div>
+                    <div class="font-mono text-xs text-white font-semibold flex min-w-0 gap-1 items-baseline">
+                        <span class="shrink-0">{{ t('event_detail.fanout.label_tgt') }}</span>
+                        <span class="truncate">{{ child.destination_name or t('event_detail.fanout.default_destination') }}</span>
+                    </div>
                     <div class="font-mono text-[11px] text-slate-400 truncate">{{ child.destination.target_url if child.destination else t('event_detail.fanout.custom_target') }}</div>
                 </a>
                 {% endfor %}
@@ -173,7 +176,7 @@
                 <button id="copy-payload-btn" type="button" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('event_detail.payload.btn_copy') }}</button>
             </div>
         </header>
-        <div class="p-3 sm:p-4 bg-[#02050a] space-y-2">
+        <div class="p-3 sm:p-4 dh-code-well space-y-2">
             <div id="payload-diff-legend" hidden class="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] px-2 py-1 border border-white/10 bg-black/60">
                 <div class="flex items-center gap-3">
                     <span class="text-rose-300">{{ t('event_detail.payload.legend_inbound') }}</span>
@@ -201,7 +204,7 @@
             </button>
         </header>
         <div class="p-0">
-            <div id="headers-kv-table" tabindex="0" role="region" aria-label="{{ t('event_detail.headers.table_aria') }}" class="bg-[#02050a] overflow-x-auto max-h-96">
+            <div id="headers-kv-table" tabindex="0" role="region" aria-label="{{ t('event_detail.headers.table_aria') }}" class="dh-code-well overflow-x-auto max-h-96">
                 <table class="dh-kv-table w-full text-left font-mono text-xs">
                     <tbody>
                         {# Header masking:
@@ -228,7 +231,7 @@
                     <span>{{ tn('event_detail.headers.query_params_summary', redacted_query_params | length, count=format_number(redacted_query_params | length)) }}</span>
                     <span class="text-slate-400">▾</span>
                 </summary>
-                <div class="border-t border-white/10 bg-[#02050a] overflow-x-auto">
+                <div class="border-t border-white/10 dh-code-well overflow-x-auto">
                     <table class="dh-kv-table w-full text-left font-mono text-xs">
                         <tbody>
                             {% for qk, qv in redacted_query_params.items() %}
@@ -300,7 +303,7 @@
                                 {{ telemetry_badge(t('event_detail.attempts.http_status', status=att.response_status_code) if att.response_status_code else t('event_detail.attempts.status_failed'), 'crimson') }}
                             {% endif %}
                             <span class="text-slate-400">
-                                <time datetime="{{ att.started_at.isoformat() }}Z" data-format="tooltip">{{ att.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
+                                <time datetime="{{ att.started_at.isoformat() }}" data-dh-time data-dh-time-mode="datetime">{{ att.started_at.strftime('%Y-%m-%d %H:%M:%S UTC') }}</time>
                             </span>
                             {% if not loop.first %}
                             <button type="button" data-diff-attempt="{{ loop.index0 }}" aria-expanded="false" class="dh-btn-ghost dh-btn-micro dh-touch">
@@ -318,7 +321,7 @@
                     {% endif %}
 
                     {% if att.response_headers %}
-                    <details class="border border-white/10 bg-[#02050a]">
+                    <details class="border border-white/10 dh-code-well">
                         <summary class="px-3 py-2 cursor-pointer font-mono text-xs text-slate-300 flex items-center justify-between select-none">
                             <span>{{ tn('event_detail.attempts.response_headers_summary', att.response_headers | length, count=format_number(att.response_headers | length)) }}</span>
                             <span class="text-slate-500">▾</span>
@@ -336,7 +339,7 @@
                     {% endif %}
 
                     {% if att.response_body %}
-                    <details class="border border-white/10 bg-[#02050a]" open>
+                    <details class="border border-white/10 dh-code-well" open>
                         <summary class="px-3 py-2 cursor-pointer font-mono text-xs text-slate-300 flex items-center justify-between select-none">
                             <span>{{ t('event_detail.attempts.response_body_summary') }}</span>
                             <span class="text-slate-500">▾</span>

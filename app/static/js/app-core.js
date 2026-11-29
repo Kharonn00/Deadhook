@@ -884,6 +884,11 @@ function escapeHtml(str) {
         bindSecretToggles(document);
         bindPasswordToggles(document);
 
+        // Localize server-rendered <time data-dh-time> elements in the page locale.
+        if (window.DeadHookI18n && typeof window.DeadHookI18n.hydrateTimeElements === 'function') {
+            window.DeadHookI18n.hydrateTimeElements(document);
+        }
+
         // Help tooltip viewport clamping and Escape dismissal (WCAG 1.4.13)
         document.querySelectorAll('.dh-help-btn').forEach((btn) => {
             const tip = btn.querySelector('.dh-help-tip');

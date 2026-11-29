@@ -1,4 +1,4 @@
-{% from "_hud_macros.html" import language_switcher with context -%}
+{% from "_hud_macros.html" import language_switcher, i18n_scripts with context -%}
 <!DOCTYPE html>
 <html lang="{{ locale }}" dir="ltr" class="dark" data-locale="{{ locale }}">
 <head>
@@ -144,10 +144,14 @@
                     </span>
                     <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
                 </a>
-                <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                <div class="flex items-center gap-1 flex-wrap justify-end">
                     {{ language_switcher(panel_align='right') }}
                     <button type="button" id="dh-cmd-trigger-mobile" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="{{ t('nav.command_palette_aria') }}">⌘K</button>
-                    <button type="button" data-action="logout" class="dh-btn-ghost dh-btn-micro dh-touch text-slate-300">{{ t('nav.log_out') }}</button>
+                    <button type="button" data-action="logout" aria-label="{{ t('nav.log_out') }}" class="dh-btn-ghost dh-btn-micro dh-touch text-slate-300">
+                        {# Icon-only below sm keeps the mobile header row on one line in every locale. #}
+                        <span class="sm:hidden" aria-hidden="true">⏻</span>
+                        <span class="hidden sm:inline">{{ t('nav.log_out') }}</span>
+                    </button>
                 </div>
             </div>
         </header>
@@ -155,13 +159,13 @@
         <div class="flex-1 flex flex-col min-w-0 pb-20 lg:pb-0">
             <main id="main" tabindex="-1" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 focus:outline-none">
                 {# The WebSocket close handler shows this banner when the session expires. #}
-                <div id="session-banner" role="alert" hidden class="dh-session-banner dh-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
+                <div id="session-banner" role="alert" hidden class="dh-session-banner dh-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono text-amber-200">
                     <span>{{ t('banner.session_expired') }}</span>
                     <a href="/login?next=/dashboard" class="dh-btn-amber dh-touch shrink-0">{{ t('banner.log_in_again') }}</a>
                 </div>
                 {# This banner shows only when the user is unverified and the email backend is configured. #}
                 {% if not user.email_verified and email_configured %}
-                <div id="verify-email-banner" class="mb-4 dh-card p-3.5 border-amber-400/35 bg-amber-500/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
+                <div id="verify-email-banner" class="mb-4 dh-card p-3.5 border-amber-400/35 bg-amber-500/[0.06] flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono text-amber-200">
                     <span>{{ t('banner.email_unverified', email=user.email) }}</span>
                     <button type="button" id="resend-verify-btn" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">
                         {{ t('banner.resend_verification') }}
@@ -230,8 +234,8 @@
                 <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
                 {{ language_switcher(panel_align='right') }}
-                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 sm:px-3 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
-                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3 text-[11px] sm:text-xs">{{ t('nav.start_free') }}</a>
             </nav>
         </div>
     </header>
@@ -259,10 +263,7 @@
 
     <div id="toast" role="status" aria-live="polite" class="dh-hud-toast translate-y-20 opacity-0 pointer-events-none"></div>
 
-    {# Load compiled client translations and shared helpers in strict execution order. #}
-    <script src="{{ i18n_bundle_url }}"></script>
-    <script src="{{ static_url('js/app-i18n.js') }}"></script>
-    <script src="{{ static_url('js/app-core.js') }}"></script>
+    {{ i18n_scripts() }}
     {% if user and not user.email_verified and email_configured %}
     <script src="{{ static_url('js/app-hud-shared.js') }}"></script>
     {% endif %}

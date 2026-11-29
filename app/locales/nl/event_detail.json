@@ -50,7 +50,7 @@
   "event_detail.payload.mode_group_aria": "Weergavemodus voor payload",
   "event_detail.payload.tab_raw": "[RUWE BYTES]",
   "event_detail.payload.tab_pretty": "[OPGEMAAKTE JSON]",
-  "event_detail.payload.tab_diff": "[VERSCHIL // INKOMEND -> UITGAAND]",
+  "event_detail.payload.tab_diff": "[VERSCHIL // IN -> OUT]",
   "event_detail.payload.btn_wrap_on": "[TERUGLOOP: AAN]",
   "event_detail.payload.btn_copy": "[PAYLOAD KOPIËREN]",
   "event_detail.payload.legend_inbound": "- INKOMEND RUW",

@@ -346,18 +346,18 @@
                                 {% if cb %}
                                     {% if cb.state == 'open' %}
                                     <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--crimson" title="{{ t('endpoints.list.circuit_open_title') }}">
-                                        {{ t('endpoints.list.circuit_open', seconds=cb.cooldown_remaining_sec) }}
+                                        {{ t('client_app.endpoints.circuit_open', seconds=format_number(cb.cooldown_remaining_sec)) }}
                                     </span>
                                     <button type="button" data-action="reset-circuit" data-ep-id="{{ ep.id }}" class="dh-btn-crimson dh-btn-micro dh-touch">
                                         {{ t('endpoints.list.reset_circuit_btn') }}
                                     </button>
                                     {% elif cb.state == 'half_open' %}
                                     <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--amber" title="{{ t('endpoints.list.circuit_probing_title') }}">
-                                        {{ t('endpoints.list.circuit_probing') }}
+                                        {{ t('client_app.endpoints.circuit_probing') }}
                                     </span>
                                     {% else %}
                                     <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--cyan" title="{{ t('endpoints.list.circuit_closed_title') }}">
-                                        {{ t('endpoints.list.circuit_closed') }}
+                                        {{ t('client_app.endpoints.circuit_closed') }}
                                     </span>
                                     {% endif %}
                                 {% else %}
@@ -368,11 +368,11 @@
 
                                 {% set sla = endpoint_latency_status.get(ep.id) if endpoint_latency_status else None %}
                                 {% if sla and sla.state == 'breaching' %}
-                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--amber dh-badge--wrap tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('endpoints.list.sla_breaching', p50=sla.p50_ms | round(0, 'common') | int, p95=sla.p95_ms | round(0, 'common') | int) }}</span>
+                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--amber dh-badge--wrap tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('client_app.endpoints.sla_breaching', p50=sla.p50_ms | round(0, 'common') | int, p95=sla.p95_ms | round(0, 'common') | int) }}</span>
                                 {% elif sla and sla.state == 'healthy' %}
-                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--cyan dh-badge--wrap tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('endpoints.list.sla_nominal', p50=sla.p50_ms | round(0, 'common') | int, p95=sla.p95_ms | round(0, 'common') | int) }}</span>
+                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--cyan dh-badge--wrap tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('client_app.endpoints.sla_nominal', p50=sla.p50_ms | round(0, 'common') | int, p95=sla.p95_ms | round(0, 'common') | int) }}</span>
                                 {% else %}
-                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--muted tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('endpoints.list.sla_no_samples') }}</span>
+                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--muted tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('client_app.endpoints.sla_no_samples') }}</span>
                                 {% endif %}
 
                                 {% if tunnel_manager and tunnel_manager.has_active_forwarder(ep.id) %}
@@ -382,7 +382,7 @@
                                 <span class="dh-badge dh-badge--violet">{{ t('endpoints.list.mtls_active') }}</span>
                                 {% endif %}
                                 {% if ep.deduplication_enabled %}
-                                <span class="dh-badge dh-badge--cyan">{{ t('endpoints.list.dedup_badge', seconds=ep.deduplication_window_sec) }}</span>
+                                <span class="dh-badge dh-badge--cyan">{{ t('endpoints.list.dedup_badge', seconds=format_number(ep.deduplication_window_sec)) }}</span>
                                 {% endif %}
                                 {% if schema_drift_counts is defined and schema_drift_counts.get(ep.id) %}
                                 <span class="dh-badge dh-badge--amber">{{ t('endpoints.list.schema_drift_badge', count=format_number(schema_drift_counts[ep.id])) }}</span>
@@ -430,7 +430,7 @@
                                 </div>
                                 <div class="flex flex-wrap gap-2">
                                     {% for d in ep.destinations %}
-                                    <div class="px-2.5 py-1.5 bg-[#02050a] border border-white/10 font-mono text-xs flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                                    <div class="px-2.5 py-1.5 dh-code-well border border-white/10 font-mono text-xs flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                                         <span class="text-cyan-300 font-semibold">{{ d.name }}</span>
                                         <span class="text-slate-400 truncate max-w-full sm:max-w-[220px]" title="{{ d.target_url }}">{{ d.target_url }}</span>
                                         {{ telemetry_badge(t('endpoints.list.dest_active') if d.is_active else t('endpoints.list.dest_paused'), 'cyan' if d.is_active else 'muted') }}
@@ -506,7 +506,7 @@
 
                     <!-- Webhook Ingest URLs -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                        <div class="bg-[#02050a] p-3 border border-white/10 space-y-1 min-w-0">
+                        <div class="dh-code-well p-3 border border-white/10 space-y-1 min-w-0">
                             <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.secret_url_label') }}</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 {# Secret ingest URL masking:
@@ -520,13 +520,13 @@
                                       data-revealed="false"
                                       class="font-mono text-cyan-300 truncate min-w-0 flex-1">{{ masked_ingest }}</code>
                                 <div class="flex items-center gap-1.5 shrink-0">
-                                    <button type="button" data-secret-url-toggle="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.list.btn_reveal') }}</button>
+                                    <button type="button" data-secret-url-toggle="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('client_app.endpoints.btn_reveal') }}</button>
                                     <button type="button" data-secret-url-copy="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.list.btn_copy') }}</button>
                                 </div>
                             </div>
                         </div>
 
-                        <div class="bg-[#02050a] p-3 border border-white/10 space-y-1 min-w-0">
+                        <div class="dh-code-well p-3 border border-white/10 space-y-1 min-w-0">
                             <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.friendly_url_label') }}</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 <code class="font-mono text-purple-300 truncate min-w-0 flex-1">{{ base_url }}/wh/{{ ep.slug }}</code>
@@ -536,7 +536,7 @@
                     </div>
 
                     <!-- Local Developer CLI Tunnel Box -->
-                    <div class="bg-[#02050a] p-3 border border-white/10 space-y-2 text-xs">
+                    <div class="dh-code-well p-3 border border-white/10 space-y-2 text-xs">
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div class="flex items-center gap-2 overflow-hidden">
                                 <span class="font-mono text-cyan-300 font-semibold shrink-0">{{ t('endpoints.list.cli_tunnel_label') }}</span>
@@ -592,17 +592,17 @@
                             <span class="text-sm font-bold text-white">{{ key.name }}</span>
                             <span class="dh-badge dh-badge--violet">{{ key.key_prefix }}</span>
                             <span class="dh-badge {% if key.is_active %}dh-badge--cyan{% else %}dh-badge--crimson{% endif %}">
-                                {% if key.is_active %}{{ t('endpoints.keys.status_active') }}{% else %}{{ t('endpoints.keys.status_revoked') }}{% endif %}
+                                {% if key.is_active %}{{ t('client_app.endpoints.keys_status_active') }}{% else %}{{ t('client_app.endpoints.keys_status_revoked') }}{% endif %}
                             </span>
                         </div>
                         <div class="font-mono text-xs text-slate-400 mt-1">
                             {% if key.created_at %}
-                            {{ t('endpoints.keys.created_prefix', created='') }}<time datetime="{{ key.created_at.isoformat() }}Z" data-format="datetime">{{ key.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</time>
+                            {{ t('endpoints.keys.created_prefix', created='') }}<time datetime="{{ key.created_at.isoformat() }}" data-dh-time data-dh-time-mode="datetime">{{ key.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</time>
                             {% else %}
                             {{ t('endpoints.keys.created_prefix', created=t('endpoints.keys.unknown_date')) }}
                             {% endif %}
                             {% if key.last_used_at %}
-                            {{ t('endpoints.keys.last_used_suffix', time='') }}<time datetime="{{ key.last_used_at.isoformat() }}Z" data-format="time">{{ key.last_used_at.strftime('%H:%M:%S UTC') }}</time>
+                            {{ t('endpoints.keys.last_used_suffix', time='') }}<time datetime="{{ key.last_used_at.isoformat() }}" data-dh-time data-dh-time-mode="time">{{ key.last_used_at.strftime('%H:%M:%S UTC') }}</time>
                             {% else %}
                             {{ t('endpoints.keys.never_used_suffix') }}
                             {% endif %}
@@ -610,7 +610,7 @@
                     </div>
                     <div>
                         <button type="button" data-action="revoke-api-key" data-key-id="{{ key.id | urlencode }}" class="dh-btn-crimson dh-btn-micro dh-touch">
-                            {{ t('endpoints.keys.btn_revoke') }}
+                            {{ t('client_app.endpoints.keys_btn_revoke') }}
                         </button>
                     </div>
                 </div>
@@ -695,7 +695,7 @@
                         </div>
                     </div>
 
-                    <div class="p-4 border border-amber-500/40 bg-[#02050a] space-y-3">
+                    <div class="p-4 border border-amber-500/40 dh-code-well space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <span class="font-mono text-xs font-semibold text-amber-300">{{ t('endpoints.security.backup_vault_title') }}</span>
                             <div class="flex flex-wrap items-center gap-2">
@@ -757,7 +757,7 @@
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {% if github_oauth_enabled %}
-                    <div class="p-3 bg-[#02050a] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                    <div class="p-3 dh-code-well border border-white/10 flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="font-mono text-xs font-semibold text-white">GITHUB</div>
                             <div class="font-mono text-[11px] text-slate-400 truncate">
@@ -776,7 +776,7 @@
                     </div>
                     {% endif %}
                     {% if google_oauth_enabled %}
-                    <div class="p-3 bg-[#02050a] border border-white/10 flex flex-wrap items-center justify-between gap-3">
+                    <div class="p-3 dh-code-well border border-white/10 flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="font-mono text-xs font-semibold text-white">GOOGLE</div>
                             <div class="font-mono text-[11px] text-slate-400 truncate">
@@ -1039,7 +1039,7 @@
             <textarea id="transform-rules-input" rows="6" class="dh-input"></textarea>
         </div>
 
-        <div class="p-4 border border-white/10 bg-[#02050a] space-y-3">
+        <div class="p-4 border border-white/10 dh-code-well space-y-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
                 <span class="font-mono text-xs font-semibold text-cyan-300 uppercase">{{ t('endpoints.modals.transform_sandbox_title') }}</span>
                 <button type="button" data-action="test-transform" class="dh-btn-primary dh-btn-micro dh-touch">
@@ -1066,7 +1066,7 @@
                 </div>
             </div>
 
-            <div id="transform-test-status" class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.transform_status_ready') }}</div>
+            <div id="transform-test-status" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.transform_ready') }}</div>
         </div>
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
@@ -1088,15 +1088,15 @@
         </p>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div class="bg-[#02050a] border border-white/10 p-3">
+            <div class="dh-code-well border border-white/10 p-3">
                 <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_total') }}</div>
                 <div id="schema-field-count" class="font-mono text-lg font-bold text-white tabular-nums">-</div>
             </div>
-            <div class="bg-[#02050a] border border-white/10 p-3">
+            <div class="dh-code-well border border-white/10 p-3">
                 <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_active') }}</div>
                 <div id="schema-active-count" class="font-mono text-lg font-bold text-white tabular-nums">-</div>
             </div>
-            <div class="bg-[#02050a] border border-white/10 p-3">
+            <div class="dh-code-well border border-white/10 p-3">
                 <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_last_observed') }}</div>
                 <div id="schema-last-observed" class="font-mono text-xs font-semibold text-slate-200 mt-1">-</div>
             </div>
@@ -1113,7 +1113,7 @@
             </div>
         </div>
 
-        <div id="schema-status" class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.schema_status_loading') }}</div>
+        <div id="schema-status" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.schema_loading') }}</div>
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" data-action="reset-schema" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.schema_btn_reset') }}</button>

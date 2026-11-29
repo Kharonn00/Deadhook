@@ -1,4 +1,4 @@
-{% from "_hud_macros.html" import language_switcher with context -%}
+{% from "_hud_macros.html" import language_switcher, i18n_scripts with context -%}
 <!DOCTYPE html>
 <html lang="{{ locale }}" dir="ltr" class="dark" data-locale="{{ locale }}">
 <head>
@@ -104,7 +104,7 @@
                         <span>{{ t('landing.hero.badge') }}</span>
                     </div>
 
-                    <h1 class="font-bold tracking-tight text-white leading-[1.08]" style="font-size: clamp(2rem, 1.4rem + 2.5vw, 3.35rem);">
+                    <h1 class="font-bold tracking-tight text-white leading-[1.14] sm:leading-[1.12]" style="font-size: clamp(2rem, 1.4rem + 2.5vw, 3.35rem);">
                         {{ t('landing.hero.headline') }}
                     </h1>
 
@@ -395,22 +395,13 @@
                 {% endif %}
                 {% if locale_switch_urls %}
                 <span class="text-slate-600" aria-hidden="true">|</span>
-                <nav aria-label="{{ t('lang.menu_label') }}" class="inline-flex items-center gap-2">
-                    {% for code in supported_locales %}
-                    {% if code in locale_switch_urls %}
-                    <a href="{{ locale_switch_urls[code] }}" hreflang="{{ code }}" lang="{{ code }}" data-locale-switch="{{ code }}" class="transition {% if code == locale %}text-cyan-300 font-semibold{% else %}hover:text-cyan-300{% endif %}"{% if code == locale %} aria-current="true"{% endif %}>{{ code | upper }}</a>
-                    {% endif %}
-                    {% endfor %}
-                </nav>
+                {{ language_switcher(panel_dir='up', panel_align='right') }}
                 {% endif %}
             </div>
         </div>
     </footer>
 
-    {# Load compiled client translations before core and page scripts. #}
-    <script src="{{ i18n_bundle_url }}"></script>
-    <script src="{{ static_url('js/app-i18n.js') }}"></script>
-    <script src="{{ static_url('js/app-core.js') }}"></script>
+    {{ i18n_scripts() }}
     <script src="{{ static_url('js/page-landing.js') }}"></script>
 </body>
 </html>

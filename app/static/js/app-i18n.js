@@ -283,6 +283,8 @@
                 el.textContent = formatRelativeTime(raw);
             } else if (mode === 'date') {
                 el.textContent = formatDateTime(raw, { dateStyle: 'medium' });
+            } else if (mode === 'time') {
+                el.textContent = formatDateTime(raw, { timeStyle: 'medium' });
             } else {
                 el.textContent = formatDateTime(raw);
             }

@@ -317,7 +317,7 @@ _LOCALE_SKIP_EXACT = frozenset(
 )
 _TIER1_SUBPATHS = frozenset({"/landing", "/privacy", "/terms", "/register", "/signup"})
 _QUERY_LANG_PATHS = frozenset(
-    {"/login", "/auth/verify-email", "/auth/reset-password"}
+    {"/login", "/auth/verify-email", "/auth/reset-password", "/auth/forgot-password", "/auth/otp", "/auth/2fa"}
 )
 
 

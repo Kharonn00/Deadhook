@@ -31,7 +31,7 @@
   "event_detail.overview.label_next_retry": "PROCHAINE REPRISE\u00a0:",
   "event_detail.overview.label_ingested": "INGÉRÉ\u00a0:",
 
-  "event_detail.fanout.frame_title": "[TOPOLOGIE // DIFFUSION MULTIPLE MULTI-DESTINATIONS]",
+  "event_detail.fanout.frame_title": "[TOPOLOGIE // FAN-OUT MULTIPLE]",
   "event_detail.fanout.targets_count": {
     "one": "{count} CIBLE",
     "other": "{count} CIBLES"
@@ -51,7 +51,7 @@
   "event_detail.payload.tab_raw": "[OCTETS BRUTS]",
   "event_detail.payload.tab_pretty": "[JSON FORMATÉ]",
   "event_detail.payload.tab_diff": "[DIFF // ENTRANT -> SORTANT]",
-  "event_detail.payload.btn_wrap_on": "[RETOUR À LA LIGNE\u00a0: OUI]",
+  "event_detail.payload.btn_wrap_on": "[LIGNE : OUI]",
   "event_detail.payload.btn_copy": "[COPIER LE PAYLOAD]",
   "event_detail.payload.legend_inbound": "- BRUT ENTRANT",
   "event_detail.payload.legend_outbound": "+ SORTANT TRANSFORMÉ",
@@ -71,7 +71,7 @@
   },
   "event_detail.headers.redacted_badge": "[MASQUÉ]",
 
-  "event_detail.attempts.frame_title": "[TÉLÉMÉTRIE // CHRONOLOGIE DES TENTATIVES DE LIVRAISON]",
+  "event_detail.attempts.frame_title": "[TÉLÉMÉTRIE // CHRONOLOGIE DES TENTATIVES]",
   "event_detail.attempts.attempts_count": {
     "one": "{count} TENTATIVE",
     "other": "{count} TENTATIVES"

@@ -1,23 +1,12 @@
 {# Passwordless login page. The user requests a one-time PIN and then enters it to sign in. #}
 {% extends "base.html" %}
+{% from "_hud_macros.html" import auth_card with context %}
 {% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}{{ t('auth.otp.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
-<div class="max-w-md mx-auto py-8 sm:py-12">
-    <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
-        <div class="space-y-2">
-            <span class="dh-badge dh-badge--cyan">{{ t('auth.otp.badge') }}</span>
-            <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.otp.heading') }}</h1>
-            <p class="text-sm text-slate-400">{{ t('auth.otp.subtitle') }}</p>
-        </div>
-
-        <div id="error-alert" role="alert"
-             class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
-        <div id="info-alert" role="status"
-             class="hidden w-full dh-badge dh-badge--cyan dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
-
+{% call auth_card(t('auth.otp.badge'), t('auth.otp.heading'), t('auth.otp.subtitle')) %}
         <form id="request-otp-form" class="space-y-4">
             <div>
                 <label class="dh-label" for="email">{{ t('auth.common.work_email') }}</label>
@@ -73,8 +62,7 @@
         <div class="pt-3 border-t border-white/[0.08] text-center font-mono text-xs text-slate-400">
             <a href="/login" class="inline-flex items-center min-h-[44px] hover:text-cyan-300 transition">{{ t('auth.common.back_to_password_login') }}</a>
         </div>
-    </section>
-</div>
+    {% endcall %}
 {% endblock %}
 
 {% block page_scripts %}

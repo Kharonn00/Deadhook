@@ -21,6 +21,7 @@
 :root {
   /* Precision Obsidian & Slate Surface Hierarchy */
   --dh-void: #090A0F;
+  --dh-abyss: #02050A;
   --dh-well: #0D1017;
   --dh-surface-1: #131722;
   --dh-surface-2: #181D2B;
@@ -133,8 +134,9 @@ img, video {
   overflow-wrap: anywhere;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+/* Code wells use the deepest surface token; see --dh-abyss in :root. */
+.dh-code-well {
+  background: var(--dh-abyss);
 }
 
 /* Accessible Skip Link */
@@ -494,6 +496,10 @@ img, video {
   line-height: 1.45;
 }
 
+/* Load-bearing cascade guard: deadhook.css loads after tailwind.css, so
+   .dh-badge's display:inline-flex would beat the Tailwind `.hidden` utility
+   and render empty alert slots as 8px color strips. Keep the two-class
+   specificity that wins regardless of stylesheet order. */
 .dh-badge.hidden,
 .dh-alert-banner.hidden {
   display: none;
@@ -580,6 +586,14 @@ img, video {
   text-transform: uppercase;
   color: var(--dh-text-secondary);
   white-space: nowrap;
+}
+
+/* Allow table headers to wrap below xl so longer translated labels do not
+   force a horizontal scrollbar in the main column band. */
+@media (max-width: 1279.98px) {
+  .dh-table thead th {
+    white-space: normal;
+  }
 }
 
 .dh-table tbody td,
@@ -1104,21 +1118,13 @@ dialog.dh-cmd-palette {
   top: calc(3.5rem + env(safe-area-inset-top, 0px));
   z-index: var(--dh-z-sticky);
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  overflow-x: visible;
   gap: 0.5rem;
   padding: 0.5rem;
   background: rgba(13, 16, 23, 0.97);
   border: 1px solid var(--dh-hairline);
   border-radius: var(--dh-radius-md);
-}
-
-/* Wrap subnav pills on tablet and desktop so translated labels stay visible. */
-@media (min-width: 768px) {
-  .dh-subnav {
-    flex-wrap: wrap;
-    overflow-x: visible;
-  }
 }
 
 @media (min-width: 1024px) {
@@ -1546,10 +1552,6 @@ dialog.dh-cmd-palette {
 @media (prefers-reduced-motion: no-preference) {
   .dh-signal-packet {
     animation: dhPacketFlow 1.4s linear infinite;
-  }
-
-  .dh-conduit-paused .dh-signal-packet {
-    animation-play-state: paused;
   }
 
   .dh-signal-conduit[data-flow-state="error"] .dh-signal-packet {

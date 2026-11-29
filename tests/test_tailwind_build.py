@@ -135,10 +135,22 @@ def test_hidden_state_rules_in_deadhook_css():
     )
 
     badge_hidden_match = re.search(
-        r"\.dh-badge\.hidden\s*,\s*\.dh-alert-banner\.hidden\s*\{([^}]*)\}",
+        r"\.hidden\{display:none\}", (repo_root / "app" / "static" / "tailwind.css").read_text(encoding="utf-8")
+    )
+    assert badge_hidden_match is not None, (
+        "Compiled tailwind.css must contain the .hidden display:none utility; "
+        "auth alert badges and banners rely on it for concealment."
+    )
+
+    # deadhook.css loads after tailwind.css, so .dh-badge's display:inline-flex
+    # beats the bare `.hidden` utility. The two-class guard below is what
+    # actually conceals the empty alert slots; its removal regresses every
+    # auth page to an 8px color strip.
+    guard_match = re.search(
+        r"\.dh-badge\.hidden,\s*\.dh-alert-banner\.hidden\s*\{[^}]*display:\s*none",
         deadhook_css,
     )
-    assert badge_hidden_match is not None, "Missing .dh-badge.hidden, .dh-alert-banner.hidden rule in deadhook.css."
-    assert re.search(r"display:\s*none\s*;", badge_hidden_match.group(1)), (
-        ".dh-badge.hidden, .dh-alert-banner.hidden must set display: none."
+    assert guard_match is not None, (
+        "deadhook.css must keep the .dh-badge.hidden/.dh-alert-banner.hidden "
+        "cascade guard; the bare .hidden utility loses to .dh-badge inline-flex."
     )

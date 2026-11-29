@@ -47,7 +47,7 @@
   "landing.pipeline.subheading": "Haz clic en cada paso para ver qué hace DeadHook con tus datos.",
   "landing.pipeline.tablist_aria": "Etapas del pipeline",
   "landing.pipeline.step1_tag": "01 // INGESTA",
-  "landing.pipeline.step1_title": "Almacenar bytes exactos",
+  "landing.pipeline.step1_title": "Almacenar bytes",
   "landing.pipeline.step1_sub": "Stripe, Shopify, GitHub, Twilio, Personalizado",
   "landing.pipeline.step2_tag": "02 // VERIFICAR",
   "landing.pipeline.step2_title": "Guardia de HMAC y tamaño",

@@ -1,23 +1,12 @@
 {# Email verification page. The user confirms an email address with a single-use token. #}
 {% extends "base.html" %}
+{% from "_hud_macros.html" import auth_card with context %}
 {% block robots %}noindex,nofollow{% endblock %}
 
 {% block title %}{{ t('auth.verify_email.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
-<div class="max-w-md mx-auto py-8 sm:py-12">
-    <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
-        <div class="space-y-2">
-            <span class="dh-badge dh-badge--cyan">{{ t('auth.verify_email.badge') }}</span>
-            <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.verify_email.heading') }}</h1>
-            <p class="text-sm text-slate-400">{{ t('auth.verify_email.subtitle', app_name=app_name or 'DeadHook') }}</p>
-        </div>
-
-        <div id="error-alert" role="alert"
-             class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
-        <div id="info-alert" role="status"
-             class="hidden w-full dh-badge dh-badge--emerald dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
-
+{% call auth_card(t('auth.verify_email.badge'), t('auth.verify_email.heading'), t('auth.verify_email.subtitle', app_name=app_name or 'DeadHook'), info_tone='emerald') %}
         {% if not token %}
         <div role="alert" class="w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs">
             {{ t('auth.verify_email.missing_token') }}
@@ -38,8 +27,7 @@
             <a href="/login" class="dh-btn-primary dh-touch w-full">{{ t('auth.verify_email.sign_in') }}</a>
             {% endif %}
         </div>
-    </section>
-</div>
+    {% endcall %}
 {% endblock %}
 
 {% block page_scripts %}

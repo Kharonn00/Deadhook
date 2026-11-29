@@ -13,7 +13,7 @@
   "dashboard.kpi.delivered_label": "Afgeleverd",
   "dashboard.kpi.delivered_badge": "2XX",
   "dashboard.kpi.success_rate": "{rate} slagingspercentage",
-  "dashboard.kpi.retrying_label": "Opnieuw proberen",
+  "dashboard.kpi.retrying_label": "Proberen",
   "dashboard.kpi.retrying_badge": "BACKOFF",
   "dashboard.kpi.retrying_sub": "Begrensde jitter-wachtrij",
   "dashboard.kpi.dlq_label": "DLQ Mislukt",

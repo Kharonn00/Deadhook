@@ -817,11 +817,13 @@ async def two_factor_challenge_page(
     locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
     request.state.is_tier1 = False
     request.state.i18n_bundle = "public"
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request=request,
         name="two_factor.html",
         context={**_common_context(locale), "user": None},
     )
+    _persist_query_lang_cookie(request, resp)
+    return resp
 
 
 @router.get("/auth/otp", response_class=HTMLResponse)
@@ -835,11 +837,13 @@ async def otp_login_page(
     locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
     request.state.is_tier1 = False
     request.state.i18n_bundle = "public"
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request=request,
         name="otp_login.html",
         context={**_common_context(locale), "user": None},
     )
+    _persist_query_lang_cookie(request, resp)
+    return resp
 
 
 @router.get("/auth/forgot-password", response_class=HTMLResponse)
@@ -853,11 +857,13 @@ async def forgot_password_page(
     locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
     request.state.is_tier1 = False
     request.state.i18n_bundle = "public"
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request=request,
         name="forgot_password.html",
         context={**_common_context(locale), "user": None},
     )
+    _persist_query_lang_cookie(request, resp)
+    return resp
 
 
 @router.get("/auth/reset-password", response_class=HTMLResponse)
