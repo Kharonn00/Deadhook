@@ -441,7 +441,7 @@ function escapeHtml(str) {
             if (boundControls.has(btn)) return;
             boundControls.add(btn);
             btn.addEventListener('click', () => {
-                const container = btn.closest('.dh-kv-val-wrap, .dh-kv-row, tr, div') || btn.parentElement;
+                const container = btn.closest('.dh-kv-val-wrap, .dh-kv-row, tr') || btn.parentElement;
                 const valEl = container ? container.querySelector('[data-secret-val]') : null;
                 if (!valEl) return;
                 const rawVal = valEl.getAttribute('data-secret-val') || '';
@@ -470,7 +470,7 @@ function escapeHtml(str) {
             if (boundControls.has(btn)) return;
             boundControls.add(btn);
             btn.addEventListener('click', () => {
-                const container = btn.closest('.dh-kv-val-wrap, .dh-kv-row, tr, div') || btn.parentElement;
+                const container = btn.closest('.dh-kv-val-wrap, .dh-kv-row, tr') || btn.parentElement;
                 const secretEl = container ? container.querySelector('[data-secret-val]') : null;
                 const copyEl = container ? container.querySelector('[data-copy-value]') : null;
                 const raw = secretEl
