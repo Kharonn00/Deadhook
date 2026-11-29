@@ -15,10 +15,9 @@ import time
 from typing import Optional, Dict, Any
 from urllib.parse import quote, urlsplit
 
-import httpx
-
 from app.config import settings
 from app.services.auth import _derive_auth_key
+from app.services.http_pool import get_saas_http_client
 
 logger = logging.getLogger(__name__)
 

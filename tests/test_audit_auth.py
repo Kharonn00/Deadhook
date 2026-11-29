@@ -26,7 +26,12 @@ from app.services.auth import (
     verify_email_otp,
 )
 from app.services.client_ip import get_client_ip
-from app.services.oauth import create_oauth_state, sanitize_redirect_path
+from app.services.oauth import (
+    create_oauth_state,
+    exchange_github_code,
+    exchange_google_code,
+    sanitize_redirect_path,
+)
 from tests.conftest import TestSessionLocal
 
 
@@ -881,3 +886,97 @@ async def test_concurrent_oauth_unlink_prevents_last_signin_lockout(setup_test_d
             )
         ).scalars().all()
         assert len(remaining) == 1
+
+
+@pytest.mark.asyncio
+async def test_exchange_github_code_uses_shared_http_pool(monkeypatch):
+    class _FakeResponse:
+        def __init__(self, status_code: int, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url, **kwargs):
+            assert url == "https://github.com/login/oauth/access_token"
+            return _FakeResponse(200, {"access_token": "gh_tok_123"})
+
+        async def get(self, url, **kwargs):
+            if url == "https://api.github.com/user":
+                return _FakeResponse(200, {"id": 42, "name": "Octo User"})
+            if url == "https://api.github.com/user/emails":
+                return _FakeResponse(
+                    200,
+                    [{"email": "Octo@Example.com", "primary": True, "verified": True}],
+                )
+            raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    profile = await exchange_github_code(
+        "code_gh", "https://deadhook.dev/auth/oauth/github/callback"
+    )
+    assert profile == {
+        "provider": "github",
+        "provider_user_id": "42",
+        "email": "octo@example.com",
+        "name": "Octo User",
+    }
+
+
+@pytest.mark.asyncio
+async def test_exchange_google_code_uses_shared_http_pool(monkeypatch):
+    class _FakeResponse:
+        def __init__(self, status_code: int, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def post(self, url, **kwargs):
+            assert url == "https://oauth2.googleapis.com/token"
+            return _FakeResponse(200, {"access_token": "gg_tok_123"})
+
+        async def get(self, url, **kwargs):
+            assert url == "https://openidconnect.googleapis.com/v1/userinfo"
+            return _FakeResponse(
+                200,
+                {
+                    "sub": "sub_99",
+                    "email": "GoogleUser@Example.com",
+                    "email_verified": True,
+                    "name": "Google User",
+                },
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    profile = await exchange_google_code(
+        "code_gg", "https://deadhook.dev/auth/oauth/google/callback"
+    )
+    assert profile == {
+        "provider": "google",
+        "provider_user_id": "sub_99",
+        "email": "googleuser@example.com",
+        "name": "Google User",
+    }
