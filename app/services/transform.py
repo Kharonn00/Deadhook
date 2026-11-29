@@ -14,12 +14,26 @@ import re
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from app.config import settings
+from app.services.i18n import DEFAULT_LOCALE, t
 
 logger = logging.getLogger(__name__)
 
 # Maximum depth and list index bounds to prevent memory exhaustion (OOM)
 MAX_PATH_DEPTH = 12
 MAX_PATH_INDEX = 100
+
+
+class TransformValidationError(ValueError):
+    """Carry a translation code and parameters on a transform path error.
+
+    The string representation stays in English for logs and unit tests.
+    UI sandbox routes translate code and params for the caller locale.
+    """
+
+    def __init__(self, message: str, code: str, **params: object) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params = params
 
 
 def parse_path(path_str: str) -> List[Union[str, int]]:
@@ -42,15 +56,29 @@ def parse_path(path_str: str) -> List[Union[str, int]]:
             continue
         if token.isdigit():
             if len(token) > 7:
-                raise ValueError(f"Path index '{token}' exceeds maximum of {MAX_PATH_INDEX}")
+                raise TransformValidationError(
+                    f"Path index '{token}' exceeds maximum of {MAX_PATH_INDEX}",
+                    "errors.validation.dh_transform_path_index_max",
+                    index=token,
+                    max_index=MAX_PATH_INDEX,
+                )
             idx = int(token)
             if idx > MAX_PATH_INDEX:
-                raise ValueError(f"Path index {idx} exceeds maximum of {MAX_PATH_INDEX}")
+                raise TransformValidationError(
+                    f"Path index {idx} exceeds maximum of {MAX_PATH_INDEX}",
+                    "errors.validation.dh_transform_path_index_max",
+                    index=idx,
+                    max_index=MAX_PATH_INDEX,
+                )
             parts.append(idx)
         else:
             parts.append(token)
         if len(parts) > MAX_PATH_DEPTH:
-            raise ValueError(f"Path exceeds maximum depth of {MAX_PATH_DEPTH}")
+            raise TransformValidationError(
+                f"Path exceeds maximum depth of {MAX_PATH_DEPTH}",
+                "errors.validation.dh_transform_path_depth_max",
+                max_depth=MAX_PATH_DEPTH,
+            )
     return parts
 
 
@@ -87,7 +115,11 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
     if not path_tokens:
         return value
     if len(path_tokens) > MAX_PATH_DEPTH:
-        raise ValueError(f"Path exceeds maximum depth of {MAX_PATH_DEPTH}")
+        raise TransformValidationError(
+            f"Path exceeds maximum depth of {MAX_PATH_DEPTH}",
+            "errors.validation.dh_transform_path_depth_max",
+            max_depth=MAX_PATH_DEPTH,
+        )
 
     if not isinstance(data, (dict, list)):
         data = {}
@@ -105,7 +137,12 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
             if not isinstance(curr, list):
                 return data
             if token < 0 or token > MAX_PATH_INDEX:
-                raise ValueError(f"Path index {token} exceeds maximum of {MAX_PATH_INDEX}")
+                raise TransformValidationError(
+                    f"Path index {token} exceeds maximum of {MAX_PATH_INDEX}",
+                    "errors.validation.dh_transform_path_index_max",
+                    index=token,
+                    max_index=MAX_PATH_INDEX,
+                )
             # Extend list if index is beyond current bounds
             while len(curr) <= token:
                 curr.append({} if isinstance(next_token, str) else [])
@@ -118,7 +155,12 @@ def set_path(data: Any, path_tokens: List[Union[str, int]], value: Any) -> Any:
         curr[last_token] = value
     elif isinstance(last_token, int) and isinstance(curr, list):
         if last_token < 0 or last_token > MAX_PATH_INDEX:
-            raise ValueError(f"Path index {last_token} exceeds maximum of {MAX_PATH_INDEX}")
+            raise TransformValidationError(
+                f"Path index {last_token} exceeds maximum of {MAX_PATH_INDEX}",
+                "errors.validation.dh_transform_path_index_max",
+                index=last_token,
+                max_index=MAX_PATH_INDEX,
+            )
         while len(curr) <= last_token:
             curr.append(None)
         curr[last_token] = value
@@ -165,6 +207,7 @@ def apply_transformations(
     rules: Optional[List[Dict[str, Any]]],
     *,
     compact: bool = True,
+    locale: str = DEFAULT_LOCALE,
 ) -> Tuple[bytes, bool, Optional[str]]:
     """Executes a sequence of declarative transformation rules on a JSON payload.
     
@@ -193,7 +236,7 @@ def apply_transformations(
         except Exception:
             # Non-JSON payloads cannot be safely mutated; return raw bytes
             raw_bytes = payload if isinstance(payload, bytes) else payload.encode("utf-8")
-            return raw_bytes, False, "Payload is not valid JSON; skipped transformations"
+            return raw_bytes, False, t(locale, "errors.api.transform_not_json")
     else:
         # Copy dict or list input. The caller keeps the original object unmutated.
         data = copy.deepcopy(payload)
@@ -275,9 +318,18 @@ def apply_transformations(
             return (
                 raw_bytes,
                 False,
-                f"Transformed payload size ({len(transformed_bytes)} bytes) exceeds maximum allowed size ({settings.MAX_BODY_BYTES} bytes)",
+                t(
+                    locale,
+                    "errors.api.transform_too_large",
+                    size=len(transformed_bytes),
+                    max_bytes=settings.MAX_BODY_BYTES,
+                ),
             )
         return transformed_bytes, was_modified, None
     except Exception as exc:
         raw_bytes = payload if isinstance(payload, bytes) else str(payload).encode("utf-8")
-        return raw_bytes, False, f"Serialization error: {str(exc)}"
+        return (
+            raw_bytes,
+            False,
+            t(locale, "errors.api.transform_serialization_error", error=str(exc)),
+        )

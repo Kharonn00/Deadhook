@@ -1,19 +1,32 @@
 {# Terms of Service page. Quota and retention numbers come from settings with static fallbacks. #}
 {% extends "base.html" %}
 
-{% block title %}Terms of Service — {{ app_name or 'DeadHook' }}{% endblock %}
-{% block meta_description %}Terms of Service for {{ app_name or 'DeadHook' }} governing account access, acceptable use, daily webhook quotas, billing, and data retention.{% endblock %}
+{% block title %}{{ t('legal.terms.meta_title', app_name=app_name or 'DeadHook') }}{% endblock %}
+{% block meta_description %}{{ t('legal.terms.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto py-8 space-y-6">
+    {# Non-English legal pages display a notice pointing to the canonical English version. #}
+    {% if locale != 'en' %}
+    <div role="note" class="dh-card p-4 border-amber-400/35 bg-amber-500/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
+        <div class="space-y-1">
+            <span class="dh-badge dh-badge--amber">{{ t('legal.disclaimer.badge') }}</span>
+            <p class="text-amber-100/90 leading-relaxed">{{ t('legal.disclaimer.text') }}</p>
+        </div>
+        <a href="/terms" hreflang="en" lang="en" data-locale-switch="en" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">
+            {{ t('legal.disclaimer.cta') }}
+        </a>
+    </div>
+    {% endif %}
+
     <header class="border-b border-white/15 pb-5 space-y-2">
-        <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[GOVERNANCE // TERMS OF SERVICE]</p>
-        <h1 class="text-3xl font-extrabold text-white tracking-tight">Terms of Service</h1>
+        <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">{{ t('legal.terms.kicker') }}</p>
+        <h1 class="text-3xl font-extrabold text-white tracking-tight">{{ t('legal.terms.heading') }}</h1>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>Effective Date: {{ legal_effective_date | default('November 28, 2026') }} · {{ app_name or 'DeadHook' }} Service Agreement</span>
+            <span>{{ t('legal.common.effective_date', date=legal_effective_date | default('November 28, 2026')) }} · {{ t('legal.terms.subtitle', app_name=app_name or 'DeadHook') }}</span>
             <div class="flex flex-wrap items-center gap-1.5">
-                <span class="dh-badge dh-badge--cyan">WEBHOOK PROXY</span>
-                <span class="dh-badge dh-badge--cyan">BOUNDED RETENTION</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('legal.terms.badge_proxy') }}</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('legal.terms.badge_retention') }}</span>
             </div>
         </div>
     </header>
@@ -21,107 +34,104 @@
     <div class="space-y-6 text-slate-300 text-sm leading-relaxed">
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[01 // SERVICE SCOPE]</span>
-                <span class="dh-hud-frame-status">AGREEMENT</span>
+                <span class="dh-hud-frame-title">{{ t('legal.terms.s1_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.terms.s1_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">1. Service Scope</h2>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s1_heading') }}</h2>
                 <p>
-                    {{ app_name or 'DeadHook' }} provides an asynchronous webhook buffer, verification proxy, and dead-letter queue (DLQ).
-                    By creating an account or sending traffic through an endpoint URL, you agree to these Terms of Service and our
-                    <a href="/privacy" class="text-cyan-300 hover:text-white underline">Privacy Policy</a>.
+                    {{ t('legal.terms.s1_before_link', app_name=app_name or 'DeadHook') }}
+                    <a href="{{ locale_url('/privacy') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('legal.terms.s1_after_link') }}
                 </p>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[02 // ACCOUNTS &amp; CREDENTIALS]</span>
-                <span class="dh-hud-frame-status">SECURITY</span>
+                <span class="dh-hud-frame-title">{{ t('legal.terms.s2_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.terms.s2_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">2. Accounts and API Keys</h2>
-                <p>
-                    You must provide accurate account information and keep your passwords, API keys, and endpoint signing secrets private.
-                    You are responsible for all webhook traffic and API requests sent with your credentials.
-                </p>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s2_heading') }}</h2>
+                <p>{{ t('legal.terms.s2_body') }}</p>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[03 // ACCEPTABLE USE]</span>
-                <span class="dh-hud-frame-status">SAFETY</span>
+                <span class="dh-hud-frame-title">{{ t('legal.terms.s3_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.terms.s3_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">3. Acceptable Use</h2>
-                <p>You may not use {{ app_name or 'DeadHook' }} to:</p>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s3_heading') }}</h2>
+                <p>{{ t('legal.terms.s3_lead', app_name=app_name or 'DeadHook') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li>Attack, overload, or probe third-party servers without permission.</li>
-                    <li>Bypass SSRF network restrictions or target internal cloud metadata services.</li>
-                    <li>Relay unlawful, abusive, or malware-bearing payloads.</li>
+                    <li>{{ t('legal.terms.s3_b1') }}</li>
+                    <li>{{ t('legal.terms.s3_b2') }}</li>
+                    <li>{{ t('legal.terms.s3_b3') }}</li>
                 </ul>
-                <p>
-                    We may suspend endpoints or accounts that harm service stability or violate these rules.
-                </p>
+                <p>{{ t('legal.terms.s3_footer') }}</p>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[04 // PLANS, QUOTAS &amp; BILLING]</span>
-                <span class="dh-hud-frame-status">SUBSCRIPTIONS</span>
+                <span class="dh-hud-frame-title">{{ t('legal.terms.s4_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.terms.s4_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">4. Plan Limits and Billing</h2>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s4_heading') }}</h2>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">Free Plan:</strong> Includes up to {{ "{:,}".format(free_daily_quota | default(1000)) }} inbound webhooks per UTC day, up to 3 active endpoints (10 total endpoints), and up to 1 active secondary fan-out destination per endpoint (3 total destinations).</li>
-                    <li><strong class="text-white">Pro Plan ($19/month):</strong> Includes up to {{ "{:,}".format(pro_daily_quota | default(50000)) }} inbound webhooks per UTC day, unlimited endpoints, up to 10 active fan-out destinations per endpoint, and declarative JSON payload transforms.</li>
-                    <li><strong class="text-white">Quota Enforcement:</strong> Requests above your daily plan limit return HTTP 429 until the next UTC day.</li>
-                    <li><strong class="text-white">Billing &amp; Cancellation:</strong> Stripe processes Pro subscriptions. You can cancel or manage billing anytime through the Stripe Customer Portal, and paid access continues until the end of the current billing period.</li>
+                    <li><strong class="text-white">{{ t('legal.terms.s4_free_label') }}</strong> {{ t('legal.terms.s4_free_body', free_quota=format_number(free_daily_quota | default(1000))) }}</li>
+                    <li><strong class="text-white">{{ t('legal.terms.s4_pro_label', pro_price=format_currency(19)) }}</strong> {{ t('legal.terms.s4_pro_body', pro_quota=format_number(pro_daily_quota | default(50000))) }}</li>
+                    <li><strong class="text-white">{{ t('legal.terms.s4_quota_label') }}</strong> {{ t('legal.terms.s4_quota_body') }}</li>
+                    <li><strong class="text-white">{{ t('legal.terms.s4_billing_label') }}</strong> {{ t('legal.terms.s4_billing_body') }}</li>
                 </ul>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[05 // DATA RETENTION]</span>
-                <span class="dh-hud-frame-status">LIFECYCLE</span>
+                <span class="dh-hud-frame-title">{{ t('legal.terms.s5_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.terms.s5_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">5. Data Retention and Deletion</h2>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s5_heading') }}</h2>
                 <p>
-                    Buffered webhook records expire automatically after {{ free_delivered_days | default(1) }} day ({{ (free_delivered_days | default(1)) * 24 }} hours) for delivered/filtered events and {{ free_dlq_days | default(7) }} days for DLQ and manually resolved events on Free accounts, or {{ pro_delivered_days | default(14) }} days delivered/filtered and {{ pro_dlq_days | default(90) }} days DLQ and manually resolved on Pro accounts. Monthly PostgreSQL event partitions older than {{ partition_retention_months | default(4) }} months (~{{ (partition_retention_months | default(4)) * 30 }} days) are also dropped during maintenance once no pending or retrying events remain in that partition.
+                    {{ t('legal.terms.s5_body',
+                         free_delivered=tn('units.days', free_delivered_days | default(1)),
+                         free_delivered_hours=tn('units.hours', (free_delivered_days | default(1)) * 24),
+                         free_dlq=tn('units.days', free_dlq_days | default(7)),
+                         pro_delivered=tn('units.days', pro_delivered_days | default(14)),
+                         pro_dlq=tn('units.days', pro_dlq_days | default(90)),
+                         partition_months=tn('units.months', partition_retention_months | default(4)),
+                         partition_days=tn('units.days', (partition_retention_months | default(4)) * 30)) }}
                 </p>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[06 // LIABILITY &amp; CONTACT]</span>
-                <span class="dh-hud-frame-status">VERIFIED ROUTE</span>
+                <span class="dh-hud-frame-title">{{ t('legal.terms.s6_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.terms.s6_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
-                <h2 class="text-lg font-bold text-white">6. Disclaimers and Contact</h2>
-                <p>
-                    {{ app_name or 'DeadHook' }} is provided "as is" without warranties of uninterrupted delivery when downstream target servers are unreachable or misconfigured. To the extent allowed by law, our aggregate liability is limited to the fees you paid during the prior 3 months.
-                </p>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s6_heading') }}</h2>
+                <p>{{ t('legal.terms.s6_body', app_name=app_name or 'DeadHook') }}</p>
                 {% if support_email %}
                 <p>
-                    For billing or legal questions, contact <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>.
+                    {{ t('legal.terms.s6_with_email_before') }} <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>{{ t('legal.terms.s6_with_email_after') }}
                 </p>
                 {% else %}
-                <p>
-                    For billing or legal questions, contact the service operator via the published site support address.
-                </p>
+                <p>{{ t('legal.terms.s6_without_email') }}</p>
                 {% endif %}
                 <div class="pt-1 flex flex-wrap items-center gap-3">
                     {% if user %}
-                    <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">Return to Dashboard</a>
+                    <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">{{ t('legal.common.return_dashboard') }}</a>
                     {% else %}
-                    <a href="/" class="dh-btn-primary dh-touch min-h-[44px]">Return Home</a>
+                    <a href="{{ locale_url('/') }}" class="dh-btn-primary dh-touch min-h-[44px]">{{ t('legal.common.return_home') }}</a>
                     {% endif %}
-                    <a href="/privacy" class="dh-btn-ghost dh-touch min-h-[44px]">Privacy Policy</a>
+                    <a href="{{ locale_url('/privacy') }}" class="dh-btn-ghost dh-touch min-h-[44px]">{{ t('legal.common.privacy_policy') }}</a>
                 </div>
             </div>
         </section>

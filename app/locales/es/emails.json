@@ -1,0 +1,37 @@
+{
+  "emails.shell.support_html": "¿Necesitas ayuda? Contacta a {support}.",
+  "emails.shell.support_text": "Soporte: {support}",
+  "emails.ttl_minutes": {
+    "one": "{count} minuto",
+    "other": "{count} minutos"
+  },
+  "emails.ttl_hours": {
+    "one": "{count} hora",
+    "other": "{count} horas"
+  },
+  "emails.otp.subject": "Tu PIN de inicio de sesión de {brand}",
+  "emails.otp.heading": "Tu PIN de inicio de sesión de un solo uso",
+  "emails.otp.text_intro": "Tu PIN de acceso a {brand} es: {code}",
+  "emails.otp.text_expires": "Este código expira en {duration} y solo puede usarse una vez.",
+  "emails.otp.text_ignore": "Si no solicitaste este código, ignora este correo.",
+  "emails.otp.html_intro": "Usa este PIN de un solo uso para iniciar sesión en {brand}:",
+  "emails.otp.html_expires": "Este código expira en {duration}.",
+  "emails.otp.html_ignore": "Si no solicitaste este PIN, ignora este mensaje.",
+  "emails.verify.subject": "Verifica tu correo electrónico de {brand}",
+  "emails.verify.heading": "Verifica tu dirección de correo electrónico",
+  "emails.verify.text_intro": "Verifica tu dirección de correo electrónico para {brand}:",
+  "emails.verify.text_expires": "Este enlace expira en {duration}.",
+  "emails.verify.text_ignore": "Si no creaste esta cuenta, ignora este correo.",
+  "emails.verify.html_intro": "Confirma tu dirección de correo electrónico para tu cuenta de {brand}.",
+  "emails.verify.cta": "Verificar correo electrónico",
+  "emails.verify.html_expires": "Este enlace expira en {duration}.",
+  "emails.reset.subject": "Restablece tu contraseña de {brand}",
+  "emails.reset.heading": "Restablece tu contraseña",
+  "emails.reset.text_intro": "Restablece tu contraseña de {brand} usando este enlace:",
+  "emails.reset.text_expires": "Este enlace expira en {duration} y funciona una sola vez.",
+  "emails.reset.text_ignore": "Si no solicitaste restablecer tu contraseña, ignora este correo.",
+  "emails.reset.html_intro": "Recibimos una solicitud para restablecer la contraseña de tu cuenta de {brand}.",
+  "emails.reset.cta": "Restablecer contraseña",
+  "emails.reset.html_expires": "Este enlace expira en {duration} y funciona una sola vez.",
+  "emails.reset.html_ignore": "Si no solicitaste este restablecimiento, ignora este correo."
+}

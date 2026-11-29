@@ -7,11 +7,12 @@ and defines typed API response models.
 import json
 import re
 from pydantic import AfterValidator, BaseModel, Field, ConfigDict, field_serializer, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 from typing import Annotated, Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone
 from app.models import EventStatus
 from app.services.redaction import redact_query_params
-from app.services.transform import parse_path
+from app.services.transform import TransformValidationError, parse_path
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -26,12 +27,11 @@ def _validate_email(value: str) -> str:
         Trimmed email address string.
 
     Raises:
-        ValueError: If the email is empty, exceeds 254 characters, or fails pattern
-            verification.
+        PydanticCustomError: When the email is empty, too long, or malformed.
     """
     cleaned = value.strip()
     if not cleaned or len(cleaned) > 254 or not _EMAIL_REGEX.match(cleaned):
-        raise ValueError("Invalid email address format")
+        raise PydanticCustomError("dh_invalid_email", "Invalid email address format")
     return cleaned
 
 
@@ -45,13 +45,13 @@ def _validate_non_blank_text(v: Optional[str]) -> Optional[str]:
         Trimmed text string, or None when input is None.
 
     Raises:
-        ValueError: If the trimmed text is empty.
+        PydanticCustomError: When the trimmed text is empty.
     """
     if v is None:
         return None
     cleaned = v.strip()
     if not cleaned:
-        raise ValueError("Field cannot be blank")
+        raise PydanticCustomError("dh_blank_field", "Field cannot be blank")
     return cleaned
 
 
@@ -76,8 +76,8 @@ def _validate_custom_headers(
         Mapping with trimmed header keys, or the original falsy value.
 
     Raises:
-        ValueError: If a header violates type, control-character, hop-by-hop, or
-            reserved-prefix rules.
+        PydanticCustomError: When a header violates type, control-character,
+            hop-by-hop, or reserved-prefix rules.
     """
     if not v:
         return v
@@ -97,29 +97,41 @@ def _validate_custom_headers(
     cleaned_headers: Dict[str, str] = {}
     for key, value in v.items():
         if not isinstance(key, str) or not isinstance(value, str):
-            raise ValueError("Custom header keys and values must be strings")
+            raise PydanticCustomError(
+                "dh_header_must_be_string",
+                "Custom header keys and values must be strings",
+            )
         k_clean = key.strip()
         if not k_clean:
-            raise ValueError("Custom header key cannot be empty")
+            raise PydanticCustomError(
+                "dh_header_key_empty",
+                "Custom header key cannot be empty",
+            )
         # Reject CR, LF, and control characters to prevent HTTP header injection.
         if _HEADER_CONTROL_CHARS_REGEX.search(k_clean):
-            raise ValueError(
-                f"Custom header key '{k_clean}' contains invalid control characters"
+            raise PydanticCustomError(
+                "dh_header_key_control_chars",
+                "Custom header key '{key}' contains invalid control characters",
+                {"key": k_clean},
             )
         if _HEADER_CONTROL_CHARS_REGEX.search(value):
-            raise ValueError(
-                f"Custom header value for '{k_clean}' contains invalid control"
-                " characters"
+            raise PydanticCustomError(
+                "dh_header_value_control_chars",
+                "Custom header value for '{key}' contains invalid control characters",
+                {"key": k_clean},
             )
         k_lower = k_clean.lower()
         if k_lower in disallowed:
-            raise ValueError(
-                f"Custom header '{k_clean}' is prohibited (hop-by-hop framing header)"
+            raise PydanticCustomError(
+                "dh_header_prohibited",
+                "Custom header '{key}' is prohibited (hop-by-hop framing header)",
+                {"key": k_clean},
             )
         # Reject reserved prefixes to protect internal DeadHook tracing headers.
         if k_lower.startswith("x-deadhook-"):
-            raise ValueError(
-                f"Custom header prefix 'X-DeadHook-' is reserved for system tracing"
+            raise PydanticCustomError(
+                "dh_header_reserved_prefix",
+                "Custom header prefix 'X-DeadHook-' is reserved for system tracing",
             )
         cleaned_headers[k_clean] = value
     return cleaned_headers
@@ -140,14 +152,16 @@ def _validate_transformation_rules(
         Verified list of transformation rules, or the original falsy value.
 
     Raises:
-        ValueError: If rule count exceeds 32, an action is unknown, required keys
-            are missing, or a path fails syntax or limit verification.
+        PydanticCustomError: When rule count exceeds 32, an action is unknown,
+            required keys are missing, or a path fails syntax or limit checks.
     """
     if not v:
         return v
     if len(v) > 32:
-        raise ValueError(
-            f"Transformation rules count ({len(v)}) exceeds maximum allowed limit of 32"
+        raise PydanticCustomError(
+            "dh_transform_max_rules",
+            "Transformation rules count ({count}) exceeds maximum allowed limit of 32",
+            {"count": len(v)},
         )
     valid_actions = {
         "extract_root",
@@ -160,30 +174,74 @@ def _validate_transformation_rules(
     }
     for rule in v:
         if not isinstance(rule, dict):
-            raise ValueError("Each transformation rule must be an object")
+            raise PydanticCustomError(
+                "dh_transform_rule_not_object",
+                "Each transformation rule must be an object",
+            )
         action = str(rule.get("action", "")).lower().strip()
         if action not in valid_actions:
-            raise ValueError(
-                f"Unknown transformation action '{action}'. "
-                f"Valid actions: {', '.join(sorted(valid_actions))}"
+            raise PydanticCustomError(
+                "dh_transform_unknown_action",
+                "Unknown transformation action '{action}'. Valid actions: {valid_actions}",
+                {
+                    "action": action,
+                    "valid_actions": ", ".join(sorted(valid_actions)),
+                },
             )
         if action == "extract_root" and not rule.get("path"):
-            raise ValueError("Action 'extract_root' requires 'path'")
+            raise PydanticCustomError(
+                "dh_transform_requires_path",
+                "Action '{action}' requires 'path'",
+                {"action": "extract_root"},
+            )
         elif action == "rename" and (
             not rule.get("from_path") or not rule.get("to_path")
         ):
-            raise ValueError("Action 'rename' requires 'from_path' and 'to_path'")
+            raise PydanticCustomError(
+                "dh_transform_rename_requires_paths",
+                "Action 'rename' requires 'from_path' and 'to_path'",
+            )
         elif action in ("remove", "delete") and not rule.get("path"):
-            raise ValueError("Action 'remove' requires 'path'")
+            raise PydanticCustomError(
+                "dh_transform_requires_path",
+                "Action '{action}' requires 'path'",
+                {"action": "remove"},
+            )
         elif action in ("set", "insert") and not rule.get("path"):
-            raise ValueError("Action 'set' requires 'path'")
+            raise PydanticCustomError(
+                "dh_transform_requires_path",
+                "Action '{action}' requires 'path'",
+                {"action": "set"},
+            )
         elif action == "mask" and not rule.get("path"):
-            raise ValueError("Action 'mask' requires 'path'")
+            raise PydanticCustomError(
+                "dh_transform_requires_path",
+                "Action '{action}' requires 'path'",
+                {"action": "mask"},
+            )
 
         # Verify path depth and list index limits before storing rules.
         for key in ("path", "from_path", "to_path"):
             if rule.get(key):
-                parse_path(str(rule[key]))
+                try:
+                    parse_path(str(rule[key]))
+                except TransformValidationError as exc:
+                    if exc.code == "errors.validation.dh_transform_path_index_max":
+                        raise PydanticCustomError(
+                            "dh_transform_path_index_max",
+                            "Path index {index} exceeds maximum of {max_index}",
+                            {
+                                "index": exc.params["index"],
+                                "max_index": exc.params["max_index"],
+                            },
+                        ) from exc
+                    if exc.code == "errors.validation.dh_transform_path_depth_max":
+                        raise PydanticCustomError(
+                            "dh_transform_path_depth_max",
+                            "Path exceeds maximum depth of {max_depth}",
+                            {"max_depth": exc.params["max_depth"]},
+                        ) from exc
+                    raise
     return v
 
 
@@ -516,7 +574,11 @@ class EndpointUpdate(BaseModel):
         # Reject explicit nulls so partial PATCH requests cannot clear required fields.
         for field in _ENDPOINT_NON_NULLABLE_FIELDS:
             if field in self.model_fields_set and getattr(self, field) is None:
-                raise ValueError(f"Field '{field}' cannot be null")
+                raise PydanticCustomError(
+                    "dh_field_cannot_be_null",
+                    "Field '{field}' cannot be null",
+                    {"field": field},
+                )
         return self
 
 
@@ -727,7 +789,11 @@ class DestinationUpdate(BaseModel):
         # Reject explicit nulls so partial PATCH requests cannot clear required fields.
         for field in _DESTINATION_NON_NULLABLE_FIELDS:
             if field in self.model_fields_set and getattr(self, field) is None:
-                raise ValueError(f"Field '{field}' cannot be null")
+                raise PydanticCustomError(
+                    "dh_field_cannot_be_null",
+                    "Field '{field}' cannot be null",
+                    {"field": field},
+                )
         return self
 
 
@@ -867,8 +933,9 @@ class BatchReplayRequest(BaseModel):
             ValueError: If a non-dead-letter status is provided.
         """
         if v is not None and v != EventStatus.DEAD_LETTER:
-            raise ValueError(
-                "Batch replay is strictly restricted to dead_letter events"
+            raise PydanticCustomError(
+                "dh_batch_replay_dead_letter_only",
+                "Batch replay is strictly restricted to dead_letter events",
             )
         return EventStatus.DEAD_LETTER
 
@@ -897,10 +964,13 @@ class BatchReplayRequest(BaseModel):
             Verified batch replay request.
 
         Raises:
-            ValueError: If `from_date` is later than `to_date`.
+            PydanticCustomError: When `from_date` is later than `to_date`.
         """
         if self.from_date and self.to_date and self.from_date > self.to_date:
-            raise ValueError("from_date must not be greater than to_date")
+            raise PydanticCustomError(
+                "dh_batch_replay_time_window",
+                "from_date must not be greater than to_date",
+            )
         return self
 
 
@@ -1083,8 +1153,9 @@ class TransformTestRequest(BaseModel):
         else:
             raw_len = len(json.dumps(v).encode("utf-8"))
         if raw_len > 262144:
-            raise ValueError(
-                "Transform test payload exceeds maximum size of 256 KB (262144 bytes)"
+            raise PydanticCustomError(
+                "dh_transform_payload_too_large",
+                "Transform test payload exceeds maximum size of 256 KB (262144 bytes)",
             )
         return v
 

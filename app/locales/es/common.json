@@ -1,0 +1,72 @@
+{
+  "meta.default_title": "DeadHook — Proxy de reintento de webhooks y Cola de mensajes fallidos (DLQ)",
+  "meta.default_description": "DeadHook almacena en búfer los webhooks entrantes, reintenta las entregas fallidas con retroceso exponencial y jitter, y mantiene una cola de mensajes fallidos (DLQ) que puedes reenviar.",
+  "meta.og_image_alt": "DeadHook: almacena, reintenta y reenvía webhooks",
+
+  "nav.skip_to_main": "Saltar al contenido principal",
+  "nav.brand_home_aria": "Inicio de DeadHook",
+  "nav.primary_aria": "Principal",
+  "nav.mobile_nav_aria": "Navegación móvil",
+  "nav.quick_jump": "Acceso rápido...",
+  "nav.command_palette_aria": "Paleta de comandos rápida",
+  "nav.live_stream": "Flujo en vivo",
+  "nav.dlq_triage": "Triaje DLQ",
+  "nav.endpoints_routes": "Endpoints y rutas",
+  "nav.developer_guide": "Guía para desarrolladores",
+  "nav.api_docs": "Documentación API",
+  "nav.pro_plan_billing": "PLAN PRO · Facturación",
+  "nav.upgrade_pro_cta": "Mejorar a Pro · {price}/mes",
+  "nav.log_out": "Cerrar sesión",
+  "nav.log_in": "Iniciar sesión",
+  "nav.start_free": "Comenzar gratis",
+
+  "nav.dock.stream": "Flujo",
+  "nav.dock.dlq": "DLQ",
+  "nav.dock.routes": "Rutas",
+  "nav.dock.guide": "Guía",
+
+  "banner.session_expired": "Sesión expirada — flujo en vivo en pausa.",
+  "banner.log_in_again": "Iniciar sesión de nuevo",
+  "banner.email_unverified": "Dirección de correo electrónico aún no verificada ({email}). Revisa tu bandeja de entrada para ver el enlace de verificación.",
+  "banner.resend_verification": "Reenviar correo de verificación",
+
+  "footer.tagline_auth": "DEADHOOK // BÚFER DE WEBHOOKS DE PRECISIÓN Y DLQ",
+  "footer.tagline_public": "DEADHOOK // BÚFER ASÍNCRONO DE WEBHOOKS Y DLQ",
+  "footer.landing": "Inicio",
+  "footer.guide": "Guía",
+  "footer.privacy": "Privacidad",
+  "footer.terms": "Términos",
+
+  "lang.switcher_aria": "Seleccionar idioma",
+  "lang.menu_label": "Idioma",
+  "lang.current_suffix": "(actual)",
+
+  "macros.provider.generic": "GENÉRICO",
+  "macros.secret.masked": "•••••••••••••••• [OCULTO]",
+  "macros.secret.reveal": "[MOSTRAR]",
+  "macros.secret.copy": "[COPIAR]",
+  "macros.secret.reveal_aria": "Mostrar valor de {key}",
+  "macros.secret.copy_aria": "Copiar valor de {key}",
+  "macros.help_aria": "Ayuda: {text}",
+
+  "status.pending": "Pendiente",
+  "status.delivered": "Entregado",
+  "status.retrying": "Reintentando",
+  "status.dead_letter": "DLQ",
+  "status.manually_resolved": "Resuelto",
+  "status.filtered": "Filtrado",
+  "status.duplicate_ignored": "Duplicado ignorado",
+
+  "units.days": {
+    "one": "{count} día",
+    "other": "{count} días"
+  },
+  "units.hours": {
+    "one": "{count} hora",
+    "other": "{count} horas"
+  },
+  "units.months": {
+    "one": "{count} mes",
+    "other": "{count} meses"
+  }
+}

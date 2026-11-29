@@ -1,21 +1,34 @@
 {# Privacy Policy page. Retention limits come from settings with static fallbacks. #}
 {% extends "base.html" %}
 
-{% block title %}Privacy Policy &amp; Data Handling — {{ app_name or 'DeadHook' }}{% endblock %}
-{% block meta_description %}Learn how {{ app_name or 'DeadHook' }} encrypts webhook payloads at rest using AES-256-GCM, enforces strict retention, and guarantees tenant data isolation.{% endblock %}
+{% block title %}{{ t('legal.privacy.meta_title', app_name=app_name or 'DeadHook') }}{% endblock %}
+{% block meta_description %}{{ t('legal.privacy.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto py-8 space-y-6">
+    {# Non-English legal pages display a notice pointing to the canonical English version. #}
+    {% if locale != 'en' %}
+    <div role="note" class="dh-card p-4 border-amber-400/35 bg-amber-500/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
+        <div class="space-y-1">
+            <span class="dh-badge dh-badge--amber">{{ t('legal.disclaimer.badge') }}</span>
+            <p class="text-amber-100/90 leading-relaxed">{{ t('legal.disclaimer.text') }}</p>
+        </div>
+        <a href="/privacy" hreflang="en" lang="en" data-locale-switch="en" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">
+            {{ t('legal.disclaimer.cta') }}
+        </a>
+    </div>
+    {% endif %}
+
     <header class="border-b border-white/15 pb-5 space-y-2">
-        <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">[GOVERNANCE // DATA &amp; CRYPTOGRAPHY DOSSIER]</p>
-        <h1 class="text-3xl font-extrabold text-white tracking-tight">Privacy Policy &amp; Data Handling</h1>
+        <p class="font-mono text-[10px] tracking-[0.14em] uppercase text-cyan-300">{{ t('legal.privacy.kicker') }}</p>
+        <h1 class="text-3xl font-extrabold text-white tracking-tight">{{ t('legal.privacy.heading') }}</h1>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>Effective Date: {{ legal_effective_date | default('November 28, 2026') }} · Transparency &amp; Webhook Data Governance</span>
+            <span>{{ t('legal.common.effective_date', date=legal_effective_date | default('November 28, 2026')) }} · {{ t('legal.privacy.subtitle') }}</span>
             <div class="flex flex-wrap items-center gap-1.5">
-                <span class="dh-badge dh-badge--cyan">AES-256-GCM</span>
-                <span class="dh-badge dh-badge--cyan">TLS 1.2 / 1.3</span>
-                <span class="dh-badge dh-badge--cyan">SSRF PINNING</span>
-                <span class="dh-badge dh-badge--cyan">0700/0600</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_cipher') }}</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_tls') }}</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_ssrf') }}</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_perms') }}</span>
             </div>
         </div>
     </header>
@@ -23,99 +36,91 @@
     <div class="space-y-6 text-slate-300 text-sm leading-relaxed">
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[01 // DATA PROCESSOR ROLE]</span>
-                <span class="dh-hud-frame-status">TRANSIENT RELAY</span>
+                <span class="dh-hud-frame-title">{{ t('legal.privacy.s1_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.privacy.s1_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">1. Webhook Buffering &amp; Data Processor Role</h2>
-                <p>
-                    {{ app_name or 'DeadHook' }} functions as an asynchronous, resilient webhook buffer, proxy, and dead-letter queue (DLQ).
-                    In this architecture, {{ app_name or 'DeadHook' }} acts as a transient data processor between third-party webhook emitters
-                    (such as Stripe, Shopify, GitHub, and Twilio) and downstream application servers configured by our users.
-                </p>
-                <p>
-                    Webhook payloads received on ingestion endpoints may contain personal data, customer records, or financial transaction
-                    identifiers emitted by upstream services. {{ app_name or 'DeadHook' }} does not sell, profile, or monetize webhook contents.
-                </p>
-                <p><strong class="text-white">Data Categories Processed:</strong></p>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s1_heading') }}</h2>
+                <p>{{ t('legal.privacy.s1_p1', app_name=app_name or 'DeadHook') }}</p>
+                <p>{{ t('legal.privacy.s1_p2', app_name=app_name or 'DeadHook') }}</p>
+                <p><strong class="text-white">{{ t('legal.privacy.s1_categories_lead') }}</strong></p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">Account &amp; Billing Records:</strong> Email address, scrypt password hash, optional full name, Stripe customer and subscription IDs, and encrypted 2FA TOTP secrets and recovery codes.</li>
-                    <li><strong class="text-white">Optional OAuth Links:</strong> When you sign in with or link GitHub or Google, we store the provider name, provider user ID, and provider email.</li>
-                    <li><strong class="text-white">Webhook Payloads &amp; Metadata:</strong> Raw request bytes, HTTP method, HTTP headers (sensitive auth headers redacted before database write), query parameters (redacted on read and archive export), sender IP (<code class="font-mono text-cyan-300">source_ip</code>), and downstream delivery attempt headers and response body snippets (up to 4 KB).</li>
-                    <li><strong class="text-white">Schema Drift &amp; Security Telemetry:</strong> Observed JSON/form field paths and data types (never field values), rate-limit IP buckets, and structured security audit events (<code class="font-mono text-cyan-300">actor_email</code>, <code class="font-mono text-cyan-300">actor_ip</code>).</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s1_cat_account_label') }}</strong> {{ t('legal.privacy.s1_cat_account_body') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s1_cat_oauth_label') }}</strong> {{ t('legal.privacy.s1_cat_oauth_body') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s1_cat_payloads_label') }}</strong> {{ t('legal.privacy.s1_cat_payloads_before_ip') }}<code class="font-mono text-cyan-300">source_ip</code>{{ t('legal.privacy.s1_cat_payloads_after_ip', snippet_cap=format_bytes(4, 'KB', max_dec=0)) }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s1_cat_telemetry_label') }}</strong> {{ t('legal.privacy.s1_cat_telemetry_before_email') }}<code class="font-mono text-cyan-300">actor_email</code>{{ t('legal.privacy.s1_cat_telemetry_between') }} <code class="font-mono text-cyan-300">actor_ip</code>{{ t('legal.privacy.s1_cat_telemetry_after_ip') }}</li>
                 </ul>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[02 // CRYPTOGRAPHIC INVARIANTS]</span>
-                <span class="dh-hud-frame-status">ZERO-TRUST BOUNDARY</span>
+                <span class="dh-hud-frame-title">{{ t('legal.privacy.s2_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.privacy.s2_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-bold text-white">2. Cryptographic Security &amp; Encryption at Rest</h2>
+                    <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s2_heading') }}</h2>
                     <div class="flex flex-wrap gap-1.5">
-                        <span class="dh-badge dh-badge--cyan">AES-256-GCM</span>
-                        <span class="dh-badge dh-badge--cyan">TLS 1.2 / 1.3</span>
-                        <span class="dh-badge dh-badge--cyan">SSRF PINNING</span>
+                        <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_cipher') }}</span>
+                        <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_tls') }}</span>
+                        <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_ssrf') }}</span>
                     </div>
                 </div>
-                <p>To safeguard sensitive payload contents and credentials:</p>
+                <p>{{ t('legal.privacy.s2_lead') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">AES-256-GCM Encryption at Rest:</strong> Raw webhook payloads (<code class="font-mono text-cyan-300">raw_payload</code>), provider verification secrets, outbound HMAC signing secrets, custom outbound headers, mTLS private keys, egress proxy URLs, and 2FA TOTP secrets/backup codes are encrypted at rest with AES-256-GCM before database commit.</li>
-                    <li><strong class="text-white">Operational Metadata &amp; Redaction:</strong> Routing tokens (<code class="font-mono text-cyan-300">secret_token</code>), public mTLS/CA certificates, <code class="font-mono text-cyan-300">source_ip</code>, <code class="font-mono text-cyan-300">last_error</code>, HTTP headers, query parameters, and delivery response snippets are stored without payload-level encryption so indexing, filtering, and inspection work. Sensitive ingest and response headers are redacted before write, and sensitive query parameters are redacted at read time and export.</li>
-                    <li><strong class="text-white">Transport Layer Security (TLS):</strong> Inbound HTTPS terminates at our production edge proxy (Railway). Production outbound webhook deliveries require HTTPS (or an authenticated CLI WebSocket tunnel) with TLS 1.2 or higher and negotiate TLS 1.3 whenever the target supports it. Plain HTTP targets are allowed only in local development and test environments.</li>
-                    <li><strong class="text-white">SSRF Defense:</strong> Target URLs configured for delivery are strictly validated with DNS IP pinning to block private, loopback, link-local, and cloud metadata IP ranges.</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s2_aes_label') }}</strong> {{ t('legal.privacy.s2_aes_before_col') }}<code class="font-mono text-cyan-300">raw_payload</code>{{ t('legal.privacy.s2_aes_after_col') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s2_meta_label') }}</strong> {{ t('legal.privacy.s2_meta_before_token') }}<code class="font-mono text-cyan-300">secret_token</code>{{ t('legal.privacy.s2_meta_after_token') }} <code class="font-mono text-cyan-300">source_ip</code>{{ t('legal.privacy.s2_meta_between') }} <code class="font-mono text-cyan-300">last_error</code>{{ t('legal.privacy.s2_meta_after_error') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s2_tls_label') }}</strong> {{ t('legal.privacy.s2_tls_body') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s2_ssrf_label') }}</strong> {{ t('legal.privacy.s2_ssrf_body') }}</li>
                 </ul>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[03 // RETENTION &amp; COLD ARCHIVAL]</span>
-                <span class="dh-hud-frame-status">BOUNDED TTL</span>
+                <span class="dh-hud-frame-title">{{ t('legal.privacy.s3_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.privacy.s3_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-bold text-white">3. Data Retention &amp; Automated Archival</h2>
-                    <span class="dh-badge dh-badge--cyan">0700/0600</span>
+                    <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s3_heading') }}</h2>
+                    <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_perms') }}</span>
                 </div>
-                <p>Webhook data is retained only for the duration necessary to guarantee delivery reliability:</p>
+                <p>{{ t('legal.privacy.s3_lead') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">Successfully Delivered &amp; Filtered Webhooks:</strong> Retained for {{ pro_delivered_days | default(14) }} days on Pro plans (or {{ free_delivered_days | default(1) }} day / {{ (free_delivered_days | default(1)) * 24 }} hours on the Free plan) before automated purge.</li>
-                    <li><strong class="text-white">Dead-Letter Queue (DLQ) &amp; Manually Resolved Webhooks:</strong> Exhausted, rejected, and manually resolved webhooks are retained for {{ free_dlq_days | default(7) }} days on Free plans and {{ pro_dlq_days | default(90) }} days on Pro plans to facilitate inspection and replay.</li>
-                    <li><strong class="text-white">Monthly Partition Drops &amp; In-Flight Safety:</strong> Webhooks currently pending or retrying are never deleted during retention sweeps. Monthly PostgreSQL event partitions older than {{ partition_retention_months | default(4) }} months (~{{ (partition_retention_months | default(4)) * 30 }} days) are dropped during maintenance only after confirming no pending or retrying events remain in that partition.</li>
-                    <li><strong class="text-white">Schema Drift, Backups &amp; Audit Logs:</strong> Schema drift alerts and inactive field records are retained for {{ schema_drift_retention_days | default(90) }} days (active baseline paths remain until endpoint deletion). Production database backup scripts retain up to 14 rolling snapshots, and structured security audit logs have no automated purge.</li>
-                    <li><strong class="text-white">Cold Storage Exports (Operator-Configured, Pro Only):</strong> When enabled by the service operator (<code class="font-mono text-cyan-300">RETENTION_ARCHIVE_COLD_STORAGE</code>, disabled by default), archived Pro endpoint records are exported to JSONL files with owner-only permissions (0700/0600) and redacted headers/query parameters.</li>
-                    <li><strong class="text-white">Infrastructure Subprocessors:</strong> Core operations rely on Railway (application hosting and managed PostgreSQL), Resend (transactional account authentication emails), Stripe (subscription billing), and optional GitHub or Google OAuth sign-in when chosen by the user. When configured by the operator, DLQ/SLA/schema alerts send metadata to <code class="font-mono text-cyan-300">ALERT_WEBHOOK_URL</code> (such as Discord or Slack) and traces export to <code class="font-mono text-cyan-300">OTEL_EXPORTER_OTLP_ENDPOINT</code>.</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_delivered_label') }}</strong> {{ t('legal.privacy.s3_delivered_body', pro_days=tn('units.days', pro_delivered_days | default(14)), free_days=tn('units.days', free_delivered_days | default(1)), free_hours=tn('units.hours', (free_delivered_days | default(1)) * 24)) }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_dlq_label') }}</strong> {{ t('legal.privacy.s3_dlq_body', free_dlq_days=tn('units.days', free_dlq_days | default(7)), pro_dlq_days=tn('units.days', pro_dlq_days | default(90))) }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_partitions_label') }}</strong> {{ t('legal.privacy.s3_partitions_body', partition_months=tn('units.months', partition_retention_months | default(4)), partition_days=tn('units.days', (partition_retention_months | default(4)) * 30)) }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_drift_label') }}</strong> {{ t('legal.privacy.s3_drift_body', drift_days=tn('units.days', schema_drift_retention_days | default(90))) }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_cold_label') }}</strong> {{ t('legal.privacy.s3_cold_before_env') }}<code class="font-mono text-cyan-300">RETENTION_ARCHIVE_COLD_STORAGE</code>{{ t('legal.privacy.s3_cold_after_env') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_subproc_label') }}</strong> {{ t('legal.privacy.s3_subproc_before_alert') }} <code class="font-mono text-cyan-300">ALERT_WEBHOOK_URL</code> {{ t('legal.privacy.s3_subproc_between') }} <code class="font-mono text-cyan-300">OTEL_EXPORTER_OTLP_ENDPOINT</code>{{ t('legal.privacy.s3_subproc_after_otel') }}</li>
                 </ul>
             </div>
         </section>
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[04 // OPERATOR CONTROLS]</span>
-                <span class="dh-hud-frame-status">TENANT ISOLATION</span>
+                <span class="dh-hud-frame-title">{{ t('legal.privacy.s4_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.privacy.s4_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">4. Customer Rights &amp; Deletion Controls</h2>
-                <p>Users have full control over their buffered data at all times:</p>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s4_heading') }}</h2>
+                <p>{{ t('legal.privacy.s4_lead') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
-                    <li><strong class="text-white">On-Demand Deletion:</strong> Deleting an endpoint permanently purges all associated webhook events, delivery attempts, and credentials from active databases.</li>
-                    <li><strong class="text-white">Manual Retention Sweeps:</strong> Operators can trigger immediate retention sweeps via the REST API (<code class="font-mono text-cyan-300">POST /api/retention/sweep</code>) or web console.</li>
-                    <li><strong class="text-white">Self-Service Account Deletion:</strong> Closing your account in <a href="/endpoints-ui#sec-security" class="text-cyan-300 hover:text-white underline">Security &amp; 2FA</a> or via <code class="font-mono text-cyan-300">DELETE /api/auth/account</code> cancels any active Stripe subscription, terminates active tunnels and dashboard WebSockets, revokes API keys, and permanently deletes all endpoints, events, delivery logs, OAuth links, and schema records.</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s4_ondemand_label') }}</strong> {{ t('legal.privacy.s4_ondemand_body') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s4_sweep_label') }}</strong> {{ t('legal.privacy.s4_sweep_before_api') }}<code class="font-mono text-cyan-300">POST /api/retention/sweep</code>{{ t('legal.privacy.s4_sweep_after_api') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s4_acct_label') }}</strong> {{ t('legal.privacy.s4_acct_before_link') }} <a href="/endpoints-ui#sec-security" class="text-cyan-300 hover:text-white underline">{{ t('legal.privacy.s4_acct_link_text') }}</a> {{ t('legal.privacy.s4_acct_between') }} <code class="font-mono text-cyan-300">DELETE /api/auth/account</code> {{ t('legal.privacy.s4_acct_after_api') }}</li>
                 </ul>
                 <div class="pt-3 border-t border-white/[0.08] space-y-2">
-                    <h3 class="text-base font-bold text-white">Cookies &amp; Browser Storage</h3>
-                    <p>
-                        {{ app_name or 'DeadHook' }} uses strictly necessary security cookies and transient browser storage. We do not use advertising or third-party tracking cookies.
-                    </p>
+                    <h3 class="text-base font-bold text-white">{{ t('legal.privacy.cookies_heading') }}</h3>
+                    <p>{{ t('legal.privacy.cookies_intro', app_name=app_name or 'DeadHook') }}</p>
                     <ul class="list-disc list-inside space-y-1.5 text-slate-300">
-                        <li><code class="font-mono text-cyan-300">deadhook_session</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> in production): Signed session cookie, valid for {{ session_expiry_days | default(7) }} days.</li>
-                        <li><code class="font-mono text-cyan-300">deadhook_2fa_pending</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> in production): Short-lived 2FA challenge cookie (300 seconds).</li>
-                        <li><code class="font-mono text-cyan-300">deadhook_oauth_nonce</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> in production): OAuth CSRF state cookie (600 seconds).</li>
-                        <li><code class="font-mono text-cyan-300">sessionStorage</code> key <code class="font-mono text-cyan-300">dh_flash</code>: One-time UI notification text cleared immediately after page reload.</li>
+                        <li><code class="font-mono text-cyan-300">deadhook_session</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> {{ t('legal.privacy.cookie_in_prod') }}): {{ t('legal.privacy.cookie_session_desc', session_days=tn('units.days', session_expiry_days | default(7))) }}</li>
+                        <li><code class="font-mono text-cyan-300">deadhook_2fa_pending</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> {{ t('legal.privacy.cookie_in_prod') }}): {{ t('legal.privacy.cookie_2fa_desc') }}</li>
+                        <li><code class="font-mono text-cyan-300">deadhook_oauth_nonce</code> (<code class="font-mono">HttpOnly</code>, <code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> {{ t('legal.privacy.cookie_in_prod') }}): {{ t('legal.privacy.cookie_oauth_desc') }}</li>
+                        <li><code class="font-mono text-cyan-300">deadhook_locale</code> (<code class="font-mono">SameSite=Lax</code>, <code class="font-mono">Secure</code> {{ t('legal.privacy.cookie_in_prod') }}): {{ t('legal.privacy.cookie_locale_desc') }}</li>
+                        <li><code class="font-mono text-cyan-300">sessionStorage</code> {{ t('legal.privacy.storage_flash_prefix') }} <code class="font-mono text-cyan-300">dh_flash</code>: {{ t('legal.privacy.storage_flash_desc') }}</li>
                     </ul>
                 </div>
             </div>
@@ -123,36 +128,38 @@
 
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">[05 // SECURITY CONTACT]</span>
-                <span class="dh-hud-frame-status">VERIFIED ROUTE</span>
+                <span class="dh-hud-frame-title">{{ t('legal.privacy.s5_frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('legal.privacy.s5_frame_status') }}</span>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
-                <h2 class="text-lg font-bold text-white">5. Inquiries &amp; Security Contact</h2>
+                <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s5_heading') }}</h2>
                 {% if support_email %}
                 <p>
-                    For questions regarding data processing, security controls, or GDPR/CCPA data subject requests,
-                    contact <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a> or review our <a href="/terms" class="text-cyan-300 hover:text-white underline">Terms of Service</a>.
+                    {{ t('legal.privacy.s5_with_email_before') }}
+                    <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>
+                    {{ t('legal.privacy.s5_with_email_between') }}
+                    <a href="{{ locale_url('/terms') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>{{ t('legal.privacy.s5_after_link') }}
                 </p>
                 {% else %}
                 <p>
-                    For questions regarding data processing, security controls, or GDPR/CCPA data subject requests,
-                    contact the service operator or review our <a href="/terms" class="text-cyan-300 hover:text-white underline">Terms of Service</a>.
+                    {{ t('legal.privacy.s5_without_email_before') }}
+                    <a href="{{ locale_url('/terms') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>{{ t('legal.privacy.s5_after_link') }}
                 </p>
                 {% endif %}
                 <div class="pt-1 flex flex-wrap items-center gap-3">
                     {% if user %}
                     <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">
-                        Return to Dashboard
+                        {{ t('legal.common.return_dashboard') }}
                     </a>
                     {% else %}
-                    <a href="/" class="dh-btn-primary dh-touch min-h-[44px]">
-                        Return to {{ app_name or 'DeadHook' }}
+                    <a href="{{ locale_url('/') }}" class="dh-btn-primary dh-touch min-h-[44px]">
+                        {{ t('legal.common.return_brand', app_name=app_name or 'DeadHook') }}
                     </a>
                     {% endif %}
-                    <a href="/terms" class="dh-btn-ghost dh-touch min-h-[44px]">Terms of Service</a>
+                    <a href="{{ locale_url('/terms') }}" class="dh-btn-ghost dh-touch min-h-[44px]">{{ t('legal.common.terms_of_service') }}</a>
                     {% if docs_enabled %}
                     <a href="/docs" target="_blank" rel="noopener" class="dh-btn-ghost dh-touch min-h-[44px]">
-                        API Docs ↗
+                        {{ t('nav.api_docs') }} ↗
                     </a>
                     {% endif %}
                 </div>

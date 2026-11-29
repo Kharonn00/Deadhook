@@ -2,7 +2,7 @@
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
-{% block title %}Log In — DeadHook{% endblock %}
+{% block title %}{{ t('auth.login.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-5xl mx-auto py-4 sm:py-10">
@@ -10,9 +10,9 @@
         <!-- Auth Card -->
         <section id="auth-frame" class="lg:col-span-6 dh-card p-6 sm:p-8 flex flex-col justify-center space-y-6">
             <div class="space-y-2">
-                <span class="dh-badge dh-badge--cyan">OPERATOR ACCESS</span>
-                <h1 class="text-2xl font-bold text-white tracking-tight">Log in to DeadHook</h1>
-                <p class="text-sm text-slate-400">Manage your webhook endpoints, retries, and dead-letter queues.</p>
+                <span class="dh-badge dh-badge--cyan">{{ t('auth.login.badge') }}</span>
+                <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.login.heading', app_name=app_name or 'DeadHook') }}</h1>
+                <p class="text-sm text-slate-400">{{ t('auth.login.subtitle') }}</p>
             </div>
 
             <div id="error-alert" role="alert"
@@ -29,19 +29,19 @@
             {% if github_oauth_enabled or google_oauth_enabled %}
             <div class="space-y-2.5">
                 {% if github_oauth_enabled %}
-                <a href="/auth/oauth/github" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
+                <a href="{{ '/auth/oauth/github?lang=' ~ locale if locale != 'en' else '/auth/oauth/github' }}" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
                     <span class="inline-flex items-center gap-2.5">
                         <svg class="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
                         </svg>
-                        <span>Continue with GitHub</span>
+                        <span>{{ t('auth.login.continue_github') }}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">OAUTH</span>
+                    <span class="font-mono text-[10px] text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
 
                 {% if google_oauth_enabled %}
-                <a href="/auth/oauth/google" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
+                <a href="{{ '/auth/oauth/google?lang=' ~ locale if locale != 'en' else '/auth/oauth/google' }}" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
                     <span class="inline-flex items-center gap-2.5">
                         <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -49,22 +49,22 @@
                             <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
                             <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
                         </svg>
-                        <span>Continue with Google</span>
+                        <span>{{ t('auth.login.continue_google') }}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">OAUTH</span>
+                    <span class="font-mono text-[10px] text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
             </div>
 
             <div class="relative flex items-center justify-center">
                 <div class="border-t border-white/10 w-full"></div>
-                <span class="bg-[#131722] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">OR EMAIL</span>
+                <span class="bg-[#131722] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">{{ t('auth.common.or_email') }}</span>
             </div>
             {% endif %}
 
             <form id="login-form" class="space-y-4">
                 <div>
-                    <label class="dh-label" for="email">Work Email</label>
+                    <label class="dh-label" for="email">{{ t('auth.common.work_email') }}</label>
                     <input
                         type="email"
                         id="email"
@@ -73,17 +73,17 @@
                         autocomplete="username"
                         spellcheck="false"
                         enterkeyhint="next"
-                        placeholder="alex@example.com"
+                        placeholder="{{ t('auth.common.email_placeholder') }}"
                         class="dh-input"
                     />
                 </div>
 
                 <div>
-                    <div class="flex items-center justify-between mb-1.5">
-                        <label class="dh-label mb-0" for="password">Password</label>
-                        <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="Show password"
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label class="dh-label mb-0" for="password">{{ t('auth.common.password') }}</label>
+                        <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="{{ t('auth.common.show_password_aria') }}"
                                 class="dh-touch font-mono text-[11px] text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
-                            Show
+                            {{ t('auth.common.show_password') }}
                         </button>
                     </div>
                     <input
@@ -99,16 +99,16 @@
                 </div>
 
                 <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
-                    <span id="submit-text">Sign In</span>
+                    <span id="submit-text">{{ t('auth.login.submit') }}</span>
                 </button>
             </form>
 
-            <div class="flex flex-col sm:flex-row items-center justify-between gap-2 pt-3 border-t border-white/[0.08] font-mono text-xs text-slate-400">
-                <div class="flex items-center gap-4">
-                    <a href="/auth/otp" class="text-cyan-300 hover:text-white transition py-2">Email PIN login →</a>
-                    <a href="/auth/forgot-password" class="text-slate-300 hover:text-cyan-300 transition py-2">Forgot password?</a>
+            <div class="flex flex-col sm:flex-row flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.08] font-mono text-xs text-slate-400">
+                <div class="flex flex-wrap items-center justify-center gap-4">
+                    <a href="/auth/otp" class="text-cyan-300 hover:text-white transition py-2">{{ t('auth.login.email_pin_link') }}</a>
+                    <a href="/auth/forgot-password" class="text-slate-300 hover:text-cyan-300 transition py-2">{{ t('auth.login.forgot_password_link') }}</a>
                 </div>
-                <span>No account? <a href="/register" class="text-cyan-300 hover:text-white font-semibold">Sign up free</a></span>
+                <span>{{ t('auth.login.no_account') }} <a href="{{ locale_url('/register') }}" class="text-cyan-300 hover:text-white font-semibold">{{ t('auth.login.signup_free_link') }}</a></span>
             </div>
         </section>
 
@@ -117,36 +117,36 @@
             <div class="dh-hud-frame-head">
                 <div class="flex items-center gap-2">
                     <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                    <span class="dh-hud-frame-title">SYSTEM TELEMETRY // INGRESS STREAM</span>
+                    <span class="dh-hud-frame-title">{{ t('auth.login.aside_head_title') }}</span>
                 </div>
-                <span class="dh-badge dh-badge--emerald">ALL SYSTEMS NOMINAL</span>
+                <span class="dh-badge dh-badge--emerald">{{ t('auth.login.aside_status_badge') }}</span>
             </div>
 
             <div class="p-6 space-y-5 flex-1 flex flex-col justify-center">
                 <div class="space-y-1">
-                    <div class="font-mono text-xs text-cyan-300">EDGE BUFFER STATUS</div>
-                    <h2 class="text-xl font-bold text-white">Zero-loss webhook ingestion active</h2>
-                    <p class="text-sm text-slate-400">Payloads are verified with timing-safe HMAC and encrypted with AES-256-GCM before commit.</p>
+                    <div class="font-mono text-xs text-cyan-300">{{ t('auth.login.aside_kicker') }}</div>
+                    <h2 class="text-xl font-bold text-white">{{ t('auth.login.aside_heading') }}</h2>
+                    <p class="text-sm text-slate-400">{{ t('auth.login.aside_desc') }}</p>
                 </div>
 
                 <div class="space-y-2.5 font-mono text-xs">
                     <div class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="dh-badge dh-badge--emerald">200 OK</span>
+                            <span class="dh-badge dh-badge--emerald">{{ t('auth.login.aside_row_ok_badge') }}</span>
                             <span class="text-slate-200 truncate">stripe · invoice.paid</span>
                         </div>
-                        <span class="text-slate-400 tabular-nums shrink-0">22 ms</span>
+                        <span class="text-slate-400 tabular-nums shrink-0">{{ format_ms(22, max_dec=0) }}</span>
                     </div>
                     <div class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="dh-badge dh-badge--amber">RETRY 2/5</span>
+                            <span class="dh-badge dh-badge--amber">{{ t('auth.login.aside_row_retry_badge') }}</span>
                             <span class="text-slate-200 truncate">shopify · orders/create</span>
                         </div>
-                        <span class="text-amber-300 tabular-nums shrink-0">backoff 14s</span>
+                        <span class="text-amber-300 tabular-nums shrink-0">{{ t('auth.login.aside_row_retry_meta') }}</span>
                     </div>
                     <div class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between gap-2">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="dh-badge dh-badge--cyan">202 BUFFERED</span>
+                            <span class="dh-badge dh-badge--cyan">{{ t('auth.login.aside_row_buffered_badge') }}</span>
                             <span class="text-slate-200 truncate">github · workflow_run</span>
                         </div>
                         <span class="text-cyan-300 tabular-nums shrink-0">AES-256-GCM</span>
@@ -154,14 +154,16 @@
                 </div>
             </div>
 
-            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-[11px] text-slate-400 flex items-center justify-between">
-                <span>TLS 1.2 / 1.3 · SSRF IP PINNING</span>
-                <span class="text-emerald-300">99.99% DURABILITY</span>
+            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                <span>{{ t('auth.login.aside_footer_left') }}</span>
+                <span class="text-emerald-300">{{ t('auth.login.aside_footer_right') }}</span>
             </div>
         </aside>
     </div>
 </div>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-login.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-login.js') }}"></script>
 {% endblock %}

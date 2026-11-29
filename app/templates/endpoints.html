@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% from "_hud_macros.html" import telemetry_badge, provider_badge, help_tip %}
+{% from "_hud_macros.html" import telemetry_badge, provider_badge, help_tip with context %}
 
 {# =====================================================================
    Operator console page for endpoint configuration.
    It holds the registration form, endpoint cards, API keys, the retention
    sweeper, and operator security.
    The server renders each secret ingest URL in masked form.
-   The [REVEAL] button fetches the full URL from the API on demand.
+   The reveal button fetches the full URL from the API on demand.
    One-time secrets appear in dialogs and are cleared when a dialog closes.
    The delete dialog unlocks only when the typed text matches the endpoint
    slug. A confirmed delete removes the endpoint and all of its event data.
@@ -14,27 +14,27 @@
 
 {% block robots %}noindex,nofollow{% endblock %}
 
-{% block title %}Endpoints &amp; Security | DeadHook Webhook Proxy{% endblock %}
+{% block title %}{{ t('endpoints.page.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-            <div class="font-mono text-[10px] tracking-[0.14em] uppercase text-purple-300">[CONFIG // CONTROL PLANE]</div>
-            <h1 class="text-2xl font-bold tracking-tight text-white">Endpoints, Keys &amp; Security</h1>
-            <p class="text-slate-400 text-sm mt-1">Configure ingress proxies, mTLS credentials, retention policies, API keys, and operator 2FA.</p>
+            <div class="font-mono text-[10px] tracking-[0.14em] uppercase text-purple-300">{{ t('endpoints.page.kicker') }}</div>
+            <h1 class="text-2xl font-bold tracking-tight text-white">{{ t('endpoints.page.heading') }}</h1>
+            <p class="text-slate-400 text-sm mt-1">{{ t('endpoints.page.subtitle') }}</p>
         </div>
-        <span class="dh-badge dh-badge--muted tabular-nums">
-            ENDPOINTS: {{ endpoints|length }} / {{ 'UNLIMITED' if user.plan == 'pro' else '3' }} ({{ user.plan|upper }})
+        <span class="dh-badge dh-badge--muted dh-badge--wrap tabular-nums">
+            {{ t('endpoints.page.quota_badge', count=format_number(endpoints|length), limit=t('endpoints.page.unlimited') if user.plan == 'pro' else '3', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}
         </span>
     </div>
 
     <!-- Sticky 4-Section HUD Sub-Nav -->
-    <nav class="dh-subnav" aria-label="Configuration sections">
-        <a href="#sec-endpoints" class="dh-subnav-link">[01 // ENDPOINTS ({{ endpoints|length }})]</a>
-        <a href="#api-keys" class="dh-subnav-link">[02 // API KEYS]</a>
-        <a href="#sec-retention" class="dh-subnav-link">[03 // RETENTION SWEEPER]</a>
-        <a href="#sec-security" class="dh-subnav-link">[04 // SECURITY &amp; 2FA]</a>
+    <nav class="dh-subnav" aria-label="{{ t('endpoints.subnav.aria_label') }}">
+        <a href="#sec-endpoints" class="dh-subnav-link">{{ t('endpoints.subnav.sec_endpoints', count=format_number(endpoints|length)) }}</a>
+        <a href="#api-keys" class="dh-subnav-link">{{ t('endpoints.subnav.sec_api_keys') }}</a>
+        <a href="#sec-retention" class="dh-subnav-link">{{ t('endpoints.subnav.sec_retention') }}</a>
+        <a href="#sec-security" class="dh-subnav-link">{{ t('endpoints.subnav.sec_security') }}</a>
     </nav>
 
     <!-- Section 01: Create & Manage Endpoints -->
@@ -42,37 +42,37 @@
         <!-- Create New Endpoint Form -->
         <div class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <div class="dh-hud-frame-head flex-wrap">
-                <span class="dh-hud-frame-title">[REGISTER // NEW INGRESS ENDPOINT]</span>
-                <span class="dh-hud-frame-status">{{ endpoints|length }} / {{ '∞' if user.plan == 'pro' else '3' }} ALLOCATED</span>
+                <span class="dh-hud-frame-title">{{ t('endpoints.create.frame_title') }}</span>
+                <span class="dh-hud-frame-status">{{ t('endpoints.create.allocated_status', count=format_number(endpoints|length), limit='∞' if user.plan == 'pro' else '3') }}</span>
             </div>
             <div class="dh-hud-frame-body">
                 <form id="create-endpoint-form" class="space-y-4">
                     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                         <div>
                             <label for="ep-name" class="dh-label">
-                                [ENDPOINT NAME]
-                                {{ help_tip('input-ep-name', 'A nickname for this connection so you can spot it fast in your dashboard and alerts.') }}
+                                {{ t('endpoints.create.name_label') }}
+                                {{ help_tip('input-ep-name', t('endpoints.help.ep_name')) }}
                             </label>
-                            <input type="text" id="ep-name" required placeholder="e.g. Stripe Hoodie Payments" class="dh-input">
+                            <input type="text" id="ep-name" required placeholder="{{ t('endpoints.create.name_placeholder') }}" class="dh-input">
                         </div>
                         <div>
                             <label for="ep-slug" class="dh-label">
-                                [SLUG IDENTIFIER]
-                                {{ help_tip('input-ep-slug', 'The ending of your DeadHook web link (/wh/your-name). Use only letters, numbers, - or _.') }}
+                                {{ t('endpoints.create.slug_label') }}
+                                {{ help_tip('input-ep-slug', t('endpoints.help.ep_slug')) }}
                             </label>
-                            <input type="text" id="ep-slug" required placeholder="e.g. stripe-hoodies" pattern="^[a-zA-Z0-9_-]+$" class="dh-input">
+                            <input type="text" id="ep-slug" required placeholder="{{ t('endpoints.create.slug_placeholder') }}" pattern="^[a-zA-Z0-9_-]+$" class="dh-input">
                         </div>
                         <div class="sm:col-span-2 lg:col-span-1">
                             <label for="ep-provider" class="dh-label">
-                                [PROVIDER PRESET]
-                                {{ help_tip('input-ep-provider', 'Pick the app sending the data (like Stripe or GitHub) so DeadHook knows how to check it is real.') }}
+                                {{ t('endpoints.create.provider_label') }}
+                                {{ help_tip('input-ep-provider', t('endpoints.help.ep_provider')) }}
                             </label>
                             <select id="ep-provider" class="dh-input">
-                                <option value="generic">GENERIC WEBHOOK</option>
-                                <option value="stripe">STRIPE</option>
-                                <option value="shopify">SHOPIFY</option>
-                                <option value="github">GITHUB</option>
-                                <option value="twilio">TWILIO</option>
+                                <option value="generic">{{ t('endpoints.create.provider_generic') }}</option>
+                                <option value="stripe">{{ t('endpoints.create.provider_stripe') }}</option>
+                                <option value="shopify">{{ t('endpoints.create.provider_shopify') }}</option>
+                                <option value="github">{{ t('endpoints.create.provider_github') }}</option>
+                                <option value="twilio">{{ t('endpoints.create.provider_twilio') }}</option>
                             </select>
                         </div>
                     </div>
@@ -80,52 +80,52 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label for="ep-target" class="dh-label">
-                                [DOWNSTREAM TARGET URL]
-                                {{ help_tip('input-ep-target', 'The public web address of your app where DeadHook sends the messages. Local private links are blocked.') }}
+                                {{ t('endpoints.create.target_label') }}
+                                {{ help_tip('input-ep-target', t('endpoints.help.ep_target')) }}
                             </label>
-                            <input type="url" id="ep-target" required placeholder="https://api.myhoodiestore.com/webhooks/stripe" class="dh-input">
+                            <input type="url" id="ep-target" required placeholder="{{ t('endpoints.create.target_placeholder') }}" class="dh-input">
                         </div>
                         <div>
                             <label for="ep-provider-secret" class="dh-label">
-                                [PROVIDER SIGNING SECRET]
-                                {{ help_tip('input-ep-provider-secret', 'The secret password from your sender app so DeadHook can prove messages are not fake. Saved encrypted.') }}
+                                {{ t('endpoints.create.provider_secret_label') }}
+                                {{ help_tip('input-ep-provider-secret', t('endpoints.help.ep_provider_secret')) }}
                             </label>
-                            <input type="password" id="ep-provider-secret" placeholder="whsec_... (optional, encrypted at rest)" class="dh-input">
+                            <input type="password" id="ep-provider-secret" placeholder="{{ t('endpoints.create.provider_secret_placeholder') }}" class="dh-input">
                         </div>
                     </div>
 
                     <!-- Collapsible Section 1: Delivery & Rate-Limit Policy -->
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
-                            <span>[POLICY // DELIVERY &amp; RATE LIMIT] <span class="text-slate-400 font-normal">(defaults: 5 retries · 10s · 60 req/min · burst 10)</span></span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                            <span class="min-w-0">{{ t('endpoints.create.policy_summary') }} <span class="text-slate-400 font-normal">{{ t('endpoints.create.policy_defaults') }}</span></span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
                         </summary>
                         <div class="dh-collapse-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                             <div>
                                 <label for="ep-retries" class="dh-label">
-                                    [MAX RETRIES]
-                                    {{ help_tip('input-ep-retries', 'How many times (0-20) to try sending again if your app fails before giving up and saving it for later.') }}
+                                    {{ t('endpoints.create.retries_label') }}
+                                    {{ help_tip('input-ep-retries', t('endpoints.help.ep_retries')) }}
                                 </label>
                                 <input type="number" id="ep-retries" value="5" min="0" max="20" class="dh-input">
                             </div>
                             <div>
                                 <label for="ep-timeout" class="dh-label">
-                                    [TIMEOUT (SEC)]
-                                    {{ help_tip('input-ep-timeout', 'How many seconds (1-120) DeadHook waits for your app to reply before calling it a failed try.') }}
+                                    {{ t('endpoints.create.timeout_label') }}
+                                    {{ help_tip('input-ep-timeout', t('endpoints.help.ep_timeout')) }}
                                 </label>
                                 <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="dh-input">
                             </div>
                             <div>
                                 <label for="ep-rate-limit" class="dh-label">
-                                    [RATE LIMIT (/MIN)]
-                                    {{ help_tip('input-ep-rate-limit', 'The max number of messages per minute DeadHook can send to your app so it does not get overloaded.') }}
+                                    {{ t('endpoints.create.rate_limit_label') }}
+                                    {{ help_tip('input-ep-rate-limit', t('endpoints.help.ep_rate_limit')) }}
                                 </label>
                                 <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="dh-input">
                             </div>
                             <div>
                                 <label for="ep-burst" class="dh-label">
-                                    [BURST CAPACITY]
-                                    {{ help_tip('input-ep-burst', 'How many messages can be sent all at once in a quick spike before the speed limit slows them down.') }}
+                                    {{ t('endpoints.create.burst_label') }}
+                                    {{ help_tip('input-ep-burst', t('endpoints.help.ep_burst')) }}
                                 </label>
                                 <input type="number" id="ep-burst" value="10" min="1" max="1000" class="dh-input">
                             </div>
@@ -135,53 +135,53 @@
                     <!-- Collapsible Section 2: Event Filtering & Retention Policy -->
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
-                            <span>[FILTER &amp; RETENTION] <span class="text-slate-400 font-normal">({% if user.plan == 'free' %}Free: {{ free_delivered_days }}d delivered · {{ free_dlq_days }}d DLQ{% else %}defaults: {{ pro_delivered_days }}d delivered · {{ pro_dlq_days }}d DLQ{% endif %})</span></span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                            <span class="min-w-0">{{ t('endpoints.create.filter_retention_summary') }} <span class="text-slate-400 font-normal">{% if user.plan == 'free' %}{{ t('endpoints.create.retention_summary_free', delivered_days=free_delivered_days, dlq_days=free_dlq_days) }}{% else %}{{ t('endpoints.create.retention_summary_pro', delivered_days=pro_delivered_days, dlq_days=pro_dlq_days) }}{% endif %}</span></span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
                                     <label for="ep-filter-include" class="dh-label">
-                                        [INCLUDE PATTERNS]
-                                        {{ help_tip('input-ep-filter-include', 'Only send events matching these names (use * as a wildcard). Everything else gets skipped.') }}
+                                        {{ t('endpoints.create.filter_include_label') }}
+                                        {{ help_tip('input-ep-filter-include', t('endpoints.help.ep_filter_include')) }}
                                     </label>
-                                    <input type="text" id="ep-filter-include" placeholder="e.g. payment_intent.*, orders/create" class="dh-input">
+                                    <input type="text" id="ep-filter-include" placeholder="{{ t('endpoints.create.filter_include_placeholder') }}" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-filter-exclude" class="dh-label">
-                                        [EXCLUDE PATTERNS]
-                                        {{ help_tip('input-ep-filter-exclude', 'Never send events matching these names (use * as a wildcard). This beats the Include list.') }}
+                                        {{ t('endpoints.create.filter_exclude_label') }}
+                                        {{ help_tip('input-ep-filter-exclude', t('endpoints.help.ep_filter_exclude')) }}
                                     </label>
-                                    <input type="text" id="ep-filter-exclude" placeholder="e.g. charge.updated, ping" class="dh-input">
+                                    <input type="text" id="ep-filter-exclude" placeholder="{{ t('endpoints.create.filter_exclude_placeholder') }}" class="dh-input">
                                 </div>
                             </div>
 
                             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
                                 <div>
                                     <label for="ep-retention-delivered" class="dh-label">
-                                        [DELIVERED DAYS]
-                                        {{ help_tip('input-ep-retention-delivered', 'How many days to keep successfully sent messages before DeadHook deletes them.') }}
+                                        {{ t('endpoints.create.retention_delivered_label') }}
+                                        {{ help_tip('input-ep-retention-delivered', t('endpoints.help.ep_retention_delivered')) }}
                                     </label>
                                     <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else 3650 }}" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-retention-dead-letter" class="dh-label">
-                                        [DLQ DAYS]
-                                        {{ help_tip('input-ep-retention-dead-letter', 'How many days to keep messages that failed all retries before DeadHook deletes them.') }}
+                                        {{ t('endpoints.create.retention_dlq_label') }}
+                                        {{ help_tip('input-ep-retention-dead-letter', t('endpoints.help.ep_retention_dlq')) }}
                                     </label>
                                     <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else 3650 }}" class="dh-input">
                                 </div>
                                 <div class="sm:col-span-2">
                                     <label for="ep-archive-storage" class="dh-check-row">
                                         <input type="checkbox" id="ep-archive-storage" checked class="dh-checkbox">
-                                        <span>Export to encrypted JSONL archive prior to deletion</span>
-                                        {{ help_tip('input-ep-archive-storage', 'Save old messages into a locked backup file before deleting them (Pro plan only).') }}
+                                        <span>{{ t('endpoints.create.archive_storage_label') }}</span>
+                                        {{ help_tip('input-ep-archive-storage', t('endpoints.help.ep_archive_storage')) }}
                                     </label>
                                 </div>
                             </div>
                             {% if user.plan == 'free' %}
                             <p class="font-mono text-xs text-amber-300">
-                                Free tier caps retention at {{ free_delivered_days }}d (delivered) and {{ free_dlq_days }}d (DLQ). Upgrade to Pro for up to 3,650 days.
+                                {{ t('endpoints.create.free_retention_note', delivered_days=free_delivered_days, dlq_days=free_dlq_days, max_days=format_number(3650)) }}
                             </p>
                             {% endif %}
                         </div>
@@ -190,14 +190,14 @@
                     <!-- Collapsible Section 3: Outbound Headers, Transformations & Egress Proxy -->
                     <details id="ep-advanced-security-details" class="dh-collapse group">
                         <summary class="dh-collapse-head">
-                            <span>[OUTBOUND // HEADERS, TRANSFORMS &amp; PROXY]</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                            <span class="min-w-0">{{ t('endpoints.create.outbound_summary') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <div>
                                 <label for="ep-custom-headers" class="dh-label">
-                                    [CUSTOM HEADERS (JSON OBJECT)]
-                                    {{ help_tip('input-ep-custom-headers', 'Extra info (like an API key) added to every message sent to your app. Saved encrypted.') }}
+                                    {{ t('endpoints.create.custom_headers_label') }}
+                                    {{ help_tip('input-ep-custom-headers', t('endpoints.help.ep_custom_headers')) }}
                                 </label>
                                 <textarea id="ep-custom-headers" rows="2" aria-describedby="ep-custom-headers-err" placeholder='{"Authorization": "Bearer your_secret_token"}' class="dh-input"></textarea>
                                 <p id="ep-custom-headers-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
@@ -205,8 +205,8 @@
 
                             <div>
                                 <label for="ep-transform-rules" class="dh-label">
-                                    [TRANSFORMATION RULES (JSON ARRAY)]
-                                    {{ help_tip('input-ep-transform-rules', 'Rules to edit the message before sending it—like hiding private data, renaming fields, or removing them.') }}
+                                    {{ t('endpoints.create.transform_rules_label') }}
+                                    {{ help_tip('input-ep-transform-rules', t('endpoints.help.ep_transform_rules')) }}
                                 </label>
                                 <textarea id="ep-transform-rules" rows="2" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="dh-input"></textarea>
                                 <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
@@ -214,10 +214,10 @@
 
                             <div>
                                 <label for="ep-egress-proxy" class="dh-label">
-                                    [STATIC EGRESS PROXY URL]
-                                    {{ help_tip('input-ep-egress-proxy', 'Send messages through another middleman server first (useful for fixed IP allowlists). Saved encrypted.') }}
+                                    {{ t('endpoints.create.egress_proxy_label') }}
+                                    {{ help_tip('input-ep-egress-proxy', t('endpoints.help.ep_egress_proxy')) }}
                                 </label>
-                                <input type="url" id="ep-egress-proxy" placeholder="http://proxy-user:password@egress-proxy.internal:8080" class="dh-input">
+                                <input type="url" id="ep-egress-proxy" placeholder="{{ t('endpoints.create.egress_proxy_placeholder') }}" class="dh-input">
                             </div>
                         </div>
                     </details>
@@ -225,28 +225,28 @@
                     <!-- Collapsible Section 4: Mutual TLS (mTLS) with Pre-Flight Validator -->
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
-                            <span>[MTLS // CLIENT X.509 CERTIFICATE]</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                            <span class="min-w-0">{{ t('endpoints.create.mtls_summary') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <label for="ep-mtls-enabled" class="dh-check-row">
                                 <input type="checkbox" id="ep-mtls-enabled" class="dh-checkbox">
-                                <span>Enable Mutual TLS (mTLS) client certificate presentation</span>
-                                {{ help_tip('input-ep-mtls', 'Show a special digital ID card (certificate) to your server so it knows the request came from DeadHook.') }}
+                                <span>{{ t('endpoints.create.mtls_enabled_label') }}</span>
+                                {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_enabled')) }}
                             </label>
 
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
                                     <label for="ep-mtls-cert" class="dh-label">
-                                        [CLIENT CERTIFICATE PEM]
-                                        {{ help_tip('input-ep-mtls', 'Paste the public ID certificate from your server here so DeadHook can show who it is.') }}
+                                        {{ t('endpoints.create.mtls_cert_label') }}
+                                        {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_cert')) }}
                                     </label>
                                     <textarea id="ep-mtls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
                                 </div>
                                 <div>
                                     <label for="ep-mtls-key" class="dh-label">
-                                        [CLIENT PRIVATE KEY PEM (ENCRYPTED)]
-                                        {{ help_tip('input-ep-mtls', 'Paste the matching secret key for your certificate here. DeadHook locks and saves it encrypted.') }}
+                                        {{ t('endpoints.create.mtls_key_label') }}
+                                        {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_key')) }}
                                     </label>
                                     <textarea id="ep-mtls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="dh-input"></textarea>
                                 </div>
@@ -254,15 +254,15 @@
 
                             <div>
                                 <label for="ep-mtls-ca" class="dh-label">
-                                    [CUSTOM CA BUNDLE PEM (OPTIONAL)]
-                                    {{ help_tip('input-ep-mtls', 'Optional trusted root certificate if your server uses its own private security certificate.') }}
+                                    {{ t('endpoints.create.mtls_ca_label') }}
+                                    {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_ca')) }}
                                 </label>
                                 <textarea id="ep-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
                             </div>
 
                             <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
                                 <button type="button" data-action="validate-mtls" data-cert-id="ep-mtls-cert" data-key-id="ep-mtls-key" data-ca-id="ep-mtls-ca" data-result-id="ep-mtls-validate-result" class="dh-btn-ghost dh-touch">
-                                    [VALIDATE CERT/KEY PAIR]
+                                    {{ t('endpoints.create.validate_mtls_btn') }}
                                 </button>
                                 <div id="ep-mtls-validate-result" class="font-mono text-xs"></div>
                             </div>
@@ -272,51 +272,51 @@
                     <!-- Collapsible Section 5: Inbound Deduplication & Idempotency -->
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
-                            <span>[DEDUP // IDEMPOTENCY WINDOW]</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                            <span class="min-w-0">{{ t('endpoints.create.dedup_summary') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <label for="ep-dedup-enabled" class="dh-check-row">
                                 <input type="checkbox" id="ep-dedup-enabled" class="dh-checkbox">
-                                <span>Enable inbound webhook deduplication within sliding window</span>
-                                {{ help_tip('input-ep-dedup', 'Stop the same message from being handled twice if the sender sends a repeat within your chosen time.') }}
+                                <span>{{ t('endpoints.create.dedup_enabled_label') }}</span>
+                                {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_enabled')) }}
                             </label>
 
                             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                 <div>
                                     <label for="ep-dedup-window" class="dh-label">
-                                        [SLIDING WINDOW (SEC)]
-                                        {{ help_tip('input-ep-dedup', 'How many seconds (1-86400) DeadHook remembers a message ID so repeats get blocked.') }}
+                                        {{ t('endpoints.create.dedup_window_label') }}
+                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_window')) }}
                                     </label>
                                     <input type="number" id="ep-dedup-window" value="300" min="1" max="86400" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-dedup-header" class="dh-label">
-                                        [IDEMPOTENCY HEADER]
-                                        {{ help_tip('input-ep-dedup', 'The name of the message header that holds a unique ID for each event (like Idempotency-Key).') }}
+                                        {{ t('endpoints.create.dedup_header_label') }}
+                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_header')) }}
                                     </label>
-                                    <input type="text" id="ep-dedup-header" placeholder="e.g. Idempotency-Key" class="dh-input">
+                                    <input type="text" id="ep-dedup-header" placeholder="{{ t('endpoints.create.dedup_header_placeholder') }}" class="dh-input">
                                 </div>
                                 <div class="sm:col-span-2 lg:col-span-1">
                                     <label for="ep-dedup-json-path" class="dh-label">
-                                        [JSON KEY PATH]
-                                        {{ help_tip('input-ep-dedup', 'Where inside the JSON message to look for a unique ID (like data.object.id) to spot repeats.') }}
+                                        {{ t('endpoints.create.dedup_json_path_label') }}
+                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_json_path')) }}
                                     </label>
-                                    <input type="text" id="ep-dedup-json-path" placeholder="e.g. data.object.id" class="dh-input">
+                                    <input type="text" id="ep-dedup-json-path" placeholder="{{ t('endpoints.create.dedup_json_path_placeholder') }}" class="dh-input">
                                 </div>
                             </div>
 
                             <label for="ep-dedup-payload-hash" class="dh-check-row">
                                 <input type="checkbox" id="ep-dedup-payload-hash" class="dh-checkbox">
-                                <span>Fallback to SHA-256 payload digest when no header or JSON key matches</span>
-                                {{ help_tip('input-ep-dedup', 'If there is no ID header or JSON field, make a digital fingerprint of the whole message to spot repeats.') }}
+                                <span>{{ t('endpoints.create.dedup_payload_hash_label') }}</span>
+                                {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_payload_hash')) }}
                             </label>
                         </div>
                     </details>
 
                     <div class="pt-2 flex justify-end">
                         <button type="submit" class="dh-btn-primary dh-touch">
-                            [+ CREATE ENDPOINT]
+                            {{ t('endpoints.create.submit_btn') }}
                         </button>
                     </div>
                 </form>
@@ -326,8 +326,8 @@
         <!-- Existing Endpoints List -->
         <div class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden">
             <div class="dh-hud-frame-head flex-wrap">
-                <span class="dh-hud-frame-title">[CONFIGURED // INGRESS ENDPOINTS]</span>
-                <span class="dh-hud-frame-status tabular-nums">{{ endpoints|length }} TOTAL</span>
+                <span class="dh-hud-frame-title">{{ t('endpoints.list.frame_title') }}</span>
+                <span class="dh-hud-frame-status tabular-nums">{{ t('endpoints.list.total_status', count=format_number(endpoints|length)) }}</span>
             </div>
 
             <div class="divide-y divide-white/10">
@@ -340,85 +340,85 @@
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="text-base font-bold text-white">{{ ep.name }}</span>
                                 {{ provider_badge(ep.provider, show_label=True) }}
-                                {{ telemetry_badge('ACTIVE' if ep.is_active else 'INACTIVE', 'cyan' if ep.is_active else 'muted') }}
+                                {{ telemetry_badge(t('endpoints.list.status_active') if ep.is_active else t('endpoints.list.status_inactive'), 'cyan' if ep.is_active else 'muted') }}
 
                                 {% set cb = endpoint_circuit_status.get(ep.id) if endpoint_circuit_status else None %}
                                 {% if cb %}
                                     {% if cb.state == 'open' %}
-                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--crimson" title="Circuit breaker OPEN">
-                                        CIRCUIT: OPEN ({{ cb.cooldown_remaining_sec }}s)
+                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--crimson" title="{{ t('endpoints.list.circuit_open_title') }}">
+                                        {{ t('endpoints.list.circuit_open', seconds=cb.cooldown_remaining_sec) }}
                                     </span>
                                     <button type="button" data-action="reset-circuit" data-ep-id="{{ ep.id }}" class="dh-btn-crimson dh-btn-micro dh-touch">
-                                        [RESET CIRCUIT]
+                                        {{ t('endpoints.list.reset_circuit_btn') }}
                                     </button>
                                     {% elif cb.state == 'half_open' %}
-                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--amber" title="Trial probe in flight">
-                                        CIRCUIT: PROBING
+                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--amber" title="{{ t('endpoints.list.circuit_probing_title') }}">
+                                        {{ t('endpoints.list.circuit_probing') }}
                                     </span>
                                     {% else %}
-                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--cyan" title="Circuit breaker normal">
-                                        CIRCUIT: CLOSED
+                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--cyan" title="{{ t('endpoints.list.circuit_closed_title') }}">
+                                        {{ t('endpoints.list.circuit_closed') }}
                                     </span>
                                     {% endif %}
                                 {% else %}
-                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--muted">CIRCUIT: --</span>
+                                    <span id="circuit-badge-{{ ep.id }}" class="dh-badge dh-badge--muted">{{ t('endpoints.list.circuit_unknown') }}</span>
                                 {% endif %}
 
-                                <span id="flapping-badge-{{ ep.id }}" class="dh-badge dh-badge--amber" {% if not (cb and cb.is_flapping) %}hidden{% endif %}>[FLAPPING]</span>
+                                <span id="flapping-badge-{{ ep.id }}" class="dh-badge dh-badge--amber" {% if not (cb and cb.is_flapping) %}hidden{% endif %}>{{ t('endpoints.list.flapping_badge') }}</span>
 
                                 {% set sla = endpoint_latency_status.get(ep.id) if endpoint_latency_status else None %}
                                 {% if sla and sla.state == 'breaching' %}
-                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--amber tabular-nums" title="Rolling P50 / P95 latency SLA">SLA BREACHING: P50 {{ sla.p50_ms | round(0, 'common') | int }} / P95 {{ sla.p95_ms | round(0, 'common') | int }} MS</span>
+                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--amber dh-badge--wrap tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('endpoints.list.sla_breaching', p50=sla.p50_ms | round(0, 'common') | int, p95=sla.p95_ms | round(0, 'common') | int) }}</span>
                                 {% elif sla and sla.state == 'healthy' %}
-                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--cyan tabular-nums" title="Rolling P50 / P95 latency SLA">SLA NOMINAL: P50 {{ sla.p50_ms | round(0, 'common') | int }} / P95 {{ sla.p95_ms | round(0, 'common') | int }} MS</span>
+                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--cyan dh-badge--wrap tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('endpoints.list.sla_nominal', p50=sla.p50_ms | round(0, 'common') | int, p95=sla.p95_ms | round(0, 'common') | int) }}</span>
                                 {% else %}
-                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--muted tabular-nums" title="Rolling P50 / P95 latency SLA">SLA: NO SAMPLES</span>
+                                <span id="latency-sla-{{ ep.id }}" class="dh-badge dh-badge--muted tabular-nums" title="{{ t('endpoints.list.sla_title') }}">{{ t('endpoints.list.sla_no_samples') }}</span>
                                 {% endif %}
 
                                 {% if tunnel_manager and tunnel_manager.has_active_forwarder(ep.id) %}
-                                <span class="dh-badge dh-badge--cyan">[TUNNEL ACTIVE]</span>
+                                <span class="dh-badge dh-badge--cyan">{{ t('endpoints.list.tunnel_active') }}</span>
                                 {% endif %}
                                 {% if ep.mtls_enabled %}
-                                <span class="dh-badge dh-badge--violet">[mTLS ACTIVE]</span>
+                                <span class="dh-badge dh-badge--violet">{{ t('endpoints.list.mtls_active') }}</span>
                                 {% endif %}
                                 {% if ep.deduplication_enabled %}
-                                <span class="dh-badge dh-badge--cyan">[DEDUP {{ ep.deduplication_window_sec }}S]</span>
+                                <span class="dh-badge dh-badge--cyan">{{ t('endpoints.list.dedup_badge', seconds=ep.deduplication_window_sec) }}</span>
                                 {% endif %}
                                 {% if schema_drift_counts is defined and schema_drift_counts.get(ep.id) %}
-                                <span class="dh-badge dh-badge--amber">[SCHEMA DRIFT: {{ schema_drift_counts[ep.id] }}]</span>
+                                <span class="dh-badge dh-badge--amber">{{ t('endpoints.list.schema_drift_badge', count=format_number(schema_drift_counts[ep.id])) }}</span>
                                 {% endif %}
                             </div>
 
                             <div class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                <span class="break-all">TARGET: <span class="text-cyan-300">{{ ep.target_url }}</span></span>
-                                <span>RATE: <span class="text-slate-200">{{ ep.rate_limit_per_minute }}/min</span></span>
-                                <span>BURST: <span class="text-slate-200">{{ ep.rate_limit_burst }}</span></span>
-                                <span>RETENTION: <span class="text-slate-200">{{ eff_del }}d / {{ eff_dlq }}d DLQ</span></span>
+                                <span class="break-all">{{ t('endpoints.list.meta_target') }} <span class="text-cyan-300">{{ ep.target_url }}</span></span>
+                                <span>{{ t('endpoints.list.meta_rate') }} <span class="text-slate-200">{{ t('endpoints.list.meta_rate_val', limit=format_number(ep.rate_limit_per_minute)) }}</span></span>
+                                <span>{{ t('endpoints.list.meta_burst') }} <span class="text-slate-200">{{ format_number(ep.rate_limit_burst) }}</span></span>
+                                <span>{{ t('endpoints.list.meta_retention') }} <span class="text-slate-200">{{ t('endpoints.list.meta_retention_val', delivered=eff_del, dlq=eff_dlq) }}</span></span>
                                 {% if ep.archive_cold_storage != False %}
-                                <span class="text-purple-300">[JSONL ARCHIVE]</span>
+                                <span class="text-purple-300">{{ t('endpoints.list.meta_jsonl_archive') }}</span>
                                 {% endif %}
                             </div>
 
                             {% if ep.filter_events_include or ep.filter_events_exclude %}
                             <div class="flex flex-wrap items-center gap-2 text-xs">
                                 {% if ep.filter_events_include %}
-                                <span class="dh-badge dh-badge--cyan">ALLOW: {{ ep.filter_events_include }}</span>
+                                <span class="dh-badge dh-badge--cyan dh-badge--wrap">{{ t('endpoints.list.badge_allow', patterns=ep.filter_events_include) }}</span>
                                 {% endif %}
                                 {% if ep.filter_events_exclude %}
-                                <span class="dh-badge dh-badge--crimson">DROP: {{ ep.filter_events_exclude }}</span>
+                                <span class="dh-badge dh-badge--crimson dh-badge--wrap">{{ t('endpoints.list.badge_drop', patterns=ep.filter_events_exclude) }}</span>
                                 {% endif %}
                             </div>
                             {% endif %}
 
                             {% if ep.custom_headers %}
                             <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                                <span class="dh-badge dh-badge--amber">AUTH HEADERS: {{ ep.custom_headers.keys() | join(', ') }}</span>
+                                <span class="dh-badge dh-badge--amber dh-badge--wrap">{{ t('endpoints.list.badge_auth_headers', headers=ep.custom_headers.keys() | join(', ')) }}</span>
                             </div>
                             {% endif %}
 
                             {% if ep.parsed_transformation_rules %}
                             <div class="flex flex-wrap items-center gap-1.5 text-xs">
-                                <span class="dh-badge dh-badge--violet">TRANSFORMS: {{ ep.parsed_transformation_rules | length }} RULES</span>
+                                <span class="dh-badge dh-badge--violet">{{ tn('endpoints.list.badge_transforms', ep.parsed_transformation_rules | length, count=format_number(ep.parsed_transformation_rules | length)) }}</span>
                             </div>
                             {% endif %}
 
@@ -426,14 +426,14 @@
                             {% if ep.destinations %}
                             <div class="pt-2 space-y-2">
                                 <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">
-                                    [FAN-OUT TARGETS // {{ ep.destinations | length }}]
+                                    {{ t('endpoints.list.fanout_heading', count=format_number(ep.destinations | length)) }}
                                 </div>
                                 <div class="flex flex-wrap gap-2">
                                     {% for d in ep.destinations %}
                                     <div class="px-2.5 py-1.5 bg-[#02050a] border border-white/10 font-mono text-xs flex flex-wrap items-center gap-2 min-w-0 max-w-full">
                                         <span class="text-cyan-300 font-semibold">{{ d.name }}</span>
                                         <span class="text-slate-400 truncate max-w-full sm:max-w-[220px]" title="{{ d.target_url }}">{{ d.target_url }}</span>
-                                        {{ telemetry_badge('ACTIVE' if d.is_active else 'PAUSED', 'cyan' if d.is_active else 'muted') }}
+                                        {{ telemetry_badge(t('endpoints.list.dest_active') if d.is_active else t('endpoints.list.dest_paused'), 'cyan' if d.is_active else 'muted') }}
                                         {% if d.mtls_enabled %}
                                         <span class="dh-badge dh-badge--violet">mTLS</span>
                                         {% endif %}
@@ -443,16 +443,16 @@
                                             data-dest-id="{{ d.id }}"
                                             data-next-active="{{ 'false' if d.is_active else 'true' }}"
                                             class="dh-btn-ghost dh-btn-micro dh-touch">
-                                            {{ "[PAUSE]" if d.is_active else "[RESUME]" }}
+                                            {{ t('endpoints.list.dest_pause_btn') if d.is_active else t('endpoints.list.dest_resume_btn') }}
                                         </button>
                                         <button type="button"
                                             data-action="delete-dest"
                                             data-ep-id="{{ ep.id }}"
                                             data-dest-id="{{ d.id }}"
                                             data-dest-name="{{ d.name }}"
-                                            aria-label="Delete destination {{ d.name }}"
+                                            aria-label="{{ t('endpoints.list.dest_delete_aria', name=d.name) }}"
                                             class="dh-btn-crimson dh-btn-micro dh-touch">
-                                            [REMOVE]
+                                            {{ t('endpoints.list.dest_remove_btn') }}
                                         </button>
                                     </div>
                                     {% endfor %}
@@ -469,28 +469,28 @@
                                 data-ep-slug="{{ ep.slug }}"
                                 data-ep-rules='{{ ep.transformation_rules | tojson if ep.transformation_rules else "null" }}'
                                 class="dh-btn-ghost dh-btn-micro dh-touch">
-                                [TRANSFORM]
+                                {{ t('endpoints.list.btn_transform') }}
                             </button>
                             <button type="button"
                                 data-action="open-schema"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
                                 class="dh-btn-amber dh-btn-micro dh-touch">
-                                [SCHEMA]
+                                {{ t('endpoints.list.btn_schema') }}
                             </button>
                             <button type="button"
                                 data-action="open-add-dest"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
                                 class="dh-btn-primary dh-btn-micro dh-touch">
-                                [+ TARGET]
+                                {{ t('endpoints.list.btn_add_target') }}
                             </button>
                             <button type="button"
                                 data-action="rotate-signing-secret"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
                                 class="dh-btn-amber dh-btn-micro dh-touch">
-                                [ROTATE SIGNING SECRET]
+                                {{ t('endpoints.list.btn_rotate_secret') }}
                             </button>
                             <button type="button"
                                 data-action="open-delete-ep"
@@ -499,7 +499,7 @@
                                 data-ep-slug="{{ ep.slug }}"
                                 data-ep-events="{{ endpoint_event_counts.get(ep.id, 0) if endpoint_event_counts is defined else 0 }}"
                                 class="dh-btn-crimson dh-btn-micro dh-touch">
-                                [DELETE]
+                                {{ t('endpoints.list.btn_delete') }}
                             </button>
                         </div>
                     </div>
@@ -507,32 +507,30 @@
                     <!-- Webhook Ingest URLs -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div class="bg-[#02050a] p-3 border border-white/10 space-y-1 min-w-0">
-                            <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">[SECRET INGEST URL (RECOMMENDED)]</div>
+                            <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.secret_url_label') }}</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 {# Secret ingest URL masking:
                                    The server sends only the masked URL, never the full one.
                                    The data-masked attribute holds the masked text.
                                    The data-revealed attribute tracks the state.
-                                   The script at the end of this file fetches the full URL on
-                                   the first reveal or copy. This keeps the secret out of the
-                                   initial page DOM. #}
+                                   The page script fetches the full URL on the first reveal or copy. #}
                                 {% set masked_ingest = endpoint_masked_ingest_urls[ep.id] if endpoint_masked_ingest_urls is defined and ep.id in endpoint_masked_ingest_urls else (base_url ~ '/wh/••••••••') %}
                                 <code id="secret-url-{{ ep.id }}"
                                       data-masked="{{ masked_ingest }}"
                                       data-revealed="false"
                                       class="font-mono text-cyan-300 truncate min-w-0 flex-1">{{ masked_ingest }}</code>
                                 <div class="flex items-center gap-1.5 shrink-0">
-                                    <button type="button" data-secret-url-toggle="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">[REVEAL]</button>
-                                    <button type="button" data-secret-url-copy="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY]</button>
+                                    <button type="button" data-secret-url-toggle="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.list.btn_reveal') }}</button>
+                                    <button type="button" data-secret-url-copy="{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.list.btn_copy') }}</button>
                                 </div>
                             </div>
                         </div>
 
                         <div class="bg-[#02050a] p-3 border border-white/10 space-y-1 min-w-0">
-                            <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">[FRIENDLY SLUG URL]</div>
+                            <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.friendly_url_label') }}</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 <code class="font-mono text-purple-300 truncate min-w-0 flex-1">{{ base_url }}/wh/{{ ep.slug }}</code>
-                                <button type="button" data-action="copy-text" data-copy-text="{{ base_url }}/wh/{{ ep.slug }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-action="copy-text" data-copy-text="{{ base_url }}/wh/{{ ep.slug }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.list.btn_copy') }}</button>
                             </div>
                         </div>
                     </div>
@@ -541,18 +539,18 @@
                     <div class="bg-[#02050a] p-3 border border-white/10 space-y-2 text-xs">
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div class="flex items-center gap-2 overflow-hidden">
-                                <span class="font-mono text-cyan-300 font-semibold shrink-0">[CLI TUNNEL]</span>
+                                <span class="font-mono text-cyan-300 font-semibold shrink-0">{{ t('endpoints.list.cli_tunnel_label') }}</span>
                                 <code id="cli-cmd-{{ ep.id }}" class="text-slate-300 font-mono truncate">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook -s {{ base_url }} -k &lt;YOUR_API_KEY&gt;</code>
                             </div>
                             <button type="button" data-action="copy-el-text" data-target-id="cli-cmd-{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0 self-end sm:self-center">
-                                [COPY CMD]
+                                {{ t('endpoints.list.btn_copy_cmd') }}
                             </button>
                         </div>
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/5 text-slate-400">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <label for="cli-target-{{ ep.id }}" class="font-mono text-[11px] text-slate-400">
-                                    LOCAL TARGET:
-                                    {{ help_tip('section-4', 'The local web address on your computer where the DeadHook CLI tool will forward test webhooks.') }}
+                                    {{ t('endpoints.list.cli_local_target') }}
+                                    {{ help_tip('section-4', t('endpoints.help.cli_target')) }}
                                 </label>
                                 <input id="cli-target-{{ ep.id }}" type="url" value="http://localhost:3000/webhook"
                                     data-cli-target-input="true"
@@ -561,13 +559,13 @@
                                     data-base-url="{{ base_url }}"
                                     class="dh-input dh-input--compact sm:w-64">
                             </div>
-                            <a href="#api-keys" class="font-mono text-xs text-cyan-300 hover:underline">[GENERATE API KEY ↓]</a>
+                            <a href="#api-keys" class="font-mono text-xs text-cyan-300 hover:underline">{{ t('endpoints.list.btn_generate_key_link') }}</a>
                         </div>
                     </div>
                 </article>
                 {% else %}
                 <div class="p-10 text-center font-mono text-xs text-slate-400">
-                    No endpoints configured yet. Use the registration module above to create your first endpoint.
+                    {{ t('endpoints.list.empty') }}
                 </div>
                 {% endfor %}
             </div>
@@ -577,13 +575,13 @@
     <!-- Section 02: Developer API Keys -->
     <section id="api-keys" class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden scroll-mt-32">
         <div class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">[02 // DEVELOPER API KEYS]</span>
+            <span class="dh-hud-frame-title">{{ t('endpoints.keys.frame_title') }}</span>
             <button type="button" data-action="open-create-key" class="dh-btn-primary dh-btn-micro dh-touch">
-                [+ GENERATE API KEY]
+                {{ t('endpoints.keys.btn_generate') }}
             </button>
         </div>
         <div class="px-4 py-2.5 border-b border-white/10 bg-black/40 font-mono text-xs text-slate-400">
-            Authenticate programmatic requests to the DeadHook REST API and CLI WebSocket tunnel.
+            {{ t('endpoints.keys.subtitle', app_name=app_name or 'DeadHook') }}
         </div>
         <div id="api-keys-container" class="divide-y divide-white/10" data-ssr-hydrated="true">
             {% if api_keys %}
@@ -594,22 +592,31 @@
                             <span class="text-sm font-bold text-white">{{ key.name }}</span>
                             <span class="dh-badge dh-badge--violet">{{ key.key_prefix }}</span>
                             <span class="dh-badge {% if key.is_active %}dh-badge--cyan{% else %}dh-badge--crimson{% endif %}">
-                                {% if key.is_active %}ACTIVE{% else %}REVOKED{% endif %}
+                                {% if key.is_active %}{{ t('endpoints.keys.status_active') }}{% else %}{{ t('endpoints.keys.status_revoked') }}{% endif %}
                             </span>
                         </div>
                         <div class="font-mono text-xs text-slate-400 mt-1">
-                            Created: {{ key.created_at.strftime('%m/%d/%Y') if key.created_at else 'unknown' }} {{ key.created_at.strftime('%H:%M:%S') if key.created_at else '' }}{% if key.last_used_at %} // Last used: {{ key.last_used_at.strftime('%H:%M:%S') }}{% else %} // Never used{% endif %}
+                            {% if key.created_at %}
+                            {{ t('endpoints.keys.created_prefix', created='') }}<time datetime="{{ key.created_at.isoformat() }}Z" data-format="datetime">{{ key.created_at.strftime('%Y-%m-%d %H:%M UTC') }}</time>
+                            {% else %}
+                            {{ t('endpoints.keys.created_prefix', created=t('endpoints.keys.unknown_date')) }}
+                            {% endif %}
+                            {% if key.last_used_at %}
+                            {{ t('endpoints.keys.last_used_suffix', time='') }}<time datetime="{{ key.last_used_at.isoformat() }}Z" data-format="time">{{ key.last_used_at.strftime('%H:%M:%S UTC') }}</time>
+                            {% else %}
+                            {{ t('endpoints.keys.never_used_suffix') }}
+                            {% endif %}
                         </div>
                     </div>
                     <div>
                         <button type="button" data-action="revoke-api-key" data-key-id="{{ key.id | urlencode }}" class="dh-btn-crimson dh-btn-micro dh-touch">
-                            [REVOKE]
+                            {{ t('endpoints.keys.btn_revoke') }}
                         </button>
                     </div>
                 </div>
                 {% endfor %}
             {% else %}
-            <div class="p-8 text-center font-mono text-xs text-slate-400">No API keys created yet. Generate one above to access the DeadHook REST API.</div>
+            <div class="p-8 text-center font-mono text-xs text-slate-400">{{ t('endpoints.keys.empty', app_name=app_name or 'DeadHook') }}</div>
             {% endif %}
         </div>
     </section>
@@ -617,34 +624,34 @@
     <!-- Section 03: Retention Sweeper -->
     <section id="sec-retention" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
         <div class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">[03 // RETENTION SWEEPER &amp; COLD ARCHIVE]</span>
-            <span class="dh-badge dh-badge--muted">PLAN: {{ user.plan | upper }}</span>
+            <span class="dh-hud-frame-title">{{ t('endpoints.retention.frame_title') }}</span>
+            <span class="dh-badge dh-badge--muted">{{ t('endpoints.retention.plan_badge', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}</span>
         </div>
         <div class="dh-hud-frame-body flex flex-col md:flex-row md:items-end justify-between gap-4 min-w-0">
             <div class="space-y-2 max-w-2xl min-w-0">
                 <p class="font-mono text-xs text-slate-300 leading-relaxed">
-                    Prune expired delivered, filtered, and dead-lettered events past each endpoint's retention ceiling. Events with cold storage enabled are exported to encrypted JSONL archives before deletion.
+                    {{ t('endpoints.retention.description') }}
                 </p>
                 <div class="flex flex-wrap gap-2">
-                    <span class="dh-badge dh-badge--cyan">{{ 'FREE CAP: 1D DELIVERED / 7D DLQ' if user.plan == 'free' else 'PRO CAP: UP TO 3,650 DAYS' }}</span>
-                    <span class="dh-badge dh-badge--violet">AES-256-GCM JSONL EXPORT</span>
+                    <span class="dh-badge dh-badge--cyan dh-badge--wrap">{{ t('endpoints.retention.free_cap_badge', delivered_days=free_delivered_days | default(1), dlq_days=free_dlq_days | default(7)) if user.plan == 'free' else t('endpoints.retention.pro_cap_badge', max_days=format_number(3650)) }}</span>
+                    <span class="dh-badge dh-badge--violet">{{ t('endpoints.retention.jsonl_export_badge') }}</span>
                 </div>
             </div>
             <div class="flex flex-col sm:flex-row items-stretch sm:items-end gap-2.5 min-w-0 max-w-full md:shrink-0">
-                <div class="min-w-0 w-full sm:w-56 max-w-full">
+                <div class="min-w-0 w-full sm:w-64 max-w-full">
                     <label for="retention-ep-select" class="dh-label">
-                        [SWEEP SCOPE]
-                        {{ help_tip('input-ep-retention-delivered', 'Pick one connection or all connections to clean up expired old messages right now.') }}
+                        {{ t('endpoints.retention.scope_label') }}
+                        {{ help_tip('input-ep-retention-delivered', t('endpoints.help.sweep_scope')) }}
                     </label>
                     <select id="retention-ep-select" class="dh-select w-full max-w-full min-w-0">
-                        <option value="">All endpoints</option>
+                        <option value="">{{ t('endpoints.retention.all_endpoints') }}</option>
                         {% for ep in endpoints %}
                         <option value="{{ ep.id }}">{{ ep.name }} (/wh/{{ ep.slug }})</option>
                         {% endfor %}
                     </select>
                 </div>
                 <button type="button" data-action="run-retention-sweep" class="dh-btn-amber dh-touch shrink-0">
-                    [RUN RETENTION SWEEP]
+                    {{ t('endpoints.retention.btn_run_sweep') }}
                 </button>
             </div>
         </div>
@@ -653,9 +660,9 @@
     <!-- Section 04: Operator Security & 2FA -->
     <section id="sec-security" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
         <div class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">[04 // OPERATOR SECURITY &amp; TOTP 2FA]</span>
+            <span class="dh-hud-frame-title">{{ t('endpoints.security.frame_title') }}</span>
             <span id="twofa-status-badge" class="dh-badge {{ 'dh-badge--cyan' if user.is_totp_enabled else 'dh-badge--amber' }}">
-                {{ '[2FA // ENABLED]' if user.is_totp_enabled else '[2FA // DISABLED]' }}
+                {{ t('endpoints.security.badge_enabled') if user.is_totp_enabled else t('endpoints.security.badge_disabled') }}
             </span>
         </div>
         <div class="dh-hud-frame-body space-y-5">
@@ -663,37 +670,37 @@
             <div id="twofa-disabled-panel" class="space-y-4">
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <p class="font-mono text-xs text-slate-300 max-w-2xl">
-                        Protect console access with RFC 6238 TOTP authenticator codes and 8 single-use recovery PINs.
+                        {{ t('endpoints.security.setup_desc') }}
                     </p>
                     <button id="twofa-init-btn" type="button" data-action="init-2fa" class="dh-btn-primary dh-touch shrink-0">
-                        [INITIATE 2FA SETUP]
+                        {{ t('endpoints.security.btn_init_2fa') }}
                     </button>
                 </div>
 
                 <div id="twofa-setup-stage" hidden class="space-y-4 pt-4 border-t border-white/10">
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div class="min-w-0">
-                            <label for="twofa-secret-display" class="dh-label">[BASE32 SECRET KEY]</label>
+                            <label for="twofa-secret-display" class="dh-label">{{ t('endpoints.security.base32_label') }}</label>
                             <div class="flex items-center gap-2 min-w-0">
                                 <input id="twofa-secret-display" type="text" readonly class="dh-input min-w-0 flex-1 select-all">
-                                <button type="button" data-action="copy-el-value" data-target-id="twofa-secret-display" class="dh-btn-ghost dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-action="copy-el-value" data-target-id="twofa-secret-display" class="dh-btn-ghost dh-touch shrink-0">{{ t('endpoints.modals.btn_copy') }}</button>
                             </div>
                         </div>
                         <div class="min-w-0">
-                            <label for="twofa-uri-display" class="dh-label">[OTPAUTH PROVISIONING URI]</label>
+                            <label for="twofa-uri-display" class="dh-label">{{ t('endpoints.security.otpauth_label') }}</label>
                             <div class="flex items-center gap-2 min-w-0">
                                 <input id="twofa-uri-display" type="text" readonly class="dh-input min-w-0 flex-1 select-all">
-                                <button type="button" data-action="copy-el-value" data-target-id="twofa-uri-display" class="dh-btn-ghost dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-action="copy-el-value" data-target-id="twofa-uri-display" class="dh-btn-ghost dh-touch shrink-0">{{ t('endpoints.modals.btn_copy') }}</button>
                             </div>
                         </div>
                     </div>
 
                     <div class="p-4 border border-amber-500/40 bg-[#02050a] space-y-3">
                         <div class="flex flex-wrap items-center justify-between gap-2">
-                            <span class="font-mono text-xs font-semibold text-amber-300">[RECOVERY BACKUP VAULT // STORE OFFLINE]</span>
-                            <div class="flex items-center gap-2">
-                                <button type="button" data-action="copy-2fa-backup" class="dh-btn-ghost dh-btn-micro dh-touch">[COPY ALL CODES]</button>
-                                <button type="button" data-action="print-2fa-backup" class="dh-btn-ghost dh-btn-micro dh-touch">[PRINT]</button>
+                            <span class="font-mono text-xs font-semibold text-amber-300">{{ t('endpoints.security.backup_vault_title') }}</span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <button type="button" data-action="copy-2fa-backup" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.security.btn_copy_all_codes') }}</button>
+                                <button type="button" data-action="print-2fa-backup" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.security.btn_print') }}</button>
                             </div>
                         </div>
                         <div id="twofa-backup-codes" class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs text-cyan-300"></div>
@@ -702,17 +709,17 @@
                     <form id="twofa-enable-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                         {% if user.hashed_password %}
                         <div>
-                            <label for="twofa-enable-password" class="dh-label">[CURRENT PASSWORD]</label>
+                            <label for="twofa-enable-password" class="dh-label">{{ t('endpoints.security.current_password_label') }}</label>
                             <input id="twofa-enable-password" type="password" required autocomplete="current-password" class="dh-input">
                         </div>
                         {% endif %}
                         <div>
-                            <label for="twofa-enable-code" class="dh-label">[6-DIGIT TOTP CODE]</label>
+                            <label for="twofa-enable-code" class="dh-label">{{ t('endpoints.security.totp_code_label') }}</label>
                             <input id="twofa-enable-code" type="text" required minlength="6" maxlength="6" pattern="^\d{6}$" inputmode="numeric" placeholder="000000" class="dh-input">
                         </div>
                         <div>
                             <button id="twofa-enable-btn" type="submit" class="dh-btn-primary dh-touch w-full">
-                                [ACTIVATE 2FA]
+                                {{ t('endpoints.security.btn_activate_2fa') }}
                             </button>
                         </div>
                     </form>
@@ -721,22 +728,22 @@
             {% else %}
             <div id="twofa-enabled-panel" class="space-y-4">
                 <p class="font-mono text-xs text-cyan-300">
-                    Hardware/app TOTP verification is active on this operator account.
+                    {{ t('endpoints.security.enabled_desc') }}
                 </p>
                 <form id="twofa-disable-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                     {% if user.hashed_password %}
                     <div>
-                        <label for="twofa-disable-password" class="dh-label">[CURRENT PASSWORD]</label>
+                        <label for="twofa-disable-password" class="dh-label">{{ t('endpoints.security.current_password_label') }}</label>
                         <input id="twofa-disable-password" type="password" required autocomplete="current-password" class="dh-input">
                     </div>
                     {% endif %}
                     <div>
-                        <label for="twofa-disable-code" class="dh-label">[6-DIGIT TOTP OR BACKUP PIN]</label>
-                        <input id="twofa-disable-code" type="text" required minlength="6" maxlength="16" placeholder="123456 or xxxx-xxxx" class="dh-input">
+                        <label for="twofa-disable-code" class="dh-label">{{ t('endpoints.security.totp_or_backup_label') }}</label>
+                        <input id="twofa-disable-code" type="text" required minlength="6" maxlength="16" placeholder="{{ t('endpoints.security.totp_or_backup_placeholder') }}" class="dh-input">
                     </div>
                     <div>
                         <button id="twofa-disable-btn" type="submit" class="dh-btn-crimson dh-touch w-full">
-                            [DISABLE 2FA]
+                            {{ t('endpoints.security.btn_disable_2fa') }}
                         </button>
                     </div>
                 </form>
@@ -745,45 +752,45 @@
             {% if github_oauth_enabled or google_oauth_enabled %}
             <div class="pt-5 border-t border-white/[0.08] space-y-3">
                 <div>
-                    <div class="dh-label mb-1">[CONNECTED OAUTH PROVIDERS]</div>
-                    <p class="text-xs text-slate-400">Link an external identity provider to sign in without typing your password.</p>
+                    <div class="dh-label mb-1">{{ t('endpoints.security.oauth_heading') }}</div>
+                    <p class="text-xs text-slate-400">{{ t('endpoints.security.oauth_desc') }}</p>
                 </div>
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {% if github_oauth_enabled %}
-                    <div class="p-3 bg-[#02050a] border border-white/10 flex items-center justify-between gap-3">
+                    <div class="p-3 bg-[#02050a] border border-white/10 flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="font-mono text-xs font-semibold text-white">GITHUB</div>
                             <div class="font-mono text-[11px] text-slate-400 truncate">
-                                {{ linked_oauth_providers.get('github') or 'Not connected' }}
+                                {{ linked_oauth_providers.get('github') or t('endpoints.security.oauth_not_connected') }}
                             </div>
                         </div>
                         {% if 'github' in linked_oauth_providers %}
                             {% if has_password or linked_oauth_providers|length > 1 %}
-                            <button type="button" data-action="unlink-oauth" data-provider="github" class="dh-btn-crimson dh-btn-micro dh-touch shrink-0">[UNLINK]</button>
+                            <button type="button" data-action="unlink-oauth" data-provider="github" class="dh-btn-crimson dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_unlink') }}</button>
                             {% else %}
-                            <span class="dh-badge dh-badge--cyan shrink-0">LINKED</span>
+                            <span class="dh-badge dh-badge--cyan shrink-0">{{ t('endpoints.security.badge_linked') }}</span>
                             {% endif %}
                         {% else %}
-                        <a href="/auth/oauth/github/link" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[LINK GITHUB]</a>
+                        <a href="/auth/oauth/github/link" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_link_github') }}</a>
                         {% endif %}
                     </div>
                     {% endif %}
                     {% if google_oauth_enabled %}
-                    <div class="p-3 bg-[#02050a] border border-white/10 flex items-center justify-between gap-3">
+                    <div class="p-3 bg-[#02050a] border border-white/10 flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="font-mono text-xs font-semibold text-white">GOOGLE</div>
                             <div class="font-mono text-[11px] text-slate-400 truncate">
-                                {{ linked_oauth_providers.get('google') or 'Not connected' }}
+                                {{ linked_oauth_providers.get('google') or t('endpoints.security.oauth_not_connected') }}
                             </div>
                         </div>
                         {% if 'google' in linked_oauth_providers %}
                             {% if has_password or linked_oauth_providers|length > 1 %}
-                            <button type="button" data-action="unlink-oauth" data-provider="google" class="dh-btn-crimson dh-btn-micro dh-touch shrink-0">[UNLINK]</button>
+                            <button type="button" data-action="unlink-oauth" data-provider="google" class="dh-btn-crimson dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_unlink') }}</button>
                             {% else %}
-                            <span class="dh-badge dh-badge--cyan shrink-0">LINKED</span>
+                            <span class="dh-badge dh-badge--cyan shrink-0">{{ t('endpoints.security.badge_linked') }}</span>
                             {% endif %}
                         {% else %}
-                        <a href="/auth/oauth/google/link" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[LINK GOOGLE]</a>
+                        <a href="/auth/oauth/google/link" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_link_google') }}</a>
                         {% endif %}
                     </div>
                     {% endif %}
@@ -793,11 +800,11 @@
             <div class="pt-5 border-t border-white/[0.08] space-y-3">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
-                        <div class="dh-label text-rose-300 mb-1">[DANGER ZONE // ACCOUNT DELETION]</div>
-                        <p class="text-xs text-slate-400">Permanently delete your account, cancel any active Stripe subscription, close tunnels, revoke API keys, and drop all endpoints and webhook history.</p>
+                        <div class="dh-label text-rose-300 mb-1">{{ t('endpoints.security.danger_heading') }}</div>
+                        <p class="text-xs text-slate-400">{{ t('endpoints.security.danger_desc') }}</p>
                     </div>
                     <button type="button" data-action="open-delete-account" class="dh-btn-crimson dh-btn-micro dh-touch shrink-0">
-                        [DELETE ACCOUNT]
+                        {{ t('endpoints.security.btn_delete_account') }}
                     </button>
                 </div>
             </div>
@@ -808,22 +815,22 @@
 <!-- Dialog for One-Time Outbound Signing Secret Reveal -->
 <dialog id="signing-secret-modal" closedby="closerequest" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
-        <span id="signing-secret-title" class="dh-hud-frame-title">[ROTATED // X-DEADHOOK-SIGNATURE SECRET]</span>
-        <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="signing-secret-title" class="dh-hud-frame-title">{{ t('endpoints.modals.signing_secret_title') }}</span>
+        <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <div class="p-3 border border-amber-500/40 bg-amber-950/30 font-mono text-xs text-amber-200">
-            ONE-TIME DISPLAY: Copy this outbound HMAC signing secret for <strong id="rotated-ep-name" class="text-white"></strong> now. Future API reads will mask it.
+            {{ t('endpoints.modals.signing_secret_warning_before') }} <strong id="rotated-ep-name" class="text-white"></strong> {{ t('endpoints.modals.signing_secret_warning_after') }}
         </div>
         <div>
-            <label for="rotated-signing-secret-val" class="dh-label">[NEW SIGNING SECRET]</label>
+            <label for="rotated-signing-secret-val" class="dh-label">{{ t('endpoints.modals.signing_secret_label') }}</label>
             <div class="flex items-center gap-2 min-w-0">
                 <input id="rotated-signing-secret-val" type="text" readonly class="dh-input min-w-0 flex-1 select-all text-cyan-300">
-                <button type="button" data-action="copy-el-value" data-target-id="rotated-signing-secret-val" class="dh-btn-primary dh-touch shrink-0">[COPY]</button>
+                <button type="button" data-action="copy-el-value" data-target-id="rotated-signing-secret-val" class="dh-btn-primary dh-touch shrink-0">{{ t('endpoints.modals.btn_copy') }}</button>
             </div>
         </div>
-        <div class="flex justify-end">
-            <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" class="dh-btn-ghost dh-touch">[DONE]</button>
+        <div class="flex flex-wrap justify-end gap-2">
+            <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_done') }}</button>
         </div>
     </div>
 </dialog>
@@ -831,40 +838,40 @@
 <!-- Dialog for Creating API Key -->
 <dialog id="key-modal" closedby="closerequest" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
-        <span id="key-modal-title" class="dh-hud-frame-title">[API KEY // GENERATE]</span>
-        <button type="button" data-action="close-create-key" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="key-modal-title" class="dh-hud-frame-title">{{ t('endpoints.modals.api_key_title') }}</span>
+        <button type="button" data-action="close-create-key" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <div id="key-create-form-view">
-            <p class="font-mono text-xs text-slate-400 mb-4">Assign a label to track this credential (e.g., CLI Tunnel, CI Pipeline).</p>
+            <p class="font-mono text-xs text-slate-400 mb-4">{{ t('endpoints.modals.api_key_form_desc') }}</p>
             <div class="space-y-3">
                 <div>
                     <label for="new-key-name" class="dh-label">
-                        [KEY NAME]
-                        {{ help_tip('section-4', 'A nickname to help you remember what app or script uses this API key.') }}
+                        {{ t('endpoints.modals.api_key_name_label') }}
+                        {{ help_tip('section-4', t('endpoints.help.api_key_name')) }}
                     </label>
-                    <input type="text" id="new-key-name" placeholder="e.g. Production Pipeline" class="dh-input">
+                    <input type="text" id="new-key-name" placeholder="{{ t('endpoints.modals.api_key_name_placeholder') }}" class="dh-input">
                 </div>
-                <div class="flex justify-end gap-2 pt-2">
-                    <button type="button" data-action="close-create-key" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-                    <button type="button" data-action="submit-create-key" class="dh-btn-primary dh-touch">[GENERATE KEY]</button>
+                <div class="flex flex-wrap justify-end gap-2 pt-2">
+                    <button type="button" data-action="close-create-key" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
+                    <button type="button" data-action="submit-create-key" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.api_key_btn_generate') }}</button>
                 </div>
             </div>
         </div>
 
         <div id="key-revealed-view" class="hidden space-y-4">
             <div class="p-3 bg-amber-950/40 border border-amber-500/40 text-amber-200 font-mono text-xs">
-                ONE-TIME DISPLAY: Copy this API key now. You will not be able to view it again.
+                {{ t('endpoints.modals.api_key_revealed_warning') }}
             </div>
             <div>
-                <label for="revealed-secret-key" class="dh-label">[SECRET API KEY]</label>
+                <label for="revealed-secret-key" class="dh-label">{{ t('endpoints.modals.api_key_secret_label') }}</label>
                 <div class="flex items-center gap-2 min-w-0">
                     <input type="text" id="revealed-secret-key" readonly class="dh-input min-w-0 flex-1 select-all text-cyan-300">
-                    <button type="button" data-action="copy-el-value" data-target-id="revealed-secret-key" class="dh-btn-primary dh-touch shrink-0">[COPY]</button>
+                    <button type="button" data-action="copy-el-value" data-target-id="revealed-secret-key" class="dh-btn-primary dh-touch shrink-0">{{ t('endpoints.modals.btn_copy') }}</button>
                 </div>
             </div>
-            <div class="flex justify-end pt-2">
-                <button type="button" data-action="finish-key-creation" class="dh-btn-ghost dh-touch">[DONE]</button>
+            <div class="flex flex-wrap justify-end gap-2 pt-2">
+                <button type="button" data-action="finish-key-creation" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_done') }}</button>
             </div>
         </div>
     </div>
@@ -872,30 +879,30 @@
 
 <!-- Dialog for Safe Endpoint Deletion -->
 {# Delete confirmation contract:
-   The [DELETE ENDPOINT] button starts disabled.
+   The confirm delete button starts disabled.
    An input handler enables it only after the typed value matches the
    endpoint slug, without case sensitivity.
    The confirmed delete removes the endpoint, its buffered events, and all
    attempt logs. #}
 <dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head">
-        <span id="delete-ep-title" class="dh-hud-frame-title">[CRITICAL // DELETE ENDPOINT]</span>
-        <button type="button" data-action="close-delete-ep" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="delete-ep-title" class="dh-hud-frame-title">{{ t('endpoints.modals.delete_ep_title') }}</span>
+        <button type="button" data-action="close-delete-ep" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <div class="p-3 bg-rose-950/40 border border-rose-500/40 text-rose-200 font-mono text-xs space-y-1">
-            <p class="font-semibold">[PERMANENT DESTRUCTIVE ACTION]</p>
-            <p>Deleting <span id="delete-ep-name" class="font-bold text-white"></span> (<code id="delete-ep-slug-code" class="text-rose-300"></code>) deletes <strong id="delete-ep-count" class="tabular-nums text-white">0</strong> buffered webhook events and all attempt logs.</p>
+            <p class="font-semibold">{{ t('endpoints.modals.permanent_warning') }}</p>
+            <p>{{ t('endpoints.modals.delete_ep_body_prefix') }} <span id="delete-ep-name" class="font-bold text-white"></span> (<code id="delete-ep-slug-code" class="text-rose-300"></code>) {{ t('endpoints.modals.delete_ep_body_mid') }} <strong id="delete-ep-count" class="tabular-nums text-white">0</strong> {{ t('endpoints.modals.delete_ep_body_suffix') }}</p>
         </div>
         <div>
             <label for="delete-ep-confirm-input" class="dh-label">
-                [TYPE <code id="delete-ep-slug-prompt" class="text-rose-300"></code> TO CONFIRM]
+                {{ t('endpoints.modals.delete_ep_confirm_prefix') }} <code id="delete-ep-slug-prompt" class="text-rose-300"></code> {{ t('endpoints.modals.delete_ep_confirm_suffix') }}
             </label>
             <input type="text" id="delete-ep-confirm-input" autocomplete="off" class="dh-input">
         </div>
-        <div class="flex justify-end gap-2 pt-2">
-            <button type="button" data-action="close-delete-ep" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-            <button id="delete-ep-confirm-btn" type="button" disabled data-action="confirm-delete-ep" class="dh-btn-crimson dh-touch">[DELETE ENDPOINT]</button>
+        <div class="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" data-action="close-delete-ep" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
+            <button id="delete-ep-confirm-btn" type="button" disabled data-action="confirm-delete-ep" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.delete_ep_btn_confirm') }}</button>
         </div>
     </div>
 </dialog>
@@ -903,33 +910,33 @@
 <!-- Dialog for Permanent Account Deletion -->
 <dialog id="delete-account-modal" closedby="any" aria-labelledby="delete-account-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head">
-        <span id="delete-account-title" class="dh-hud-frame-title">[CRITICAL // DELETE ACCOUNT]</span>
-        <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="delete-account-title" class="dh-hud-frame-title">{{ t('endpoints.modals.delete_account_title') }}</span>
+        <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <div class="p-3 bg-rose-950/40 border border-rose-500/40 text-rose-200 font-mono text-xs space-y-1">
-            <p class="font-semibold">[PERMANENT DESTRUCTIVE ACTION]</p>
-            <p>Deleting your account (<strong class="text-white">{{ user.email }}</strong>) cancels any active Stripe subscription, terminates active CLI tunnels and dashboard sessions, revokes API keys, and permanently deletes all endpoints, webhook events, and delivery logs.</p>
+            <p class="font-semibold">{{ t('endpoints.modals.permanent_warning') }}</p>
+            <p>{{ t('endpoints.modals.delete_account_body_before') }}<strong class="text-white">{{ user.email }}</strong>{{ t('endpoints.modals.delete_account_body_after') }}</p>
         </div>
         <div>
-            <label for="delete-account-email" class="dh-label">[TYPE YOUR ACCOUNT EMAIL TO CONFIRM]</label>
+            <label for="delete-account-email" class="dh-label">{{ t('endpoints.modals.delete_account_email_label') }}</label>
             <input type="email" id="delete-account-email" autocomplete="off" placeholder="{{ user.email }}" class="dh-input">
         </div>
         {% if has_password %}
         <div>
-            <label for="delete-account-password" class="dh-label">[CURRENT PASSWORD]</label>
+            <label for="delete-account-password" class="dh-label">{{ t('endpoints.security.current_password_label') }}</label>
             <input type="password" id="delete-account-password" autocomplete="current-password" class="dh-input">
         </div>
         {% endif %}
         {% if user.is_totp_enabled %}
         <div>
-            <label for="delete-account-totp" class="dh-label">[6-DIGIT TOTP OR BACKUP PIN]</label>
-            <input type="text" id="delete-account-totp" autocomplete="off" placeholder="123456 or xxxx-xxxx" class="dh-input">
+            <label for="delete-account-totp" class="dh-label">{{ t('endpoints.security.totp_or_backup_label') }}</label>
+            <input type="text" id="delete-account-totp" autocomplete="off" placeholder="{{ t('endpoints.security.totp_or_backup_placeholder') }}" class="dh-input">
         </div>
         {% endif %}
-        <div class="flex justify-end gap-2 pt-2">
-            <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-            <button id="delete-account-confirm-btn" type="button" data-action="confirm-delete-account" class="dh-btn-crimson dh-touch">[PERMANENTLY DELETE ACCOUNT]</button>
+        <div class="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
+            <button id="delete-account-confirm-btn" type="button" data-action="confirm-delete-account" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.delete_account_btn_confirm') }}</button>
         </div>
     </div>
 </dialog>
@@ -937,74 +944,74 @@
 <!-- Dialog for Adding Fan-Out Destination (with mTLS Validator) -->
 <dialog id="dest-modal" closedby="any" aria-labelledby="dest-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
-        <span id="dest-modal-title" class="dh-hud-frame-title">[FAN-OUT // ADD TARGET]</span>
-        <button type="button" data-action="close-add-dest" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="dest-modal-title" class="dh-hud-frame-title">{{ t('endpoints.modals.dest_title') }}</span>
+        <button type="button" data-action="close-add-dest" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <p class="font-mono text-xs text-slate-400">
-            Route incoming webhooks for <span id="dest-ep-name-display" class="text-white font-semibold"></span> concurrently to an additional downstream server.
+            {{ t('endpoints.modals.dest_desc_before') }} <span id="dest-ep-name-display" class="text-white font-semibold"></span> {{ t('endpoints.modals.dest_desc_after') }}
         </p>
         <form id="dest-add-form" class="space-y-3">
             <input type="hidden" id="dest-ep-id">
             <div>
                 <label for="dest-name" class="dh-label">
-                    [TARGET NAME]
-                    {{ help_tip('input-ep-name', 'A nickname for this extra server that will also get a copy of each message.') }}
+                    {{ t('endpoints.modals.dest_name_label') }}
+                    {{ help_tip('input-ep-name', t('endpoints.help.dest_name')) }}
                 </label>
-                <input type="text" id="dest-name" required placeholder="e.g. Analytics Pipeline" class="dh-input">
+                <input type="text" id="dest-name" required placeholder="{{ t('endpoints.modals.dest_name_placeholder') }}" class="dh-input">
             </div>
             <div>
                 <label for="dest-target-url" class="dh-label">
-                    [TARGET URL]
-                    {{ help_tip('input-ep-target', 'The web address of the extra server where DeadHook will send a copy of each message.') }}
+                    {{ t('endpoints.modals.dest_url_label') }}
+                    {{ help_tip('input-ep-target', t('endpoints.help.dest_target_url')) }}
                 </label>
-                <input type="url" id="dest-target-url" required placeholder="https://analytics.example.com/webhooks" class="dh-input">
+                <input type="url" id="dest-target-url" required placeholder="{{ t('endpoints.modals.dest_url_placeholder') }}" class="dh-input">
             </div>
 
             <details class="dh-collapse group">
                 <summary class="dh-collapse-head">
-                    <span>[DESTINATION MTLS // OPTIONAL CLIENT CERT]</span>
-                    <span class="text-slate-400 group-open:rotate-180 transition-transform">▾</span>
+                    <span class="min-w-0">{{ t('endpoints.modals.dest_mtls_summary') }}</span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
                 </summary>
                 <div class="dh-collapse-body space-y-3">
                     <label for="dest-mtls-enabled" class="dh-check-row">
                         <input type="checkbox" id="dest-mtls-enabled" class="dh-checkbox">
-                        <span>Enable Mutual TLS for this fan-out destination</span>
-                        {{ help_tip('input-ep-mtls', 'Show a special digital ID card (certificate) when sending copies to this extra server.') }}
+                        <span>{{ t('endpoints.modals.dest_mtls_enabled') }}</span>
+                        {{ help_tip('input-ep-mtls', t('endpoints.help.dest_mtls_enabled')) }}
                     </label>
                     <div>
                         <label for="dest-mtls-cert" class="dh-label">
-                            [CLIENT CERTIFICATE PEM]
-                            {{ help_tip('input-ep-mtls', 'Paste the public ID certificate for this extra server so DeadHook can prove who it is.') }}
+                            {{ t('endpoints.create.mtls_cert_label') }}
+                            {{ help_tip('input-ep-mtls', t('endpoints.help.dest_mtls_cert')) }}
                         </label>
                         <textarea id="dest-mtls-cert" rows="2" placeholder="-----BEGIN CERTIFICATE-----" class="dh-input"></textarea>
                     </div>
                     <div>
                         <label for="dest-mtls-key" class="dh-label">
-                            [CLIENT PRIVATE KEY PEM]
-                            {{ help_tip('input-ep-mtls', 'Paste the matching secret key for this extra server certificate. Saved encrypted.') }}
+                            {{ t('endpoints.modals.dest_mtls_key_label') }}
+                            {{ help_tip('input-ep-mtls', t('endpoints.help.dest_mtls_key')) }}
                         </label>
                         <textarea id="dest-mtls-key" rows="2" placeholder="-----BEGIN PRIVATE KEY-----" class="dh-input"></textarea>
                     </div>
                     <div>
                         <label for="dest-mtls-ca" class="dh-label">
-                            [CUSTOM CA BUNDLE PEM (OPTIONAL)]
-                            {{ help_tip('input-ep-mtls', 'Optional trusted root certificate if this extra server uses a private security certificate.') }}
+                            {{ t('endpoints.create.mtls_ca_label') }}
+                            {{ help_tip('input-ep-mtls', t('endpoints.help.dest_mtls_ca')) }}
                         </label>
                         <textarea id="dest-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----" class="dh-input"></textarea>
                     </div>
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <button type="button" data-action="validate-mtls" data-cert-id="dest-mtls-cert" data-key-id="dest-mtls-key" data-ca-id="dest-mtls-ca" data-result-id="dest-mtls-validate-result" class="dh-btn-ghost dh-btn-micro dh-touch">
-                            [VALIDATE CERT/KEY PAIR]
+                            {{ t('endpoints.create.validate_mtls_btn') }}
                         </button>
                         <div id="dest-mtls-validate-result" class="font-mono text-xs"></div>
                     </div>
                 </div>
             </details>
 
-            <div class="flex justify-end gap-2 pt-2">
-                <button type="button" data-action="close-add-dest" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-                <button type="submit" class="dh-btn-primary dh-touch">[ADD FAN-OUT TARGET]</button>
+            <div class="flex flex-wrap justify-end gap-2 pt-2">
+                <button type="button" data-action="close-add-dest" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
+                <button type="submit" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.dest_btn_submit') }}</button>
             </div>
         </form>
     </div>
@@ -1013,58 +1020,58 @@
 <!-- Dialog for Payload Transformations -->
 <dialog id="transform-modal" closedby="any" aria-labelledby="transform-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head">
-        <span id="transform-modal-title" class="dh-hud-frame-title">[TRANSFORM // PAYLOAD MUTATION RULES]</span>
-        <button type="button" data-action="close-transform" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="transform-modal-title" class="dh-hud-frame-title">{{ t('endpoints.modals.transform_title') }}</span>
+        <button type="button" data-action="close-transform" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <p class="font-mono text-xs text-slate-400">
-            Configure declarative mutation rules applied to outbound deliveries. Stored raw bytes remain unchanged.
+            {{ t('endpoints.modals.transform_desc') }}
         </p>
 
         <div>
             <div class="flex items-center justify-between gap-2 mb-1 flex-wrap">
                 <label for="transform-rules-input" class="dh-label mb-0">
-                    [TRANSFORMATION RULES (JSON ARRAY)]
-                    {{ help_tip('section-5', 'A list of JSON rules that change, rename, hide, or delete fields before forwarding.') }}
+                    {{ t('endpoints.create.transform_rules_label') }}
+                    {{ help_tip('section-5', t('endpoints.help.transform_rules_modal')) }}
                 </label>
-                <span class="font-mono text-[11px] text-slate-400">Actions: rename, remove, set, mask, extract_root</span>
+                <span class="font-mono text-[11px] text-slate-400">{{ t('endpoints.modals.transform_actions_hint') }}</span>
             </div>
             <textarea id="transform-rules-input" rows="6" class="dh-input"></textarea>
         </div>
 
         <div class="p-4 border border-white/10 bg-[#02050a] space-y-3">
             <div class="flex items-center justify-between gap-2 flex-wrap">
-                <span class="font-mono text-xs font-semibold text-cyan-300 uppercase">[SANDBOX // LIVE RULE TESTER]</span>
+                <span class="font-mono text-xs font-semibold text-cyan-300 uppercase">{{ t('endpoints.modals.transform_sandbox_title') }}</span>
                 <button type="button" data-action="test-transform" class="dh-btn-primary dh-btn-micro dh-touch">
-                    [TEST TRANSFORMATION]
+                    {{ t('endpoints.modals.transform_btn_test') }}
                 </button>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
-                    <div class="flex items-center justify-between mb-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
                         <label for="transform-sample-input" class="dh-label mb-0">
-                            [SAMPLE INBOUND JSON]
-                            {{ help_tip('section-5', 'Paste an example webhook message here to safely preview how your rules will edit it.') }}
+                            {{ t('endpoints.modals.transform_sample_label') }}
+                            {{ help_tip('section-5', t('endpoints.help.transform_sample_modal')) }}
                         </label>
                         <button type="button" data-action="load-latest-sample" class="font-mono text-[11px] text-cyan-300 hover:underline">
-                            Load latest event
+                            {{ t('endpoints.modals.transform_btn_load_latest') }}
                         </button>
                     </div>
                     <textarea id="transform-sample-input" rows="6" class="dh-input"></textarea>
                 </div>
                 <div>
-                    <label for="transform-test-output" class="dh-label">[TRANSFORMED OUTPUT]</label>
-                    <textarea id="transform-test-output" rows="6" readonly placeholder="Output will appear here..." class="dh-input text-cyan-200"></textarea>
+                    <label for="transform-test-output" class="dh-label">{{ t('endpoints.modals.transform_output_label') }}</label>
+                    <textarea id="transform-test-output" rows="6" readonly placeholder="{{ t('endpoints.modals.transform_output_placeholder') }}" class="dh-input text-cyan-200"></textarea>
                 </div>
             </div>
 
-            <div id="transform-test-status" class="font-mono text-xs text-slate-400">Ready to test.</div>
+            <div id="transform-test-status" class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.transform_status_ready') }}</div>
         </div>
 
-        <div class="flex justify-end gap-2 pt-2">
-            <button type="button" data-action="close-transform" class="dh-btn-ghost dh-touch">[CANCEL]</button>
-            <button type="button" data-action="save-transform" class="dh-btn-primary dh-touch">[SAVE RULES]</button>
+        <div class="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" data-action="close-transform" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
+            <button type="button" data-action="save-transform" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.transform_btn_save') }}</button>
         </div>
     </div>
 </dialog>
@@ -1072,49 +1079,51 @@
 <!-- Dialog for Payload Schema Drift -->
 <dialog id="schema-modal" closedby="any" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head">
-        <span id="schema-modal-title" class="dh-hud-frame-title">[SCHEMA // <span id="schema-modal-name">PAYLOAD DRIFT</span>]</span>
-        <button type="button" data-action="close-schema" aria-label="Close" class="dh-btn-ghost dh-btn-micro dh-touch">[ESC]</button>
+        <span id="schema-modal-title" class="dh-hud-frame-title">{{ t('endpoints.modals.schema_title_prefix') }} <span id="schema-modal-name">{{ t('endpoints.modals.schema_title_default') }}</span>]</span>
+        <button type="button" data-action="close-schema" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
         <p class="font-mono text-xs text-slate-400">
-            Observed field paths and types. DeadHook stores structure only, never field values.
+            {{ t('endpoints.modals.schema_desc', app_name=app_name or 'DeadHook') }}
         </p>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div class="bg-[#02050a] border border-white/10 p-3">
-                <div class="font-mono text-[10px] text-slate-400">[TOTAL FIELDS]</div>
+                <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_total') }}</div>
                 <div id="schema-field-count" class="font-mono text-lg font-bold text-white tabular-nums">-</div>
             </div>
             <div class="bg-[#02050a] border border-white/10 p-3">
-                <div class="font-mono text-[10px] text-slate-400">[ACTIVE FIELDS]</div>
+                <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_active') }}</div>
                 <div id="schema-active-count" class="font-mono text-lg font-bold text-white tabular-nums">-</div>
             </div>
             <div class="bg-[#02050a] border border-white/10 p-3">
-                <div class="font-mono text-[10px] text-slate-400">[LAST OBSERVED]</div>
+                <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_last_observed') }}</div>
                 <div id="schema-last-observed" class="font-mono text-xs font-semibold text-slate-200 mt-1">-</div>
             </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-                <div class="font-mono text-[10px] uppercase text-slate-400 mb-2">[FIELD PATHS]</div>
+                <div class="font-mono text-[10px] uppercase text-slate-400 mb-2">{{ t('endpoints.modals.schema_heading_fields') }}</div>
                 <div id="schema-fields-list" class="space-y-1 max-h-[45vh] overflow-y-auto pr-1"></div>
             </div>
             <div>
-                <div class="font-mono text-[10px] uppercase text-slate-400 mb-2">[RECENT DRIFTS]</div>
+                <div class="font-mono text-[10px] uppercase text-slate-400 mb-2">{{ t('endpoints.modals.schema_heading_drifts') }}</div>
                 <div id="schema-drifts-list" class="space-y-1 max-h-[45vh] overflow-y-auto pr-1"></div>
             </div>
         </div>
 
-        <div id="schema-status" class="font-mono text-xs text-slate-400">Loading...</div>
+        <div id="schema-status" class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.schema_status_loading') }}</div>
 
-        <div class="flex justify-end gap-2 pt-2">
-            <button type="button" data-action="reset-schema" class="dh-btn-crimson dh-touch">[RESET BASELINE]</button>
-            <button type="button" data-action="close-schema" class="dh-btn-ghost dh-touch">[CLOSE]</button>
+        <div class="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" data-action="reset-schema" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.schema_btn_reset') }}</button>
+            <button type="button" data-action="close-schema" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_close') }}</button>
         </div>
     </div>
 </dialog>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-endpoints.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-endpoints.js') }}"></script>
 {% endblock %}

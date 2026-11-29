@@ -3,13 +3,17 @@
 // externalization). Jinja {# ... #} comments were stripped; everything
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
+    const _guideT = typeof window.dhT === 'function' ? window.dhT : (_k, _v, f) => f;
+
     function toggleToc() {
         const list = document.getElementById('toc-list');
         const btn = document.getElementById('toc-toggle-btn');
         if (!list || !btn) return;
         const isHidden = list.classList.toggle('hidden');
         btn.setAttribute('aria-expanded', String(!isHidden));
-        btn.textContent = isHidden ? '[show]' : '[hide]';
+        btn.textContent = isHidden
+            ? _guideT('client_app.guide.toc_show', null, '[show]')
+            : _guideT('client_app.guide.toc_hide', null, '[hide]');
     }
 
     function filterProvider(provider) {

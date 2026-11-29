@@ -1,0 +1,37 @@
+{
+  "emails.shell.support_html": "Hulp nodig? Neem contact op met {support}.",
+  "emails.shell.support_text": "Ondersteuning: {support}",
+  "emails.ttl_minutes": {
+    "one": "{count} minuut",
+    "other": "{count} minuten"
+  },
+  "emails.ttl_hours": {
+    "one": "{count} uur",
+    "other": "{count} uur"
+  },
+  "emails.otp.subject": "Jouw inlogcode voor {brand}",
+  "emails.otp.heading": "Jouw eenmalige inlogcode",
+  "emails.otp.text_intro": "Jouw inlogcode voor {brand} is: {code}",
+  "emails.otp.text_expires": "Deze code verloopt over {duration} en kan één keer worden gebruikt.",
+  "emails.otp.text_ignore": "Als je deze code niet hebt aangevraagd, kun je deze e-mail negeren.",
+  "emails.otp.html_intro": "Gebruik deze eenmalige code om in te loggen bij {brand}:",
+  "emails.otp.html_expires": "Deze code verloopt over {duration}.",
+  "emails.otp.html_ignore": "Als je deze code niet hebt aangevraagd, kun je dit bericht negeren.",
+  "emails.verify.subject": "Verifieer je e-mailadres voor {brand}",
+  "emails.verify.heading": "Verifieer je e-mailadres",
+  "emails.verify.text_intro": "Verifieer je e-mailadres voor {brand}:",
+  "emails.verify.text_expires": "Deze link verloopt over {duration}.",
+  "emails.verify.text_ignore": "Als je dit account niet hebt aangemaakt, kun je deze e-mail negeren.",
+  "emails.verify.html_intro": "Bevestig je e-mailadres voor je {brand}-account.",
+  "emails.verify.cta": "E-mailadres verifiëren",
+  "emails.verify.html_expires": "Deze link verloopt over {duration}.",
+  "emails.reset.subject": "Stel je wachtwoord voor {brand} opnieuw in",
+  "emails.reset.heading": "Wachtwoord opnieuw instellen",
+  "emails.reset.text_intro": "Stel je wachtwoord voor {brand} opnieuw in via deze link:",
+  "emails.reset.text_expires": "Deze link verloopt over {duration} en werkt één keer.",
+  "emails.reset.text_ignore": "Als je geen wachtwoordreset hebt aangevraagd, kun je deze e-mail negeren.",
+  "emails.reset.html_intro": "We hebben een verzoek ontvangen om het wachtwoord voor je {brand}-account opnieuw in te stellen.",
+  "emails.reset.cta": "Wachtwoord opnieuw instellen",
+  "emails.reset.html_expires": "Deze link verloopt over {duration} en werkt één keer.",
+  "emails.reset.html_ignore": "Als je deze reset niet hebt aangevraagd, kun je deze e-mail negeren."
+}

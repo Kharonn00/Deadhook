@@ -2,25 +2,25 @@
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
-{% block title %}Two-Factor Authentication — DeadHook{% endblock %}
+{% block title %}{{ t('auth.two_factor.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-md mx-auto py-8 sm:py-12">
     <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
         <div class="space-y-2">
-            <span class="dh-badge dh-badge--cyan">RFC 6238 // TOTP</span>
-            <h1 class="text-2xl font-bold text-white tracking-tight">Two-Factor Authentication</h1>
-            <p class="text-sm text-slate-400">Enter the 6-digit code from your authenticator app or switch to recovery PIN mode.</p>
+            <span class="dh-badge dh-badge--cyan">{{ t('auth.two_factor.badge') }}</span>
+            <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.two_factor.heading') }}</h1>
+            <p class="text-sm text-slate-400">{{ t('auth.two_factor.subtitle') }}</p>
         </div>
 
         <div id="error-alert" role="alert"
              class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
 
         <form id="two-factor-form" class="space-y-4">
-            <div class="flex items-center justify-between gap-2">
-                <label id="mode-label" class="dh-label mb-0" for="code">6-Digit TOTP Code</label>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <label id="mode-label" class="dh-label mb-0" for="code">{{ t('auth.two_factor.totp_label') }}</label>
                 <button type="button" id="toggle-recovery-btn" class="dh-touch inline-flex items-center px-2 font-mono text-[11px] text-cyan-300 hover:text-white transition">
-                    Use recovery PIN
+                    {{ t('auth.two_factor.use_recovery_pin') }}
                 </button>
             </div>
 
@@ -39,16 +39,18 @@
             />
 
             <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
-                <span id="submit-text">Verify &amp; Continue</span>
+                <span id="submit-text">{{ t('auth.two_factor.submit') }}</span>
             </button>
         </form>
 
         <div class="pt-3 border-t border-white/[0.08] text-center font-mono text-xs text-slate-400">
-            <a href="/login" class="inline-flex items-center min-h-[44px] hover:text-cyan-300 transition">Cancel and return to login</a>
+            <a href="/login" class="inline-flex items-center min-h-[44px] hover:text-cyan-300 transition">{{ t('auth.two_factor.cancel_link') }}</a>
         </div>
     </section>
 </div>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-two-factor.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-two-factor.js') }}"></script>
 {% endblock %}

@@ -2,14 +2,16 @@
 
 import asyncio
 import hashlib
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import lru_cache
-from typing import Optional
+from typing import Any, Literal, Optional
 from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
-from fastapi import APIRouter, Request, Depends, HTTPException
+from fastapi import APIRouter, Request, Depends, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response, FileResponse
 from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
+from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, desc
 from sqlalchemy.orm import selectinload, defer
@@ -17,8 +19,39 @@ from pathlib import Path
 
 from app.database import get_db
 from app.models import Endpoint, WebhookEvent, EventStatus, User, OAuthAccount, PayloadSchemaDrift, ApiKey, utcnow
-from app.services.auth import get_optional_user
+from app.services.auth import get_optional_user, validate_csrf_request
+from app.services.client_ip import get_client_ip
 from app.services.email import is_email_configured
+from app.services.i18n import (
+    BCP47_TAGS,
+    CANONICAL_TIER1_PATHS,
+    DEFAULT_LOCALE,
+    LOCALE_COOKIE_NAME,
+    LOCALE_ENDONYMS,
+    LocalizedHTTPException,
+    NON_DEFAULT_LOCALES,
+    OG_LOCALES,
+    SUPPORTED_LOCALES,
+    SUPPORTED_LOCALE_SET,
+    build_hreflang_alternates,
+    build_i18n_client_config,
+    canonical_url_for,
+    client_bundle_url,
+    format_bytes as i18n_format_bytes,
+    format_currency as i18n_format_currency,
+    format_date as i18n_format_date,
+    format_ms as i18n_format_ms,
+    format_number as i18n_format_number,
+    format_percent as i18n_format_percent,
+    get_client_bundle,
+    is_supported_locale,
+    locale_url as i18n_locale_url,
+    resolve_request_locale,
+    t as i18n_t,
+    tn as i18n_tn,
+    validate_locale,
+)
+from app.services.limiter import TokenBucketLimiter
 from app.services.oauth import is_oauth_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
@@ -28,6 +61,14 @@ from app.routers.api import _format_endpoint, mask_ingest_url
 from app.config import settings
 
 router = APIRouter(include_in_schema=False)
+
+locale_pref_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+
+
+class LocalePreferenceRequest(BaseModel):
+    """Validate the request body for `POST /api/preferences/locale`."""
+
+    locale: Literal["en", "es", "fr", "nl"]
 
 
 def _csp_context(request: Request) -> dict:
@@ -40,6 +81,134 @@ def _csp_context(request: Request) -> dict:
         dict: Template context dictionary with `csp_nonce`.
     """
     return {"csp_nonce": getattr(request.state, "csp_nonce", "")}
+
+
+def _i18n_context(request: Request) -> dict[str, Any]:
+    """Build per-request i18n helpers, SEO metadata, and client bundle context.
+
+    Tier 1 public routes emit canonical URLs, five-way hreflang links, OG locale
+    alternates, and path-based language switcher URLs. Tier 2 routes omit
+    hreflang and switch locales through the preference cookie endpoint.
+    """
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    is_tier1 = bool(getattr(request.state, "is_tier1", False))
+    bundle_name = str(getattr(request.state, "i18n_bundle", "public"))
+    base = settings.BASE_URL.rstrip("/")
+    req_path = request.url.path or "/"
+
+    if is_tier1:
+        canonical_url = canonical_url_for(base, req_path, locale)
+        hreflang_alternates = build_hreflang_alternates(base, req_path)
+        og_locale_alternates = [
+            OG_LOCALES[loc] for loc in SUPPORTED_LOCALES if loc != locale
+        ]
+        locale_switch_urls = {
+            loc: i18n_locale_url(req_path, loc) for loc in SUPPORTED_LOCALES
+        }
+    else:
+        canonical_url = f"{base}{req_path}"
+        hreflang_alternates = []
+        og_locale_alternates = []
+        locale_switch_urls = {}
+
+    def _t(key: str, **params: Any) -> str:
+        return i18n_t(locale, key, **params)
+
+    def _tn(key: str, n: Any, count: Optional[str] = None, **params: Any) -> str:
+        """Select the plural with the raw count and render an optional display value."""
+        return i18n_tn(locale, key, n, count, **params)
+
+    def _locale_url(path: str, target_locale: Optional[str] = None) -> str:
+        return i18n_locale_url(path, target_locale or locale)
+
+    def _format_date(
+        d: Any,
+        style_or_locale: str = "long",
+        style: Optional[str] = None,
+    ) -> str:
+        if style is not None:
+            return i18n_format_date(d, style_or_locale, style)
+        if style_or_locale in SUPPORTED_LOCALE_SET:
+            return i18n_format_date(d, style_or_locale, "long")
+        return i18n_format_date(d, locale, style_or_locale)
+
+    def _format_number(
+        n: Any,
+        max_dec_or_locale: Any = None,
+        max_dec: Optional[int] = None,
+    ) -> str:
+        if isinstance(max_dec_or_locale, str) and max_dec_or_locale in SUPPORTED_LOCALE_SET:
+            return i18n_format_number(n, max_dec_or_locale, max_dec)
+        return i18n_format_number(n, locale, max_dec_or_locale)
+
+    def _format_percent(
+        pct: Any,
+        max_dec_or_locale: Any = 1,
+        max_dec: Optional[int] = None,
+    ) -> str:
+        if isinstance(max_dec_or_locale, str) and max_dec_or_locale in SUPPORTED_LOCALE_SET:
+            return i18n_format_percent(
+                pct, max_dec_or_locale, 1 if max_dec is None else max_dec
+            )
+        return i18n_format_percent(pct, locale, max_dec_or_locale)
+
+    def _format_ms(
+        ms: Any,
+        max_dec_or_locale: Any = 1,
+        max_dec: Optional[int] = None,
+    ) -> str:
+        if isinstance(max_dec_or_locale, str) and max_dec_or_locale in SUPPORTED_LOCALE_SET:
+            return i18n_format_ms(
+                ms, max_dec_or_locale, 1 if max_dec is None else max_dec
+            )
+        return i18n_format_ms(ms, locale, max_dec_or_locale)
+
+    def _format_bytes(
+        value: Any,
+        unit: str,
+        max_dec_or_locale: Any = 1,
+        max_dec: Optional[int] = None,
+    ) -> str:
+        if isinstance(max_dec_or_locale, str) and max_dec_or_locale in SUPPORTED_LOCALE_SET:
+            return i18n_format_bytes(
+                value, unit, max_dec_or_locale, 1 if max_dec is None else max_dec
+            )
+        return i18n_format_bytes(value, unit, locale, max_dec_or_locale)
+
+    def _format_currency(
+        amount: Any,
+        currency_or_locale: str = "USD",
+        currency: Optional[str] = None,
+    ) -> str:
+        if currency is not None:
+            return i18n_format_currency(amount, currency_or_locale, currency)
+        if currency_or_locale in SUPPORTED_LOCALE_SET:
+            return i18n_format_currency(amount, currency_or_locale, "USD")
+        return i18n_format_currency(amount, locale, currency_or_locale)
+
+    return {
+        "locale": locale,
+        "bcp47_locale": BCP47_TAGS[locale],
+        "supported_locales": SUPPORTED_LOCALES,
+        "locale_endonyms": LOCALE_ENDONYMS,
+        "og_locale": OG_LOCALES[locale],
+        "og_locale_alternates": og_locale_alternates,
+        "canonical_url": canonical_url,
+        "hreflang_alternates": hreflang_alternates,
+        "locale_url_mode": is_tier1,
+        "locale_switch_urls": locale_switch_urls,
+        "i18n_bundle_url": client_bundle_url(bundle_name, locale),
+        "i18n_client_config": build_i18n_client_config(locale),
+        "t": _t,
+        "tn": _tn,
+        "locale_url": _locale_url,
+        "format_date": _format_date,
+        "format_number": _format_number,
+        "format_percent": _format_percent,
+        "format_ms": _format_ms,
+        "format_bytes": _format_bytes,
+        "format_currency": _format_currency,
+    }
 
 
 def _mark_no_store(response: Response) -> Response:
@@ -56,13 +225,91 @@ def _mark_no_store(response: Response) -> Response:
     return response
 
 
+def _set_locale_cookie(response: Response, locale: str) -> None:
+    """Persist the non-HttpOnly UI language preference cookie on a response."""
+    response.set_cookie(
+        key=LOCALE_COOKIE_NAME,
+        value=validate_locale(locale),
+        max_age=31536000,
+        path="/",
+        samesite="lax",
+        secure=settings.cookie_secure,
+        httponly=False,
+    )
+
+
+def _persist_query_lang_cookie(request: Request, response: Response) -> None:
+    """Persist an allowlisted `?lang=` parameter into `deadhook_locale`."""
+    query_lang = request.query_params.get("lang")
+    if is_supported_locale(query_lang):
+        _set_locale_cookie(response, validate_locale(query_lang))
+
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(
     directory=str(BASE_DIR / "templates"),
-    context_processors=[_csp_context],
+    context_processors=[_csp_context, _i18n_context],
 )
 templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
 templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
+templates.env.globals["supported_locales"] = SUPPORTED_LOCALES
+templates.env.globals["locale_endonyms"] = LOCALE_ENDONYMS
+
+
+@pass_context
+def _filter_format_date(ctx: Any, d: Any, style: str = "long") -> str:
+    return i18n_format_date(d, ctx.get("locale", DEFAULT_LOCALE), style)
+
+
+@pass_context
+def _filter_format_number(
+    ctx: Any, n: Any, max_dec: Optional[int] = None
+) -> str:
+    return i18n_format_number(n, ctx.get("locale", DEFAULT_LOCALE), max_dec)
+
+
+@pass_context
+def _filter_format_percent(ctx: Any, pct: Any, max_dec: int = 1) -> str:
+    return i18n_format_percent(pct, ctx.get("locale", DEFAULT_LOCALE), max_dec)
+
+
+@pass_context
+def _filter_format_ms(ctx: Any, ms: Any, max_dec: int = 1) -> str:
+    return i18n_format_ms(ms, ctx.get("locale", DEFAULT_LOCALE), max_dec)
+
+
+@pass_context
+def _filter_format_bytes(
+    ctx: Any, value: Any, unit: str, max_dec: Optional[int] = 1
+) -> str:
+    return i18n_format_bytes(
+        value, unit, ctx.get("locale", DEFAULT_LOCALE), max_dec
+    )
+
+
+@pass_context
+def _filter_format_currency(
+    ctx: Any, amount: Any, currency: str = "USD"
+) -> str:
+    return i18n_format_currency(
+        amount, ctx.get("locale", DEFAULT_LOCALE), currency
+    )
+
+
+@pass_context
+def _filter_locale_url(
+    ctx: Any, path: str, target_locale: Optional[str] = None
+) -> str:
+    return i18n_locale_url(path, target_locale or ctx.get("locale", DEFAULT_LOCALE))
+
+
+templates.env.filters["format_date"] = _filter_format_date
+templates.env.filters["format_number"] = _filter_format_number
+templates.env.filters["format_percent"] = _filter_format_percent
+templates.env.filters["format_ms"] = _filter_format_ms
+templates.env.filters["format_bytes"] = _filter_format_bytes
+templates.env.filters["format_currency"] = _filter_format_currency
+templates.env.filters["locale_url"] = _filter_locale_url
 
 
 @lru_cache(maxsize=64)
@@ -87,11 +334,14 @@ templates.env.globals["static_url"] = (
 )
 
 
-LEGAL_EFFECTIVE_DATE = "November 28, 2026"
+LEGAL_EFFECTIVE_DATE = date(2026, 11, 28)
 
 
-def _common_context() -> dict:
+def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
     """Return shared brand, retention, quota, and email flags for templates.
+
+    Args:
+        locale: Active locale used to format the legal effective date.
 
     Returns:
         dict: Common template context variables.
@@ -102,7 +352,10 @@ def _common_context() -> dict:
         "docs_enabled": bool(settings.DEBUG),
         "support_email": (settings.SUPPORT_EMAIL or "").strip() or None,
         "email_configured": is_email_configured(),
-        "legal_effective_date": LEGAL_EFFECTIVE_DATE,
+        "legal_effective_date": i18n_format_date(
+            LEGAL_EFFECTIVE_DATE, locale, "long"
+        ),
+        "legal_effective_date_iso": LEGAL_EFFECTIVE_DATE.isoformat(),
         "free_delivered_days": settings.RETENTION_FREE_DELIVERED_DAYS,
         "free_dlq_days": settings.RETENTION_FREE_DEAD_LETTER_DAYS,
         "pro_delivered_days": settings.RETENTION_DEFAULT_DELIVERED_DAYS,
@@ -144,17 +397,28 @@ async def robots_txt(request: Request):
 
 @router.get("/sitemap.xml")
 async def sitemap_xml(request: Request):
-    """Return an XML sitemap for public routes."""
+    """Return a multilingual XML sitemap with bidirectional hreflang links."""
     base = settings.BASE_URL.rstrip("/")
-    # Omit <lastmod> because Render checkout timestamps reset on every deploy.
-    routes = ["/", "/privacy", "/terms", "/register"]
-    urls = "".join(
-        f"<url><loc>{xml_escape(f'{base}{r}')}</loc></url>" for r in routes
-    )
+    # Omit <lastmod> because checkout timestamps reset on every deploy.
+    url_blocks: list[str] = []
+    for canon_path in CANONICAL_TIER1_PATHS:
+        alternates = build_hreflang_alternates(base, canon_path)
+        links_xml = "".join(
+            f'<xhtml:link rel="alternate" hreflang="{xml_escape(code)}" '
+            f'href="{xml_escape(href)}"/>'
+            for code, href in alternates
+        )
+        for loc in SUPPORTED_LOCALES:
+            loc_url = canonical_url_for(base, canon_path, loc)
+            url_blocks.append(
+                f"<url><loc>{xml_escape(loc_url)}</loc>{links_xml}</url>"
+            )
+
     body = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-        f"{urls}</urlset>"
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
+        'xmlns:xhtml="http://www.w3.org/1999/xhtml">'
+        f"{''.join(url_blocks)}</urlset>"
     )
     etag = f'"{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}"'
     if request.headers.get("if-none-match") == etag:
@@ -167,6 +431,72 @@ async def sitemap_xml(request: Request):
         media_type="application/xml",
         headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
     )
+
+
+@router.get("/i18n/{bundle}-{locale}.js", include_in_schema=False)
+async def client_i18n_bundle(bundle: str, locale: str, request: Request):
+    """Serve a startup-compiled client translation bundle for one locale.
+
+    Emit immutable caching only when the `?v=` query parameter matches the
+    current content hash so unversioned URLs never poison shared caches.
+    """
+    compiled = get_client_bundle(bundle, locale)
+    if compiled is None:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    version_param = request.query_params.get("v")
+    cache_control = (
+        "public, max-age=31536000, immutable"
+        if version_param == compiled.version
+        else "public, max-age=3600"
+    )
+    headers = {
+        "ETag": compiled.etag,
+        "Cache-Control": cache_control,
+        "X-Content-Type-Options": "nosniff",
+    }
+    if request.headers.get("if-none-match") == compiled.etag:
+        return Response(status_code=304, headers=headers)
+    return Response(
+        content=compiled.body,
+        media_type="application/javascript; charset=utf-8",
+        headers=headers,
+    )
+
+
+@router.post("/api/preferences/locale")
+async def set_locale_preference(
+    payload: LocalePreferenceRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, str]:
+    """Persist the user's UI language preference in the `deadhook_locale` cookie."""
+    if not validate_csrf_request(request):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.auth.csrf_required",
+        )
+
+    client_ip = get_client_ip(request)
+    allowed, retry_after = await locale_pref_limiter.acquire(
+        f"locale_pref:{client_ip}",
+        rate_per_minute=60,
+        burst=20,
+    )
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            error_code="errors.auth.rate_limit_wait",
+            error_params={
+                "prefix_code": "errors.auth.rate_limit_verification_requests",
+                "count": wait_sec,
+            },
+            headers={"Retry-After": str(wait_sec)},
+        )
+
+    _set_locale_cookie(response, payload.locale)
+    return {"status": "ok", "locale": payload.locale}
 
 
 @router.get("/favicon.ico", include_in_schema=False)
@@ -185,56 +515,70 @@ async def favicon_ico():
     )
 
 
+def _render_cached_landing(request: Request, locale: str) -> Response:
+    """Render a cookie-independent public landing page with public caching.
+
+    The route takes no user dependency and emits no Vary or Set-Cookie headers,
+    so shared caches serve each locale path safely without cache poisoning.
+    """
+    loc = validate_locale(locale)
+    request.state.locale = loc
+    request.state.is_tier1 = True
+    request.state.i18n_bundle = "landing"
+    resp = templates.TemplateResponse(
+        request=request,
+        name="landing.html",
+        context={
+            **_common_context(loc),
+            "user": None,
+        },
+    )
+    etag = f'"{loc}-{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+    cache_headers = {"ETag": etag, "Cache-Control": "public, max-age=300"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=cache_headers)
+    resp.headers.update(cache_headers)
+    return resp
+
+
 @router.get("/", response_class=HTMLResponse)
 async def landing_or_dashboard(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return the landing page for visitors or the dashboard for signed-in users.
+    """Return the English landing page for visitors or the dashboard for users.
 
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-        db: Async database session.
-
-    Returns:
-        HTMLResponse: Rendered landing or dashboard template response.
+    Unauthenticated requests always render English and omit `no-store`.
+    Authenticated requests resolve the Tier 2 locale and emit `no-store`.
     """
     if user is None:
-        return templates.TemplateResponse(
+        request.state.locale = DEFAULT_LOCALE
+        request.state.is_tier1 = True
+        request.state.i18n_bundle = "landing"
+        resp = templates.TemplateResponse(
             request=request,
             name="landing.html",
             context={
-                **_common_context(),
+                **_common_context(DEFAULT_LOCALE),
                 "user": None,
             },
         )
-    return await render_dashboard(request, user, db)
+        resp.headers["Vary"] = "Cookie"
+        return resp
+
+    request.state.locale = resolve_request_locale(
+        request, path_locale=None, allow_query_lang=False
+    )
+    resp = await render_dashboard(request, user, db)
+    resp.headers["Vary"] = "Cookie"
+    return resp
 
 
 @router.get("/landing", response_class=HTMLResponse)
 async def landing_page(request: Request):
-    """Return the public landing page for all visitors.
-
-    CA-09: the route has no `user` dependency (CA-12) and no inline nonce
-    scripts remain (FE-02), so the response is identical for every visitor
-    and safe to cache publicly for a short window.
-    """
-    resp = templates.TemplateResponse(
-        request=request,
-        name="landing.html",
-        context={
-            **_common_context(),
-            "user": None,
-        },
-    )
-    etag = f'"{hashlib.sha256(resp.body).hexdigest()[:16]}"'
-    cache_headers = {"ETag": etag, "Cache-Control": "public, max-age=300"}
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers=cache_headers)
-    resp.headers.update(cache_headers)
-    return resp
+    """Return the English public landing page for all visitors."""
+    return _render_cached_landing(request, DEFAULT_LOCALE)
 
 
 @router.get("/dashboard", response_class=HTMLResponse)
@@ -367,12 +711,16 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
         for row in ep_res.all()
     ]
 
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app"
+
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
             name="index.html",
             context={
-                **_common_context(),
+                **_common_context(locale),
                 "user": user,
                 "stats": {
                     "total": total_events,
@@ -399,28 +747,53 @@ async def login_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the login page or redirect authenticated users to the dashboard.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        Response: Rendered `login.html` template or redirect to `/dashboard`.
-    """
+    """Return the login page or redirect authenticated users to the dashboard."""
     if user:
         return RedirectResponse(url="/dashboard")
-    return templates.TemplateResponse(
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "public"
+    resp = templates.TemplateResponse(
         request=request,
         name="login.html",
         context={
-            **_common_context(),
+            **_common_context(locale),
             "user": None,
             "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
             "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
             "error_msg": request.query_params.get("error"),
         },
     )
+    _persist_query_lang_cookie(request, resp)
+    return _mark_no_store(resp)
+
+
+def _render_register(
+    request: Request,
+    user: Optional[User],
+    locale: str,
+) -> Response:
+    """Render the registration page locked to a Tier 1 locale."""
+    if user:
+        return RedirectResponse(url="/dashboard")
+    loc = validate_locale(locale)
+    request.state.locale = loc
+    request.state.is_tier1 = True
+    request.state.i18n_bundle = "public"
+    resp = templates.TemplateResponse(
+        request=request,
+        name="register.html",
+        context={
+            **_common_context(loc),
+            "user": None,
+            "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
+            "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
+            "error_msg": request.query_params.get("error"),
+        },
+    )
+    resp.headers["Vary"] = "Cookie"
+    resp.headers["Cache-Control"] = "private, no-cache"
+    return resp
 
 
 @router.get("/register", response_class=HTMLResponse)
@@ -429,28 +802,8 @@ async def register_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the registration page or redirect authenticated users to the dashboard.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        Response: Rendered `register.html` template or redirect to `/dashboard`.
-    """
-    if user:
-        return RedirectResponse(url="/dashboard")
-    return templates.TemplateResponse(
-        request=request,
-        name="register.html",
-        context={
-            **_common_context(),
-            "user": None,
-            "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
-            "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
-            "error_msg": request.query_params.get("error"),
-        },
-    )
+    """Return the English registration page or redirect signed-in users."""
+    return _render_register(request, user, DEFAULT_LOCALE)
 
 
 @router.get("/auth/2fa", response_class=HTMLResponse)
@@ -458,21 +811,16 @@ async def two_factor_challenge_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the 2FA challenge page or redirect authenticated users.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        Response: Rendered `two_factor.html` template or redirect to `/dashboard`.
-    """
+    """Return the 2FA challenge page or redirect authenticated users."""
     if user:
         return RedirectResponse(url="/dashboard")
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "public"
     return templates.TemplateResponse(
         request=request,
         name="two_factor.html",
-        context={**_common_context(), "user": None},
+        context={**_common_context(locale), "user": None},
     )
 
 
@@ -481,21 +829,16 @@ async def otp_login_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the passwordless email OTP login page or redirect authenticated users.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        Response: Rendered `otp_login.html` template or redirect to `/dashboard`.
-    """
+    """Return the passwordless email OTP login page or redirect signed-in users."""
     if user:
         return RedirectResponse(url="/dashboard")
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "public"
     return templates.TemplateResponse(
         request=request,
         name="otp_login.html",
-        context={**_common_context(), "user": None},
+        context={**_common_context(locale), "user": None},
     )
 
 
@@ -504,21 +847,16 @@ async def forgot_password_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the password reset request page or redirect authenticated users.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        Response: Rendered `forgot_password.html` template or redirect to `/dashboard`.
-    """
+    """Return the password reset request page or redirect signed-in users."""
     if user:
         return RedirectResponse(url="/dashboard")
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "public"
     return templates.TemplateResponse(
         request=request,
         name="forgot_password.html",
-        context={**_common_context(), "user": None},
+        context={**_common_context(locale), "user": None},
     )
 
 
@@ -527,24 +865,21 @@ async def reset_password_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the password reset confirmation form without claiming the token.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        HTMLResponse: Rendered `reset_password.html` template.
-    """
-    return templates.TemplateResponse(
+    """Return the password reset confirmation form without claiming the token."""
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app" if user is not None else "public"
+    resp = templates.TemplateResponse(
         request=request,
         name="reset_password.html",
         context={
-            **_common_context(),
+            **_common_context(locale),
             "user": user,
             "token": (request.query_params.get("token") or "").strip(),
         },
     )
+    _persist_query_lang_cookie(request, resp)
+    return resp
 
 
 @router.get("/auth/verify-email", response_class=HTMLResponse)
@@ -552,24 +887,21 @@ async def verify_email_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the email verification confirmation page without claiming the token.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        HTMLResponse: Rendered `verify_email.html` template.
-    """
-    return templates.TemplateResponse(
+    """Return the email verification confirmation page without claiming the token."""
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app" if user is not None else "public"
+    resp = templates.TemplateResponse(
         request=request,
         name="verify_email.html",
         context={
-            **_common_context(),
+            **_common_context(locale),
             "user": user,
             "token": (request.query_params.get("token") or "").strip(),
         },
     )
+    _persist_query_lang_cookie(request, resp)
+    return resp
 
 
 @router.get("/events/{event_id}", response_class=HTMLResponse)
@@ -610,7 +942,10 @@ async def event_detail_page(
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Webhook event not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.event_not_found",
+        )
 
     transformed_payload_text = None
     active_rules = None
@@ -637,12 +972,16 @@ async def event_detail_page(
     payload_text = event.payload_text
     payload_char_len = len(payload_text)
 
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app"
+
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
             name="event_detail.html",
             context={
-                **_common_context(),
+                **_common_context(locale),
                 "user": user,
                 "event": event,
                 "payload_text": payload_text,
@@ -757,12 +1096,16 @@ async def endpoints_page(
     )
     api_keys = keys_res.scalars().all()
 
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app"
+
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
             name="endpoints.html",
             context={
-                **_common_context(),
+                **_common_context(locale),
                 "user": user,
                 "endpoints": endpoints,
                 "endpoint_event_counts": endpoint_event_counts,
@@ -784,34 +1127,50 @@ async def endpoints_page(
     )
 
 
-@router.get("/privacy", response_class=HTMLResponse)
-async def privacy_policy(
+def _render_legal_page(
     request: Request,
-    user: Optional[User] = Depends(get_optional_user),
-):
-    """Return the public privacy policy page."""
+    user: Optional[User],
+    template_name: str,
+    locale: str,
+) -> Response:
+    """Render a Tier 1 legal document with locale-distinct ETag revalidation."""
+    loc = validate_locale(locale)
+    request.state.locale = loc
+    request.state.is_tier1 = True
+    request.state.i18n_bundle = "app" if user is not None else "public"
     resp = templates.TemplateResponse(
         request=request,
-        name="privacy.html",
+        name=template_name,
         context={
-            **_common_context(),
+            **_common_context(loc),
             "user": user,
         },
     )
     resp.headers["Vary"] = "Cookie"
     if user is not None:
         return _mark_no_store(resp)
-    # Anonymous renders are cookie-independent: revalidate always (no-cache)
-    # but skip the body transfer when unchanged.
-    etag = f'"{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+    etag = f'"{loc}-{hashlib.sha256(resp.body).hexdigest()[:16]}"'
     if request.headers.get("if-none-match") == etag:
         return Response(
             status_code=304,
-            headers={"ETag": etag, "Cache-Control": "private, no-cache", "Vary": "Cookie"},
+            headers={
+                "ETag": etag,
+                "Cache-Control": "private, no-cache",
+                "Vary": "Cookie",
+            },
         )
     resp.headers["ETag"] = etag
     resp.headers["Cache-Control"] = "private, no-cache"
     return resp
+
+
+@router.get("/privacy", response_class=HTMLResponse)
+async def privacy_policy(
+    request: Request,
+    user: Optional[User] = Depends(get_optional_user),
+):
+    """Return the English privacy policy page."""
+    return _render_legal_page(request, user, "privacy.html", DEFAULT_LOCALE)
 
 
 @router.get("/terms", response_class=HTMLResponse)
@@ -819,29 +1178,8 @@ async def terms_of_service(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the public terms of service page."""
-    resp = templates.TemplateResponse(
-        request=request,
-        name="terms.html",
-        context={
-            **_common_context(),
-            "user": user,
-        },
-    )
-    resp.headers["Vary"] = "Cookie"
-    if user is not None:
-        return _mark_no_store(resp)
-    # Anonymous renders are cookie-independent: revalidate always (no-cache)
-    # but skip the body transfer when unchanged.
-    etag = f'"{hashlib.sha256(resp.body).hexdigest()[:16]}"'
-    if request.headers.get("if-none-match") == etag:
-        return Response(
-            status_code=304,
-            headers={"ETag": etag, "Cache-Control": "private, no-cache", "Vary": "Cookie"},
-        )
-    resp.headers["ETag"] = etag
-    resp.headers["Cache-Control"] = "private, no-cache"
-    return resp
+    """Return the English terms of service page."""
+    return _render_legal_page(request, user, "terms.html", DEFAULT_LOCALE)
 
 
 @router.get("/guide", response_class=HTMLResponse)
@@ -849,26 +1187,130 @@ async def guide_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the interactive developer guide page.
-
-    Args:
-        request: Incoming FastAPI request object.
-        user: Optional authenticated user.
-
-    Returns:
-        Response: Rendered `guide.html` response or redirect to `/login`.
-    """
+    """Return the interactive developer guide page or redirect to login."""
     if user is None:
         return RedirectResponse(url="/login?next=/guide")
+
+    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app"
 
     return _mark_no_store(
         templates.TemplateResponse(
             request=request,
             name="guide.html",
             context={
-                **_common_context(),
+                **_common_context(locale),
                 "user": user,
                 "nav_active": "guide",
             },
         )
     )
+
+
+def _make_localized_tier1_handlers(lang: str):
+    """Create closure-bound Tier 1 route handlers for one non-default locale.
+
+    Using a factory keeps the locale out of FastAPI handler signatures so
+    query parameters cannot override the path-locked language.
+    """
+
+    async def _trailing_slash_redirect() -> RedirectResponse:
+        return RedirectResponse(url=f"/{lang}", status_code=301)
+
+    async def _localized_landing(request: Request) -> Response:
+        return _render_cached_landing(request, lang)
+
+    async def _localized_privacy(
+        request: Request,
+        user: Optional[User] = Depends(get_optional_user),
+    ) -> Response:
+        return _render_legal_page(request, user, "privacy.html", lang)
+
+    async def _localized_terms(
+        request: Request,
+        user: Optional[User] = Depends(get_optional_user),
+    ) -> Response:
+        return _render_legal_page(request, user, "terms.html", lang)
+
+    async def _localized_register(
+        request: Request,
+        user: Optional[User] = Depends(get_optional_user),
+    ) -> Response:
+        return _render_register(request, user, lang)
+
+    return (
+        _trailing_slash_redirect,
+        _localized_landing,
+        _localized_privacy,
+        _localized_terms,
+        _localized_register,
+    )
+
+
+def _register_localized_tier1_routes() -> None:
+    """Register explicit subpath routes for non-default public locales.
+
+    Explicit routes avoid catch-all path wildcards so invalid prefixes return
+    404 and cannot shadow machine routes.
+    """
+    for lang in NON_DEFAULT_LOCALES:
+        (
+            trailing_slash_redirect,
+            localized_landing,
+            localized_privacy,
+            localized_terms,
+            localized_register,
+        ) = _make_localized_tier1_handlers(lang)
+
+        router.add_api_route(
+            f"/{lang}/",
+            trailing_slash_redirect,
+            methods=["GET"],
+            name=f"localized_root_slash_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}",
+            localized_landing,
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_root_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/landing",
+            localized_landing,
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_landing_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/privacy",
+            localized_privacy,
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_privacy_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/terms",
+            localized_terms,
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_terms_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/register",
+            localized_register,
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_register_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/signup",
+            localized_register,
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_signup_{lang}",
+        )
+
+
+_register_localized_tier1_routes()

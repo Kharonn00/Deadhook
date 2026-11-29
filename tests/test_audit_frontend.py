@@ -601,7 +601,8 @@ async def test_authenticated_pages_send_no_store_and_bfcache_guard(client, auth_
 
     dashboard_js = (REPO_ROOT / "app" / "static" / "js" / "app-dashboard.js").read_text(encoding="utf-8")
     assert "event.persisted" in dashboard_js
-    assert "window.location.replace('/')" in dashboard_js
+    assert "getLocaleHomeUrl()" in dashboard_js
+    assert "window.location.replace(" in dashboard_js
 
 
 def test_select_width_constraints_prevent_horizontal_overflow():
@@ -613,9 +614,9 @@ def test_select_width_constraints_prevent_horizontal_overflow():
     assert "max-inline-size: 100%;" in deadhook_css
     assert "min-inline-size: 0;" in deadhook_css
     assert "text-overflow: ellipsis;" in deadhook_css
-    assert 'class="min-w-0 w-full sm:w-56 max-w-full"' in endpoints_html
+    assert 'class="min-w-0 w-full sm:w-64 max-w-full"' in endpoints_html
     assert 'id="retention-ep-select" class="dh-select w-full max-w-full min-w-0"' in endpoints_html
-    assert 'class="min-w-0 w-full sm:w-48 max-w-full"' in index_html
+    assert 'class="min-w-0 w-full sm:w-56 max-w-full"' in index_html
 
 
 @pytest.mark.asyncio

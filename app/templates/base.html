@@ -1,28 +1,41 @@
+{% from "_hud_macros.html" import language_switcher with context -%}
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="{{ locale }}" dir="ltr" class="dark" data-locale="{{ locale }}">
 <head>
-    {# Shared HTML shell for every DeadHook page. #}
+    {# Shared HTML shell for every DeadHook page except standalone landing.html. #}
     {# It branches on the session user into an authenticated shell or a public shell. #}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="view-transition" content="same-origin">
-    <title>{% block title %}DeadHook — Webhook Retry Proxy &amp; Dead-Letter Queue{% endblock %}</title>
-    <meta name="description" content="{% block meta_description %}DeadHook buffers incoming webhooks, retries failed deliveries with exponential backoff and jitter, and keeps a dead-letter queue you can replay.{% endblock %}">
+    <title>{% block title %}{{ t('meta.default_title') }}{% endblock %}</title>
+    <meta name="description" content="{% block meta_description %}{{ t('meta.default_description') }}{% endblock %}">
     <meta name="robots" content="{% block robots %}index,follow{% endblock %}">
-    <link rel="canonical" href="{{ base_url }}{{ request.url.path }}">
+    <link rel="canonical" href="{{ canonical_url }}">
+    {% if hreflang_alternates %}
+    {% for alt_code, alt_href in hreflang_alternates %}
+    <link rel="alternate" hreflang="{{ alt_code }}" href="{{ alt_href }}">
+    {% endfor %}
+    {% endif %}
     <meta name="theme-color" content="#090A0F">
     <meta name="color-scheme" content="dark">
     <meta property="og:site_name" content="DeadHook">
     <meta property="og:type" content="website">
+    <meta property="og:locale" content="{{ og_locale }}">
+    {% for alt_og in og_locale_alternates %}
+    <meta property="og:locale:alternate" content="{{ alt_og }}">
+    {% endfor %}
     <meta property="og:title" content="{{ self.title() }}">
     <meta property="og:description" content="{{ self.meta_description() }}">
-    <meta property="og:url" content="{{ base_url }}{{ request.url.path }}">
+    <meta property="og:url" content="{{ canonical_url }}">
     <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ self.title() }}">
+    <meta name="twitter:description" content="{{ self.meta_description() }}">
     <meta property="og:image" content="{{ base_url }}/static/og-image.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="DeadHook: buffer, retry, and replay webhooks">
+    <meta property="og:image:alt" content="{{ t('meta.og_image_alt') }}">
     <meta name="twitter:image" content="{{ base_url }}/static/og-image.png">
+    <meta name="twitter:image:alt" content="{{ t('meta.og_image_alt') }}">
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
@@ -31,11 +44,13 @@
     {# static_url appends a version query. Browsers then fetch fresh assets after each deploy. #}
     <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
     <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
+    {# Non-executable JSON config island exposes resolved locale metadata to client scripts. #}
+    <script id="dh-i18n-config" type="application/json">{{ i18n_client_config | tojson }}</script>
     {% block head_extra %}{% endblock %}
 </head>
 <body class="text-slate-100 min-h-[100dvh] flex flex-col antialiased">
     <div class="dh-grid-backdrop" aria-hidden="true"></div>
-    <a href="#main" class="dh-skip">Skip to main content</a>
+    <a href="#main" class="dh-skip">{{ t('nav.skip_to_main') }}</a>
 
     {# The user flag selects the authenticated command shell or the public auth shell. #}
     {% if user %}
@@ -44,7 +59,7 @@
         <!-- Desktop Collapsible Sidebar -->
         <aside class="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 border-r border-white/[0.08] bg-[#0D1017] sticky top-0 h-[100dvh]">
             <div class="h-16 px-4 flex items-center justify-between border-b border-white/[0.08]">
-                <a href="/dashboard" class="inline-flex items-center gap-2.5 min-h-[44px]" aria-label="DeadHook home">
+                <a href="/dashboard" class="inline-flex items-center gap-2.5 min-h-[44px]" aria-label="{{ t('nav.brand_home_aria') }}">
                     <span class="dh-brand-mark" aria-hidden="true">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
@@ -57,56 +72,60 @@
             </div>
 
             <div class="p-3 border-b border-white/[0.08]">
-                <button type="button" id="dh-cmd-trigger" class="w-full flex items-center justify-between px-3 py-2 rounded-md border border-white/10 bg-[#090A0F] text-xs font-mono text-slate-400 hover:text-white hover:border-white/20 transition">
-                    <span>Quick Jump...</span>
-                    <kbd class="text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400">⌘K</kbd>
+                <button type="button" id="dh-cmd-trigger" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-white/10 bg-[#090A0F] text-xs font-mono text-slate-400 hover:text-white hover:border-white/20 transition">
+                    <span class="truncate min-w-0">{{ t('nav.quick_jump') }}</span>
+                    <kbd class="text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400 shrink-0">⌘K</kbd>
                 </button>
             </div>
 
-            <nav aria-label="Primary" class="flex-1 overflow-y-auto p-3 space-y-1 font-mono text-xs">
+            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex-1 overflow-y-auto p-3 space-y-1 font-mono text-xs">
                 <a href="/dashboard" {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}aria-current="page"{% endif %}
                    class="flex items-center gap-2.5 px-3 py-2.5 rounded-md transition {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}bg-cyan-500/10 text-cyan-300 border border-cyan-400/30{% else %}text-slate-300 hover:bg-white/[0.04] hover:text-white border border-transparent{% endif %}">
-                    <span>Live Stream</span>
+                    <span>{{ t('nav.live_stream') }}</span>
                 </a>
                 <a href="/dashboard?status=dead_letter" {% if nav_active == 'dashboard' and filter_status == 'dead_letter' %}aria-current="page"{% endif %}
                    class="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-md transition {% if nav_active == 'dashboard' and filter_status == 'dead_letter' %}bg-rose-500/10 text-rose-300 border border-rose-400/30{% else %}text-slate-300 hover:bg-white/[0.04] hover:text-white border border-transparent{% endif %}">
-                    <span>DLQ Triage</span>
+                    <span class="min-w-0">{{ t('nav.dlq_triage') }}</span>
                     {% if stats is defined and stats.dead_letter > 0 %}
-                    <span class="dh-badge dh-badge--crimson">{{ stats.dead_letter }}</span>
+                    <span class="dh-badge dh-badge--crimson shrink-0">{{ stats.dead_letter }}</span>
                     {% endif %}
                 </a>
                 <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %}
                    class="flex items-center gap-2.5 px-3 py-2.5 rounded-md transition {% if nav_active == 'endpoints' %}bg-cyan-500/10 text-cyan-300 border border-cyan-400/30{% else %}text-slate-300 hover:bg-white/[0.04] hover:text-white border border-transparent{% endif %}">
-                    <span>Endpoints &amp; Routes</span>
+                    <span>{{ t('nav.endpoints_routes') }}</span>
                 </a>
                 <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %}
                    class="flex items-center gap-2.5 px-3 py-2.5 rounded-md transition {% if nav_active == 'guide' %}bg-cyan-500/10 text-cyan-300 border border-cyan-400/30{% else %}text-slate-300 hover:bg-white/[0.04] hover:text-white border border-transparent{% endif %}">
-                    <span>Developer Guide</span>
+                    <span>{{ t('nav.developer_guide') }}</span>
                 </a>
                 {# docs_enabled hides every /docs link when OpenAPI docs are off. #}
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener"
                    class="flex items-center justify-between px-3 py-2.5 rounded-md text-slate-400 hover:bg-white/[0.04] hover:text-cyan-300 transition">
-                    <span>API Docs</span>
-                    <span>↗</span>
+                    <span>{{ t('nav.api_docs') }}</span>
+                    <span aria-hidden="true">↗</span>
                 </a>
                 {% endif %}
             </nav>
 
             <div class="p-3 border-t border-white/[0.08] space-y-2.5">
                 {% if user.plan == 'pro' %}
-                <button type="button" data-action="open-portal" class="w-full dh-badge dh-badge--violet justify-center py-2 cursor-pointer hover:opacity-90">
-                    PRO PLAN · Billing
+                <button type="button" data-action="open-portal" class="w-full dh-badge dh-badge--violet dh-badge--wrap justify-center py-2 cursor-pointer hover:opacity-90">
+                    {{ t('nav.pro_plan_billing') }}
                 </button>
                 {% else %}
                 <button type="button" data-action="start-checkout" class="w-full dh-btn-primary text-xs">
-                    Upgrade Pro · $19/mo
+                    {{ t('nav.upgrade_pro_cta', price=format_currency(19)) }}
                 </button>
                 {% endif %}
                 <div class="flex items-center justify-between gap-2 px-1">
-                    <span class="font-mono text-[11px] text-slate-400 truncate" title="{{ user.email }}">{{ user.email }}</span>
+                    <span class="font-mono text-[11px] text-slate-400">{{ t('lang.menu_label') }}</span>
+                    {{ language_switcher(panel_dir='up', panel_align='right') }}
+                </div>
+                <div class="flex items-center justify-between gap-2 px-1">
+                    <span class="font-mono text-[11px] text-slate-400 truncate min-w-0" title="{{ user.email }}">{{ user.email }}</span>
                     <button type="button" data-action="logout" class="dh-btn-ghost dh-btn-micro text-slate-300 hover:text-rose-300 shrink-0">
-                        Log out
+                        {{ t('nav.log_out') }}
                     </button>
                 </div>
             </div>
@@ -115,8 +134,8 @@
         <!-- Mobile Top Bar (Authenticated) -->
         <header class="lg:hidden sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
                 style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-            <div class="flex items-center justify-between h-14 gap-2">
-                <a href="/dashboard" class="inline-flex items-center gap-2 min-h-[44px]" aria-label="DeadHook home">
+            <div class="flex items-center justify-between min-h-[3.5rem] py-1 gap-2">
+                <a href="/dashboard" class="inline-flex items-center gap-2 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
                     <span class="dh-brand-mark" aria-hidden="true">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
@@ -125,9 +144,10 @@
                     </span>
                     <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
                 </a>
-                <div class="flex items-center gap-2">
-                    <button type="button" id="dh-cmd-trigger-mobile" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="Quick command palette">⌘K</button>
-                    <button type="button" data-action="logout" class="dh-btn-ghost dh-btn-micro dh-touch text-slate-300">Log out</button>
+                <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                    {{ language_switcher(panel_align='right') }}
+                    <button type="button" id="dh-cmd-trigger-mobile" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="{{ t('nav.command_palette_aria') }}">⌘K</button>
+                    <button type="button" data-action="logout" class="dh-btn-ghost dh-btn-micro dh-touch text-slate-300">{{ t('nav.log_out') }}</button>
                 </div>
             </div>
         </header>
@@ -136,57 +156,56 @@
             <main id="main" tabindex="-1" class="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 focus:outline-none">
                 {# The WebSocket close handler shows this banner when the session expires. #}
                 <div id="session-banner" role="alert" hidden class="dh-session-banner dh-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
-                    <span>Session expired — live stream paused.</span>
-                    <a href="/login?next=/dashboard" class="dh-btn-amber dh-touch shrink-0">Log in again</a>
+                    <span>{{ t('banner.session_expired') }}</span>
+                    <a href="/login?next=/dashboard" class="dh-btn-amber dh-touch shrink-0">{{ t('banner.log_in_again') }}</a>
                 </div>
                 {# This banner shows only when the user is unverified and the email backend is configured. #}
                 {% if not user.email_verified and email_configured %}
                 <div id="verify-email-banner" class="mb-4 dh-card p-3.5 border-amber-400/35 bg-amber-500/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
-                    <span>Email address not verified yet ({{ user.email }}). Check your inbox for the verification link.</span>
+                    <span>{{ t('banner.email_unverified', email=user.email) }}</span>
                     <button type="button" id="resend-verify-btn" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">
-                        Resend verification email
+                        {{ t('banner.resend_verification') }}
                     </button>
                 </div>
-                {# Page logic lives in app/static/js/app-hud-shared.js; src scripts need no CSP nonce. #}
-                <script src="{{ static_url('js/app-hud-shared.js') }}"></script>
                 {% endif %}
                 {% block content %}{% endblock %}
             </main>
 
             <footer class="border-t border-white/[0.08] py-5 px-4 sm:px-6 lg:px-8 font-mono text-xs text-slate-400 bg-[#090A0F]/80">
                 <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-                    <span>DEADHOOK // PRECISION WEBHOOK BUFFER &amp; DLQ</span>
-                    <div class="flex items-center gap-4">
-                        <a href="/landing" class="hover:text-cyan-300 transition">Landing</a>
-                        <a href="/guide" class="hover:text-cyan-300 transition">Guide</a>
-                        <a href="/privacy" class="hover:text-cyan-300 transition">Privacy</a>
-                        <a href="/terms" class="hover:text-cyan-300 transition">Terms</a>
+                    <span>{{ t('footer.tagline_auth') }}</span>
+                    <div class="flex flex-wrap items-center justify-center gap-4">
+                        <a href="{{ locale_url('/landing') }}" class="hover:text-cyan-300 transition">{{ t('footer.landing') }}</a>
+                        <a href="/guide" class="hover:text-cyan-300 transition">{{ t('footer.guide') }}</a>
+                        <a href="{{ locale_url('/privacy') }}" class="hover:text-cyan-300 transition">{{ t('footer.privacy') }}</a>
+                        <a href="{{ locale_url('/terms') }}" class="hover:text-cyan-300 transition">{{ t('footer.terms') }}</a>
                         {% if docs_enabled %}
-                        <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">API Docs ↗</a>
+                        <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                         {% endif %}
+                        {{ language_switcher(panel_dir='up', panel_align='right') }}
                     </div>
                 </div>
             </footer>
         </div>
 
         <!-- Mobile Bottom Navigation Dock -->
-        <nav aria-label="Mobile Navigation" class="dh-mobile-dock lg:hidden">
+        <nav aria-label="{{ t('nav.mobile_nav_aria') }}" class="dh-mobile-dock lg:hidden">
             <div class="grid grid-cols-4 gap-1 px-2 pt-1 font-mono text-[11px]">
                 <a href="/dashboard" {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}aria-current="page"{% endif %}
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}text-cyan-300{% else %}text-slate-400{% endif %}">
-                    <span>Stream</span>
+                    <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.stream') }}</span>
                 </a>
                 <a href="/dashboard?status=dead_letter" {% if nav_active == 'dashboard' and filter_status == 'dead_letter' %}aria-current="page"{% endif %}
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'dashboard' and filter_status == 'dead_letter' %}text-rose-300{% else %}text-slate-400{% endif %}">
-                    <span>DLQ</span>
+                    <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.dlq') }}</span>
                 </a>
                 <a href="/endpoints-ui" {% if nav_active == 'endpoints' %}aria-current="page"{% endif %}
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'endpoints' %}text-cyan-300{% else %}text-slate-400{% endif %}">
-                    <span>Routes</span>
+                    <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.routes') }}</span>
                 </a>
                 <a href="/guide" {% if nav_active == 'guide' %}aria-current="page"{% endif %}
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'guide' %}text-cyan-300{% else %}text-slate-400{% endif %}">
-                    <span>Guide</span>
+                    <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.guide') }}</span>
                 </a>
             </div>
         </nav>
@@ -195,8 +214,8 @@
     <!-- Public / Auth Shell (Unauthenticated) -->
     <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
             style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-        <div class="max-w-7xl mx-auto h-16 flex items-center justify-between gap-3">
-            <a href="/" class="inline-flex items-center gap-2.5 min-h-[44px]" aria-label="DeadHook home">
+        <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+            <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
                 <span class="dh-brand-mark" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
@@ -206,12 +225,13 @@
                 <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
             </a>
 
-            <nav aria-label="Primary" class="flex items-center gap-2 sm:gap-3 font-mono text-xs">
+            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-wrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">API Docs ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
-                <a href="/login" class="inline-flex items-center min-h-[44px] px-3 text-slate-300 hover:text-white transition">Log In</a>
-                <a href="/register" class="dh-btn-primary dh-touch text-xs">Start Free</a>
+                {{ language_switcher(panel_align='right') }}
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 sm:px-3 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>
             </nav>
         </div>
     </header>
@@ -224,13 +244,14 @@
     <footer class="relative z-10 border-t border-white/[0.08] py-6 px-4 sm:px-6 lg:px-8 font-mono text-xs text-slate-400 bg-[#090A0F]/80"
             style="padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span>DEADHOOK // ASYNC WEBHOOK BUFFER &amp; DLQ</span>
-            <div class="flex items-center gap-4">
-                <a href="/privacy" class="hover:text-cyan-300 transition">Privacy</a>
-                <a href="/terms" class="hover:text-cyan-300 transition">Terms</a>
+            <span>{{ t('footer.tagline_public') }}</span>
+            <div class="flex flex-wrap items-center justify-center gap-4">
+                <a href="{{ locale_url('/privacy') }}" class="hover:text-cyan-300 transition">{{ t('footer.privacy') }}</a>
+                <a href="{{ locale_url('/terms') }}" class="hover:text-cyan-300 transition">{{ t('footer.terms') }}</a>
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">API Docs ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
+                {{ language_switcher(panel_dir='up', panel_align='right') }}
             </div>
         </div>
     </footer>
@@ -238,10 +259,16 @@
 
     <div id="toast" role="status" aria-live="polite" class="dh-hud-toast translate-y-20 opacity-0 pointer-events-none"></div>
 
-    {# app-core.js loads on every page. The dashboard script loads only for signed-in users. #}
+    {# Load compiled client translations and shared helpers in strict execution order. #}
+    <script src="{{ i18n_bundle_url }}"></script>
+    <script src="{{ static_url('js/app-i18n.js') }}"></script>
     <script src="{{ static_url('js/app-core.js') }}"></script>
+    {% if user and not user.email_verified and email_configured %}
+    <script src="{{ static_url('js/app-hud-shared.js') }}"></script>
+    {% endif %}
     {% if user %}
     <script src="{{ static_url('js/app-dashboard.js') }}"></script>
     {% endif %}
+    {% block page_scripts %}{% endblock %}
 </body>
 </html>

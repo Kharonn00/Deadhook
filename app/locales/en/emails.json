@@ -1,0 +1,37 @@
+{
+  "emails.shell.support_html": "Need help? Contact {support}.",
+  "emails.shell.support_text": "Support: {support}",
+  "emails.ttl_minutes": {
+    "one": "{count} minute",
+    "other": "{count} minutes"
+  },
+  "emails.ttl_hours": {
+    "one": "{count} hour",
+    "other": "{count} hours"
+  },
+  "emails.otp.subject": "Your {brand} sign-in PIN",
+  "emails.otp.heading": "Your single-use sign-in PIN",
+  "emails.otp.text_intro": "Your {brand} login PIN is: {code}",
+  "emails.otp.text_expires": "This code expires in {duration} and can be used one time.",
+  "emails.otp.text_ignore": "If you did not ask for this code, ignore this email.",
+  "emails.otp.html_intro": "Use this single-use PIN to sign in to {brand}:",
+  "emails.otp.html_expires": "This code expires in {duration}.",
+  "emails.otp.html_ignore": "If you did not request this PIN, ignore this message.",
+  "emails.verify.subject": "Verify your {brand} email address",
+  "emails.verify.heading": "Verify your email address",
+  "emails.verify.text_intro": "Verify your email address for {brand}:",
+  "emails.verify.text_expires": "This link expires in {duration}.",
+  "emails.verify.text_ignore": "If you did not create this account, ignore this email.",
+  "emails.verify.html_intro": "Confirm your email address for your {brand} account.",
+  "emails.verify.cta": "Verify Email Address",
+  "emails.verify.html_expires": "This link expires in {duration}.",
+  "emails.reset.subject": "Reset your {brand} password",
+  "emails.reset.heading": "Reset your password",
+  "emails.reset.text_intro": "Reset your {brand} password using this link:",
+  "emails.reset.text_expires": "This link expires in {duration} and works one time.",
+  "emails.reset.text_ignore": "If you did not request a password reset, ignore this email.",
+  "emails.reset.html_intro": "We received a request to reset the password for your {brand} account.",
+  "emails.reset.cta": "Reset Password",
+  "emails.reset.html_expires": "This link expires in {duration} and works one time.",
+  "emails.reset.html_ignore": "If you did not ask for this reset, ignore this email."
+}

@@ -9,7 +9,7 @@ import logging
 import secrets
 from contextlib import nullcontext
 from typing import List, Optional
-from urllib.parse import quote
+from urllib.parse import quote, quote_plus
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -93,6 +93,16 @@ from app.services.oauth import (
 from app.services.limiter import TokenBucketLimiter
 from app.services.audit import record_audit_event, AuditEventType
 from app.services.billing import BillingNotConfiguredError, cancel_stripe_subscription
+from app.services.i18n import (
+    DEFAULT_LOCALE,
+    LOCALE_COOKIE_NAME,
+    LocalizedHTTPException,
+    is_supported_locale,
+    resolve_request_locale,
+    t,
+    tn,
+    validate_locale,
+)
 from app.services.mtls import mtls_manager
 from app.routers.ingest import invalidate_endpoint_cache, invalidate_user_endpoint_cache
 
@@ -107,6 +117,19 @@ _sqlite_oauth_unlink_lock = asyncio.Lock()
 DUMMY_PASSWORD_HASH = hash_password("dummy_password_timing_mitigation_pad")
 
 
+def _request_locale(
+    request: Optional[Request],
+    *,
+    allow_query_lang: bool = False,
+) -> str:
+    """Return the active locale for an authentication request."""
+    if request is None:
+        return DEFAULT_LOCALE
+    if allow_query_lang:
+        return resolve_request_locale(request, allow_query_lang=True)
+    return getattr(request.state, "locale", None) or resolve_request_locale(request)
+
+
 def _enforce_csrf(request: Request) -> None:
     """Reject state-changing requests that fail CSRF verification.
 
@@ -114,15 +137,12 @@ def _enforce_csrf(request: Request) -> None:
         request: Incoming HTTP request.
 
     Raises:
-        HTTPException: With status 403 when CSRF verification fails.
+        LocalizedHTTPException: With status 403 when CSRF verification fails.
     """
     if not validate_csrf_request(request):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "CSRF protection: X-Requested-With header required "
-                "for state-changing requests."
-            ),
+            error_code="errors.auth.csrf_required",
         )
 
 
@@ -194,7 +214,9 @@ async def _enforce_rate_limit(
     *,
     rate_per_minute: int,
     burst: int,
-    detail_prefix: str,
+    prefix_key: str,
+    locale: str = DEFAULT_LOCALE,
+    wait_key: str = "errors.auth.rate_limit_wait",
 ) -> None:
     """Reject requests that exceed the rate limit with HTTP 429.
 
@@ -202,10 +224,12 @@ async def _enforce_rate_limit(
         bucket_key: Unique token-bucket key.
         rate_per_minute: Allowed requests per minute.
         burst: Maximum burst size.
-        detail_prefix: Error message prefix for the 429 response.
+        prefix_key: Translation key for the rate-limit prefix sentence.
+        locale: Active request locale.
+        wait_key: Pluralized translation key for the full 429 message.
 
     Raises:
-        HTTPException: With status 429 and Retry-After header when limited.
+        LocalizedHTTPException: With status 429 and Retry-After header when limited.
     """
     allowed, retry_after = await auth_limiter.acquire(
         bucket_key,
@@ -214,9 +238,12 @@ async def _enforce_rate_limit(
     )
     if not allowed:
         wait_sec = int(retry_after) + 1
-        raise HTTPException(
+        prefix = t(locale, prefix_key)
+        raise LocalizedHTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"{detail_prefix} Please wait {wait_sec} seconds.",
+            error_code=wait_key,
+            error_params={"prefix": prefix, "count": wait_sec},
+            detail=tn(locale, wait_key, wait_sec, prefix=prefix),
             headers={"Retry-After": str(wait_sec)},
         )
 
@@ -226,6 +253,7 @@ async def _dispatch_verification_email(
     user: User,
     *,
     fail_hard: bool,
+    locale: str = DEFAULT_LOCALE,
 ) -> None:
     """Create a 24-hour verification token and send the verification email.
 
@@ -233,10 +261,12 @@ async def _dispatch_verification_email(
         db: Database session.
         user: Target user record.
         fail_hard: Raise HTTP 503 on email delivery failure when True.
+        locale: Active locale for the email copy and link query parameter.
 
     Raises:
-        HTTPException: With status 503 if delivery fails and fail_hard is True.
+        LocalizedHTTPException: With status 503 if delivery fails and fail_hard is True.
     """
+    loc = validate_locale(locale)
     verify_token = await create_email_action_token(
         db,
         user_id=user.id,
@@ -252,19 +282,23 @@ async def _dispatch_verification_email(
         f"{settings.BASE_URL.rstrip('/')}/auth/verify-email"
         f"?token={quote(verify_token, safe='')}"
     )
+    if loc != DEFAULT_LOCALE:
+        verify_url = f"{verify_url}&lang={loc}"
     try:
-        await send_verification_email(user.email, verify_url, ttl_hours=24)
+        await send_verification_email(
+            user.email,
+            verify_url,
+            ttl_hours=24,
+            locale=loc,
+        )
     except EmailDeliveryError:
         await invalidate_email_otps(db, email=user.email, purpose="verify_email")
         # Release the invalidation transaction immediately.
         await db.commit()
         if fail_hard:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=(
-                    "Unable to send verification email right now. "
-                    "Please try again later."
-                ),
+                error_code="errors.auth.verification_email_failed",
             )
         logger.warning(
             "Verification email delivery failed for new user %s.",
@@ -298,30 +332,24 @@ async def register(
         HTTPException: On CSRF failure, rate limit exceeded, or duplicate email.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
-    allowed, retry_after = await auth_limiter.acquire(
+    await _enforce_rate_limit(
         f"reg:{client_ip}",
         rate_per_minute=10,
         burst=5,
+        prefix_key="errors.auth.rate_limit_registration",
+        locale=locale,
+        wait_key="errors.auth.rate_limit_try_again",
     )
-    if not allowed:
-        wait_sec = int(retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Too many registration attempts. "
-                f"Please try again in {wait_sec} seconds."
-            ),
-            headers={"Retry-After": str(wait_sec)},
-        )
 
     existing = await db.execute(
         select(User).where(User.email == payload.email.lower().strip())
     )
     if existing.scalar_one_or_none():
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="An account with this email address already exists.",
+            error_code="errors.auth.email_already_exists",
         )
 
     user = User(
@@ -348,7 +376,12 @@ async def register(
     )
 
     if is_email_configured():
-        await _dispatch_verification_email(db, user, fail_hard=False)
+        await _dispatch_verification_email(
+            db,
+            user,
+            fail_hard=False,
+            locale=locale,
+        )
 
     return user
 
@@ -375,41 +408,28 @@ async def login(
         HTTPException: On CSRF failure, rate limit exceeded, or invalid credentials.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
-    allowed, retry_after = await auth_limiter.acquire(
+    await _enforce_rate_limit(
         f"login:{client_ip}",
         rate_per_minute=15,
         burst=5,
+        prefix_key="errors.auth.rate_limit_login",
+        locale=locale,
+        wait_key="errors.auth.rate_limit_try_again",
     )
-    if not allowed:
-        wait_sec = int(retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Too many login attempts. "
-                f"Please try again in {wait_sec} seconds."
-            ),
-            headers={"Retry-After": str(wait_sec)},
-        )
 
     # Enforce a per-account rate limit so distributed password spraying
     # cannot bypass the per-IP limit across multiple source IPs.
     account_key = f"login_acct:{payload.email.lower().strip()}"
-    allowed, retry_after = await auth_limiter.acquire(
+    await _enforce_rate_limit(
         account_key,
         rate_per_minute=5,
         burst=3,
+        prefix_key="errors.auth.rate_limit_login",
+        locale=locale,
+        wait_key="errors.auth.rate_limit_try_again",
     )
-    if not allowed:
-        wait_sec = int(retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Too many login attempts. "
-                f"Please try again in {wait_sec} seconds."
-            ),
-            headers={"Retry-After": str(wait_sec)},
-        )
 
     result = await db.execute(
         select(User).where(
@@ -431,9 +451,9 @@ async def login(
         is_valid = False
 
     if user is None or not is_valid:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password.",
+            error_code="errors.auth.invalid_credentials",
         )
 
     if user.is_totp_enabled:
@@ -493,22 +513,16 @@ async def verify_2fa_challenge(
     _enforce_csrf(request)
     pending_token = request.cookies.get("deadhook_2fa_pending")
     if not pending_token:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=(
-                "No pending two-factor authentication challenge found. "
-                "Please log in again."
-            ),
+            error_code="errors.auth.twofa_no_pending_challenge",
         )
 
     pending = verify_2fa_pending_token(pending_token)
     if not pending:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=(
-                "Two-factor authentication challenge has expired. "
-                "Please log in again."
-            ),
+            error_code="errors.auth.twofa_challenge_expired",
         )
     user_id, pending_session_version = pending
 
@@ -521,31 +535,25 @@ async def verify_2fa_challenge(
         )
         if not allowed:
             wait_sec = int(retry_after) + 1
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    "Too many two-factor verification attempts. "
-                    "Please try again later."
-                ),
+                error_code="errors.auth.rate_limit_2fa",
                 headers={"Retry-After": str(wait_sec)},
             )
 
     user = await db.get(User, user_id)
     if not user or not user.is_active:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account is inactive or not found.",
+            error_code="errors.auth.user_inactive_or_not_found",
         )
 
     # Reject pending 2FA cookies created before session_version changed via
     # logout or 2FA updates, so stolen pending tokens cannot create sessions.
     if (user.session_version or 1) != pending_session_version:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=(
-                "Two-factor authentication challenge has expired. "
-                "Please log in again."
-            ),
+            error_code="errors.auth.twofa_challenge_expired",
         )
 
     # Update totp_last_used_step atomically to prevent concurrent TOTP replay.
@@ -611,16 +619,13 @@ async def verify_2fa_challenge(
         )
         if not failures_ok:
             response.delete_cookie(key="deadhook_2fa_pending")
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=(
-                    "Two-factor challenge locked due to repeated failures. "
-                    "Please sign in again."
-                ),
+                error_code="errors.auth.rate_limit_2fa_locked",
             )
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication code or recovery PIN.",
+            error_code="errors.auth.invalid_2fa_code",
         )
 
     response.delete_cookie(key="deadhook_2fa_pending")
@@ -671,12 +676,14 @@ async def verify_email_address(
         HTTPException: On CSRF failure, rate limit exceeded, or invalid token.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
     await _enforce_rate_limit(
         f"verify_email:{client_ip}",
         rate_per_minute=15,
         burst=10,
-        detail_prefix="Too many verification attempts.",
+        prefix_key="errors.auth.rate_limit_verification",
+        locale=locale,
     )
 
     user = await consume_email_action_token(
@@ -685,9 +692,9 @@ async def verify_email_address(
         purpose="verify_email",
     )
     if not user:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired verification link.",
+            error_code="errors.auth.invalid_verification_link",
         )
 
     user.email_verified = True
@@ -702,7 +709,7 @@ async def verify_email_address(
         resource_id=user.id,
     )
     return {
-        "message": "Email address verified successfully.",
+        "message": t(locale, "errors.auth.email_verified_success"),
         "email_verified": True,
     }
 
@@ -724,18 +731,19 @@ async def resend_verification_email(
         Status message indicating email verification or delivery state.
 
     Raises:
-        HTTPException: On unconfigured email delivery or rate limit exceeded.
+        LocalizedHTTPException: On unconfigured email delivery or rate limit exceeded.
     """
+    locale = _request_locale(request)
     if user.email_verified:
         return {
-            "message": "Email address is already verified.",
+            "message": t(locale, "errors.auth.email_already_verified"),
             "email_verified": True,
         }
 
     if not is_email_configured():
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Email delivery is not configured.",
+            error_code="errors.auth.email_not_configured",
         )
 
     client_ip = get_client_ip(request)
@@ -743,18 +751,25 @@ async def resend_verification_email(
         f"verify_resend_user:{user.id}",
         rate_per_minute=2,
         burst=2,
-        detail_prefix="Too many verification requests.",
+        prefix_key="errors.auth.rate_limit_verification_requests",
+        locale=locale,
     )
     await _enforce_rate_limit(
         f"verify_resend_ip:{client_ip}",
         rate_per_minute=5,
         burst=3,
-        detail_prefix="Too many verification requests.",
+        prefix_key="errors.auth.rate_limit_verification_requests",
+        locale=locale,
     )
 
-    await _dispatch_verification_email(db, user, fail_hard=True)
+    await _dispatch_verification_email(
+        db,
+        user,
+        fail_hard=True,
+        locale=locale,
+    )
 
-    return {"message": "Verification email sent. Check your inbox."}
+    return {"message": t(locale, "errors.auth.verification_email_sent")}
 
 
 @router.post("/auth/password-reset/request")
@@ -774,13 +789,14 @@ async def request_password_reset(
         Generic confirmation message that avoids account enumeration.
 
     Raises:
-        HTTPException: On CSRF failure, unconfigured email, or rate limit exceeded.
+        LocalizedHTTPException: On CSRF failure, unconfigured email, or rate limit exceeded.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     if not is_email_configured():
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Password reset email delivery is not configured.",
+            error_code="errors.auth.password_reset_not_configured",
         )
 
     client_ip = get_client_ip(request)
@@ -789,13 +805,15 @@ async def request_password_reset(
         f"pw_reset_ip:{client_ip}",
         rate_per_minute=5,
         burst=3,
-        detail_prefix="Too many password reset requests.",
+        prefix_key="errors.auth.rate_limit_password_reset_requests",
+        locale=locale,
     )
     await _enforce_rate_limit(
         f"pw_reset_email:{clean_email}",
         rate_per_minute=2,
         burst=2,
-        detail_prefix="Too many password reset requests for this address.",
+        prefix_key="errors.auth.rate_limit_password_reset_address",
+        locale=locale,
     )
 
     res = await db.execute(
@@ -814,11 +832,18 @@ async def request_password_reset(
             f"{settings.BASE_URL.rstrip('/')}/auth/reset-password"
             f"?token={quote(reset_token, safe='')}"
         )
+        if locale != DEFAULT_LOCALE:
+            reset_url = f"{reset_url}&lang={locale}"
         # Persist the reset token and end the transaction before the HTTP
         # delivery so the Resend call runs without pinning a pool connection.
         await db.commit()
         try:
-            await send_password_reset_email(user.email, reset_url, ttl_minutes=30)
+            await send_password_reset_email(
+                user.email,
+                reset_url,
+                ttl_minutes=30,
+                locale=locale,
+            )
         except EmailDeliveryError as exc:
             await invalidate_email_otps(db, email=user.email, purpose="password_reset")
             # Release the invalidation transaction immediately.
@@ -829,10 +854,7 @@ async def request_password_reset(
                 exc,
             )
             return {
-                "message": (
-                    "If an account exists for that email, "
-                    "a password reset link has been sent."
-                ),
+                "message": t(locale, "errors.auth.password_reset_sent_uniform"),
             }
 
         record_audit_event(
@@ -845,10 +867,7 @@ async def request_password_reset(
         )
 
     return {
-        "message": (
-            "If an account exists for that email, "
-            "a password reset link has been sent."
-        ),
+        "message": t(locale, "errors.auth.password_reset_sent_uniform"),
     }
 
 
@@ -871,15 +890,17 @@ async def confirm_password_reset(
         Password update confirmation message.
 
     Raises:
-        HTTPException: On CSRF failure, rate limit exceeded, or invalid token.
+        LocalizedHTTPException: On CSRF failure, rate limit exceeded, or invalid token.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
     await _enforce_rate_limit(
         f"pw_reset_confirm:{client_ip}",
         rate_per_minute=10,
         burst=5,
-        detail_prefix="Too many password reset attempts.",
+        prefix_key="errors.auth.rate_limit_password_reset_attempts",
+        locale=locale,
     )
 
     user = await consume_email_action_token(
@@ -888,9 +909,9 @@ async def confirm_password_reset(
         purpose="password_reset",
     )
     if not user:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired password reset link.",
+            error_code="errors.auth.invalid_password_reset_link",
         )
 
     user.hashed_password = await hash_password_async(payload.new_password)
@@ -925,10 +946,7 @@ async def confirm_password_reset(
         resource_id=user.id,
     )
     return {
-        "message": (
-            "Password updated successfully. "
-            "You can now sign in with your new password."
-        ),
+        "message": t(locale, "errors.auth.password_reset_completed"),
     }
 
 
@@ -953,28 +971,28 @@ async def setup_two_factor(
     Raises:
         HTTPException: On rate limit exceeded or unverified email.
     """
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
     await _enforce_rate_limit(
         f"2fa_setup_user:{user.id}",
         rate_per_minute=10,
         burst=5,
-        detail_prefix="Too many two-factor setup attempts.",
+        prefix_key="errors.auth.rate_limit_2fa_setup",
+        locale=locale,
     )
     await _enforce_rate_limit(
         f"2fa_setup_ip:{client_ip}",
         rate_per_minute=10,
         burst=5,
-        detail_prefix="Too many two-factor setup attempts.",
+        prefix_key="errors.auth.rate_limit_2fa_setup",
+        locale=locale,
     )
     if (
         settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()
     ) and not user.email_verified:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Verify your email address before configuring "
-                "two-factor authentication."
-            ),
+            error_code="errors.auth.verify_email_before_2fa",
         )
 
     secret = generate_totp_secret()
@@ -1020,71 +1038,59 @@ async def enable_two_factor(
     Raises:
         HTTPException: On rate limit, unverified email, or invalid secret/code.
     """
+    locale = _request_locale(request)
     client_ip = get_client_ip(request) if request else "unknown"
     await _enforce_rate_limit(
         f"2fa_enable_user:{user.id}",
         rate_per_minute=10,
         burst=5,
-        detail_prefix="Too many two-factor verification attempts.",
+        prefix_key="errors.auth.rate_limit_2fa_verify",
+        locale=locale,
     )
     await _enforce_rate_limit(
         f"2fa_enable_ip:{client_ip}",
         rate_per_minute=10,
         burst=5,
-        detail_prefix="Too many two-factor verification attempts.",
+        prefix_key="errors.auth.rate_limit_2fa_verify",
+        locale=locale,
     )
     if (
         settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()
     ) and not user.email_verified:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "Verify your email address before configuring "
-                "two-factor authentication."
-            ),
+            error_code="errors.auth.verify_email_before_2fa",
         )
 
     pending_secret = user.totp_secret_pending
     if not pending_secret:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "No pending two-factor setup found. "
-                "Call /api/auth/2fa/setup first."
-            ),
+            error_code="errors.auth.twofa_no_pending_setup",
         )
 
     if user.hashed_password:
         if not payload.password or not await verify_password_async(
             payload.password, user.hashed_password
         ):
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=(
-                    "Password confirmation is required to enable "
-                    "two-factor authentication."
-                ),
+                error_code="errors.auth.twofa_password_required",
             )
 
     if payload.secret and not secrets.compare_digest(
         payload.secret.strip(), pending_secret
     ):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Provided secret does not match the pending "
-                "server-issued setup secret."
-            ),
+            error_code="errors.auth.twofa_secret_mismatch",
         )
 
     is_valid, matched_step = verify_totp_code(pending_secret, payload.code)
     if not is_valid:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                "Verification code does not match the secret key. "
-                "Please try again."
-            ),
+            error_code="errors.auth.twofa_code_mismatch",
         )
 
     user.totp_secret = pending_secret
@@ -1113,7 +1119,7 @@ async def enable_two_factor(
             "no-store, no-cache, must-revalidate, private"
         )
 
-    return {"message": "Two-factor authentication enabled successfully."}
+    return {"message": t(locale, "errors.auth.twofa_enabled")}
 
 
 @router.post("/api/auth/2fa/disable")
@@ -1137,8 +1143,9 @@ async def disable_two_factor(
         Confirmation message.
 
     Raises:
-        HTTPException: On rate limit exceeded or invalid credentials.
+        LocalizedHTTPException: On rate limit exceeded or invalid credentials.
     """
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
     for limiter_key in (f"2fa_dis:{user.id}", f"2fa_ip:{client_ip}"):
         allowed, retry_after = await auth_limiter.acquire(
@@ -1148,18 +1155,18 @@ async def disable_two_factor(
         )
         if not allowed:
             wait_sec = int(retry_after) + 1
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many verification attempts. Please try again later.",
+                error_code="errors.auth.rate_limit_verify_later",
                 headers={"Retry-After": str(wait_sec)},
             )
 
     # Verify password only when the account has a local password hash.
     if user.hashed_password:
         if not await verify_password_async(payload.password, user.hashed_password):
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect password.",
+                error_code="errors.auth.incorrect_password",
             )
 
     is_valid = False
@@ -1173,9 +1180,9 @@ async def disable_two_factor(
         is_valid = verify_and_consume_backup_code(user, payload.code)
 
     if not is_valid:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication code or recovery PIN.",
+            error_code="errors.auth.invalid_2fa_code",
         )
 
     user.is_totp_enabled = False
@@ -1198,7 +1205,7 @@ async def disable_two_factor(
         resource_id=user.id,
     )
 
-    return {"message": "Two-factor authentication disabled successfully."}
+    return {"message": t(locale, "errors.auth.twofa_disabled")}
 
 
 # --- Passwordless Email One-Time PIN (OTP) ---
@@ -1221,13 +1228,14 @@ async def request_email_otp(
         Generic confirmation message that avoids account enumeration.
 
     Raises:
-        HTTPException: On CSRF failure, unconfigured email, or rate limit exceeded.
+        LocalizedHTTPException: On CSRF failure, unconfigured email, or rate limit exceeded.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     if not is_email_configured():
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Email OTP delivery is not configured.",
+            error_code="errors.auth.otp_not_configured",
         )
 
     client_ip = get_client_ip(request)
@@ -1236,13 +1244,15 @@ async def request_email_otp(
         f"otp_req:{client_ip}",
         rate_per_minute=5,
         burst=3,
-        detail_prefix="Too many PIN requests.",
+        prefix_key="errors.auth.rate_limit_otp_requests",
+        locale=locale,
     )
     await _enforce_rate_limit(
         f"otp_req_email:{clean_email}",
         rate_per_minute=2,
         burst=2,
-        detail_prefix="Too many PIN requests for this address.",
+        prefix_key="errors.auth.rate_limit_otp_address",
+        locale=locale,
     )
 
     res = await db.execute(
@@ -1261,7 +1271,7 @@ async def request_email_otp(
         # the Resend call runs without pinning a database pool connection.
         await db.commit()
         try:
-            await send_otp_email(clean_email, code, ttl_minutes=5)
+            await send_otp_email(clean_email, code, ttl_minutes=5, locale=locale)
         except EmailDeliveryError as exc:
             await invalidate_email_otps(db, email=clean_email, purpose="login")
             # Release the invalidation transaction immediately.
@@ -1273,9 +1283,7 @@ async def request_email_otp(
             )
 
     return {
-        "message": (
-            "If an account exists for that email, a 6-digit PIN has been sent."
-        ),
+        "message": t(locale, "errors.auth.otp_sent_uniform"),
     }
 
 
@@ -1298,28 +1306,21 @@ async def verify_email_otp_login(
         Authenticated user record or a 2FA challenge response.
 
     Raises:
-        HTTPException: On CSRF failure, rate limit exceeded, or invalid PIN.
+        LocalizedHTTPException: On CSRF failure, rate limit exceeded, or invalid PIN.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
-    allowed, retry_after = await auth_limiter.acquire(
+    await _enforce_rate_limit(
         f"otp_ver:{client_ip}",
         rate_per_minute=10,
         burst=5,
+        prefix_key="errors.auth.rate_limit_verification",
+        locale=locale,
     )
-    if not allowed:
-        wait_sec = int(retry_after) + 1
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=(
-                "Too many verification attempts. "
-                f"Please wait {wait_sec} seconds."
-            ),
-            headers={"Retry-After": str(wait_sec)},
-        )
 
     clean_email = payload.email.lower().strip()
-    success, user, msg = await verify_email_otp(
+    success, user, _msg = await verify_email_otp(
         db,
         email=clean_email,
         code=payload.code,
@@ -1327,9 +1328,9 @@ async def verify_email_otp_login(
     )
 
     if not success or not user or not user.is_active:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=msg if not success else "Invalid or expired verification code.",
+            error_code="errors.auth.invalid_otp_code",
         )
 
     if user.is_totp_enabled:
@@ -1384,11 +1385,13 @@ async def logout(
         Logout confirmation message.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     if user:
         user.session_version = (user.session_version or 1) + 1
         await db.commit()
         await _disconnect_user_sockets(user.id)
 
+    # Clear auth cookies only; keep deadhook_locale intact for the browser UI.
     response.delete_cookie(
         key=settings.SESSION_COOKIE_NAME,
         path="/",
@@ -1405,7 +1408,7 @@ async def logout(
         samesite="lax",
         secure=settings.cookie_secure,
     )
-    return {"message": "Logged out successfully."}
+    return {"message": t(locale, "errors.auth.logged_out")}
 
 
 @router.get("/auth/me", response_model=UserResponse)
@@ -1446,6 +1449,7 @@ async def delete_account(
         Confirmation message dictionary.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     client_ip = get_client_ip(request)
     for limiter_key, rate, burst in (
         (f"acct_del:{user.id}", 5, 3),
@@ -1455,16 +1459,17 @@ async def delete_account(
             limiter_key,
             rate_per_minute=rate,
             burst=burst,
-            detail_prefix="Too many account deletion attempts.",
+            prefix_key="errors.auth.rate_limit_account_delete",
+            locale=locale,
         )
 
     if not secrets.compare_digest(
         payload.confirm_email.strip().lower(),
         user.email.strip().lower(),
     ):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Confirmation email does not match your account email.",
+            error_code="errors.auth.delete_email_mismatch",
         )
 
     if user.hashed_password:
@@ -1472,9 +1477,9 @@ async def delete_account(
             payload.password,
             user.hashed_password,
         ):
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Incorrect password.",
+                error_code="errors.auth.incorrect_password",
             )
 
     if user.is_totp_enabled:
@@ -1489,9 +1494,9 @@ async def delete_account(
         if not is_valid and code:
             is_valid = verify_and_consume_backup_code(user, code)
         if not is_valid:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Invalid authentication code or recovery PIN.",
+                error_code="errors.auth.invalid_2fa_code",
             )
 
     # Persist any pending step-up mutations (e.g. a consumed backup code) and
@@ -1520,12 +1525,9 @@ async def delete_account(
                 user.id,
                 exc,
             )
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=(
-                    "Could not cancel your active Stripe subscription. "
-                    "Cancel in the billing portal first or contact support."
-                ),
+                error_code="errors.auth.delete_stripe_cancel_failed",
             )
 
     user_id = user.id
@@ -1608,6 +1610,7 @@ async def delete_account(
         await circuit_breaker.remove(f"dst_{dst_id}")
         await latency_sla.reset_async(f"dst_{dst_id}")
 
+    # Clear auth cookies only; keep deadhook_locale intact for the browser UI.
     for cookie_name in (
         settings.SESSION_COOKIE_NAME,
         "deadhook_2fa_pending",
@@ -1638,7 +1641,7 @@ async def delete_account(
         },
     )
 
-    return {"message": "Account and all associated data permanently deleted."}
+    return {"message": t(locale, "errors.auth.account_deleted")}
 
 
 # --- API Key Management ---
@@ -1754,14 +1757,15 @@ async def revoke_api_key(
     Raises:
         HTTPException: With status 404 when the key does not exist.
     """
+    locale = _request_locale(request)
     result = await db.execute(
         select(ApiKey).where(ApiKey.id == key_id, ApiKey.user_id == user.id)
     )
     api_key = result.scalar_one_or_none()
     if not api_key:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="API key not found.",
+            error_code="errors.auth.api_key_not_found",
         )
 
     api_key.is_active = False
@@ -1778,7 +1782,7 @@ async def revoke_api_key(
         resource_name=api_key.name,
     )
 
-    return {"message": "API key revoked successfully."}
+    return {"message": t(locale, "errors.auth.api_key_revoked")}
 
 
 # --- OAuth 2.0 Social Login (GitHub & Google) ---
@@ -1789,6 +1793,7 @@ async def oauth_redirect(
     provider: str,
     request: Request,
     redirect: Optional[str] = "/dashboard",
+    lang: Optional[str] = None,
 ) -> RedirectResponse:
     """Redirect the user to the selected OAuth provider consent page.
 
@@ -1796,28 +1801,45 @@ async def oauth_redirect(
         provider: OAuth provider name (`github` or `google`).
         request: Incoming HTTP request.
         redirect: Post-login relative redirect path.
+        lang: Optional allowlisted locale code to persist in a cookie.
 
     Returns:
         Redirect response to the OAuth provider or login page.
 
     Raises:
-        HTTPException: With status 400 for an unsupported OAuth provider.
+        LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
     """
     p = provider.lower().strip()
+    valid_lang = validate_locale(lang) if is_supported_locale(lang) else None
+    locale = valid_lang or _request_locale(request)
     if p not in ("github", "google"):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported OAuth provider: {provider}",
+            error_code="errors.auth.oauth_unsupported_provider",
+            error_params={"provider": provider},
         )
 
     if not is_oauth_configured(p):
-        return RedirectResponse(
-            url=(
-                "/login?error="
-                f"{quote(f'{p.capitalize()} OAuth is not configured on this server.')}"
-            ),
+        err_msg = t(
+            locale,
+            "errors.auth.oauth_not_configured",
+            provider=p.capitalize(),
+        )
+        res = RedirectResponse(
+            url=f"/login?error={quote(err_msg)}",
             status_code=status.HTTP_302_FOUND,
         )
+        if valid_lang:
+            res.set_cookie(
+                key=LOCALE_COOKIE_NAME,
+                value=valid_lang,
+                max_age=31536000,
+                path="/",
+                httponly=False,
+                samesite="lax",
+                secure=settings.cookie_secure,
+            )
+        return res
 
     nonce = secrets.token_hex(16)
     safe_redirect = sanitize_redirect_path(redirect)
@@ -1833,40 +1855,56 @@ async def oauth_redirect(
         samesite="lax",
         secure=settings.cookie_secure,
     )
+    if valid_lang:
+        # Persist the selected locale across the external OAuth redirect hop.
+        res.set_cookie(
+            key=LOCALE_COOKIE_NAME,
+            value=valid_lang,
+            max_age=31536000,
+            path="/",
+            httponly=False,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
     return res
 
 
 @router.get("/auth/oauth/{provider}/link")
 async def oauth_link_redirect(
     provider: str,
+    request: Request,
     user: User = Depends(get_current_user),
 ) -> RedirectResponse:
     """Redirect an authenticated user to link an OAuth provider.
 
     Args:
         provider: OAuth provider name (`github` or `google`).
+        request: Incoming HTTP request.
         user: Authenticated user.
 
     Returns:
         Redirect response to the OAuth provider or endpoints security section.
 
     Raises:
-        HTTPException: With status 400 for an unsupported OAuth provider.
+        LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
     """
     p = provider.lower().strip()
+    locale = _request_locale(request)
     if p not in ("github", "google"):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported OAuth provider: {provider}",
+            error_code="errors.auth.oauth_unsupported_provider",
+            error_params={"provider": provider},
         )
 
     if not is_oauth_configured(p):
+        err_msg = t(
+            locale,
+            "errors.auth.oauth_not_configured",
+            provider=p.capitalize(),
+        )
         return RedirectResponse(
-            url=(
-                "/endpoints-ui?error="
-                f"{quote(f'{p.capitalize()} OAuth is not configured on this server.')}"
-                "#sec-security"
-            ),
+            url=f"/endpoints-ui?error={quote(err_msg)}#sec-security",
             status_code=status.HTTP_302_FOUND,
         )
 
@@ -1910,14 +1948,16 @@ async def oauth_unlink_provider(
         Confirmation message.
 
     Raises:
-        HTTPException: On unsupported provider, missing link, or lockout risk.
+        LocalizedHTTPException: On unsupported provider, missing link, or lockout risk.
     """
     _enforce_csrf(request)
+    locale = _request_locale(request)
     p = provider.lower().strip()
     if p not in ("github", "google"):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Unsupported OAuth provider: {provider}",
+            error_code="errors.auth.oauth_unsupported_provider",
+            error_params={"provider": provider},
         )
 
     user_id = user.id
@@ -1941,9 +1981,9 @@ async def oauth_unlink_provider(
             )
         ).scalar_one_or_none()
         if not locked_user or not locked_user.is_active:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required.",
+                error_code="errors.auth.auth_required",
             )
 
         oa_res = await db.execute(
@@ -1952,18 +1992,16 @@ async def oauth_unlink_provider(
         user_links = oa_res.scalars().all()
         target_link = next((link for link in user_links if link.provider == p), None)
         if not target_link:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"{p.capitalize()} account is not linked.",
+                error_code="errors.auth.oauth_not_linked",
+                error_params={"provider": p.capitalize()},
             )
 
         if not locked_user.hashed_password and len(user_links) <= 1:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Cannot unlink your only sign-in method. "
-                    "Set a password or link another provider first."
-                ),
+                error_code="errors.auth.oauth_cannot_unlink_only_method",
             )
 
         target_link_id = target_link.id
@@ -1989,12 +2027,9 @@ async def oauth_unlink_provider(
         del_res = await db.execute(del_stmt)
         if del_res.rowcount == 0:
             await db.rollback()
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "Cannot unlink your only sign-in method. "
-                    "Set a password or link another provider first."
-                ),
+                error_code="errors.auth.oauth_cannot_unlink_only_method",
             )
         await db.commit()
         record_audit_event(
@@ -2005,7 +2040,13 @@ async def oauth_unlink_provider(
             resource_id=target_link_id,
             details={"provider": p},
         )
-        return {"message": f"{p.capitalize()} account unlinked."}
+        return {
+            "message": t(
+                locale,
+                "errors.auth.oauth_unlinked",
+                provider=p.capitalize(),
+            )
+        }
 
 
 async def _handle_oauth_link_callback(
@@ -2032,6 +2073,7 @@ async def _handle_oauth_link_callback(
     Returns:
         Redirect response to the endpoints security settings page.
     """
+    locale = _request_locale(request)
 
     def _redirect(query: str) -> RedirectResponse:
         res = RedirectResponse(
@@ -2048,9 +2090,7 @@ async def _handle_oauth_link_callback(
     ):
         return _redirect(
             "error="
-            + quote(
-                "Sign in as the target account before linking an OAuth provider."
-            )
+            + quote(t(locale, "errors.auth.oauth_link_sign_in_required"))
         )
 
     existing_res = await db.execute(
@@ -2065,8 +2105,11 @@ async def _handle_oauth_link_callback(
             return _redirect(
                 "error="
                 + quote(
-                    f"This {provider.capitalize()} account is already linked "
-                    "to another DeadHook user."
+                    t(
+                        locale,
+                        "errors.auth.oauth_already_linked_other",
+                        provider=provider.capitalize(),
+                    )
                 )
             )
         return _redirect(f"oauth_linked={provider}")
@@ -2081,7 +2124,11 @@ async def _handle_oauth_link_callback(
         return _redirect(
             "error="
             + quote(
-                f"A {provider.capitalize()} account is already linked. Unlink it first."
+                t(
+                    locale,
+                    "errors.auth.oauth_already_linked_self",
+                    provider=provider.capitalize(),
+                )
             )
         )
 
@@ -2130,33 +2177,31 @@ async def oauth_callback(
     Returns:
         Redirect response to the target path, 2FA page, or login error page.
     """
-    p = provider.lower().strip()
-    if p not in ("github", "google"):
+    locale = _request_locale(request)
+
+    def _login_error_redirect(error_key: str) -> RedirectResponse:
+        # Keep the legacy ?error= query parameter and localize its message.
+        err_msg = t(locale, error_key)
         return RedirectResponse(
-            url="/login?error=Unsupported+provider",
+            url=f"/login?error={quote_plus(err_msg)}",
             status_code=status.HTTP_302_FOUND,
         )
+
+    p = provider.lower().strip()
+    if p not in ("github", "google"):
+        return _login_error_redirect("errors.auth.oauth_unsupported_short")
 
     if error:
         logger.warning(f"OAuth provider {p} reported error: {error}")
-        return RedirectResponse(
-            url="/login?error=Authentication+was+cancelled+or+failed+at+the+provider.",
-            status_code=status.HTTP_302_FOUND,
-        )
+        return _login_error_redirect("errors.auth.oauth_provider_cancelled")
 
     if not code or not state:
-        return RedirectResponse(
-            url="/login?error=Missing+authorization+code+or+state",
-            status_code=status.HTTP_302_FOUND,
-        )
+        return _login_error_redirect("errors.auth.oauth_missing_code_or_state")
 
     # Verify the signed OAuth state and match it against the browser nonce cookie.
     state_data = verify_oauth_state(state, p)
     if not state_data:
-        return RedirectResponse(
-            url="/login?error=Invalid+or+expired+OAuth+session.+Please+try+again.",
-            status_code=status.HTTP_302_FOUND,
-        )
+        return _login_error_redirect("errors.auth.oauth_session_expired")
 
     cookie_nonce = request.cookies.get("deadhook_oauth_nonce")
     expected_nonce = str(state_data.get("nonce") or "")
@@ -2165,13 +2210,7 @@ async def oauth_callback(
         or not expected_nonce
         or not secrets.compare_digest(cookie_nonce, expected_nonce)
     ):
-        return RedirectResponse(
-            url=(
-                "/login?error=OAuth+session+does+not+match+this+browser."
-                "+Please+try+again."
-            ),
-            status_code=status.HTTP_302_FOUND,
-        )
+        return _login_error_redirect("errors.auth.oauth_nonce_mismatch")
 
     redirect_target = sanitize_redirect_path(state_data.get("redirect"))
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
@@ -2191,13 +2230,7 @@ async def oauth_callback(
             profile = await exchange_google_code(code, redirect_uri)
     except Exception as exc:
         logger.warning(f"OAuth exchange failed for {p}: {exc}")
-        return RedirectResponse(
-            url=(
-                "/login?error=Failed+to+complete+OAuth+authentication."
-                "+Please+try+again."
-            ),
-            status_code=status.HTTP_302_FOUND,
-        )
+        return _login_error_redirect("errors.auth.oauth_exchange_failed")
 
     provider_user_id = profile["provider_user_id"]
     email = profile["email"].lower().strip()
@@ -2264,12 +2297,8 @@ async def oauth_callback(
             elif existing_user.hashed_password and existing_user.email_verified:
                 # Reject automatic OAuth linking to a verified password account
                 # to prevent pre-hijack attacks.
-                return RedirectResponse(
-                    url=(
-                        "/login?error=An+account+with+this+email+already+exists."
-                        "+Sign+in+with+your+password+to+link+this+provider."
-                    ),
-                    status_code=status.HTTP_302_FOUND,
+                return _login_error_redirect(
+                    "errors.auth.oauth_email_exists_password"
                 )
             else:
                 existing_user.email_verified = True
@@ -2304,10 +2333,7 @@ async def oauth_callback(
             await _disconnect_user_sockets(reclaimed_unverified_user_id)
 
     if not user or not user.is_active:
-        return RedirectResponse(
-            url="/login?error=Account+is+inactive",
-            status_code=status.HTTP_302_FOUND,
-        )
+        return _login_error_redirect("errors.auth.account_inactive")
 
     if user.is_totp_enabled:
         pending_token = create_2fa_pending_token(

@@ -4,6 +4,11 @@
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
     (function () {
+        const t = typeof window.dhT === 'function' ? window.dhT : (_k, v, f) => {
+            if (typeof f !== 'string') return '';
+            if (!v) return f;
+            return f.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (v[k] !== undefined ? String(v[k]) : m));
+        };
         const requestForm = document.getElementById('request-otp-form');
         const verifyForm = document.getElementById('verify-otp-form');
         const emailInput = document.getElementById('email');
@@ -33,7 +38,7 @@
                 if (remainingSec === 0) {
                     window.clearInterval(countdownTimer);
                     verifyBtn.disabled = true;
-                    alertBox.textContent = 'PIN window expired. Reload to request a fresh PIN.';
+                    alertBox.textContent = t('client_public.otp.pin_expired', null, 'PIN window expired. Reload to request a fresh PIN.');
                     alertBox.classList.remove('hidden');
                 }
             }, 1000);
@@ -46,7 +51,7 @@
             infoBox.classList.add('hidden');
             emailInput.disabled = true;
             sendBtn.disabled = true;
-            sendTextEl.textContent = 'Sending...';
+            sendTextEl.textContent = t('client_public.auth.sending', null, 'Sending...');
 
             try {
                 const res = await fetch('/auth/otp/request', {
@@ -57,7 +62,7 @@
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));
                     activeEmail = email;
-                    infoBox.textContent = data.message || 'Check your inbox for the 6-digit PIN.';
+                    infoBox.textContent = data.message || t('client_public.otp.inbox_notice', null, 'Check your inbox for the 6-digit PIN.');
                     infoBox.classList.remove('hidden');
                     requestForm.classList.add('hidden');
                     verifyForm.classList.remove('hidden');
@@ -65,21 +70,22 @@
                     startCountdown();
                     return;
                 }
-                alertBox.textContent = await readApiError(res, 'Could not dispatch PIN.');
+                alertBox.textContent = await readApiError(res, t('client_public.otp.dispatch_failed', null, 'Could not dispatch PIN.'));
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             emailInput.disabled = false;
             sendBtn.disabled = false;
+            const sendDefault = t('client_public.otp.send_default', null, 'Send 6-Digit PIN');
             if (window.DeadHookHud?.scramble) {
-                window.DeadHookHud.scramble(sendTextEl, 'Send 6-Digit PIN', 180);
+                window.DeadHookHud.scramble(sendTextEl, sendDefault, 180);
             } else {
-                sendTextEl.textContent = 'Send 6-Digit PIN';
+                sendTextEl.textContent = sendDefault;
             }
         });
 
@@ -89,7 +95,7 @@
             alertBox.classList.add('hidden');
             otpInput.disabled = true;
             verifyBtn.disabled = true;
-            verifyTextEl.textContent = 'Verifying...';
+            verifyTextEl.textContent = t('client_public.auth.verifying', null, 'Verifying...');
 
             try {
                 const res = await fetch('/auth/otp/verify', {
@@ -110,22 +116,23 @@
                     return;
                 }
                 remainingAttempts = Math.max(0, remainingAttempts - 1);
-                attemptsBadge.textContent = `${remainingAttempts}/3 ATTEMPTS`;
-                alertBox.textContent = await readApiError(res, 'Invalid or expired PIN.');
+                attemptsBadge.textContent = t('client_public.otp.attempts_badge', { remaining: remainingAttempts }, `${remainingAttempts}/3 ATTEMPTS`);
+                alertBox.textContent = await readApiError(res, t('client_public.otp.invalid_pin', null, 'Invalid or expired PIN.'));
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             otpInput.disabled = false;
             verifyBtn.disabled = remainingAttempts === 0;
+            const verifyDefault = t('client_public.otp.verify_default', null, 'Verify & Log In');
             if (window.DeadHookHud?.scramble) {
-                window.DeadHookHud.scramble(verifyTextEl, 'Verify & Log In', 180);
+                window.DeadHookHud.scramble(verifyTextEl, verifyDefault, 180);
             } else {
-                verifyTextEl.textContent = 'Verify & Log In';
+                verifyTextEl.textContent = verifyDefault;
             }
         });
     })();

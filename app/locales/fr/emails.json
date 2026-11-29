@@ -1,0 +1,37 @@
+{
+  "emails.shell.support_html": "Besoin d'aide\u00a0? Contactez {support}.",
+  "emails.shell.support_text": "Support\u00a0: {support}",
+  "emails.ttl_minutes": {
+    "one": "{count} minute",
+    "other": "{count} minutes"
+  },
+  "emails.ttl_hours": {
+    "one": "{count} heure",
+    "other": "{count} heures"
+  },
+  "emails.otp.subject": "Votre code PIN de connexion {brand}",
+  "emails.otp.heading": "Votre code PIN de connexion à usage unique",
+  "emails.otp.text_intro": "Votre code PIN de connexion {brand} est\u00a0: {code}",
+  "emails.otp.text_expires": "Ce code expire dans {duration} et ne peut être utilisé qu'une seule fois.",
+  "emails.otp.text_ignore": "Si vous n'avez pas demandé ce code, ignorez cet e-mail.",
+  "emails.otp.html_intro": "Utilisez ce code PIN à usage unique pour vous connecter à {brand}\u00a0:",
+  "emails.otp.html_expires": "Ce code expire dans {duration}.",
+  "emails.otp.html_ignore": "Si vous n'avez pas demandé ce code PIN, ignorez ce message.",
+  "emails.verify.subject": "Vérifiez votre adresse e-mail {brand}",
+  "emails.verify.heading": "Vérifiez votre adresse e-mail",
+  "emails.verify.text_intro": "Vérifiez votre adresse e-mail pour {brand}\u00a0:",
+  "emails.verify.text_expires": "Ce lien expire dans {duration}.",
+  "emails.verify.text_ignore": "Si vous n'avez pas créé ce compte, ignorez cet e-mail.",
+  "emails.verify.html_intro": "Confirmez votre adresse e-mail pour votre compte {brand}.",
+  "emails.verify.cta": "Vérifier l'adresse e-mail",
+  "emails.verify.html_expires": "Ce lien expire dans {duration}.",
+  "emails.reset.subject": "Réinitialisez votre mot de passe {brand}",
+  "emails.reset.heading": "Réinitialisez votre mot de passe",
+  "emails.reset.text_intro": "Réinitialisez votre mot de passe {brand} à l'aide de ce lien\u00a0:",
+  "emails.reset.text_expires": "Ce lien expire dans {duration} et ne fonctionne qu'une seule fois.",
+  "emails.reset.text_ignore": "Si vous n'avez pas demandé de réinitialisation de mot de passe, ignorez cet e-mail.",
+  "emails.reset.html_intro": "Nous avons reçu une demande de réinitialisation du mot de passe pour votre compte {brand}.",
+  "emails.reset.cta": "Réinitialiser le mot de passe",
+  "emails.reset.html_expires": "Ce lien expire dans {duration} et ne fonctionne qu'une seule fois.",
+  "emails.reset.html_ignore": "Si vous n'avez pas demandé cette réinitialisation, ignorez cet e-mail."
+}

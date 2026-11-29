@@ -4,6 +4,7 @@
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
     (function () {
+        const t = typeof window.dhT === 'function' ? window.dhT : (_k, _v, f) => f;
         const form = document.getElementById('reset-form');
         const tokenInput = document.getElementById('reset-token');
 
@@ -24,7 +25,7 @@
             infoBox.classList.add('hidden');
 
             if (pwInput.value !== confirmInput.value) {
-                alertBox.textContent = 'Passwords do not match.';
+                alertBox.textContent = t('client_public.reset.passwords_mismatch', null, 'Passwords do not match.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
                 return;
@@ -33,7 +34,7 @@
             pwInput.disabled = true;
             confirmInput.disabled = true;
             submitBtn.disabled = true;
-            submitTextEl.textContent = 'Updating...';
+            submitTextEl.textContent = t('client_public.reset.updating', null, 'Updating...');
 
             try {
 
@@ -48,16 +49,16 @@
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));
                     form.classList.add('hidden');
-                    infoBox.textContent = data.message || 'Password updated successfully.';
+                    infoBox.textContent = data.message || t('client_public.reset.updated_success', null, 'Password updated successfully.');
                     infoBox.classList.remove('hidden');
                     doneActions.classList.remove('hidden');
                     return;
                 }
-                alertBox.textContent = await readApiError(res, 'Could not reset password.');
+                alertBox.textContent = await readApiError(res, t('client_public.reset.reset_failed', null, 'Could not reset password.'));
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             }
@@ -65,6 +66,6 @@
             pwInput.disabled = false;
             confirmInput.disabled = false;
             submitBtn.disabled = false;
-            submitTextEl.textContent = 'Update Password';
+            submitTextEl.textContent = t('client_public.reset.submit_default', null, 'Update Password');
         });
     })();

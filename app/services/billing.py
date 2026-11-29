@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import User
 from app.services.http_pool import get_saas_http_client
+from app.services.i18n import DEFAULT_LOCALE, validate_locale
 from app.services.provider import PROVIDER_STRIPE, verify_provider_signature
 
 logger = logging.getLogger("billing")
@@ -68,11 +69,14 @@ def _mark_stripe_event_processed(event_id: Optional[str]) -> None:
 
 
 class BillingNotConfiguredError(RuntimeError):
-    """Raised when Stripe keys or price IDs are unset outside DEBUG.
+    """Raise when Stripe keys or price IDs are unset outside DEBUG.
 
-    Routers map this error to HTTP 503, so clients see a temporary server
-    condition, not an auth failure.
+    Routers map this error to HTTP 503 and translate the optional code.
     """
+
+    def __init__(self, message: str, *, code: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def verify_stripe_signature(
@@ -153,6 +157,8 @@ async def create_checkout_session(
     user: BillingUserLike,
     success_url: str,
     cancel_url: str,
+    *,
+    locale: str = DEFAULT_LOCALE,
 ) -> str:
     """Create a Stripe Checkout Session for the $19/mo Pro subscription.
 
@@ -164,7 +170,8 @@ async def create_checkout_session(
     if not settings.STRIPE_SECRET_KEY or not settings.STRIPE_PRO_PRICE_ID:
         if not settings.DEBUG:
             raise BillingNotConfiguredError(
-                "Stripe billing is not configured on this server."
+                "Stripe billing is not configured on this server.",
+                code="errors.billing.not_configured",
             )
         # Development / Simulation mode: return simulated checkout URL
         logger.info(
@@ -186,6 +193,7 @@ async def create_checkout_session(
         "line_items[0][price]": settings.STRIPE_PRO_PRICE_ID,
         "line_items[0][quantity]": "1",
         "metadata[user_id]": user.id,
+        "locale": validate_locale(locale),
     }
 
     # Stripe rejects a session request with both customer and customer_email,
@@ -212,6 +220,8 @@ async def create_checkout_session(
 async def create_customer_portal_session(
     user: BillingUserLike,
     return_url: str,
+    *,
+    locale: str = DEFAULT_LOCALE,
 ) -> str:
     """Create a Stripe Customer Portal Session for subscription management.
 
@@ -222,7 +232,8 @@ async def create_customer_portal_session(
     if not settings.STRIPE_SECRET_KEY:
         if not settings.DEBUG:
             raise BillingNotConfiguredError(
-                "Stripe billing portal is not configured on this server."
+                "Stripe billing portal is not configured on this server.",
+                code="errors.billing.portal_not_configured",
             )
         logger.info("Stripe keys unset in DEBUG mode. Returning simulated portal for user %s", user.id)
         sep = "&" if "?" in return_url else "?"
@@ -231,7 +242,8 @@ async def create_customer_portal_session(
     if not user.stripe_customer_id:
         if not settings.DEBUG:
             raise BillingNotConfiguredError(
-                "No Stripe customer record is linked to this account yet."
+                "No Stripe customer record is linked to this account yet.",
+                code="errors.billing.no_stripe_customer",
             )
         logger.info("No stripe_customer_id in DEBUG mode. Returning simulated portal for user %s", user.id)
         sep = "&" if "?" in return_url else "?"
@@ -241,6 +253,7 @@ async def create_customer_portal_session(
     data = {
         "customer": user.stripe_customer_id,
         "return_url": return_url,
+        "locale": validate_locale(locale),
     }
 
     async with get_saas_http_client("billing", timeout=10.0) as client:
@@ -278,7 +291,8 @@ async def cancel_stripe_subscription(subscription_id: str) -> bool:
     if not settings.STRIPE_SECRET_KEY:
         if not settings.DEBUG:
             raise BillingNotConfiguredError(
-                "Stripe billing is not configured on this server."
+                "Stripe billing is not configured on this server.",
+                code="errors.billing.not_configured",
             )
         logger.info(
             "Stripe keys unset in DEBUG mode. Skipping subscription cancel for %s",

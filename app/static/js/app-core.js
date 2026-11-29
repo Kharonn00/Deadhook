@@ -30,7 +30,8 @@
         }
 
         const res = await originalFetch(url, nextOptions);
-        const path = window.location.pathname;
+        const rawPath = window.location.pathname || '/';
+        const path = rawPath.replace(/^\/(es|fr|nl)(?=\/|$)/, '') || '/';
         const isAuthPage = path === '/login'
             || path === '/register'
             || path === '/signup'
@@ -50,9 +51,34 @@
     };
 })();
 
+// Localize a key via DeadHookI18n when loaded, or fall back to the English string.
+function _coreT(key, vars, fallback) {
+    if (typeof window !== 'undefined' && typeof window.dhT === 'function') {
+        return window.dhT(key, vars, fallback);
+    }
+    if (typeof fallback !== 'string') return String(key || '');
+    if (!vars || typeof vars !== 'object') return fallback;
+    return fallback.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => (
+        Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
+            ? String(vars[name])
+            : match
+    ));
+}
+
+function _localizeFieldName(field) {
+    if (!field) return '';
+    const errKey = `errors.fields.${field}`;
+    const errVal = _coreT(errKey, null, errKey);
+    if (errVal !== errKey) return errVal;
+    const pubKey = `client_public.fields.${field}`;
+    const pubVal = _coreT(pubKey, null, pubKey);
+    if (pubVal !== pubKey) return pubVal;
+    return field;
+}
+
 // The API returns plain strings, validation arrays, or nested detail objects.
 // The function maps each shape to one readable line for toasts and banners.
-function extractErrorMessage(data, fallback = 'Request failed.') {
+function extractErrorMessage(data, fallback = _coreT('client_public.core.request_failed', null, 'Request failed.')) {
     if (data === null || data === undefined) return fallback;
     if (typeof data === 'string') return data.trim() || fallback;
     if (typeof data === 'object') {
@@ -87,7 +113,8 @@ function extractErrorMessage(data, fallback = 'Request failed.') {
                     const locParts = (rawLoc.length > 0 && wrappers.has(rawLoc[0]))
                         ? rawLoc.slice(1)
                         : rawLoc;
-                    const field = locParts.join('.');
+                    const rawField = locParts.join('.');
+                    const field = _localizeFieldName(rawField);
                     entry = field ? `${field}: ${cleanMsg}` : cleanMsg;
                 }
                 // Repeated validation messages collapse into one entry.
@@ -109,7 +136,7 @@ function extractErrorMessage(data, fallback = 'Request failed.') {
 
 // An error body may be JSON, plain text, or an HTML error page.
 // HTML output starts with a tag and holds no useful message, so it maps to the fallback.
-async function readApiError(res, fallback = 'Request failed.') {
+async function readApiError(res, fallback = _coreT('client_public.core.request_failed', null, 'Request failed.')) {
     let rawText = '';
     try {
         rawText = await res.text();
@@ -135,10 +162,15 @@ function showToast(message, type = 'success') {
         clearTimeout(window._toastTimer);
     }
     const isOk = type === 'success';
+    const okFallback = _coreT('client_public.core.done', null, 'Done');
+    const errFallback = _coreT('client_public.core.request_failed', null, 'Request failed.');
     const text = (message && typeof message === 'object')
-        ? extractErrorMessage(message, isOk ? 'Done' : 'Request failed.')
+        ? extractErrorMessage(message, isOk ? okFallback : errFallback)
         : String(message || '');
-    toast.textContent = (isOk ? '[OK] ' : '[ERR] ') + text;
+    const prefix = isOk
+        ? _coreT('client_public.core.toast_ok_prefix', null, '[OK] ')
+        : _coreT('client_public.core.toast_err_prefix', null, '[ERR] ');
+    toast.textContent = prefix + text;
     toast.style.borderColor = isOk ? 'rgba(16, 185, 129, 0.5)' : 'rgba(244, 63, 94, 0.55)';
     toast.style.color = isOk ? '#6EE7B7' : '#FDA4AF';
     toast.classList.remove('translate-y-20', 'opacity-0', 'pointer-events-none');
@@ -163,9 +195,9 @@ function reloadWithToast(message, type = 'success') {
 async function copyToClipboard(text) {
     try {
         await navigator.clipboard.writeText(text);
-        showToast('Copied to clipboard');
+        showToast(_coreT('client_public.core.copied', null, 'Copied to clipboard'));
     } catch (err) {
-        showToast('Failed to copy', 'error');
+        showToast(_coreT('client_public.core.copy_failed', null, 'Failed to copy'), 'error');
     }
 }
 
@@ -183,7 +215,9 @@ function escapeHtml(str) {
 // Export shared HUD utilities, native <dialog> modals, Cmd+K palette, and slide-over inspector.
 (function () {
     const SCRAMBLE_GLYPHS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/+-:#[]';
-    const MASKED_TEXT = '•••••••••••••••• [MASKED]';
+    function getMaskedText() {
+        return _coreT('client_public.core.masked_text', null, '•••••••••••••••• [MASKED]');
+    }
     const SENSITIVE_EXACT = new Set([
         'auth', 'authorization', 'bearer', 'cookie', 'set_cookie',
         'proxy_authorization', 'key', 'sig', 'x_csrf_token', 'x_xsrf_token',
@@ -255,17 +289,17 @@ function escapeHtml(str) {
 
     function confirmModal(options) {
         const opts = options || {};
-        const title = String(opts.title || 'CONFIRM ACTION');
-        const message = String(opts.message || 'Proceed with this operation?');
-        const confirmLabel = String(opts.confirmLabel || 'CONFIRM');
-        const cancelLabel = String(opts.cancelLabel || 'CANCEL');
+        const title = String(opts.title || _coreT('client_public.confirm.default_title', null, 'CONFIRM ACTION'));
+        const message = String(opts.message || _coreT('client_public.confirm.default_message', null, 'Proceed with this operation?'));
+        const confirmLabel = String(opts.confirmLabel || _coreT('client_public.confirm.default_confirm', null, 'CONFIRM'));
+        const cancelLabel = String(opts.cancelLabel || _coreT('client_public.confirm.default_cancel', null, 'CANCEL'));
         const tone = String(opts.tone || 'amber').toLowerCase();
 
         const toneMap = {
-            amber: { btnClass: 'dh-btn-amber', tag: 'STASIS // GATE' },
-            crimson: { btnClass: 'dh-btn-danger', tag: 'CRITICAL // GATE' },
-            cyan: { btnClass: 'dh-btn-primary', tag: 'CONSOLE // GATE' },
-            violet: { btnClass: 'dh-btn-primary', tag: 'INGRESS // GATE' },
+            amber: { btnClass: 'dh-btn-amber', tag: _coreT('client_public.confirm.tag_amber', null, 'STASIS // GATE') },
+            crimson: { btnClass: 'dh-btn-danger', tag: _coreT('client_public.confirm.tag_crimson', null, 'CRITICAL // GATE') },
+            cyan: { btnClass: 'dh-btn-primary', tag: _coreT('client_public.confirm.tag_cyan', null, 'CONSOLE // GATE') },
+            violet: { btnClass: 'dh-btn-primary', tag: _coreT('client_public.confirm.tag_violet', null, 'INGRESS // GATE') },
         };
         const toneSpec = toneMap[tone] || toneMap.amber;
 
@@ -349,7 +383,7 @@ function escapeHtml(str) {
     }
 
     function maskSecret() {
-        return MASKED_TEXT;
+        return getMaskedText();
     }
 
     // Rebuilt HTML creates new buttons. The WeakSet stops a second listener on the same button.
@@ -368,12 +402,12 @@ function escapeHtml(str) {
                 if (isMasked) {
                     valEl.setAttribute('data-secret-state', 'revealed');
                     btn.setAttribute('aria-pressed', 'true');
-                    btn.textContent = '[MASK]';
+                    btn.textContent = _coreT('client_public.core.btn_mask', null, '[MASK]');
                     scramble(valEl, rawVal, 160);
                 } else {
                     valEl.setAttribute('data-secret-state', 'masked');
                     btn.setAttribute('aria-pressed', 'false');
-                    btn.textContent = '[REVEAL]';
+                    btn.textContent = _coreT('client_public.core.btn_reveal', null, '[REVEAL]');
                     // A running scramble would overwrite the mask. The code cancels its frame first.
                     const activeRaf = scrambleRafMap.get(valEl);
                     if (activeRaf !== undefined) {
@@ -412,8 +446,15 @@ function escapeHtml(str) {
                 const revealing = input.type === 'password';
                 input.type = revealing ? 'text' : 'password';
                 btn.setAttribute('aria-pressed', String(revealing));
-                btn.setAttribute('aria-label', revealing ? 'Hide password' : 'Show password');
-                btn.textContent = revealing ? 'Hide' : 'Show';
+                btn.setAttribute(
+                    'aria-label',
+                    revealing
+                        ? _coreT('client_public.core.hide_password_aria', null, 'Hide password')
+                        : _coreT('client_public.core.show_password_aria', null, 'Show password')
+                );
+                btn.textContent = revealing
+                    ? _coreT('client_public.core.hide_password', null, 'Hide')
+                    : _coreT('client_public.core.show_password', null, 'Show');
             });
         });
     }
@@ -470,6 +511,30 @@ function escapeHtml(str) {
         return out;
     }
 
+    function getLocaleHomeUrl() {
+        if (typeof window !== 'undefined' && window.DeadHookI18n && typeof window.DeadHookI18n.getLocaleHomeUrl === 'function') {
+            return window.DeadHookI18n.getLocaleHomeUrl();
+        }
+        return '/';
+    }
+
+    async function switchLocalePreference(nextLocale) {
+        try {
+            const res = await fetch('/api/preferences/locale', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ locale: nextLocale }),
+            });
+            if (res.ok) {
+                window.location.reload();
+            } else {
+                showToast(await readApiError(res, _coreT('client_public.lang.switch_error', null, 'Could not update language preference.')), 'error');
+            }
+        } catch (_) {
+            showToast(_coreT('client_public.lang.switch_error', null, 'Could not update language preference.'), 'error');
+        }
+    }
+
     // Slide-over / Bottom-sheet Event Inspector Drawer
     function ensureEventDrawer() {
         let dialog = document.getElementById('dh-event-drawer');
@@ -483,17 +548,17 @@ function escapeHtml(str) {
             <div class="dh-hud-frame-head shrink-0">
                 <div class="min-w-0 flex items-center gap-2">
                     <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                    <h2 id="dh-drawer-title" class="dh-hud-frame-title truncate">EVENT INSPECTOR</h2>
+                    <h2 id="dh-drawer-title" class="dh-hud-frame-title truncate">${escapeHtml(_coreT('client_app.drawer.title_default', null, 'EVENT INSPECTOR'))}</h2>
                 </div>
                 <div class="flex items-center gap-2">
-                    <a id="dh-drawer-full-link" href="#" class="dh-btn-ghost dh-btn-micro dh-touch">Full View ↗</a>
-                    <button type="button" id="dh-drawer-close" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="Close inspector">Close</button>
+                    <a id="dh-drawer-full-link" href="#" class="dh-btn-ghost dh-btn-micro dh-touch">${escapeHtml(_coreT('client_app.drawer.full_view_link', null, 'Full View ↗'))}</a>
+                    <button type="button" id="dh-drawer-close" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="${escapeHtml(_coreT('client_app.drawer.close_aria', null, 'Close inspector'))}">${escapeHtml(_coreT('client_app.drawer.close_btn', null, 'Close'))}</button>
                 </div>
             </div>
             <div id="dh-drawer-body" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5 text-sm"></div>
             <div id="dh-drawer-footer" class="shrink-0 border-t border-white/10 bg-[#0D1017] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
                 <span id="dh-drawer-meta" class="font-mono text-xs text-slate-400"></span>
-                <button type="button" id="dh-drawer-replay" class="dh-btn-primary dh-touch">Replay Event</button>
+                <button type="button" id="dh-drawer-replay" class="dh-btn-primary dh-touch">${escapeHtml(_coreT('client_app.drawer.replay_btn', null, 'Replay Event'))}</button>
             </div>
         `;
         document.body.appendChild(dialog);
@@ -518,10 +583,10 @@ function escapeHtml(str) {
 
         titleEl.textContent = eventId;
         fullLink.href = `/events/${encodeURIComponent(eventId)}`;
-        body.innerHTML = '<div class="font-mono text-xs text-slate-400 py-8 text-center">Loading event telemetry...</div>';
-        meta.textContent = 'Fetching...';
+        body.innerHTML = `<div class="font-mono text-xs text-slate-400 py-8 text-center">${escapeHtml(_coreT('client_app.drawer.loading', null, 'Loading event telemetry...'))}</div>`;
+        meta.textContent = _coreT('client_app.drawer.fetching', null, 'Fetching...');
         replayBtn.disabled = true;
-        replayBtn.textContent = 'Replay Event';
+        replayBtn.textContent = _coreT('client_app.drawer.replay_btn', null, 'Replay Event');
         // The drawer dialog is reused across opens. The reset clears the handler of the previous event.
         replayBtn.onclick = null;
 
@@ -538,7 +603,7 @@ function escapeHtml(str) {
                 `/api/events/${encodeURIComponent(eventId)}?preview_bytes=16384&include_attempt_bodies=false`,
                 { signal: controller.signal },
             );
-            if (!res.ok) throw new Error('Event could not be loaded');
+            if (!res.ok) throw new Error(_coreT('client_app.drawer.load_failed', null, 'Event could not be loaded'));
             const evt = await res.json();
             if (reqSeq !== drawerRequestSeq) return; // A newer open superseded this one.
 
@@ -549,6 +614,9 @@ function escapeHtml(str) {
                 : status === 'pending' ? 'violet' : 'muted';
 
             const headersObj = evt.headers || {};
+            const maskedDisplay = getMaskedText();
+            const btnRevealLabel = _coreT('client_app.drawer.btn_reveal', null, '[REVEAL]');
+            const btnCopyLabel = _coreT('client_app.drawer.btn_copy', null, '[COPY]');
             const headerRows = Object.entries(headersObj).map(([k, v]) => {
                 const sensitive = isSensitiveKey(k);
                 return `
@@ -557,32 +625,44 @@ function escapeHtml(str) {
                         <td class="dh-kv-val-cell">
                             <div class="dh-kv-val-wrap">
                                 ${sensitive
-                                    ? `<code class="dh-secret-value" data-secret-val="${escapeHtml(v)}" data-secret-state="masked">${MASKED_TEXT}</code>`
+                                    ? `<code class="dh-secret-value" data-secret-val="${escapeHtml(v)}" data-secret-state="masked">${escapeHtml(maskedDisplay)}</code>`
                                     : `<code class="dh-kv-value" data-copy-value="${escapeHtml(v)}">${escapeHtml(v)}</code>`
                                 }
                                 <div class="dh-kv-actions">
-                                    ${sensitive ? `<button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-toggle aria-pressed="false" aria-label="Reveal ${escapeHtml(k)}">[REVEAL]</button>` : ''}
-                                    <button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-copy aria-label="Copy ${escapeHtml(k)}">[COPY]</button>
+                                    ${sensitive ? `<button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-toggle aria-pressed="false" aria-label="${escapeHtml(_coreT('client_app.drawer.reveal_aria', { key: k }, `Reveal ${k}`))}">${escapeHtml(btnRevealLabel)}</button>` : ''}
+                                    <button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-copy aria-label="${escapeHtml(_coreT('client_app.drawer.copy_aria', { key: k }, `Copy ${k}`))}">${escapeHtml(btnCopyLabel)}</button>
                                 </div>
                             </div>
                         </td>
                     </tr>
                 `;
-            }).join('') || '<tr><td colspan="2" class="text-xs text-slate-400 py-2">No headers recorded</td></tr>';
+            }).join('') || `<tr><td colspan="2" class="text-xs text-slate-400 py-2">${escapeHtml(_coreT('client_app.drawer.no_headers', null, 'No headers recorded'))}</td></tr>`;
 
             const attempts = Array.isArray(evt.attempts) ? evt.attempts : [];
-            const attemptRows = attempts.map((a) => `
+            const errBadgeLabel = _coreT('client_app.drawer.err_badge', null, 'ERR');
+            const attemptRows = attempts.map((a) => {
+                const latencyText = a.latency_ms != null
+                    ? (window.DeadHookI18n ? window.DeadHookI18n.formatMs(a.latency_ms) : `${Math.round(a.latency_ms)} ms`)
+                    : '—';
+                const statusBadge = a.response_status_code != null
+                    ? (window.DeadHookI18n ? window.DeadHookI18n.formatNumber(a.response_status_code) : String(a.response_status_code))
+                    : errBadgeLabel;
+                return `
                 <div class="flex items-center justify-between gap-3 py-2 border-b border-white/5 last:border-0 font-mono text-xs">
                     <div class="flex items-center gap-2">
-                        <span class="dh-badge ${a.is_success ? 'dh-badge--emerald' : 'dh-badge--crimson'}">${a.response_status_code || 'ERR'}</span>
-                        <span class="text-slate-300">Attempt #${a.attempt_number}</span>
+                        <span class="dh-badge ${a.is_success ? 'dh-badge--emerald' : 'dh-badge--crimson'}">${escapeHtml(statusBadge)}</span>
+                        <span class="text-slate-300">${escapeHtml(_coreT('client_app.drawer.attempt_label', { number: a.attempt_number }, `Attempt #${a.attempt_number}`))}</span>
                     </div>
-                    <span class="text-slate-400 tabular-nums">${a.latency_ms != null ? Math.round(a.latency_ms) + ' ms' : '—'}</span>
+                    <span class="text-slate-400 tabular-nums">${escapeHtml(latencyText)}</span>
                 </div>
-            `).join('') || '<p class="text-xs text-slate-400 font-mono">No delivery attempts recorded yet.</p>';
+            `;
+            }).join('') || `<p class="text-xs text-slate-400 font-mono">${escapeHtml(_coreT('client_app.drawer.no_attempts', null, 'No delivery attempts recorded yet.'))}</p>`;
 
             const rawPayload = evt.payload_preview || evt.raw_payload || '';
             const payloadTruncated = evt.payload_truncated === true;
+            const attemptsDisplay = window.DeadHookI18n
+                ? window.DeadHookI18n.formatNumber(evt.attempts_count ?? 0)
+                : String(evt.attempts_count ?? 0);
             body.innerHTML = `
                 <div class="flex flex-wrap items-center gap-2">
                     <span class="dh-badge dh-badge--${statusVariant}">${escapeHtml(status.toUpperCase())}</span>
@@ -590,29 +670,29 @@ function escapeHtml(str) {
                     ${evt.event_type ? `<span class="dh-badge dh-badge--violet">${escapeHtml(evt.event_type)}</span>` : ''}
                 </div>
                 <div class="dh-card p-3.5 space-y-1.5 font-mono text-xs">
-                    <div class="flex justify-between gap-2"><span class="text-slate-400">METHOD</span><span class="text-white">${escapeHtml(evt.http_method || 'POST')}</span></div>
-                    <div class="flex justify-between gap-2"><span class="text-slate-400">ATTEMPTS</span><span class="text-white tabular-nums">${evt.attempts_count ?? 0}</span></div>
-                    ${evt.last_error ? `<div class="pt-1 text-rose-300 break-words">LAST ERROR: ${escapeHtml(evt.last_error)}</div>` : ''}
+                    <div class="flex justify-between gap-2"><span class="text-slate-400">${escapeHtml(_coreT('client_app.drawer.label_method', null, 'METHOD'))}</span><span class="text-white">${escapeHtml(evt.http_method || 'POST')}</span></div>
+                    <div class="flex justify-between gap-2"><span class="text-slate-400">${escapeHtml(_coreT('client_app.drawer.label_attempts', null, 'ATTEMPTS'))}</span><span class="text-white tabular-nums">${escapeHtml(attemptsDisplay)}</span></div>
+                    ${evt.last_error ? `<div class="pt-1 text-rose-300 break-words">${escapeHtml(_coreT('client_app.drawer.label_last_error', null, 'LAST ERROR:'))} ${escapeHtml(evt.last_error)}</div>` : ''}
                 </div>
                 <div class="dh-code-viewer">
                     <div class="dh-code-viewer-head">
-                        <span>RAW PAYLOAD</span>
+                        <span>${escapeHtml(_coreT('client_app.drawer.raw_payload_heading', null, 'RAW PAYLOAD'))}</span>
                         <div class="flex items-center gap-1.5">
-                            <button type="button" id="dh-drawer-wrap-btn" class="dh-btn-ghost dh-btn-micro" aria-pressed="true">[WRAP: ON]</button>
-                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro" ${payloadTruncated ? 'data-copy-truncated="true"' : ''}>[COPY]</button>
+                            <button type="button" id="dh-drawer-wrap-btn" class="dh-btn-ghost dh-btn-micro" aria-pressed="true">${escapeHtml(_coreT('client_app.drawer.btn_wrap_on', null, '[WRAP: ON]'))}</button>
+                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro" ${payloadTruncated ? 'data-copy-truncated="true"' : ''}>${escapeHtml(btnCopyLabel)}</button>
                         </div>
                     </div>
-                    ${payloadTruncated ? '<div class="dh-badge dh-badge--muted w-full py-1.5 font-mono text-[11px]">PAYLOAD TRUNCATED — OPEN THE EVENT PAGE FOR THE FULL PAYLOAD</div>' : ''}
+                    ${payloadTruncated ? `<div class="dh-badge dh-badge--muted dh-alert-banner w-full py-1.5 font-mono text-[11px]">${escapeHtml(_coreT('client_app.drawer.truncated_notice', null, 'PAYLOAD TRUNCATED — OPEN THE EVENT PAGE FOR THE FULL PAYLOAD'))}</div>` : ''}
                     <pre id="dh-drawer-payload-pre" class="dh-code-pre max-h-64" data-wrap="true">${highlightJson(rawPayload)}</pre>
                 </div>
                 <div class="dh-card overflow-hidden">
-                    <div class="dh-hud-frame-head"><span class="dh-hud-frame-title">HEADERS (AUTO-REDACTED)</span></div>
+                    <div class="dh-hud-frame-head"><span class="dh-hud-frame-title">${escapeHtml(_coreT('client_app.drawer.headers_heading', null, 'HEADERS (AUTO-REDACTED)'))}</span></div>
                     <div class="overflow-x-auto">
                         <table class="dh-kv-table"><tbody>${headerRows}</tbody></table>
                     </div>
                 </div>
                 <div class="dh-card p-3.5 space-y-2">
-                    <div class="font-mono text-[11px] uppercase tracking-wider text-slate-400">Attempt History</div>
+                    <div class="font-mono text-[11px] uppercase tracking-wider text-slate-400">${escapeHtml(_coreT('client_app.drawer.attempt_history_heading', null, 'Attempt History'))}</div>
                     ${attemptRows}
                 </div>
             `;
@@ -627,7 +707,9 @@ function escapeHtml(str) {
                 const next = preEl.getAttribute('data-wrap') !== 'true';
                 preEl.setAttribute('data-wrap', String(next));
                 wrapBtn.setAttribute('aria-pressed', String(next));
-                wrapBtn.textContent = next ? '[WRAP: ON]' : '[WRAP: OFF]';
+                wrapBtn.textContent = next
+                    ? _coreT('client_app.drawer.btn_wrap_on', null, '[WRAP: ON]')
+                    : _coreT('client_app.drawer.btn_wrap_off', null, '[WRAP: OFF]');
             });
             body.querySelector('#dh-drawer-copy-payload')?.addEventListener('click', (e) => {
                 // Never silently copy a truncated payload: route the user to
@@ -635,22 +717,22 @@ function escapeHtml(str) {
                 if (payloadTruncated) {
                     const btn = e.currentTarget;
                     if (btn) {
-                        btn.textContent = '[TRUNCATED]';
-                        window.setTimeout(() => { btn.textContent = '[COPY]'; }, 1200);
+                        btn.textContent = _coreT('client_app.drawer.btn_truncated', null, '[TRUNCATED]');
+                        window.setTimeout(() => { btn.textContent = _coreT('client_app.drawer.btn_copy', null, '[COPY]'); }, 1200);
                     }
                     return;
                 }
                 copyToClipboard(rawPayload);
             });
 
-            meta.textContent = `Attempts: ${evt.attempts_count ?? 0}`;
+            meta.textContent = _coreT('client_app.drawer.meta_attempts', { count: attemptsDisplay }, `Attempts: ${attemptsDisplay}`);
             if (evt.is_duplicate) {
                 replayBtn.disabled = true;
-                replayBtn.textContent = 'Duplicate Stub (No Replay)';
+                replayBtn.textContent = _coreT('client_app.drawer.duplicate_no_replay', null, 'Duplicate Stub (No Replay)');
                 replayBtn.onclick = null;
             } else {
                 replayBtn.disabled = false;
-                replayBtn.textContent = 'Replay Event';
+                replayBtn.textContent = _coreT('client_app.drawer.replay_btn', null, 'Replay Event');
                 replayBtn.onclick = async () => {
                     if (typeof window.replayEvent === 'function') {
                         const ok = await window.replayEvent(eventId, status === 'delivered');
@@ -661,8 +743,8 @@ function escapeHtml(str) {
         } catch (err) {
             // AbortError means a newer drawer open superseded this request.
             if (err && err.name === 'AbortError') return;
-            body.innerHTML = `<div class="dh-badge dh-badge--crimson w-full py-3">${escapeHtml(err.message || 'Failed to load event')}</div>`;
-            meta.textContent = 'Error';
+            body.innerHTML = `<div class="dh-badge dh-badge--crimson dh-alert-banner w-full py-3">${escapeHtml(err.message || _coreT('client_app.drawer.failed_fallback', null, 'Failed to load event'))}</div>`;
+            meta.textContent = _coreT('client_app.drawer.error_meta', null, 'Error');
         }
     }
 
@@ -674,14 +756,14 @@ function escapeHtml(str) {
         dialog.id = 'dh-cmd-palette';
         dialog.className = 'dh-cmd-palette';
         dialog.setAttribute('closedby', 'any');
-        dialog.setAttribute('aria-label', 'Quick command palette');
+        dialog.setAttribute('aria-label', _coreT('client_app.cmd.dialog_aria', null, 'Quick command palette'));
         dialog.innerHTML = `
             <div class="p-3 border-b border-white/10 flex items-center gap-2">
                 <span class="font-mono text-xs text-cyan-400">&gt;_</span>
                 <input id="dh-cmd-input" type="search" autocomplete="off" spellcheck="false"
-                       placeholder="Jump to route, DLQ triage, endpoints, or event ID..."
+                       placeholder="${escapeHtml(_coreT('client_app.cmd.placeholder', null, 'Jump to route, DLQ triage, endpoints, or event ID...'))}"
                        class="w-full bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none min-h-[36px]" />
-                <kbd class="font-mono text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400">ESC</kbd>
+                <kbd class="font-mono text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400">${escapeHtml(_coreT('client_app.cmd.esc_kbd', null, 'ESC'))}</kbd>
             </div>
             <div id="dh-cmd-list" class="max-h-72 overflow-y-auto p-2 space-y-1"></div>
         `;
@@ -696,11 +778,15 @@ function escapeHtml(str) {
         const list = dialog.querySelector('#dh-cmd-list');
 
         const baseCommands = [
-            { label: 'Go to Live Dashboard', hint: '/dashboard', action: () => { window.location.href = '/dashboard'; } },
-            { label: 'Open DLQ Triage Queue', hint: 'status=dead_letter', action: () => { window.location.href = '/dashboard?status=dead_letter'; } },
-            { label: 'View Retrying Events', hint: 'status=retrying', action: () => { window.location.href = '/dashboard?status=retrying'; } },
-            { label: 'Manage Endpoints & API Keys', hint: '/endpoints-ui', action: () => { window.location.href = '/endpoints-ui'; } },
-            { label: 'Open Developer Guide', hint: '/guide', action: () => { window.location.href = '/guide'; } },
+            { label: _coreT('client_app.cmd.cmd_dashboard', null, 'Go to Live Dashboard'), hint: '/dashboard', action: () => { window.location.href = '/dashboard'; } },
+            { label: _coreT('client_app.cmd.cmd_dlq', null, 'Open DLQ Triage Queue'), hint: 'status=dead_letter', action: () => { window.location.href = '/dashboard?status=dead_letter'; } },
+            { label: _coreT('client_app.cmd.cmd_retrying', null, 'View Retrying Events'), hint: 'status=retrying', action: () => { window.location.href = '/dashboard?status=retrying'; } },
+            { label: _coreT('client_app.cmd.cmd_endpoints', null, 'Manage Endpoints & API Keys'), hint: '/endpoints-ui', action: () => { window.location.href = '/endpoints-ui'; } },
+            { label: _coreT('client_app.cmd.cmd_guide', null, 'Open Developer Guide'), hint: '/guide', action: () => { window.location.href = '/guide'; } },
+            { label: 'English', hint: 'EN', action: () => switchLocalePreference('en') },
+            { label: 'Español', hint: 'ES', action: () => switchLocalePreference('es') },
+            { label: 'Français', hint: 'FR', action: () => switchLocalePreference('fr') },
+            { label: 'Nederlands', hint: 'NL', action: () => switchLocalePreference('nl') },
         ];
 
         // Collect visible event IDs on current page for quick jump.
@@ -711,8 +797,8 @@ function escapeHtml(str) {
             .filter((id) => id && !seenEventIds.has(id) && seenEventIds.add(id))
             .slice(0, 8)
             .map((id) => ({
-                label: `Inspect Event ${id}`,
-                hint: 'Slide-over',
+                label: _coreT('client_app.cmd.cmd_inspect_event', { id }, `Inspect Event ${id}`),
+                hint: _coreT('client_app.cmd.hint_slide_over', null, 'Slide-over'),
                 action: () => { dialog.close(); openEventDrawer(id); },
             }));
 
@@ -733,7 +819,7 @@ function escapeHtml(str) {
                 : allItems;
             list.innerHTML = '';
             if (filtered.length === 0) {
-                list.innerHTML = '<div class="px-3 py-4 font-mono text-xs text-slate-500 text-center">No matching commands</div>';
+                list.innerHTML = `<div class="px-3 py-4 font-mono text-xs text-slate-500 text-center">${escapeHtml(_coreT('client_app.cmd.no_matches', null, 'No matching commands'))}</div>`;
                 return;
             }
             filtered.forEach((item, idx) => {
@@ -741,7 +827,7 @@ function escapeHtml(str) {
                 btn.type = 'button';
                 btn.className = 'dh-cmd-item';
                 btn.setAttribute('aria-selected', String(idx === 0));
-                btn.innerHTML = `<span>${escapeHtml(item.label)}</span><span class="text-[11px] text-slate-400">${escapeHtml(item.hint)}</span>`;
+                btn.innerHTML = `<span class="min-w-0 truncate">${escapeHtml(item.label)}</span><span class="shrink-0 text-[11px] text-slate-400">${escapeHtml(item.hint)}</span>`;
                 btn.addEventListener('click', () => {
                     dialog.close();
                     item.action();
@@ -805,12 +891,19 @@ function escapeHtml(str) {
                 btn.removeAttribute('data-dismissed');
                 if (!tip) return;
                 tip.style.setProperty('--dh-tip-shift', '0px');
+                tip.style.top = '';
+                tip.style.bottom = '';
                 const rect = tip.getBoundingClientRect();
                 if (!rect.width) return;
                 let shift = 0;
                 if (rect.left < 12) shift = 12 - rect.left;
                 else if (rect.right > window.innerWidth - 12) shift = (window.innerWidth - 12) - rect.right;
                 if (shift !== 0) tip.style.setProperty('--dh-tip-shift', `${Math.round(shift)}px`);
+                // Flip the tooltip below the trigger when the top edge clips the viewport.
+                if (rect.top < 12) {
+                    tip.style.top = 'calc(100% + 8px)';
+                    tip.style.bottom = 'auto';
+                }
             };
             btn.addEventListener('mouseenter', clampTip);
             btn.addEventListener('focusin', clampTip);
@@ -822,6 +915,47 @@ function escapeHtml(str) {
                 document.querySelectorAll('.dh-help-btn:hover, .dh-help-btn:focus-within').forEach((btn) => {
                     btn.setAttribute('data-dismissed', 'true');
                 });
+                // Close any open language menu and restore focus to its summary trigger.
+                document.querySelectorAll('.dh-lang-menu[open]').forEach((menu) => {
+                    const summary = menu.querySelector('summary');
+                    menu.removeAttribute('open');
+                    if (summary && typeof summary.focus === 'function') {
+                        summary.focus();
+                    }
+                });
+            }
+        });
+
+        // Close open language menus when clicking outside.
+        document.addEventListener('click', (e) => {
+            const target = e.target instanceof Element ? e.target : null;
+            document.querySelectorAll('.dh-lang-menu[open]').forEach((menu) => {
+                if (!target || !menu.contains(target)) {
+                    menu.removeAttribute('open');
+                }
+            });
+            const switchLink = target ? target.closest('[data-locale-switch]') : null;
+            if (switchLink) {
+                const nextLocale = switchLink.getAttribute('data-locale-switch');
+                if (nextLocale) {
+                    const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+                    document.cookie = `deadhook_locale=${encodeURIComponent(nextLocale)}; Path=/; Max-Age=31536000; SameSite=Lax${secureFlag}`;
+                }
+                const hash = window.location.hash;
+                if (hash && switchLink instanceof HTMLAnchorElement) {
+                    const rawHref = switchLink.getAttribute('href') || '';
+                    if (rawHref && !rawHref.includes('#')) {
+                        switchLink.setAttribute('href', `${rawHref}${hash}`);
+                    }
+                }
+                return;
+            }
+            const setLocaleBtn = target ? target.closest('[data-action="set-locale"]') : null;
+            if (setLocaleBtn) {
+                const nextLocale = setLocaleBtn.getAttribute('data-locale');
+                if (nextLocale) {
+                    switchLocalePreference(nextLocale);
+                }
             }
         });
 
@@ -838,7 +972,7 @@ function escapeHtml(str) {
                     await window.handleLogout();
                 } else {
                     await fetch('/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
-                    window.location.replace('/');
+                    window.location.replace(getLocaleHomeUrl());
                 }
             });
         });

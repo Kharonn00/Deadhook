@@ -1,0 +1,93 @@
+{
+  "event_detail.page.title": "{event_id} | Inspecteur Webhook {app_name}",
+
+  "event_detail.breadcrumb.aria_label": "Fil d'Ariane",
+  "event_detail.breadcrumb.console": "CONSOLE",
+  "event_detail.breadcrumb.events": "ÉVÉNEMENTS",
+
+  "event_detail.actions.replay_btn": "[↺ REJOUER LE WEBHOOK]",
+  "event_detail.actions.duplicate_stub_title": "Ébauche de doublon",
+  "event_detail.actions.stream_btn": "[← FLUX]",
+
+  "event_detail.overview.frame_title": "[INSPECTEUR // TÉLÉMÉTRIE D'ÉVÉNEMENT]",
+  "event_detail.overview.unknown_media": "MÉDIA INCONNU",
+  "event_detail.overview.badge_delivered": "LIVRÉ",
+  "event_detail.overview.badge_retrying": "EN REPRISE",
+  "event_detail.overview.badge_pending": "EN ATTENTE",
+  "event_detail.overview.badge_dlq": "LETTRE MORTE // DLQ",
+  "event_detail.overview.badge_duplicate_ignored": "DOUBLON IGNORÉ",
+  "event_detail.overview.badge_filtered": "FILTRÉ",
+  "event_detail.overview.badge_resolved": "RÉSOLU",
+  "event_detail.overview.label_endpoint": "ENDPOINT\u00a0:",
+  "event_detail.overview.label_destination": "DESTINATION\u00a0:",
+  "event_detail.overview.label_target": "CIBLE\u00a0:",
+  "event_detail.overview.na": "N/D",
+  "event_detail.overview.label_parent": "PARENT\u00a0:",
+  "event_detail.overview.badge_type": "TYPE\u00a0: {event_type}",
+  "event_detail.overview.type_unknown": "inconnu",
+  "event_detail.overview.badge_key": "CLÉ\u00a0: {key}",
+  "event_detail.overview.key_title": "Clé d'idempotence",
+  "event_detail.overview.label_attempts": "TENTATIVES\u00a0:",
+  "event_detail.overview.label_next_retry": "PROCHAINE REPRISE\u00a0:",
+  "event_detail.overview.label_ingested": "INGÉRÉ\u00a0:",
+
+  "event_detail.fanout.frame_title": "[TOPOLOGIE // DIFFUSION MULTIPLE MULTI-DESTINATIONS]",
+  "event_detail.fanout.targets_count": {
+    "one": "{count} CIBLE",
+    "other": "{count} CIBLES"
+  },
+  "event_detail.fanout.badge_dead_letter": "LETTRE MORTE",
+  "event_detail.fanout.label_tgt": "CIBLE\u00a0:",
+  "event_detail.fanout.default_destination": "Destination",
+  "event_detail.fanout.custom_target": "Cible personnalisée",
+
+  "event_detail.payload.frame_title": "[PAYLOAD // TAMPON HOLOGRAPHIQUE]",
+  "event_detail.payload.hmac_preserved_badge": "[OCTETS HMAC EXACTS PRÉSERVÉS]",
+  "event_detail.payload.chars_count": {
+    "one": "{count} CAR.",
+    "other": "{count} CAR."
+  },
+  "event_detail.payload.mode_group_aria": "Mode d'affichage du payload",
+  "event_detail.payload.tab_raw": "[OCTETS BRUTS]",
+  "event_detail.payload.tab_pretty": "[JSON FORMATÉ]",
+  "event_detail.payload.tab_diff": "[DIFF // ENTRANT -> SORTANT]",
+  "event_detail.payload.btn_wrap_on": "[RETOUR À LA LIGNE\u00a0: OUI]",
+  "event_detail.payload.btn_copy": "[COPIER LE PAYLOAD]",
+  "event_detail.payload.legend_inbound": "- BRUT ENTRANT",
+  "event_detail.payload.legend_outbound": "+ SORTANT TRANSFORMÉ",
+  "event_detail.payload.viewer_aria": "Visionneuse de payload webhook",
+
+  "event_detail.headers.frame_title": "[INGESTION // EN-TÊTES & PARAMÈTRES DE REQUÊTE]",
+  "event_detail.headers.headers_count": {
+    "one": "{count} EN-TÊTE",
+    "other": "{count} EN-TÊTES"
+  },
+  "event_detail.headers.btn_reveal_all": "[AFFICHER TOUS LES SECRETS]",
+  "event_detail.headers.table_aria": "En-têtes HTTP entrants",
+  "event_detail.headers.empty": "Aucun en-tête entrant enregistré.",
+  "event_detail.headers.query_params_summary": {
+    "one": "[PARAMÈTRES DE REQUÊTE // {count} CLÉ (DONNÉES SENSIBLES MASQUÉES)]",
+    "other": "[PARAMÈTRES DE REQUÊTE // {count} CLÉS (DONNÉES SENSIBLES MASQUÉES)]"
+  },
+  "event_detail.headers.redacted_badge": "[MASQUÉ]",
+
+  "event_detail.attempts.frame_title": "[TÉLÉMÉTRIE // CHRONOLOGIE DES TENTATIVES DE LIVRAISON]",
+  "event_detail.attempts.attempts_count": {
+    "one": "{count} TENTATIVE",
+    "other": "{count} TENTATIVES"
+  },
+  "event_detail.attempts.badge_attempt": "[TENTATIVE #{number}]",
+  "event_detail.attempts.badge_manual_replay": "[REJEU MANUEL]",
+  "event_detail.attempts.latency_title": "Latence de la tentative",
+  "event_detail.attempts.http_ok": "HTTP {status} OK",
+  "event_detail.attempts.http_status": "HTTP {status}",
+  "event_detail.attempts.status_failed": "ÉCHEC",
+  "event_detail.attempts.btn_diff_prev": "[DIFF RÉPONSE PRÉC.]",
+  "event_detail.attempts.response_headers_summary": {
+    "one": "[EN-TÊTES DE RÉPONSE // {count} CLÉ]",
+    "other": "[EN-TÊTES DE RÉPONSE // {count} CLÉS]"
+  },
+  "event_detail.attempts.response_body_summary": "[APERÇU DU CORPS DE RÉPONSE]",
+  "event_detail.attempts.response_body_aria": "Corps de réponse en aval",
+  "event_detail.attempts.empty": "Aucune tentative de livraison enregistrée pour le moment."
+}

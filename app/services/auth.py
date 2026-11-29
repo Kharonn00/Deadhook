@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models import ApiKey, User, EmailOtp, utcnow
+from app.services.i18n import LocalizedHTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -474,12 +475,9 @@ async def get_optional_user(
                     # Verify CSRF protection on every state-changing method.
                     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
                         if not validate_csrf_request(request):
-                            raise HTTPException(
+                            raise LocalizedHTTPException(
                                 status_code=status.HTTP_403_FORBIDDEN,
-                                detail=(
-                                    "CSRF protection: X-Requested-With header "
-                                    "required for state-changing cookie requests."
-                                ),
+                                error_code="errors.auth.csrf_cookie_required",
                             )
                     return user
 
@@ -540,9 +538,9 @@ async def get_current_user(
         HTTPException: 401 when the request is not authenticated.
     """
     if user is None:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authentication required. Provide a valid session cookie or API key.",
+            error_code="errors.auth.auth_required_credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user

@@ -1,4 +1,5 @@
 {# Reusable Optical Obsidian HUD Jinja2 macros. #}
+{# Import these macros with context so locale and t() stay available. #}
 
 {# Render a monospace telemetry status badge. #}
 {# The variant list is a whitelist. Unknown variants fall back to cyan. #}
@@ -35,7 +36,7 @@
     {%- endif -%}
   </svg>
   {% if show_label %}
-  <span class="dh-provider-code">{{ norm_provider | upper }}</span>
+  <span class="dh-provider-code">{{ t('macros.provider.generic') if norm_provider == 'generic' else (norm_provider | upper) }}</span>
   {% endif %}
 </span>
 {% endmacro %}
@@ -60,17 +61,17 @@
   <td class="dh-kv-val-cell">
     <div class="dh-kv-val-wrap">
       {% if ns.sensitive %}
-      <code class="dh-secret-value" data-secret-val="{{ value }}" data-secret-state="masked">•••••••••••••••• [MASKED]</code>
+      <code class="dh-secret-value" data-secret-val="{{ value }}" data-secret-state="masked">{{ t('macros.secret.masked') }}</code>
       {% else %}
       <code class="dh-kv-value" data-copy-value="{{ value }}">{{ value }}</code>
       {% endif %}
       {% if ns.sensitive or copyable %}
       <div class="dh-kv-actions">
         {% if ns.sensitive %}
-        <button type="button" class="dh-btn-ghost dh-btn-micro dh-touch" data-secret-toggle aria-pressed="false" aria-label="Reveal value for {{ key_str }}">[REVEAL]</button>
+        <button type="button" class="dh-btn-ghost dh-btn-micro dh-touch" data-secret-toggle aria-pressed="false" aria-label="{{ t('macros.secret.reveal_aria', key=key_str) }}">{{ t('macros.secret.reveal') }}</button>
         {% endif %}
         {% if copyable %}
-        <button type="button" class="dh-btn-ghost dh-btn-micro dh-touch" data-secret-copy aria-label="Copy value for {{ key_str }}">[COPY]</button>
+        <button type="button" class="dh-btn-ghost dh-btn-micro dh-touch" data-secret-copy aria-label="{{ t('macros.secret.copy_aria', key=key_str) }}">{{ t('macros.secret.copy') }}</button>
         {% endif %}
       </div>
       {% endif %}
@@ -82,7 +83,38 @@
 {# Render a contextual help link reticle with hover and focus tooltip. #}
 {% macro help_tip(anchor, text) %}
 <span class="dh-help-btn">
-  <a href="/guide#{{ anchor }}" target="_blank" rel="noopener" aria-label="Help: {{ text }}">?</a>
+  <a href="/guide#{{ anchor }}" target="_blank" rel="noopener" aria-label="{{ t('macros.help_aria', text=text) }}">?</a>
   <span class="dh-help-tip" role="tooltip">{{ text }}</span>
 </span>
+{% endmacro %}
+
+{# Render a CSP-safe native language switcher menu. #}
+{# Tier 1 pages emit real hreflang links; Tier 2 pages emit preference buttons. #}
+{% macro language_switcher(panel_dir='down', panel_align='left') %}
+<details class="dh-lang-menu" data-locale-mode="{{ 'url' if locale_url_mode else 'pref' }}">
+  <summary class="dh-lang-trigger dh-btn-ghost dh-btn-micro dh-touch" aria-label="{{ t('lang.switcher_aria') }}">
+    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"/>
+      <path d="M2 12h20"/>
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+    </svg>
+    <span>{{ locale | upper }}</span>
+    <span aria-hidden="true">▾</span>
+  </summary>
+  <div class="dh-lang-panel{% if panel_dir == 'up' %} dh-lang-panel--up{% endif %}{% if panel_align == 'right' %} dh-lang-panel--right{% endif %}" role="group" aria-label="{{ t('lang.menu_label') }}">
+    {% for code in supported_locales %}
+      {% if locale_url_mode and locale_switch_urls and code in locale_switch_urls %}
+      <a href="{{ locale_switch_urls[code] }}" hreflang="{{ code }}" lang="{{ code }}" data-locale-switch="{{ code }}" class="dh-lang-item"{% if code == locale %} aria-current="true"{% endif %}>
+        <span>{{ locale_endonyms[code] }}</span>
+        <span class="text-[10px] opacity-75">{{ code | upper }}</span>
+      </a>
+      {% else %}
+      <button type="button" data-action="set-locale" data-locale="{{ code }}" lang="{{ code }}" class="dh-lang-item"{% if code == locale %} aria-current="true"{% endif %}>
+        <span>{{ locale_endonyms[code] }}</span>
+        <span class="text-[10px] opacity-75">{{ code | upper }}</span>
+      </button>
+      {% endif %}
+    {% endfor %}
+  </div>
+</details>
 {% endmacro %}

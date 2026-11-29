@@ -66,6 +66,14 @@ from app.services.ssrf import (
     resolve_and_validate_proxy,
     resolve_and_validate_target_url,
 )
+from app.services.i18n import (
+    DEFAULT_LOCALE,
+    LocalizedHTTPException,
+    format_number,
+    resolve_request_locale,
+    t,
+    tn,
+)
 from app.routers.ingest import invalidate_endpoint_cache
 from app.config import settings
 
@@ -74,9 +82,20 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["Management API"])
 
 
-_PRO_TRANSFORMS_DETAIL = (
-    "Payload transformations require a Pro plan. Upgrade to Pro to save transformation rules."
-)
+def _request_locale(request: Optional[Request]) -> str:
+    """Return the active locale for a management API request."""
+    if request is None:
+        return DEFAULT_LOCALE
+    return getattr(request.state, "locale", None) or resolve_request_locale(request)
+
+
+def _translate_value_error(exc: Exception, locale: str) -> str:
+    """Translate a typed validation exception into the active locale."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, str):
+        params = getattr(exc, "params", {}) or {}
+        return t(locale, code, **params)
+    return str(exc)
 
 
 def mask_ingest_url(secret_token: Optional[str]) -> str:
@@ -238,9 +257,9 @@ def _format_endpoint(
             logger.critical(
                 f"Failed to decrypt egress proxy for endpoint {endpoint.id}: {exc}",
             )
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Failed to decrypt stored egress proxy URL",
+                error_code="errors.api.egress_proxy_decrypt_failed",
             )
 
     return EndpointResponse(
@@ -412,9 +431,9 @@ def _require_verified_email(user: User) -> None:
         HTTPException: If email verification is enforced and the user is unverified.
     """
     if settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS and not user.email_verified:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Verify your email address before performing this action.",
+            error_code="errors.api.verify_email_required",
         )
 
 
@@ -460,28 +479,35 @@ async def create_endpoint(
         HTTPException: If URL verification fails, slug conflicts, or plan limits apply.
     """
     _require_verified_email(user)
+    locale = _request_locale(request)
 
     # Verify target URL via async DNS resolution to prevent SSRF.
     try:
         await resolve_and_validate_target_url(payload.target_url)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid target URL: {str(exc)}")
+        raise LocalizedHTTPException(
+            status_code=400,
+            error_code="errors.api.invalid_target_url",
+            error_params={"reason": _translate_value_error(exc, locale)},
+        )
 
     if payload.egress_proxy_url:
         try:
             await resolve_and_validate_proxy(payload.egress_proxy_url)
         except ValueError as exc:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=400,
-                detail=f"Invalid egress proxy URL: {str(exc)}",
+                error_code="errors.api.invalid_egress_proxy_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
             )
 
     stmt = select(Endpoint).where(Endpoint.slug == payload.slug)
     res = await db.execute(stmt)
     if res.scalar_one_or_none():
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=400,
-            detail=f"Endpoint with slug '{payload.slug}' already exists",
+            error_code="errors.api.slug_exists",
+            error_params={"slug": payload.slug},
         )
 
     # Reject slugs that match any existing secret_token because the ingest
@@ -490,9 +516,9 @@ async def create_endpoint(
         select(Endpoint.id).where(Endpoint.secret_token == payload.slug).limit(1)
     )
     if (await db.execute(overlap_stmt)).scalar_one_or_none():
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=400,
-            detail="Endpoint slug must not match any existing ingest token",
+            error_code="errors.api.slug_matches_token",
         )
 
     # Lock the User row with FOR UPDATE so concurrent requests cannot bypass
@@ -506,9 +532,9 @@ async def create_endpoint(
         total_count_res = await db.execute(total_count_stmt)
         total_count = total_count_res.scalar() or 0
         if total_count >= 10:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Free plan is limited to 10 total endpoints. Upgrade to Pro for unlimited endpoints.",
+                error_code="errors.api.free_total_endpoints_limit",
             )
 
         if payload.is_active:
@@ -519,16 +545,16 @@ async def create_endpoint(
             ep_count_res = await db.execute(ep_count_stmt)
             active_count = ep_count_res.scalar() or 0
             if active_count >= 3:
-                raise HTTPException(
+                raise LocalizedHTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
+                    error_code="errors.api.free_active_endpoints_limit",
                 )
 
     archive_cold_storage = False if is_free else payload.archive_cold_storage
     if is_free and payload.transformation_rules:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=_PRO_TRANSFORMS_DETAIL,
+            error_code="errors.api.pro_transforms_required",
         )
 
     endpoint = Endpoint(
@@ -702,7 +728,10 @@ async def get_endpoint_latest_payload(
     row = (await db.execute(stmt)).first()
     response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
     if row is None:
-        raise HTTPException(status_code=404, detail="No non-duplicate events found for this endpoint")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.no_non_duplicate_events",
+        )
     from app.services.crypto import decrypt_payload, PayloadIntegrityError
 
     try:
@@ -753,7 +782,10 @@ async def get_endpoint(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
@@ -799,10 +831,14 @@ async def update_endpoint(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     old_slug = endpoint.slug
     old_secret = endpoint.secret_token
+    locale = _request_locale(request)
 
     update_data = payload.model_dump(exclude_unset=True)
     secret_fields_changed = [
@@ -821,9 +857,10 @@ async def update_endpoint(
         try:
             await resolve_and_validate_target_url(update_data["target_url"])
         except ValueError as exc:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=400,
-                detail=f"Invalid target URL: {str(exc)}",
+                error_code="errors.api.invalid_target_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
             )
 
     # Validate the egress proxy DNS before any `FOR UPDATE` lock runs so the
@@ -832,9 +869,10 @@ async def update_endpoint(
         try:
             await resolve_and_validate_proxy(update_data["egress_proxy_url"])
         except ValueError as exc:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=400,
-                detail=f"Invalid egress proxy URL: {str(exc)}",
+                error_code="errors.api.invalid_egress_proxy_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
             )
 
     # Lock the User row with FOR UPDATE before counting active endpoints on
@@ -851,9 +889,9 @@ async def update_endpoint(
             ep_count_res = await db.execute(ep_count_stmt)
             active_count = ep_count_res.scalar() or 0
             if active_count >= 3:
-                raise HTTPException(
+                raise LocalizedHTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Free plan is limited to 3 active endpoints. Upgrade to Pro for unlimited endpoints.",
+                    error_code="errors.api.free_active_endpoints_limit",
                 )
 
     if is_free and "archive_cold_storage" in update_data:
@@ -868,9 +906,9 @@ async def update_endpoint(
             locked_user = await _lock_user_for_plan_check(db, user.id)
             is_free_for_transforms = getattr(locked_user or user, "plan", "free") == "free"
             if is_free_for_transforms:
-                raise HTTPException(
+                raise LocalizedHTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail=_PRO_TRANSFORMS_DETAIL,
+                    error_code="errors.api.pro_transforms_required",
                 )
         endpoint.set_transformation_rules(rules)
     if "mtls_private_key" in update_data:
@@ -964,7 +1002,10 @@ async def delete_endpoint(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     slug = endpoint.slug
     secret = endpoint.secret_token
@@ -1033,7 +1074,10 @@ async def _get_owned_endpoint(
     )
     endpoint = await db.scalar(stmt)
     if endpoint is None:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
     return endpoint
 
 
@@ -1170,7 +1214,10 @@ async def list_endpoint_schema_drifts(
     """
     endpoint = await _get_owned_endpoint(db, user, id_or_slug)
     if change_type is not None and change_type not in _SCHEMA_CHANGE_TYPES:
-        raise HTTPException(status_code=400, detail="Unknown change_type")
+        raise LocalizedHTTPException(
+            status_code=400,
+            error_code="errors.api.unknown_change_type",
+        )
     stmt = select(PayloadSchemaDrift).where(
         PayloadSchemaDrift.endpoint_id == endpoint.id,
     )
@@ -1242,9 +1289,10 @@ async def reset_endpoint_schema(
         resource_name=endpoint.name,
         details={"deleted_fields": deleted},
     )
+    locale = _request_locale(request)
     return SchemaResetResponse(
         deleted_fields=deleted,
-        message="Schema baseline reset. The next event starts a new baseline.",
+        message=t(locale, "errors.api.schema_baseline_reset"),
     )
 
 
@@ -1278,7 +1326,10 @@ async def get_endpoint_circuit(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     primary_key = f"ep_{endpoint.id}"
     ep_status = await circuit_breaker.get_status(primary_key)
@@ -1364,7 +1415,10 @@ async def get_endpoint_latency(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     primary_key = f"ep_{endpoint.id}"
     primary_stats = await latency_sla.get_status_async(primary_key)
@@ -1405,6 +1459,7 @@ async def get_endpoint_latency(
 )
 async def reset_endpoint_circuit(
     id_or_slug: str,
+    request: Request,
     destination_id: Optional[str] = Query(
         None,
         description="Optional fan-out destination ID to reset",
@@ -1416,6 +1471,7 @@ async def reset_endpoint_circuit(
 
     Args:
         id_or_slug: Endpoint ID or slug.
+        request: Incoming HTTP request for locale resolution.
         destination_id: Optional destination ID to reset instead of the primary target.
         user: Authenticated user.
         db: Async database session.
@@ -1424,8 +1480,9 @@ async def reset_endpoint_circuit(
         Circuit reset confirmation with the updated CLOSED state.
 
     Raises:
-        HTTPException: If the endpoint or destination does not exist.
+        LocalizedHTTPException: If the endpoint or destination does not exist.
     """
+    locale = _request_locale(request)
     stmt = (
         select(Endpoint)
         .where(
@@ -1437,7 +1494,10 @@ async def reset_endpoint_circuit(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     if destination_id:
         target_dst = next(
@@ -1445,20 +1505,28 @@ async def reset_endpoint_circuit(
             None,
         )
         if not target_dst:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=404,
-                detail="Destination not found on this endpoint",
+                error_code="errors.api.destination_not_on_endpoint",
             )
         reset_key = f"dst_{target_dst.id}"
-        target_label = f"Destination '{target_dst.name}'"
+        reset_message = t(
+            locale,
+            "errors.api.circuit_reset_destination",
+            name=target_dst.name,
+        )
     else:
         reset_key = f"ep_{endpoint.id}"
-        target_label = f"Endpoint '{endpoint.name}'"
+        reset_message = t(
+            locale,
+            "errors.api.circuit_reset_endpoint",
+            name=endpoint.name,
+        )
 
     await circuit_breaker.reset(reset_key)
     return CircuitResetResponse(
         success=True,
-        message=f"{target_label} circuit breaker reset to CLOSED.",
+        message=reset_message,
         key=reset_key,
         state=CircuitState.CLOSED.value,
     )
@@ -1501,7 +1569,10 @@ async def rotate_endpoint_signing_secret(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     endpoint.signing_secret = uuid.uuid4().hex
     await db.commit()
@@ -1558,7 +1629,10 @@ async def list_destinations(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     return [_format_destination(d, mask_secret=True) for d in endpoint.destinations]
 
@@ -1593,6 +1667,7 @@ async def create_destination(
         HTTPException: If the endpoint is missing, URL check fails, or limits apply.
     """
     _require_verified_email(user)
+    locale = _request_locale(request)
 
     stmt = select(Endpoint).where(
         or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
@@ -1601,15 +1676,19 @@ async def create_destination(
     res = await db.execute(stmt)
     endpoint = res.scalar_one_or_none()
     if not endpoint:
-        raise HTTPException(status_code=404, detail="Endpoint not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.endpoint_not_found",
+        )
 
     # Verify target URL via async DNS resolution to prevent SSRF.
     try:
         await resolve_and_validate_target_url(payload.target_url)
     except ValueError as exc:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=400,
-            detail=f"Invalid destination target URL: {str(exc)}",
+            error_code="errors.api.invalid_destination_target_url",
+            error_params={"reason": _translate_value_error(exc, locale)},
         )
 
     # Lock the User row with FOR UPDATE so concurrent requests cannot exceed
@@ -1623,9 +1702,9 @@ async def create_destination(
         total_dest_res = await db.execute(total_dest_stmt)
         total_dest_count = total_dest_res.scalar() or 0
         if total_dest_count >= 3:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Free plan is limited to 3 total fan-out destinations per endpoint. Upgrade to Pro for up to 10 destinations.",
+                error_code="errors.api.free_total_destinations_limit",
             )
 
     if payload.is_active:
@@ -1638,20 +1717,20 @@ async def create_destination(
         current_dest_count = dest_count_res.scalar() or 0
         if current_dest_count >= max_destinations:
             if is_free:
-                raise HTTPException(
+                raise LocalizedHTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Free plan is limited to 1 active fan-out destination per endpoint. Upgrade to Pro for up to 10 destinations.",
+                    error_code="errors.api.free_active_destinations_limit",
                 )
             else:
-                raise HTTPException(
+                raise LocalizedHTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Maximum of 10 active fan-out destinations reached for this endpoint.",
+                    error_code="errors.api.max_active_destinations_limit",
                 )
 
     if is_free and payload.transformation_rules:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=_PRO_TRANSFORMS_DETAIL,
+            error_code="errors.api.pro_transforms_required",
         )
 
     dest = EndpointDestination(
@@ -1731,6 +1810,7 @@ async def update_destination(
         HTTPException: If the destination is missing, URL fails, or limits apply.
     """
     _require_verified_email(user)
+    locale = _request_locale(request)
 
     stmt = (
         select(EndpointDestination)
@@ -1745,15 +1825,19 @@ async def update_destination(
     res = await db.execute(stmt)
     dest = res.scalar_one_or_none()
     if not dest:
-        raise HTTPException(status_code=404, detail="Destination not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.destination_not_found",
+        )
 
     if payload.target_url is not None:
         try:
             await resolve_and_validate_target_url(payload.target_url)
         except ValueError as exc:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=400,
-                detail=f"Invalid destination target URL: {str(exc)}",
+                error_code="errors.api.invalid_destination_target_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
             )
         dest.target_url = payload.target_url
 
@@ -1772,14 +1856,14 @@ async def update_destination(
             current_dest_count = dest_count_res.scalar() or 0
             if current_dest_count >= max_destinations:
                 if is_free:
-                    raise HTTPException(
+                    raise LocalizedHTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Free plan is limited to 1 active fan-out destination per endpoint. Upgrade to Pro for up to 10 destinations.",
+                        error_code="errors.api.free_active_destinations_limit",
                     )
                 else:
-                    raise HTTPException(
+                    raise LocalizedHTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Maximum of 10 active fan-out destinations reached for this endpoint.",
+                        error_code="errors.api.max_active_destinations_limit",
                     )
         dest.is_active = payload.is_active
     if payload.custom_headers is not None:
@@ -1788,9 +1872,9 @@ async def update_destination(
         locked_user = await _lock_user_for_plan_check(db, user.id)
         is_free_for_transforms = getattr(locked_user or user, "plan", "free") == "free"
         if is_free_for_transforms:
-            raise HTTPException(
+            raise LocalizedHTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail=_PRO_TRANSFORMS_DETAIL,
+                error_code="errors.api.pro_transforms_required",
             )
     if payload.transformation_rules is not None:
         dest.set_transformation_rules(payload.transformation_rules)
@@ -1872,7 +1956,10 @@ async def delete_destination(
     res = await db.execute(stmt)
     dest = res.scalar_one_or_none()
     if not dest:
-        raise HTTPException(status_code=404, detail="Destination not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.destination_not_found",
+        )
 
     slug = dest.endpoint.slug
     token = dest.endpoint.secret_token
@@ -1996,7 +2083,10 @@ async def get_event_detail(
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Webhook event not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.event_not_found",
+        )
 
     response.headers["Cache-Control"] = "no-store"
 
@@ -2049,6 +2139,7 @@ replay_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
 @router.post("/events/{event_id}/replay", response_model=ReplayResponse)
 async def replay_single_event(
     event_id: str,
+    request: Request,
     force: bool = False,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -2057,6 +2148,7 @@ async def replay_single_event(
 
     Args:
         event_id: Webhook event ID to replay.
+        request: Incoming HTTP request for locale resolution.
         force: When True, allow replaying an already delivered event.
         user: Authenticated user.
         db: Async database session.
@@ -2065,9 +2157,10 @@ async def replay_single_event(
         Replay status response indicating replaying or in_flight.
 
     Raises:
-        HTTPException: If rate-limited, missing, duplicate, or already delivered.
+        LocalizedHTTPException: If rate-limited, missing, duplicate, or already delivered.
     """
     _require_verified_email(user)
+    locale = _request_locale(request)
     allowed, retry_after = await replay_limiter.acquire(
         f"user_replay:{user.id}",
         rate_per_minute=60,
@@ -2075,9 +2168,10 @@ async def replay_single_event(
     )
     if not allowed:
         wait_sec = int(retry_after) + 1
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Replay rate limit exceeded. Retry after {wait_sec}s.",
+            error_code="errors.api.replay_rate_limited",
+            error_params={"seconds": wait_sec},
             headers={"Retry-After": str(wait_sec)},
         )
 
@@ -2089,23 +2183,23 @@ async def replay_single_event(
     res = await db.execute(stmt)
     event = res.scalar_one_or_none()
     if not event or not event.endpoint or event.endpoint.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Webhook event not found")
+        raise LocalizedHTTPException(
+            status_code=404,
+            error_code="errors.api.event_not_found",
+        )
 
     # Reject duplicate stubs because they store an empty payload; callers
     # must replay the original event identified by the idempotency key.
     if getattr(event, "is_duplicate", False):
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                "Duplicate events store no payload and cannot be replayed. "
-                "Replay the original event instead."
-            ),
+            error_code="errors.api.replay_duplicate_blocked",
         )
 
     if event.status == EventStatus.DELIVERED and not force:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Event has already been delivered successfully. To re-dispatch, provide ?force=true.",
+            error_code="errors.api.replay_already_delivered",
         )
 
     # Set a short REPLAY_ENQUEUE_GUARD_SEC lease so the queue consumer can
@@ -2154,7 +2248,7 @@ async def replay_single_event(
         return ReplayResponse(
             event_id=event.id,
             status="in_flight",
-            message=f"Event {event.id} is already in flight",
+            message=t(locale, "errors.api.replay_in_flight", event_id=event.id),
         )
 
     # Queue the event for immediate delivery through the broker.
@@ -2164,13 +2258,14 @@ async def replay_single_event(
     return ReplayResponse(
         event_id=event.id,
         status="replaying",
-        message=f"Event {event.id} re-queued for immediate delivery",
+        message=t(locale, "errors.api.replay_queued", event_id=event.id),
     )
 
 
 @router.post("/events/batch-replay", response_model=BatchReplayResponse)
 async def batch_replay_events(
     payload: BatchReplayRequest,
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -2178,6 +2273,7 @@ async def batch_replay_events(
 
     Args:
         payload: Batch replay filter, limit, and pacing parameters.
+        request: Incoming HTTP request for locale resolution.
         user: Authenticated user.
         db: Async database session.
 
@@ -2185,9 +2281,10 @@ async def batch_replay_events(
         Summary of queued events, scheduling window, and effective rate.
 
     Raises:
-        HTTPException: If rate-limited, status is not dead_letter, or endpoint missing.
+        LocalizedHTTPException: If rate-limited, status is not dead_letter, or endpoint missing.
     """
     _require_verified_email(user)
+    locale = _request_locale(request)
     allowed, retry_after = await replay_limiter.acquire(
         f"user_batch_replay:{user.id}",
         rate_per_minute=10,
@@ -2195,17 +2292,18 @@ async def batch_replay_events(
     )
     if not allowed:
         wait_sec = int(retry_after) + 1
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Batch replay rate limit exceeded. Retry after {wait_sec}s.",
+            error_code="errors.api.batch_replay_rate_limited",
+            error_params={"seconds": wait_sec},
             headers={"Retry-After": str(wait_sec)},
         )
 
     target_status = payload.status or EventStatus.DEAD_LETTER
     if target_status != EventStatus.DEAD_LETTER:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Batch replay is restricted strictly to events in 'dead_letter' status.",
+            error_code="errors.api.batch_replay_dead_letter_only",
         )
 
     target_endpoint: Optional[Endpoint] = None
@@ -2217,7 +2315,10 @@ async def batch_replay_events(
         ep_res = await db.execute(ep_stmt)
         target_endpoint = ep_res.scalar_one_or_none()
         if not target_endpoint:
-            raise HTTPException(status_code=404, detail="Endpoint not found")
+            raise LocalizedHTTPException(
+                status_code=404,
+                error_code="errors.api.endpoint_not_found",
+            )
 
     user_ep_subquery = select(Endpoint.id).where(Endpoint.user_id == user.id)
     stmt = select(WebhookEvent.id, WebhookEvent.created_at).where(
@@ -2247,7 +2348,11 @@ async def batch_replay_events(
     if not candidates:
         return BatchReplayResponse(
             replayed_count=0,
-            message=f"No events with status '{target_status.value}' found matching criteria",
+            message=t(
+                locale,
+                "errors.api.batch_replay_none_found",
+                status=target_status.value,
+            ),
             scheduled_window_sec=0.0,
             rate_per_sec=0.0,
         )
@@ -2328,9 +2433,15 @@ async def batch_replay_events(
 
     record_batch_replay(replayed_count)
 
+    rate_display = format_number(effective_rate, locale, max_dec=1, min_dec=1)
     return BatchReplayResponse(
         replayed_count=replayed_count,
-        message=f"Queued {replayed_count} dead-letter events for paced replay at {effective_rate:.1f} req/s",
+        message=tn(
+            locale,
+            "errors.api.batch_replay_queued",
+            replayed_count,
+            rate=rate_display,
+        ),
         scheduled_window_sec=scheduled_window_sec,
         rate_per_sec=round(effective_rate, 2),
     )
@@ -2338,6 +2449,7 @@ async def batch_replay_events(
 
 @router.post("/retention/sweep", response_model=RetentionSweepResponse)
 async def trigger_retention_sweep(
+    request: Request,
     dry_run: bool = False,
     endpoint_id: Optional[str] = None,
     user: User = Depends(get_current_user),
@@ -2346,6 +2458,7 @@ async def trigger_retention_sweep(
     """Run a retention sweep for the authenticated user endpoints.
 
     Args:
+        request: Incoming HTTP request for locale resolution.
         dry_run: When True, count expired events without deleting or archiving.
         endpoint_id: Optional endpoint ID to limit the sweep scope.
         user: Authenticated user.
@@ -2355,8 +2468,9 @@ async def trigger_retention_sweep(
         Retention sweep summary with scanned, deleted, and archived counts.
 
     Raises:
-        HTTPException: If rate-limited or the endpoint does not exist.
+        LocalizedHTTPException: If rate-limited or the endpoint does not exist.
     """
+    locale = _request_locale(request)
     allowed, retry_after = await limiter.acquire(
         f"retention_sweep:{user.id}",
         rate_per_minute=5,
@@ -2364,9 +2478,10 @@ async def trigger_retention_sweep(
     )
     if not allowed:
         wait_sec = int(retry_after) + 1
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Retention sweep rate limit exceeded. Retry after {wait_sec}s",
+            error_code="errors.api.retention_sweep_rate_limited",
+            error_params={"seconds": wait_sec},
             headers={"Retry-After": str(wait_sec)},
         )
 
@@ -2378,7 +2493,10 @@ async def trigger_retention_sweep(
             ),
         )
         if not ep:
-            raise HTTPException(status_code=404, detail="Endpoint not found")
+            raise LocalizedHTTPException(
+                status_code=404,
+                error_code="errors.api.endpoint_not_found",
+            )
 
     summary = await execute_retention_sweep(
         session=db,
@@ -2387,10 +2505,17 @@ async def trigger_retention_sweep(
         user_id=user.id,
     )
 
-    action_text = "Simulated" if dry_run else "Executed"
-    message = (
-        f"{action_text} retention sweep: scanned {summary.total_scanned} events, "
-        f"deleted {summary.total_deleted}, archived {summary.total_archived}."
+    sweep_key = (
+        "errors.api.retention_sweep_simulated"
+        if dry_run
+        else "errors.api.retention_sweep_executed"
+    )
+    message = tn(
+        locale,
+        sweep_key,
+        summary.total_scanned,
+        deleted=summary.total_deleted,
+        archived=summary.total_archived,
     )
 
     safe_archive_files = [os.path.basename(f) for f in summary.archive_files]
@@ -2409,20 +2534,23 @@ async def trigger_retention_sweep(
 @router.post("/transform/test", response_model=TransformTestResponse)
 async def test_transformations(
     payload: TransformTestRequest,
+    request: Request,
     user: User = Depends(get_current_user),
 ):
     """Test transformation rules against a sample payload without storing state.
 
     Args:
         payload: Sample payload and declarative transformation rules.
+        request: Incoming HTTP request for locale resolution.
         user: Authenticated user.
 
     Returns:
         Transformed payload, modification flag, error string, and latency.
 
     Raises:
-        HTTPException: If the sandbox rate limit is exceeded.
+        LocalizedHTTPException: If the sandbox rate limit is exceeded.
     """
+    locale = _request_locale(request)
     allowed, retry_after = await limiter.acquire(
         f"sandbox:{user.id}",
         rate_per_minute=30,
@@ -2430,9 +2558,10 @@ async def test_transformations(
     )
     if not allowed:
         wait_sec = int(retry_after) + 1
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Sandbox rate limit exceeded. Retry after {wait_sec}s.",
+            error_code="errors.api.sandbox_rate_limited",
+            error_params={"seconds": wait_sec},
             headers={"Retry-After": str(wait_sec)},
         )
 
@@ -2450,6 +2579,7 @@ async def test_transformations(
             raw_input,
             payload.rules,
             compact=False,
+            locale=locale,
         )
         latency_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -2471,7 +2601,7 @@ async def test_transformations(
             success=False,
             transformed_payload=payload.payload,
             was_modified=False,
-            error=str(exc),
+            error=_translate_value_error(exc, locale),
             latency_ms=latency_ms,
         )
 
@@ -2479,20 +2609,23 @@ async def test_transformations(
 @router.post("/mtls/validate", response_model=MTLSValidateResponse)
 async def validate_mtls(
     payload: MTLSValidateRequest,
+    request: Request,
     user: User = Depends(get_current_user),
 ):
     """Verify client certificate, private key, and CA PEM formatting and pairing.
 
     Args:
         payload: Client certificate, private key, and optional CA certificate PEMs.
+        request: Incoming HTTP request for locale resolution.
         user: Authenticated user.
 
     Returns:
         Validation result with error details if verification fails.
 
     Raises:
-        HTTPException: If the sandbox rate limit is exceeded.
+        LocalizedHTTPException: If the sandbox rate limit is exceeded.
     """
+    locale = _request_locale(request)
     allowed, retry_after = await limiter.acquire(
         f"sandbox:{user.id}",
         rate_per_minute=30,
@@ -2500,9 +2633,10 @@ async def validate_mtls(
     )
     if not allowed:
         wait_sec = int(retry_after) + 1
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Sandbox rate limit exceeded. Retry after {wait_sec}s.",
+            error_code="errors.api.sandbox_rate_limited",
+            error_params={"seconds": wait_sec},
             headers={"Retry-After": str(wait_sec)},
         )
 
@@ -2511,15 +2645,16 @@ async def validate_mtls(
         cert_pem=payload.certificate_pem,
         key_pem=payload.private_key_pem,
         ca_pem=payload.ca_cert_pem,
+        locale=locale,
     )
     if not is_valid:
         return MTLSValidateResponse(
             valid=False,
             error=err,
-            message="mTLS validation failed",
+            message=t(locale, "errors.api.mtls_validation_failed"),
         )
     return MTLSValidateResponse(
         valid=True,
         error=None,
-        message="mTLS credentials are valid and key pair matches",
+        message=t(locale, "errors.api.mtls_validation_valid"),
     )

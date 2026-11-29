@@ -4,6 +4,7 @@
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
     (function () {
+        const t = typeof window.dhT === 'function' ? window.dhT : (_k, _v, f) => f;
         const form = document.getElementById('verify-email-form');
         const tokenInput = document.getElementById('verify-token');
 
@@ -21,7 +22,7 @@
             alertBox.classList.add('hidden');
             infoBox.classList.add('hidden');
             submitBtn.disabled = true;
-            submitTextEl.textContent = 'Verifying...';
+            submitTextEl.textContent = t('client_public.auth.verifying', null, 'Verifying...');
 
             try {
                 const res = await fetch('/auth/verify-email', {
@@ -32,21 +33,21 @@
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));
                     form.classList.add('hidden');
-                    infoBox.textContent = data.message || 'Email address verified.';
+                    infoBox.textContent = data.message || t('client_public.verify_email.verified_success', null, 'Email address verified.');
                     infoBox.classList.remove('hidden');
                     doneActions.classList.remove('hidden');
                     return;
                 }
-                alertBox.textContent = await readApiError(res, 'Invalid or expired verification link.');
+                alertBox.textContent = await readApiError(res, t('client_public.verify_email.invalid_link', null, 'Invalid or expired verification link.'));
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             }
 
             submitBtn.disabled = false;
-            submitTextEl.textContent = 'Verify Email Address';
+            submitTextEl.textContent = t('client_public.verify_email.submit_default', null, 'Verify Email Address');
         });
     })();

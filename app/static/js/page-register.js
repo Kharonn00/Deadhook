@@ -4,6 +4,7 @@
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
     (function () {
+        const t = typeof window.dhT === 'function' ? window.dhT : (_k, _v, f) => f;
         const form = document.getElementById('register-form');
         const fullNameInput = document.getElementById('full_name');
         const emailInput = document.getElementById('email');
@@ -13,7 +14,7 @@
         const alertBox = document.getElementById('error-alert');
         const submitBtn = document.getElementById('submit-btn');
         const submitTextEl = document.getElementById('submit-text');
-        const DEFAULT_LABEL = 'Create Account';
+        const DEFAULT_LABEL = t('client_public.register.submit_default', null, 'Create Account');
 
         function setControlsDisabled(disabled) {
             fullNameInput.disabled = disabled;
@@ -31,20 +32,20 @@
                 /[^A-Za-z0-9]/.test(pw),
             ];
             const score = checks.filter(Boolean).length;
-            let label = 'Entropy: Enter at least 8 characters';
+            let label = t('client_public.register.entropy_min', null, 'Entropy: Enter at least 8 characters');
             let activeColor = 'var(--dh-crimson)';
             let textColor = 'var(--dh-text-muted)';
 
             if (pw.length >= 8 && score >= 4) {
-                label = 'Entropy: Hardened';
+                label = t('client_public.register.entropy_hardened', null, 'Entropy: Hardened');
                 activeColor = 'var(--dh-emerald)';
                 textColor = 'var(--dh-emerald)';
             } else if (pw.length >= 8 && score >= 2) {
-                label = 'Entropy: Nominal';
+                label = t('client_public.register.entropy_nominal', null, 'Entropy: Nominal');
                 activeColor = 'var(--dh-amber)';
                 textColor = 'var(--dh-amber)';
             } else if (pw.length > 0) {
-                label = 'Entropy: Insufficient';
+                label = t('client_public.register.entropy_insufficient', null, 'Entropy: Insufficient');
                 textColor = 'var(--dh-crimson)';
             }
 
@@ -62,7 +63,7 @@
             e.preventDefault();
             alertBox.classList.add('hidden');
             setControlsDisabled(true);
-            submitTextEl.textContent = 'Provisioning...';
+            submitTextEl.textContent = t('client_public.register.provisioning', null, 'Provisioning...');
 
             try {
                 const res = await fetch('/auth/register', {
@@ -75,7 +76,7 @@
                     })
                 });
                 if (res.ok) {
-                    submitTextEl.textContent = 'Account Ready';
+                    submitTextEl.textContent = t('client_public.register.account_ready', null, 'Account Ready');
 
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
@@ -84,11 +85,11 @@
                     window.location.href = safeNext;
                     return;
                 }
-                alertBox.textContent = await readApiError(res, 'Registration failed.');
+                alertBox.textContent = await readApiError(res, t('client_public.register.failed', null, 'Registration failed.'));
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
-                alertBox.textContent = 'Network error. Please try again.';
+                alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             }

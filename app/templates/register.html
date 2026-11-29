@@ -1,8 +1,8 @@
 {# Registration page. New users create an account with an OAuth provider or with an email and a password. #}
 {% extends "base.html" %}
 
-{% block title %}Sign up free — DeadHook{% endblock %}
-{% block meta_description %}Create a free DeadHook account to buffer inbound webhooks, replay failed deliveries, and keep raw payloads safe during deployments.{% endblock %}
+{% block title %}{{ t('auth.register.title', app_name=app_name or 'DeadHook') }}{% endblock %}
+{% block meta_description %}{{ t('auth.register.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-5xl mx-auto py-4 sm:py-10">
@@ -10,9 +10,9 @@
         <!-- Sign Up Card -->
         <section id="auth-frame" class="lg:col-span-6 dh-card p-6 sm:p-8 flex flex-col justify-center space-y-6">
             <div class="space-y-2">
-                <span class="dh-badge dh-badge--cyan">FREE DEVELOPER TIER</span>
-                <h1 class="text-2xl font-bold text-white tracking-tight">Create your DeadHook account</h1>
-                <p class="text-sm text-slate-400">Stop losing webhooks during deployments in less than 2 minutes.</p>
+                <span class="dh-badge dh-badge--cyan">{{ t('auth.register.badge') }}</span>
+                <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.register.heading', app_name=app_name or 'DeadHook') }}</h1>
+                <p class="text-sm text-slate-400">{{ t('auth.register.subtitle') }}</p>
             </div>
 
             <div id="error-alert" role="alert"
@@ -29,19 +29,19 @@
             {% if github_oauth_enabled or google_oauth_enabled %}
             <div class="space-y-2.5">
                 {% if github_oauth_enabled %}
-                <a href="/auth/oauth/github" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
+                <a href="{{ '/auth/oauth/github?lang=' ~ locale if locale != 'en' else '/auth/oauth/github' }}" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
                     <span class="inline-flex items-center gap-2.5">
                         <svg class="w-4 h-4 fill-current shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z"/>
                         </svg>
-                        <span>Sign up with GitHub</span>
+                        <span>{{ t('auth.register.signup_github') }}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">OAUTH</span>
+                    <span class="font-mono text-[10px] text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
 
                 {% if google_oauth_enabled %}
-                <a href="/auth/oauth/google" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
+                <a href="{{ '/auth/oauth/google?lang=' ~ locale if locale != 'en' else '/auth/oauth/google' }}" class="dh-btn-ghost dh-touch w-full justify-between px-4 text-xs">
                     <span class="inline-flex items-center gap-2.5">
                         <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -49,35 +49,35 @@
                             <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
                             <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
                         </svg>
-                        <span>Sign up with Google</span>
+                        <span>{{ t('auth.register.signup_google') }}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">OAUTH</span>
+                    <span class="font-mono text-[10px] text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
             </div>
 
             <div class="relative flex items-center justify-center">
                 <div class="border-t border-white/10 w-full"></div>
-                <span class="bg-[#131722] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">OR EMAIL</span>
+                <span class="bg-[#131722] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">{{ t('auth.common.or_email') }}</span>
             </div>
             {% endif %}
 
             <form id="register-form" class="space-y-4">
                 <div>
-                    <label class="dh-label" for="full_name">Full Name (Optional)</label>
+                    <label class="dh-label" for="full_name">{{ t('auth.register.full_name_label') }}</label>
                     <input
                         type="text"
                         id="full_name"
                         name="full_name"
                         autocomplete="name"
                         enterkeyhint="next"
-                        placeholder="Alex Developer"
+                        placeholder="{{ t('auth.register.full_name_placeholder') }}"
                         class="dh-input"
                     />
                 </div>
 
                 <div>
-                    <label class="dh-label" for="email">Work Email</label>
+                    <label class="dh-label" for="email">{{ t('auth.common.work_email') }}</label>
                     <input
                         type="email"
                         id="email"
@@ -86,17 +86,17 @@
                         autocomplete="username"
                         spellcheck="false"
                         enterkeyhint="next"
-                        placeholder="alex@example.com"
+                        placeholder="{{ t('auth.common.email_placeholder') }}"
                         class="dh-input"
                     />
                 </div>
 
                 <div>
-                    <div class="flex items-center justify-between mb-1.5">
-                        <label class="dh-label mb-0" for="password">Password (min 8 chars)</label>
-                        <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="Show password"
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label class="dh-label mb-0" for="password">{{ t('auth.register.password_label') }}</label>
+                        <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="{{ t('auth.common.show_password_aria') }}"
                                 class="dh-touch font-mono text-[11px] text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
-                            Show
+                            {{ t('auth.common.show_password') }}
                         </button>
                     </div>
                     <input
@@ -117,18 +117,18 @@
                             <span data-entropy-seg="3" class="h-1.5 rounded bg-white/10 transition-colors"></span>
                             <span data-entropy-seg="4" class="h-1.5 rounded bg-white/10 transition-colors"></span>
                         </div>
-                        <p id="entropy-status" class="font-mono text-[10px] tracking-[0.08em] uppercase text-slate-400">Entropy: Enter at least 8 characters</p>
+                        <p id="entropy-status" class="font-mono text-[10px] tracking-[0.08em] uppercase text-slate-400">{{ t('auth.register.entropy_initial') }}</p>
                     </div>
                 </div>
 
                 <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
-                    <span id="submit-text">Create Account</span>
+                    <span id="submit-text">{{ t('auth.register.submit') }}</span>
                 </button>
             </form>
 
             <div class="pt-3 border-t border-white/[0.08] text-center font-mono text-xs text-slate-400">
-                <span>Already have an account?</span>
-                <a href="/login" class="text-cyan-300 hover:text-white font-semibold ml-1">Log in</a>
+                <span>{{ t('auth.register.have_account') }}</span>
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="text-cyan-300 hover:text-white font-semibold ml-1">{{ t('auth.register.login_link') }}</a>
             </div>
         </section>
 
@@ -137,42 +137,44 @@
             <div class="dh-hud-frame-head">
                 <div class="flex items-center gap-2">
                     <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                    <span class="dh-hud-frame-title">PROVISIONING // EDGE INGRESS</span>
+                    <span class="dh-hud-frame-title">{{ t('auth.register.aside_head_title') }}</span>
                 </div>
-                <span class="dh-badge dh-badge--cyan">READY IN &lt;60S</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('auth.register.aside_status_badge') }}</span>
             </div>
 
             <div class="p-6 space-y-5 flex-1 flex flex-col justify-center">
                 <div class="space-y-1">
-                    <div class="font-mono text-xs text-cyan-300">WHAT YOU GET ON FREE</div>
-                    <h2 class="text-xl font-bold text-white">Drop-in webhook reliability</h2>
-                    <p class="text-sm text-slate-400">Point Stripe, Shopify, GitHub, or Twilio at your DeadHook URL and forward safely to your origin.</p>
+                    <div class="font-mono text-xs text-cyan-300">{{ t('auth.register.aside_kicker') }}</div>
+                    <h2 class="text-xl font-bold text-white">{{ t('auth.register.aside_heading') }}</h2>
+                    <p class="text-sm text-slate-400">{{ t('auth.register.aside_desc', app_name=app_name or 'DeadHook') }}</p>
                 </div>
 
                 <ul class="space-y-2.5 font-mono text-xs text-slate-300">
-                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between">
-                        <span>01 // Timing-safe HMAC edge verification</span>
-                        <span class="dh-badge dh-badge--emerald">INCLUDED</span>
+                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between gap-2">
+                        <span>{{ t('auth.register.aside_item_1') }}</span>
+                        <span class="dh-badge dh-badge--emerald shrink-0">{{ t('auth.register.aside_included_badge') }}</span>
                     </li>
-                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between">
-                        <span>02 // Exponential backoff + full jitter</span>
-                        <span class="dh-badge dh-badge--cyan">INCLUDED</span>
+                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between gap-2">
+                        <span>{{ t('auth.register.aside_item_2') }}</span>
+                        <span class="dh-badge dh-badge--cyan shrink-0">{{ t('auth.register.aside_included_badge') }}</span>
                     </li>
-                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between">
-                        <span>03 // CLI WebSocket tunnel (deadhook listen)</span>
-                        <span class="dh-badge dh-badge--violet">INCLUDED</span>
+                    <li class="p-3 rounded-md border border-white/[0.08] bg-[#090A0F] flex items-center justify-between gap-2">
+                        <span>{{ t('auth.register.aside_item_3') }}</span>
+                        <span class="dh-badge dh-badge--violet shrink-0">{{ t('auth.register.aside_included_badge') }}</span>
                     </li>
                 </ul>
             </div>
 
-            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-[11px] text-slate-400 flex items-center justify-between">
-                <span>NO CREDIT CARD REQUIRED</span>
-                <span class="text-cyan-300">AES-256-GCM AT REST</span>
+            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                <span>{{ t('auth.register.aside_footer_left') }}</span>
+                <span class="text-cyan-300">{{ t('auth.register.aside_footer_right') }}</span>
             </div>
         </aside>
     </div>
 </div>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-register.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-register.js') }}"></script>
 {% endblock %}

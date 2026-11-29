@@ -2,15 +2,15 @@
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
-{% block title %}Verify Email — {{ app_name or 'DeadHook' }}{% endblock %}
+{% block title %}{{ t('auth.verify_email.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-md mx-auto py-8 sm:py-12">
     <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
         <div class="space-y-2">
-            <span class="dh-badge dh-badge--cyan">EMAIL VERIFICATION</span>
-            <h1 class="text-2xl font-bold text-white tracking-tight">Confirm your email address</h1>
-            <p class="text-sm text-slate-400">Select the button below to finish verifying your {{ app_name or 'DeadHook' }} email address.</p>
+            <span class="dh-badge dh-badge--cyan">{{ t('auth.verify_email.badge') }}</span>
+            <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.verify_email.heading') }}</h1>
+            <p class="text-sm text-slate-400">{{ t('auth.verify_email.subtitle', app_name=app_name or 'DeadHook') }}</p>
         </div>
 
         <div id="error-alert" role="alert"
@@ -20,29 +20,31 @@
 
         {% if not token %}
         <div role="alert" class="w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs">
-            Missing verification token. Open the full link from your verification email.
+            {{ t('auth.verify_email.missing_token') }}
         </div>
         {% else %}
         <form id="verify-email-form" class="space-y-4">
             <input type="hidden" id="verify-token" value="{{ token }}" />
             <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
-                <span id="submit-text">Verify Email Address</span>
+                <span id="submit-text">{{ t('auth.verify_email.submit') }}</span>
             </button>
         </form>
         {% endif %}
 
         <div id="done-actions" class="{% if token %}hidden {% endif %}pt-2">
             {% if user %}
-            <a href="/dashboard" class="dh-btn-primary dh-touch w-full">Return to Dashboard</a>
+            <a href="/dashboard" class="dh-btn-primary dh-touch w-full">{{ t('auth.verify_email.return_dashboard') }}</a>
             {% else %}
-            <a href="/login" class="dh-btn-primary dh-touch w-full">Sign In</a>
+            <a href="/login" class="dh-btn-primary dh-touch w-full">{{ t('auth.verify_email.sign_in') }}</a>
             {% endif %}
         </div>
     </section>
 </div>
+{% endblock %}
 
+{% block page_scripts %}
 {% if token %}
-{# Page logic lives in app/static/js/page-verify-email.js; src scripts need no CSP nonce. #}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-verify-email.js') }}"></script>
 {% endif %}
 {% endblock %}

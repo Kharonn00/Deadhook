@@ -3,6 +3,19 @@
 // externalization). Jinja {# ... #} comments were stripped; everything
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
+    const _epT = typeof window.dhT === 'function' ? window.dhT : (_k, v, f) => {
+        if (typeof f !== 'string') return '';
+        if (!v) return f;
+        return f.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (v[k] !== undefined ? String(v[k]) : m));
+    };
+
+    function _epFormatDate(isoStr, opts) {
+        if (window.DeadHookI18n && typeof window.DeadHookI18n.formatDateTime === 'function') {
+            return window.DeadHookI18n.formatDateTime(isoStr, opts);
+        }
+        return new Date(isoStr).toLocaleString();
+    }
+
     function openDialogEl(dlg) {
         if (!dlg) return;
         if (typeof dlg.showModal === 'function' && !dlg.open) {
@@ -31,6 +44,8 @@
             nameInput.addEventListener('input', () => {
                 if (slugManuallyEdited) return;
                 slugInput.value = nameInput.value
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
                     .toLowerCase()
                     .replace(/[^a-z0-9_-]+/g, '-')
                     .replace(/^-+|-+$/g, '')
@@ -42,7 +57,7 @@
         const linkedProvider = params.get('oauth_linked');
         const oauthErr = params.get('error');
         if (linkedProvider) {
-            showToast(`${linkedProvider.toUpperCase()} account linked successfully`);
+            showToast(_epT('client_app.endpoints.oauth_linked_toast', { provider: linkedProvider.toUpperCase() }, `${linkedProvider.toUpperCase()} account linked successfully`));
             window.history.replaceState({}, '', window.location.pathname + window.location.hash);
         } else if (oauthErr) {
             showToast(oauthErr, 'error');
@@ -256,14 +271,15 @@
                 const flapBadge = document.getElementById(`flapping-badge-${epId}`);
                 if (cbBadge) {
                     if (pt.state === 'open') {
+                        const secs = Math.round(pt.cooldown_remaining_sec || 0);
                         cbBadge.className = 'dh-badge dh-badge--crimson';
-                        cbBadge.textContent = `CIRCUIT: OPEN (${Math.round(pt.cooldown_remaining_sec || 0)}s)`;
+                        cbBadge.textContent = _epT('client_app.endpoints.circuit_open', { seconds: secs }, `CIRCUIT: OPEN (${secs}s)`);
                     } else if (pt.state === 'half_open') {
                         cbBadge.className = 'dh-badge dh-badge--amber';
-                        cbBadge.textContent = 'CIRCUIT: PROBING';
+                        cbBadge.textContent = _epT('client_app.endpoints.circuit_probing', null, 'CIRCUIT: PROBING');
                     } else {
                         cbBadge.className = 'dh-badge dh-badge--cyan';
-                        cbBadge.textContent = 'CIRCUIT: CLOSED';
+                        cbBadge.textContent = _epT('client_app.endpoints.circuit_closed', null, 'CIRCUIT: CLOSED');
                     }
                 }
                 if (flapBadge) {
@@ -272,18 +288,20 @@
                 const slaStats = (entry.latency && entry.latency.primary_target) || {};
                 const slaEl = document.getElementById(`latency-sla-${epId}`);
                 if (slaEl) {
-                    const p50 = Number(slaStats.p50_ms || 0).toFixed(0);
-                    const p95 = Number(slaStats.p95_ms || 0).toFixed(0);
+                    const p50Raw = Number(slaStats.p50_ms || 0);
+                    const p95Raw = Number(slaStats.p95_ms || 0);
+                    const p50 = window.DeadHookI18n ? window.DeadHookI18n.formatNumber(Math.round(p50Raw)) : p50Raw.toFixed(0);
+                    const p95 = window.DeadHookI18n ? window.DeadHookI18n.formatNumber(Math.round(p95Raw)) : p95Raw.toFixed(0);
                     const st = String(slaStats.state || 'insufficient_data').toLowerCase();
                     if (st === 'breaching') {
                         slaEl.className = 'dh-badge dh-badge--amber tabular-nums';
-                        slaEl.textContent = `SLA BREACHING: P50 ${p50} / P95 ${p95} MS`;
+                        slaEl.textContent = _epT('client_app.endpoints.sla_breaching', { p50, p95 }, `SLA BREACHING: P50 ${p50} / P95 ${p95} MS`);
                     } else if (st === 'healthy') {
                         slaEl.className = 'dh-badge dh-badge--cyan tabular-nums';
-                        slaEl.textContent = `SLA NOMINAL: P50 ${p50} / P95 ${p95} MS`;
+                        slaEl.textContent = _epT('client_app.endpoints.sla_nominal', { p50, p95 }, `SLA NOMINAL: P50 ${p50} / P95 ${p95} MS`);
                     } else {
                         slaEl.className = 'dh-badge dh-badge--muted tabular-nums';
-                        slaEl.textContent = 'SLA: NO SAMPLES';
+                        slaEl.textContent = _epT('client_app.endpoints.sla_no_samples', null, 'SLA: NO SAMPLES');
                     }
                 }
             }
@@ -298,10 +316,10 @@
         if (!outEl) return;
 
         if (!certPem || !keyPem) {
-            outEl.innerHTML = '<span class="dh-badge dh-badge--crimson">[ENTER CERTIFICATE AND PRIVATE KEY PEM]</span>';
+            outEl.innerHTML = `<span class="dh-badge dh-badge--crimson dh-alert-banner">${escapeHtml(_epT('client_app.endpoints.mtls_missing', null, '[ENTER CERTIFICATE AND PRIVATE KEY PEM]'))}</span>`;
             return;
         }
-        outEl.innerHTML = '<span class="dh-badge dh-badge--muted">[VALIDATING X.509...]</span>';
+        outEl.innerHTML = `<span class="dh-badge dh-badge--muted">${escapeHtml(_epT('client_app.endpoints.mtls_validating', null, '[VALIDATING X.509...]'))}</span>`;
 
         try {
             const res = await fetch('/api/mtls/validate', {
@@ -316,26 +334,26 @@
             if (res.ok) {
                 const data = await res.json().catch(() => ({}));
                 if (data.valid) {
-                    outEl.innerHTML = '<span class="dh-badge dh-badge--cyan">[VALID X.509 KEYPAIR]</span>';
+                    outEl.innerHTML = `<span class="dh-badge dh-badge--cyan">${escapeHtml(_epT('client_app.endpoints.mtls_valid', null, '[VALID X.509 KEYPAIR]'))}</span>`;
                 } else {
-                    const errText = extractErrorMessage(data, 'Validation failed');
-                    outEl.innerHTML = `<span class="dh-badge dh-badge--crimson">${escapeHtml(errText)}</span>`;
+                    const errText = extractErrorMessage(data, _epT('client_app.endpoints.mtls_failed', null, 'Validation failed'));
+                    outEl.innerHTML = `<span class="dh-badge dh-badge--crimson dh-alert-banner">${escapeHtml(errText)}</span>`;
                 }
             } else {
-                const errText = await readApiError(res, 'Validation failed');
-                outEl.innerHTML = `<span class="dh-badge dh-badge--crimson">${escapeHtml(errText)}</span>`;
+                const errText = await readApiError(res, _epT('client_app.endpoints.mtls_failed', null, 'Validation failed'));
+                outEl.innerHTML = `<span class="dh-badge dh-badge--crimson dh-alert-banner">${escapeHtml(errText)}</span>`;
             }
         } catch (err) {
-            outEl.innerHTML = '<span class="dh-badge dh-badge--crimson">[NETWORK ERROR VALIDATING MTLS]</span>';
+            outEl.innerHTML = `<span class="dh-badge dh-badge--crimson dh-alert-banner">${escapeHtml(_epT('client_app.endpoints.mtls_network_error', null, '[NETWORK ERROR VALIDATING MTLS]'))}</span>`;
         }
     }
 
     async function rotateSigningSecret(epId, epName) {
         const ok = await DeadHookHud.confirmModal({
-            title: 'ROTATE SIGNING SECRET',
-            message: `Rotate the outbound X-DeadHook-Signature HMAC secret for "${epName}"? Downstream verifiers must update to the new secret immediately.`,
-            confirmLabel: 'ROTATE SECRET',
-            cancelLabel: 'ABORT',
+            title: _epT('client_app.endpoints.rotate_title', null, 'ROTATE SIGNING SECRET'),
+            message: _epT('client_app.endpoints.rotate_msg', { name: epName }, `Rotate the outbound X-DeadHook-Signature HMAC secret for "${epName}"? Downstream verifiers must update to the new secret immediately.`),
+            confirmLabel: _epT('client_app.endpoints.rotate_confirm', null, 'ROTATE SECRET'),
+            cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'ABORT'),
             tone: 'amber',
         });
         if (!ok) return;
@@ -345,7 +363,7 @@
                 method: 'POST',
             });
             if (!res.ok) {
-                showToast(await readApiError(res, 'Failed to rotate signing secret'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.rotate_failed', null, 'Failed to rotate signing secret')), 'error');
                 return;
             }
             const data = await res.json().catch(() => ({}));
@@ -362,9 +380,9 @@
                 valEl.focus();
                 valEl.select();
             }
-            showToast('Signing secret rotated');
+            showToast(_epT('client_app.endpoints.rotate_success', null, 'Signing secret rotated'));
         } catch (err) {
-            showToast('Network error rotating signing secret', 'error');
+            showToast(_epT('client_app.endpoints.rotate_network_error', null, 'Network error rotating signing secret'), 'error');
         }
     }
 
@@ -376,7 +394,7 @@
         try {
             const res = await fetch('/api/auth/2fa/setup', { method: 'POST' });
             if (!res.ok) {
-                showToast(await readApiError(res, 'Failed to initiate 2FA setup'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.twofa_init_failed', null, 'Failed to initiate 2FA setup')), 'error');
                 return;
             }
             const data = await res.json().catch(() => ({}));
@@ -401,7 +419,7 @@
             }
             if (stageEl) stageEl.hidden = false;
         } catch (err) {
-            showToast('Network error starting 2FA setup', 'error');
+            showToast(_epT('client_app.endpoints.twofa_init_network_error', null, 'Network error starting 2FA setup'), 'error');
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -435,22 +453,22 @@
             });
             if (res.ok) {
                 const data = await res.json().catch(() => ({}));
-                reloadWithToast(data.message || 'Two-factor authentication enabled');
+                reloadWithToast(data.message || _epT('client_app.endpoints.twofa_enable_success', null, 'Two-factor authentication enabled'));
             } else {
-                showToast(await readApiError(res, 'Failed to enable 2FA'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.twofa_enable_failed', null, 'Failed to enable 2FA')), 'error');
             }
         } catch (err) {
-            showToast('Network error activating 2FA', 'error');
+            showToast(_epT('client_app.endpoints.twofa_enable_network_error', null, 'Network error activating 2FA'), 'error');
         }
     }
 
     async function submitDisableTwoFactor(e) {
         e.preventDefault();
         const ok = await DeadHookHud.confirmModal({
-            title: 'DISABLE TWO-FACTOR AUTH',
-            message: 'Disable TOTP two-factor authentication on your operator account?',
-            confirmLabel: 'DISABLE 2FA',
-            cancelLabel: 'KEEP ENABLED',
+            title: _epT('client_app.endpoints.twofa_disable_title', null, 'DISABLE TWO-FACTOR AUTH'),
+            message: _epT('client_app.endpoints.twofa_disable_msg', null, 'Disable TOTP two-factor authentication on your operator account?'),
+            confirmLabel: _epT('client_app.endpoints.twofa_disable_confirm', null, 'DISABLE 2FA'),
+            cancelLabel: _epT('client_app.endpoints.twofa_disable_cancel', null, 'KEEP ENABLED'),
             tone: 'crimson',
         });
         if (!ok) return;
@@ -467,22 +485,22 @@
             });
             if (res.ok) {
                 const data = await res.json().catch(() => ({}));
-                reloadWithToast(data.message || 'Two-factor authentication disabled');
+                reloadWithToast(data.message || _epT('client_app.endpoints.twofa_disable_success', null, 'Two-factor authentication disabled'));
             } else {
-                showToast(await readApiError(res, 'Failed to disable 2FA'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.twofa_disable_failed', null, 'Failed to disable 2FA')), 'error');
             }
         } catch (err) {
-            showToast('Network error disabling 2FA', 'error');
+            showToast(_epT('client_app.endpoints.twofa_disable_network_error', null, 'Network error disabling 2FA'), 'error');
         }
     }
 
     async function unlinkOAuthProvider(provider) {
         if (!provider) return;
         const ok = await DeadHookHud.confirmModal({
-            title: 'UNLINK OAUTH PROVIDER',
-            message: `Unlink ${provider.toUpperCase()} from your DeadHook account?`,
-            confirmLabel: 'UNLINK',
-            cancelLabel: 'CANCEL',
+            title: _epT('client_app.endpoints.oauth_unlink_title', null, 'UNLINK OAUTH PROVIDER'),
+            message: _epT('client_app.endpoints.oauth_unlink_msg', { provider: provider.toUpperCase() }, `Unlink ${provider.toUpperCase()} from your DeadHook account?`),
+            confirmLabel: _epT('client_app.endpoints.oauth_unlink_confirm', null, 'UNLINK'),
+            cancelLabel: _epT('client_app.endpoints.oauth_unlink_cancel', null, 'CANCEL'),
             tone: 'crimson',
         });
         if (!ok) return;
@@ -493,12 +511,12 @@
             });
             if (res.ok) {
                 const data = await res.json().catch(() => ({}));
-                reloadWithToast(data.message || `${provider} account unlinked`);
+                reloadWithToast(data.message || _epT('client_app.endpoints.oauth_unlink_success', { provider }, `${provider} account unlinked`));
             } else {
-                showToast(await readApiError(res, 'Failed to unlink provider'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.oauth_unlink_failed', null, 'Failed to unlink provider')), 'error');
             }
         } catch (err) {
-            showToast('Network error unlinking provider', 'error');
+            showToast(_epT('client_app.endpoints.oauth_unlink_network_error', null, 'Network error unlinking provider'), 'error');
         }
     }
 
@@ -521,21 +539,28 @@
         try {
             const res = await fetch('/api/keys');
             if (res.status === 401) {
-                container.innerHTML = '<div class="p-8 text-center font-mono text-xs text-slate-400">Log in to manage developer API keys.</div>';
+                container.innerHTML = `<div class="p-8 text-center font-mono text-xs text-slate-400">${escapeHtml(_epT('client_app.endpoints.keys_login_required', null, 'Log in to manage developer API keys.'))}</div>`;
                 return;
             }
             const keys = await res.json();
             if (!keys.length) {
-                container.innerHTML = '<div class="p-8 text-center font-mono text-xs text-slate-400">No API keys created yet. Generate one above to access the DeadHook REST API.</div>';
+                container.innerHTML = `<div class="p-8 text-center font-mono text-xs text-slate-400">${escapeHtml(_epT('client_app.endpoints.keys_empty', null, 'No API keys created yet. Generate one above to access the DeadHook REST API.'))}</div>`;
                 return;
             }
 
             container.innerHTML = keys.map((k) => {
                 const statusCls = k.is_active ? 'dh-badge--cyan' : 'dh-badge--crimson';
-                const statusLabel = k.is_active ? 'ACTIVE' : 'REVOKED';
+                const statusLabel = k.is_active
+                    ? _epT('client_app.endpoints.keys_status_active', null, 'ACTIVE')
+                    : _epT('client_app.endpoints.keys_status_revoked', null, 'REVOKED');
+                const lastUsedFormatted = k.last_used_at ? _epFormatDate(k.last_used_at, { timeStyle: 'short' }) : '';
                 const lastUsedText = k.last_used_at
-                    ? ` // Last used: ${new Date(k.last_used_at).toLocaleTimeString()}`
-                    : ' // Never used';
+                    ? _epT('client_app.endpoints.keys_last_used', { time: lastUsedFormatted }, ` // Last used: ${lastUsedFormatted}`)
+                    : _epT('client_app.endpoints.keys_never_used', null, ' // Never used');
+                const createdDate = _epFormatDate(k.created_at, { dateStyle: 'medium' });
+                const createdTime = _epFormatDate(k.created_at, { timeStyle: 'short' });
+                const createdText = _epT('client_app.endpoints.keys_created', { date: createdDate, time: createdTime }, `Created: ${createdDate} ${createdTime}`);
+                const revokeLabel = _epT('client_app.endpoints.keys_btn_revoke', null, '[REVOKE]');
                 return `
                 <div class="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
@@ -543,22 +568,22 @@
                             <span class="text-sm font-bold text-white">${escapeHtml(k.name)}</span>
                             <span class="dh-badge dh-badge--violet">${escapeHtml(k.key_prefix)}</span>
                             <span class="dh-badge ${statusCls}">
-                                ${statusLabel}
+                                ${escapeHtml(statusLabel)}
                             </span>
                         </div>
                         <div class="font-mono text-xs text-slate-400 mt-1">
-                            Created: ${new Date(k.created_at).toLocaleDateString()} ${new Date(k.created_at).toLocaleTimeString()}${lastUsedText}
+                            ${escapeHtml(createdText)}${escapeHtml(lastUsedText)}
                         </div>
                     </div>
                     <div>
                         <button type="button" data-action="revoke-api-key" data-key-id="${encodeURIComponent(k.id)}" class="dh-btn-crimson dh-btn-micro dh-touch">
-                            [REVOKE]
+                            ${escapeHtml(revokeLabel)}
                         </button>
                     </div>
                 </div>`;
             }).join('');
         } catch (err) {
-            container.innerHTML = '<div class="p-8 text-center font-mono text-xs text-rose-400">Failed to load API keys.</div>';
+            container.innerHTML = `<div class="p-8 text-center font-mono text-xs text-rose-400">${escapeHtml(_epT('client_app.endpoints.keys_load_failed', null, 'Failed to load API keys.'))}</div>`;
         }
     }
 
@@ -587,7 +612,7 @@
     async function submitCreateKey() {
         const name = document.getElementById('new-key-name').value.trim();
         if (!name) {
-            showToast('Please provide a name for the key', 'error');
+            showToast(_epT('client_app.endpoints.keys_name_required', null, 'Please provide a name for the key'), 'error');
             return;
         }
         try {
@@ -608,10 +633,10 @@
                 }
                 loadApiKeys();
             } else {
-                showToast(await readApiError(res, 'Error generating key'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.keys_create_failed', null, 'Error generating key')), 'error');
             }
         } catch (err) {
-            showToast('Network error generating API key', 'error');
+            showToast(_epT('client_app.endpoints.keys_create_network_error', null, 'Network error generating API key'), 'error');
         }
     }
 
@@ -622,23 +647,23 @@
 
     async function revokeApiKey(keyId) {
         const ok = await DeadHookHud.confirmModal({
-            title: 'REVOKE API KEY',
-            message: 'Revoke this API key? Any service or CLI tunnel using it will be blocked immediately.',
-            confirmLabel: 'REVOKE KEY',
-            cancelLabel: 'ABORT',
+            title: _epT('client_app.endpoints.keys_revoke_title', null, 'REVOKE API KEY'),
+            message: _epT('client_app.endpoints.keys_revoke_msg', null, 'Revoke this API key? Any service or CLI tunnel using it will be blocked immediately.'),
+            confirmLabel: _epT('client_app.endpoints.keys_revoke_confirm', null, 'REVOKE KEY'),
+            cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'ABORT'),
             tone: 'crimson',
         });
         if (!ok) return;
         try {
             const res = await fetch(`/api/keys/${keyId}`, { method: 'DELETE' });
             if (res.ok) {
-                showToast('API key revoked');
+                showToast(_epT('client_app.endpoints.keys_revoke_success', null, 'API key revoked'));
                 loadApiKeys();
             } else {
-                showToast(await readApiError(res, 'Failed to revoke API key'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.keys_revoke_failed', null, 'Failed to revoke API key')), 'error');
             }
         } catch (err) {
-            showToast('Network error revoking API key', 'error');
+            showToast(_epT('client_app.endpoints.keys_revoke_network_error', null, 'Network error revoking API key'), 'error');
         }
     }
 
@@ -678,7 +703,7 @@
         const epSlug = document.getElementById('ep-slug').value.trim();
         const epTarget = document.getElementById('ep-target').value.trim();
         if (!epName) {
-            showToast('Endpoint name cannot be blank', 'error');
+            showToast(_epT('client_app.endpoints.ep_name_blank', null, 'Endpoint name cannot be blank'), 'error');
             document.getElementById('ep-name')?.focus();
             return;
         }
@@ -710,12 +735,12 @@
             try {
                 const parsedHeaders = JSON.parse(customHeadersRaw);
                 if (!parsedHeaders || typeof parsedHeaders !== 'object' || Array.isArray(parsedHeaders)) {
-                    showFieldError('ep-custom-headers', 'Custom headers must be a JSON object of key-value pairs.');
+                    showFieldError('ep-custom-headers', _epT('client_app.endpoints.err_headers_object', null, 'Custom headers must be a JSON object of key-value pairs.'));
                     return;
                 }
                 payload.custom_headers = parsedHeaders;
             } catch (err) {
-                showFieldError('ep-custom-headers', `Invalid JSON in Custom Headers: ${err.message}`);
+                showFieldError('ep-custom-headers', _epT('client_app.endpoints.err_headers_json', { error: err.message }, `Invalid JSON in Custom Headers: ${err.message}`));
                 return;
             }
         }
@@ -725,12 +750,12 @@
             try {
                 const parsedRules = JSON.parse(transformRulesRaw);
                 if (!Array.isArray(parsedRules)) {
-                    showFieldError('ep-transform-rules', 'Transformation rules must be a JSON array of rule objects.');
+                    showFieldError('ep-transform-rules', _epT('client_app.endpoints.err_transforms_array', null, 'Transformation rules must be a JSON array of rule objects.'));
                     return;
                 }
                 payload.transformation_rules = parsedRules;
             } catch (err) {
-                showFieldError('ep-transform-rules', `Invalid JSON in Transformation Rules: ${err.message}`);
+                showFieldError('ep-transform-rules', _epT('client_app.endpoints.err_transforms_json', { error: err.message }, `Invalid JSON in Transformation Rules: ${err.message}`));
                 return;
             }
         }
@@ -759,12 +784,12 @@
                 body: JSON.stringify(payload),
             });
             if (res.ok) {
-                reloadWithToast('Endpoint created successfully!');
+                reloadWithToast(_epT('client_app.endpoints.ep_create_success', null, 'Endpoint created successfully!'));
             } else {
-                showToast(await readApiError(res, 'Error creating endpoint'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.ep_create_failed', null, 'Error creating endpoint')), 'error');
             }
         } catch (err) {
-            showToast('Network error creating endpoint', 'error');
+            showToast(_epT('client_app.endpoints.ep_create_network_error', null, 'Network error creating endpoint'), 'error');
         }
     }
 
@@ -775,7 +800,9 @@
         document.getElementById('delete-ep-name').textContent = epName;
         document.getElementById('delete-ep-slug-code').textContent = `/wh/${epSlug}`;
         document.getElementById('delete-ep-slug-prompt').textContent = epSlug;
-        document.getElementById('delete-ep-count').textContent = String(eventCount || 0);
+        document.getElementById('delete-ep-count').textContent = window.DeadHookI18n
+            ? window.DeadHookI18n.formatNumber(eventCount || 0)
+            : String(eventCount || 0);
         const input = document.getElementById('delete-ep-confirm-input');
         const btn = document.getElementById('delete-ep-confirm-btn');
         if (input) input.value = '';
@@ -794,12 +821,12 @@
         try {
             const res = await fetch(`/api/endpoints/${epId}`, { method: 'DELETE' });
             if (res.ok) {
-                reloadWithToast('Endpoint deleted');
+                reloadWithToast(_epT('client_app.endpoints.ep_delete_success', null, 'Endpoint deleted'));
             } else {
-                showToast(await readApiError(res, 'Failed to delete endpoint'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.ep_delete_failed', null, 'Failed to delete endpoint')), 'error');
             }
         } catch (err) {
-            showToast('Network error deleting endpoint', 'error');
+            showToast(_epT('client_app.endpoints.ep_delete_network_error', null, 'Network error deleting endpoint'), 'error');
         }
     }
 
@@ -819,7 +846,7 @@
     async function confirmDeleteAccount() {
         const confirmEmail = (document.getElementById('delete-account-email')?.value || '').trim();
         if (!confirmEmail) {
-            showToast('Enter your account email to confirm deletion', 'error');
+            showToast(_epT('client_app.endpoints.acct_email_required', null, 'Enter your account email to confirm deletion'), 'error');
             document.getElementById('delete-account-email')?.focus();
             return;
         }
@@ -828,7 +855,7 @@
         const payload = { confirm_email: confirmEmail };
         if (passwordEl) {
             if (!passwordEl.value) {
-                showToast('Enter your current password', 'error');
+                showToast(_epT('client_app.endpoints.acct_password_required', null, 'Enter your current password'), 'error');
                 passwordEl.focus();
                 return;
             }
@@ -837,7 +864,7 @@
         if (totpEl) {
             const totpCode = totpEl.value.trim();
             if (!totpCode) {
-                showToast('Enter your 2FA code or recovery PIN', 'error');
+                showToast(_epT('client_app.endpoints.acct_totp_required', null, 'Enter your 2FA code or recovery PIN'), 'error');
                 totpEl.focus();
                 return;
             }
@@ -855,12 +882,15 @@
             if (res.ok) {
                 clearDeleteAccountInputs();
                 try { sessionStorage.removeItem('dh_flash'); } catch (_) {}
-                window.location.replace('/');
+                const homeUrl = (window.DeadHookI18n && typeof window.DeadHookI18n.getLocaleHomeUrl === 'function')
+                    ? window.DeadHookI18n.getLocaleHomeUrl()
+                    : '/';
+                window.location.replace(homeUrl);
                 return;
             }
-            showToast(await readApiError(res, 'Failed to delete account'), 'error');
+            showToast(await readApiError(res, _epT('client_app.endpoints.acct_delete_failed', null, 'Failed to delete account')), 'error');
         } catch (err) {
-            showToast('Network error deleting account', 'error');
+            showToast(_epT('client_app.endpoints.acct_delete_network_error', null, 'Network error deleting account'), 'error');
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -869,16 +899,16 @@
     async function triggerRetentionSweep(epId) {
         const url = epId ? `/api/retention/sweep?endpoint_id=${encodeURIComponent(epId)}` : '/api/retention/sweep';
         try {
-            showToast('Starting retention sweep...');
+            showToast(_epT('client_app.endpoints.sweep_starting', null, 'Starting retention sweep...'));
             const res = await fetch(url, { method: 'POST' });
             if (res.ok) {
                 const data = await res.json();
                 reloadWithToast(data.message);
             } else {
-                showToast(await readApiError(res, 'Sweep failed'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.sweep_failed', null, 'Sweep failed')), 'error');
             }
         } catch (err) {
-            showToast('Network error running retention sweep', 'error');
+            showToast(_epT('client_app.endpoints.sweep_network_error', null, 'Network error running retention sweep'), 'error');
         }
     }
 
@@ -908,12 +938,12 @@
         const name = document.getElementById('dest-name').value.trim();
         const targetUrl = document.getElementById('dest-target-url').value.trim();
         if (!name) {
-            showToast('Target name cannot be blank', 'error');
+            showToast(_epT('client_app.endpoints.dest_name_blank', null, 'Target name cannot be blank'), 'error');
             document.getElementById('dest-name')?.focus();
             return;
         }
         if (!targetUrl) {
-            showToast('Target URL cannot be blank', 'error');
+            showToast(_epT('client_app.endpoints.dest_url_blank', null, 'Target URL cannot be blank'), 'error');
             document.getElementById('dest-target-url')?.focus();
             return;
         }
@@ -935,12 +965,12 @@
             });
             if (res.ok) {
                 closeAddDestinationModal();
-                reloadWithToast('Fan-out target added successfully!');
+                reloadWithToast(_epT('client_app.endpoints.dest_add_success', null, 'Fan-out target added successfully!'));
             } else {
-                showToast(await readApiError(res, 'Error adding target'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.dest_add_failed', null, 'Error adding target')), 'error');
             }
         } catch (err) {
-            showToast('Network error adding target', 'error');
+            showToast(_epT('client_app.endpoints.dest_add_network_error', null, 'Network error adding target'), 'error');
         }
     }
 
@@ -956,11 +986,11 @@
                 cache: 'no-store',
             });
             if (!res.ok) {
-                throw new Error(await readApiError(res, 'Failed to load ingest URL'));
+                throw new Error(await readApiError(res, _epT('client_app.endpoints.ingest_url_load_failed', null, 'Failed to load ingest URL')));
             }
             const data = await res.json().catch(() => ({}));
             if (!data || !data.ingest_url) {
-                throw new Error('Ingest URL missing in response');
+                throw new Error(_epT('client_app.endpoints.ingest_url_missing', null, 'Ingest URL missing in response'));
             }
             revealedIngestUrls.set(epId, data.ingest_url);
             return data.ingest_url;
@@ -976,7 +1006,7 @@
                     if (codeEl.dataset.revealed === 'true') {
                         codeEl.textContent = codeEl.dataset.masked || '';
                         codeEl.dataset.revealed = 'false';
-                        btnEl.textContent = '[REVEAL]';
+                        btnEl.textContent = _epT('client_app.endpoints.btn_reveal', null, '[REVEAL]');
                         return;
                     }
 
@@ -985,9 +1015,9 @@
                         const fullUrl = await resolveSecretIngestUrl(epId);
                         codeEl.textContent = fullUrl;
                         codeEl.dataset.revealed = 'true';
-                        btnEl.textContent = '[HIDE]';
+                        btnEl.textContent = _epT('client_app.endpoints.btn_hide', null, '[HIDE]');
                     } catch (err) {
-                        showToast(err?.message || 'Failed to load ingest URL', 'error');
+                        showToast(err?.message || _epT('client_app.endpoints.ingest_url_load_failed', null, 'Failed to load ingest URL'), 'error');
                     } finally {
                         btnEl.disabled = false;
                     }
@@ -1011,7 +1041,7 @@
                                         'text/plain': urlPromise.then((u) => new Blob([u], { type: 'text/plain' })),
                                     }),
                                 ]);
-                                showToast('Copied to clipboard');
+                                showToast(_epT('client_public.core.copied', null, 'Copied to clipboard'));
                                 return;
                             } catch (_) {
                                 // Fall back to writeText below using the already-started urlPromise.
@@ -1020,7 +1050,7 @@
                         const fullUrl = await urlPromise;
                         await copyToClipboard(fullUrl);
                     } catch (err) {
-                        showToast(err?.message || 'Failed to copy ingest URL', 'error');
+                        showToast(err?.message || _epT('client_app.endpoints.ingest_url_copy_failed', null, 'Failed to copy ingest URL'), 'error');
                     }
                 });
             });
@@ -1035,21 +1065,23 @@
                 body: JSON.stringify({ is_active: Boolean(newActiveState) }),
             });
             if (res.ok) {
-                reloadWithToast(newActiveState ? 'Fan-out destination resumed' : 'Fan-out destination paused');
+                reloadWithToast(newActiveState
+                    ? _epT('client_app.endpoints.dest_resumed', null, 'Fan-out destination resumed')
+                    : _epT('client_app.endpoints.dest_paused', null, 'Fan-out destination paused'));
             } else {
-                showToast(await readApiError(res, 'Failed to update destination'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.dest_update_failed', null, 'Failed to update destination')), 'error');
             }
         } catch (err) {
-            showToast('Network error updating destination', 'error');
+            showToast(_epT('client_app.endpoints.dest_update_network_error', null, 'Network error updating destination'), 'error');
         }
     }
 
     async function deleteDestination(epId, destId, destName) {
         const ok = await DeadHookHud.confirmModal({
-            title: 'REMOVE FAN-OUT TARGET',
-            message: `Remove fan-out destination "${destName || destId}" from this endpoint?`,
-            confirmLabel: 'REMOVE TARGET',
-            cancelLabel: 'ABORT',
+            title: _epT('client_app.endpoints.dest_delete_title', null, 'REMOVE FAN-OUT TARGET'),
+            message: _epT('client_app.endpoints.dest_delete_msg', { name: destName || destId }, `Remove fan-out destination "${destName || destId}" from this endpoint?`),
+            confirmLabel: _epT('client_app.endpoints.dest_delete_confirm', null, 'REMOVE TARGET'),
+            cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'ABORT'),
             tone: 'crimson',
         });
         if (!ok) return;
@@ -1058,12 +1090,12 @@
                 method: 'DELETE',
             });
             if (res.ok) {
-                reloadWithToast('Fan-out destination removed');
+                reloadWithToast(_epT('client_app.endpoints.dest_delete_success', null, 'Fan-out destination removed'));
             } else {
-                showToast(await readApiError(res, 'Failed to remove destination'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.dest_delete_failed', null, 'Failed to remove destination')), 'error');
             }
         } catch (err) {
-            showToast('Network error removing destination', 'error');
+            showToast(_epT('client_app.endpoints.dest_delete_network_error', null, 'Network error removing destination'), 'error');
         }
     }
 
@@ -1071,16 +1103,16 @@
         let url = `/api/endpoints/${encodeURIComponent(epId)}/circuit/reset`;
         if (destId) url += `?destination_id=${encodeURIComponent(destId)}`;
         try {
-            showToast('Resetting circuit breaker...');
+            showToast(_epT('client_app.endpoints.circuit_resetting', null, 'Resetting circuit breaker...'));
             const res = await fetch(url, { method: 'POST' });
             if (res.ok) {
                 const data = await res.json();
-                reloadWithToast(data.message || 'Circuit breaker reset to CLOSED');
+                reloadWithToast(data.message || _epT('client_app.endpoints.circuit_reset_success', null, 'Circuit breaker reset to CLOSED'));
             } else {
-                showToast(await readApiError(res, 'Failed to reset circuit breaker'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.circuit_reset_failed', null, 'Failed to reset circuit breaker')), 'error');
             }
         } catch (err) {
-            showToast('Network error resetting circuit breaker', 'error');
+            showToast(_epT('client_app.endpoints.circuit_reset_network_error', null, 'Network error resetting circuit breaker'), 'error');
         }
     }
 
@@ -1091,22 +1123,22 @@
         const sampleEl = document.getElementById('transform-sample-input');
         if (!currentTransformTarget.id || !sampleEl) return;
         if (statusEl) {
-            statusEl.textContent = 'Loading latest ingested webhook for this endpoint...';
+            statusEl.textContent = _epT('client_app.endpoints.transform_loading_sample', null, 'Loading latest ingested webhook for this endpoint...');
             statusEl.className = 'font-mono text-xs text-slate-400';
         }
         try {
             const listRes = await fetch(`/api/events?endpoint_id=${encodeURIComponent(currentTransformTarget.id)}&limit=1`);
-            if (!listRes.ok) throw new Error('Failed to query endpoint events');
+            if (!listRes.ok) throw new Error(_epT('client_app.endpoints.transform_query_failed', null, 'Failed to query endpoint events'));
             const list = await listRes.json();
             if (!Array.isArray(list) || list.length === 0) {
                 if (statusEl) {
-                    statusEl.textContent = 'No events found for this endpoint yet. Using default sample.';
+                    statusEl.textContent = _epT('client_app.endpoints.transform_no_events', null, 'No events found for this endpoint yet. Using default sample.');
                     statusEl.className = 'font-mono text-xs text-amber-300';
                 }
                 return;
             }
             const detailRes = await fetch(`/api/events/${encodeURIComponent(list[0].id)}`);
-            if (!detailRes.ok) throw new Error('Failed to load event payload');
+            if (!detailRes.ok) throw new Error(_epT('client_app.endpoints.transform_payload_failed', null, 'Failed to load event payload'));
             const detail = await detailRes.json();
             const rawText = detail.payload_preview || '{}';
             try {
@@ -1115,12 +1147,12 @@
                 sampleEl.value = rawText;
             }
             if (statusEl) {
-                statusEl.textContent = `Loaded payload from ${list[0].id}`;
+                statusEl.textContent = _epT('client_app.endpoints.transform_loaded_sample', { event_id: list[0].id }, `Loaded payload from ${list[0].id}`);
                 statusEl.className = 'font-mono text-xs text-cyan-300';
             }
         } catch (err) {
             if (statusEl) {
-                statusEl.textContent = `Error loading latest event: ${err.message}`;
+                statusEl.textContent = _epT('client_app.endpoints.transform_load_error', { error: err.message }, `Error loading latest event: ${err.message}`);
                 statusEl.className = 'font-mono text-xs text-rose-400';
             }
         }
@@ -1128,7 +1160,11 @@
 
     function openTransformModal(id, name, slug, existingRules) {
         currentTransformTarget = { id, type: 'endpoint', slug };
-        document.getElementById('transform-modal-title').textContent = `[TRANSFORM // ${name.toUpperCase()}]`;
+        document.getElementById('transform-modal-title').textContent = _epT(
+            'client_app.endpoints.transform_modal_title',
+            { name: name.toUpperCase() },
+            `[TRANSFORM // ${name.toUpperCase()}]`
+        );
 
         let formattedRules = '';
         if (existingRules) {
@@ -1152,7 +1188,7 @@
             status: 'paid',
         }, null, 2);
         document.getElementById('transform-test-output').value = '';
-        document.getElementById('transform-test-status').textContent = 'Ready to test.';
+        document.getElementById('transform-test-status').textContent = _epT('client_app.endpoints.transform_ready', null, 'Ready to test.');
         openDialogEl(document.getElementById('transform-modal'));
     }
 
@@ -1169,9 +1205,9 @@
         let rules, sample;
         try {
             rules = JSON.parse(rulesRaw);
-            if (!Array.isArray(rules)) throw new Error('Rules must be an array');
+            if (!Array.isArray(rules)) throw new Error(_epT('client_app.endpoints.transform_rules_must_be_array', null, 'Rules must be an array'));
         } catch (err) {
-            statusEl.textContent = '[ERR] Rules JSON is invalid: ' + err.message;
+            statusEl.textContent = _epT('client_app.endpoints.transform_rules_invalid', { error: err.message }, '[ERR] Rules JSON is invalid: ' + err.message);
             statusEl.className = 'font-mono text-xs text-rose-400';
             return;
         }
@@ -1179,12 +1215,12 @@
         try {
             sample = JSON.parse(sampleRaw);
         } catch (err) {
-            statusEl.textContent = '[ERR] Sample Payload JSON is invalid: ' + err.message;
+            statusEl.textContent = _epT('client_app.endpoints.transform_sample_invalid', { error: err.message }, '[ERR] Sample Payload JSON is invalid: ' + err.message);
             statusEl.className = 'font-mono text-xs text-rose-400';
             return;
         }
 
-        statusEl.textContent = 'Running transformation test...';
+        statusEl.textContent = _epT('client_app.endpoints.transform_running', null, 'Running transformation test...');
         statusEl.className = 'font-mono text-xs text-slate-400';
 
         try {
@@ -1194,21 +1230,27 @@
                 body: JSON.stringify({ payload: sample, rules }),
             });
             if (!res.ok) {
-                statusEl.textContent = '[ERR] ' + await readApiError(res, 'Transformation test failed');
+                const errPrefix = _epT('client_public.core.toast_err_prefix', null, '[ERR] ');
+                statusEl.textContent = errPrefix + await readApiError(res, _epT('client_app.endpoints.transform_test_failed', null, 'Transformation test failed'));
                 statusEl.className = 'font-mono text-xs text-rose-400';
                 return;
             }
             const data = await res.json();
             if (data.success) {
                 outputEl.value = JSON.stringify(data.transformed_payload, null, 2);
-                statusEl.textContent = `[OK] Executed in ${data.latency_ms}ms (Modified: ${data.was_modified ? 'YES' : 'NO'})`;
+                const modifiedLabel = data.was_modified
+                    ? _epT('client_app.endpoints.transform_yes', null, 'YES')
+                    : _epT('client_app.endpoints.transform_no', null, 'NO');
+                const latencyVal = window.DeadHookI18n ? window.DeadHookI18n.formatNumber(data.latency_ms) : data.latency_ms;
+                statusEl.textContent = _epT('client_app.endpoints.transform_test_ok', { ms: latencyVal, modified: modifiedLabel }, `[OK] Executed in ${latencyVal}ms (Modified: ${modifiedLabel})`);
                 statusEl.className = 'font-mono text-xs text-cyan-300';
             } else {
-                statusEl.textContent = `[ERR] ${extractErrorMessage(data, 'Unknown error')}`;
+                const errPrefix = _epT('client_public.core.toast_err_prefix', null, '[ERR] ');
+                statusEl.textContent = errPrefix + extractErrorMessage(data, _epT('client_app.endpoints.transform_unknown_error', null, 'Unknown error'));
                 statusEl.className = 'font-mono text-xs text-rose-400';
             }
         } catch (err) {
-            statusEl.textContent = '[ERR] Network error running test';
+            statusEl.textContent = _epT('client_app.endpoints.transform_test_network_error', null, '[ERR] Network error running test');
             statusEl.className = 'font-mono text-xs text-rose-400';
         }
     }
@@ -1219,9 +1261,9 @@
         if (rulesRaw) {
             try {
                 rules = JSON.parse(rulesRaw);
-                if (!Array.isArray(rules)) throw new Error('Rules must be an array');
+                if (!Array.isArray(rules)) throw new Error(_epT('client_app.endpoints.transform_rules_must_be_array', null, 'Rules must be an array'));
             } catch (err) {
-                showToast('Rules must be a valid JSON array', 'error');
+                showToast(_epT('client_app.endpoints.transform_save_invalid', null, 'Rules must be a valid JSON array'), 'error');
                 return;
             }
         }
@@ -1234,12 +1276,12 @@
             });
             if (res.ok) {
                 closeTransformModal();
-                reloadWithToast('Transformation rules saved successfully!');
+                reloadWithToast(_epT('client_app.endpoints.transform_save_success', null, 'Transformation rules saved successfully!'));
             } else {
-                showToast(await readApiError(res, 'Error saving rules'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.transform_save_failed', null, 'Error saving rules')), 'error');
             }
         } catch (err) {
-            showToast('Network error saving rules', 'error');
+            showToast(_epT('client_app.endpoints.transform_save_network_error', null, 'Network error saving rules'), 'error');
         }
     }
 
@@ -1254,7 +1296,7 @@
         document.getElementById('schema-fields-list').replaceChildren();
         document.getElementById('schema-drifts-list').replaceChildren();
         const status = document.getElementById('schema-status');
-        status.textContent = 'Loading...';
+        status.textContent = _epT('client_app.endpoints.schema_loading', null, 'Loading...');
         status.className = 'font-mono text-xs text-slate-400';
         openDialogEl(document.getElementById('schema-modal'));
         loadSchemaData(epId);
@@ -1273,7 +1315,7 @@
                 fetch(`/api/endpoints/${encodeURIComponent(epId)}/schema/drifts?limit=50`),
             ]);
             if (!schemaRes.ok || !driftRes.ok) {
-                status.textContent = 'Unable to load schema data.';
+                status.textContent = _epT('client_app.endpoints.schema_load_failed', null, 'Unable to load schema data.');
                 status.className = 'font-mono text-xs text-rose-400';
                 return;
             }
@@ -1282,11 +1324,11 @@
             renderSchemaFields(schema);
             renderSchemaDrifts(drifts);
             status.textContent = schema.field_count
-                ? 'Baseline loaded.'
-                : 'No payload observed yet. The first event starts the baseline.';
+                ? _epT('client_app.endpoints.schema_loaded', null, 'Baseline loaded.')
+                : _epT('client_app.endpoints.schema_no_payload', null, 'No payload observed yet. The first event starts the baseline.');
             status.className = 'font-mono text-xs text-slate-400';
         } catch (err) {
-            status.textContent = 'Network error loading schema data.';
+            status.textContent = _epT('client_app.endpoints.schema_network_error', null, 'Network error loading schema data.');
             status.className = 'font-mono text-xs text-rose-400';
         }
     }
@@ -1296,10 +1338,11 @@
     }
 
     function renderSchemaFields(schema) {
-        document.getElementById('schema-field-count').textContent = String(schema.field_count || 0);
-        document.getElementById('schema-active-count').textContent = String(schema.active_field_count || 0);
+        const fmtCount = (n) => (window.DeadHookI18n ? window.DeadHookI18n.formatNumber(n) : String(n));
+        document.getElementById('schema-field-count').textContent = fmtCount(schema.field_count || 0);
+        document.getElementById('schema-active-count').textContent = fmtCount(schema.active_field_count || 0);
         document.getElementById('schema-last-observed').textContent = schema.last_observed_at
-            ? new Date(schema.last_observed_at).toLocaleString()
+            ? _epFormatDate(schema.last_observed_at)
             : '-';
 
         const list = document.getElementById('schema-fields-list');
@@ -1307,7 +1350,7 @@
         if (!schema.fields || schema.fields.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'font-mono text-xs text-slate-500';
-            empty.textContent = 'No fields recorded.';
+            empty.textContent = _epT('client_app.endpoints.schema_no_fields', null, 'No fields recorded.');
             list.appendChild(empty);
             return;
         }
@@ -1320,9 +1363,9 @@
             const meta = document.createElement('div');
             meta.className = 'font-mono text-[11px] text-slate-400 mt-0.5';
             const tags = [schemaTypeList(field.types)];
-            if (field.is_baseline) tags.push('baseline');
-            if (!field.is_active) tags.push('inactive');
-            tags.push(`seen ${field.seen_count}x`);
+            if (field.is_baseline) tags.push(_epT('client_app.endpoints.schema_tag_baseline', null, 'baseline'));
+            if (!field.is_active) tags.push(_epT('client_app.endpoints.schema_tag_inactive', null, 'inactive'));
+            tags.push(_epT('client_app.endpoints.schema_tag_seen', { count: fmtCount(field.seen_count) }, `seen ${field.seen_count}x`));
             meta.textContent = tags.join(' // ');
             row.appendChild(name);
             row.appendChild(meta);
@@ -1336,7 +1379,7 @@
         if (!drifts || drifts.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'font-mono text-xs text-slate-500';
-            empty.textContent = 'No changes recorded.';
+            empty.textContent = _epT('client_app.endpoints.schema_no_changes', null, 'No changes recorded.');
             list.appendChild(empty);
             return;
         }
@@ -1351,13 +1394,18 @@
             row.className = 'px-2.5 py-2 bg-[#02050a] border border-white/10';
             const head = document.createElement('div');
             head.className = 'font-mono text-xs font-semibold uppercase ' + (colors[drift.change_type] || 'text-slate-300');
-            head.textContent = String(drift.change_type || '').replace(/_/g, ' ');
+            const driftType = String(drift.change_type || '');
+            head.textContent = _epT(
+                `client_app.endpoints.schema_drift_${driftType}`,
+                null,
+                driftType.replace(/_/g, ' ')
+            );
             const path = document.createElement('div');
             path.className = 'font-mono text-xs text-slate-200 break-all mt-0.5';
             path.textContent = drift.field_path;
             const time = document.createElement('div');
             time.className = 'font-mono text-[11px] text-slate-500 mt-0.5';
-            time.textContent = drift.detected_at ? new Date(drift.detected_at).toLocaleString() : '-';
+            time.textContent = drift.detected_at ? _epFormatDate(drift.detected_at) : '-';
             row.appendChild(head);
             row.appendChild(path);
             row.appendChild(time);
@@ -1368,10 +1416,10 @@
     async function resetSchemaBaseline() {
         if (!currentSchemaEndpoint) return;
         const ok = await DeadHookHud.confirmModal({
-            title: 'RESET SCHEMA BASELINE',
-            message: 'Reset the schema baseline? The next event starts a new baseline while drift history is kept.',
-            confirmLabel: 'RESET BASELINE',
-            cancelLabel: 'ABORT',
+            title: _epT('client_app.endpoints.schema_reset_title', null, 'RESET SCHEMA BASELINE'),
+            message: _epT('client_app.endpoints.schema_reset_msg', null, 'Reset the schema baseline? The next event starts a new baseline while drift history is kept.'),
+            confirmLabel: _epT('client_app.endpoints.schema_reset_confirm', null, 'RESET BASELINE'),
+            cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'ABORT'),
             tone: 'amber',
         });
         if (!ok) return;
@@ -1382,12 +1430,12 @@
                 { method: 'POST' }
             );
             if (res.ok) {
-                showToast('Schema baseline reset');
+                showToast(_epT('client_app.endpoints.schema_reset_success', null, 'Schema baseline reset'));
                 await loadSchemaData(currentSchemaEndpoint);
             } else {
-                showToast(await readApiError(res, 'Failed to reset schema baseline'), 'error');
+                showToast(await readApiError(res, _epT('client_app.endpoints.schema_reset_failed', null, 'Failed to reset schema baseline')), 'error');
             }
         } catch (err) {
-            showToast('Network error resetting schema baseline', 'error');
+            showToast(_epT('client_app.endpoints.schema_reset_network_error', null, 'Network error resetting schema baseline'), 'error');
         }
     }

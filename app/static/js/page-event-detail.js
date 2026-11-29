@@ -4,6 +4,16 @@
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
     (function () {
+        const t = typeof window.dhT === 'function' ? window.dhT : (_k, v, f) => {
+            if (typeof f !== 'string') return '';
+            if (!v) return f;
+            return f.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (v[k] !== undefined ? String(v[k]) : m));
+        };
+        const tn = typeof window.dhTn === 'function' ? window.dhTn : (_k, count, v, f) => {
+            const tpl = (f && typeof f === 'object') ? (count === 1 ? f.one : f.other) : String(f || '');
+            return tpl.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (k === 'count' ? String(count) : (v && v[k] !== undefined ? String(v[k]) : m)));
+        };
+        const i18n = window.DeadHookI18n;
         const rawSrcEl = document.getElementById('raw-payload-source');
         const transSrcEl = document.getElementById('transformed-payload-source');
         const linesTbody = document.getElementById('payload-lines-tbody');
@@ -23,7 +33,7 @@
         } catch (e) {
             if (prettyBtn) {
                 prettyBtn.disabled = true;
-                prettyBtn.title = 'Payload is not valid JSON';
+                prettyBtn.title = t('client_app.event_detail.invalid_json_title', null, 'Payload is not valid JSON');
             }
         }
 
@@ -106,7 +116,7 @@
             const ops = computeLineDiff(leftLines, rightLines);
 
             if (ops === null) {
-                if (diffNote) diffNote.textContent = 'Large payload fallback: side-by-side comparison';
+                if (diffNote) diffNote.textContent = t('client_app.event_detail.diff_fallback_note', null, 'Large payload fallback: side-by-side comparison');
                 const tr = document.createElement('tr');
                 const td = document.createElement('td');
                 td.colSpan = 2;
@@ -114,11 +124,11 @@
                 td.innerHTML = `
                     <div class="dh-diff-split">
                         <div class="p-2 border border-rose-500/30 bg-black/70 overflow-auto max-h-80">
-                            <div class="font-mono text-[10px] text-rose-300 mb-1">[INBOUND RAW]</div>
+                            <div class="font-mono text-[10px] text-rose-300 mb-1">${escapeHtml(t('client_app.event_detail.diff_inbound_raw', null, '[INBOUND RAW]'))}</div>
                             <pre class="font-mono text-xs text-slate-300 whitespace-pre-wrap">${escapeHtml(leftText)}</pre>
                         </div>
                         <div class="p-2 border border-cyan-500/30 bg-black/70 overflow-auto max-h-80">
-                            <div class="font-mono text-[10px] text-cyan-300 mb-1">[TRANSFORMED OUTBOUND]</div>
+                            <div class="font-mono text-[10px] text-cyan-300 mb-1">${escapeHtml(t('client_app.event_detail.diff_transformed_outbound', null, '[TRANSFORMED OUTBOUND]'))}</div>
                             <pre class="font-mono text-xs text-slate-200 whitespace-pre-wrap">${escapeHtml(rightText)}</pre>
                         </div>
                     </div>
@@ -128,7 +138,15 @@
                 return;
             }
 
-            if (diffNote) diffNote.textContent = `${ops.filter((o) => o.type !== 'eq').length} line changes`;
+            const changeCount = ops.filter((o) => o.type !== 'eq').length;
+            if (diffNote) {
+                diffNote.textContent = tn(
+                    'client_app.event_detail.diff_line_changes',
+                    changeCount,
+                    { count: i18n ? i18n.formatNumber(changeCount) : changeCount },
+                    { one: '{count} line change', other: '{count} line changes' }
+                );
+            }
             const frag = document.createDocumentFragment();
             ops.forEach((op) => {
                 const tr = document.createElement('tr');
@@ -185,7 +203,9 @@
                 const isWrapped = wrapBtn.getAttribute('aria-pressed') === 'true';
                 const nextWrapped = !isWrapped;
                 wrapBtn.setAttribute('aria-pressed', String(nextWrapped));
-                wrapBtn.textContent = nextWrapped ? '[WRAP: ON]' : '[WRAP: OFF]';
+                wrapBtn.textContent = nextWrapped
+                    ? t('client_app.event_detail.btn_wrap_on', null, '[WRAP: ON]')
+                    : t('client_app.event_detail.btn_wrap_off', null, '[WRAP: OFF]');
                 codeTable.classList.toggle('dh-code-table--nowrap', !nextWrapped);
             });
         }
@@ -198,7 +218,9 @@
             masterSecretBtn.addEventListener('click', () => {
                 const shouldReveal = masterSecretBtn.getAttribute('aria-pressed') !== 'true';
                 masterSecretBtn.setAttribute('aria-pressed', String(shouldReveal));
-                masterSecretBtn.textContent = shouldReveal ? '[MASK ALL]' : '[REVEAL ALL SECRETS]';
+                masterSecretBtn.textContent = shouldReveal
+                    ? t('client_app.event_detail.btn_mask_all', null, '[MASK ALL]')
+                    : t('client_app.event_detail.btn_reveal_all', null, '[REVEAL ALL SECRETS]');
                 document.querySelectorAll('#headers-kv-table [data-secret-toggle]').forEach((btn) => {
                     const isPressed = btn.getAttribute('aria-pressed') === 'true';
                     if (isPressed !== shouldReveal) {
@@ -224,8 +246,9 @@
                 const prev = attemptArticles[idx - 1];
                 if (!curr || !prev) return;
 
-                const currSt = curr.dataset.attemptStatus || 'N/A';
-                const prevSt = prev.dataset.attemptStatus || 'N/A';
+                const naLabel = t('client_app.event_detail.na', null, 'N/A');
+                const currSt = curr.dataset.attemptStatus || naLabel;
+                const prevSt = prev.dataset.attemptStatus || naLabel;
                 const currLat = parseFloat(curr.dataset.attemptLatency || '0');
                 const prevLat = parseFloat(prev.dataset.attemptLatency || '0');
                 const deltaLat = currLat - prevLat;
@@ -239,13 +262,13 @@
                 const ops = computeLineDiff(prevBody.split('\n'), currBody.split('\n'));
                 let bodyHtml = '';
                 if (!prevBody && !currBody) {
-                    bodyHtml = '<div class="text-slate-400">Both responses had empty bodies.</div>';
+                    bodyHtml = `<div class="text-slate-400">${escapeHtml(t('client_app.event_detail.diff_both_empty', null, 'Both responses had empty bodies.'))}</div>`;
                 } else if (ops === null) {
-                    bodyHtml = '<div class="text-amber-300">Response body exceeds 2,000-line diff cap.</div>';
+                    bodyHtml = `<div class="text-amber-300">${escapeHtml(t('client_app.event_detail.diff_cap_exceeded', null, 'Response body exceeds 2,000-line diff cap.'))}</div>`;
                 } else {
                     const changed = ops.filter((o) => o.type !== 'eq');
                     if (changed.length === 0) {
-                        bodyHtml = '<div class="text-slate-400">Response bodies are identical.</div>';
+                        bodyHtml = `<div class="text-slate-400">${escapeHtml(t('client_app.event_detail.diff_identical', null, 'Response bodies are identical.'))}</div>`;
                     } else {
                         bodyHtml = '<div class="space-y-0.5 max-h-48 overflow-y-auto">' + ops.map((op) => {
                             if (op.type === 'del') return `<div class="dh-diff-del px-2 text-rose-300">- ${escapeHtml(op.text)}</div>`;
@@ -256,11 +279,17 @@
                 }
 
                 const deltaCls = deltaLat > 0 ? 'text-amber-300' : 'text-cyan-300';
+                const paddedIdx = String(idx).padStart(2, '0');
+                const diffHeader = t('client_app.event_detail.diff_vs_attempt', { number: paddedIdx }, `[DIFF vs ATTEMPT #${paddedIdx}]`);
+                const statusLine = t('client_app.event_detail.diff_status_transition', { prev: prevSt, curr: currSt }, `STATUS: ${prevSt} -> ${currSt}`);
+                const deltaFormatted = i18n
+                    ? i18n.formatNumber(deltaLat, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+                    : deltaLat.toFixed(1);
                 panel.innerHTML = `
                     <div class="flex flex-wrap items-center gap-3 pb-2 border-b border-white/10">
-                        <span class="text-cyan-300">[DIFF vs ATTEMPT #${String(idx).padStart(2, '0')}]</span>
-                        <span class="text-slate-300">STATUS: ${escapeHtml(prevSt)} -&gt; ${escapeHtml(currSt)}</span>
-                        <span class="${deltaCls} tabular-nums">Δ ${deltaSign}${deltaLat.toFixed(1)}ms</span>
+                        <span class="text-cyan-300">${escapeHtml(diffHeader)}</span>
+                        <span class="text-slate-300">${escapeHtml(statusLine)}</span>
+                        <span class="${deltaCls} tabular-nums">Δ ${escapeHtml(deltaSign + deltaFormatted)}ms</span>
                     </div>
                     ${bodyHtml}
                 `;

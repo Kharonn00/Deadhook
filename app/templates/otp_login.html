@@ -2,15 +2,15 @@
 {% extends "base.html" %}
 {% block robots %}noindex,nofollow{% endblock %}
 
-{% block title %}Passwordless Login — DeadHook{% endblock %}
+{% block title %}{{ t('auth.otp.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-md mx-auto py-8 sm:py-12">
     <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
         <div class="space-y-2">
-            <span class="dh-badge dh-badge--cyan">EMAIL PIN // 5M TTL</span>
-            <h1 class="text-2xl font-bold text-white tracking-tight">Passwordless Email Login</h1>
-            <p class="text-sm text-slate-400">Receive a single-use 6-digit PIN in your inbox to authenticate without a password.</p>
+            <span class="dh-badge dh-badge--cyan">{{ t('auth.otp.badge') }}</span>
+            <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('auth.otp.heading') }}</h1>
+            <p class="text-sm text-slate-400">{{ t('auth.otp.subtitle') }}</p>
         </div>
 
         <div id="error-alert" role="alert"
@@ -20,7 +20,7 @@
 
         <form id="request-otp-form" class="space-y-4">
             <div>
-                <label class="dh-label" for="email">Work Email</label>
+                <label class="dh-label" for="email">{{ t('auth.common.work_email') }}</label>
                 <input
                     type="email"
                     id="email"
@@ -29,27 +29,27 @@
                     autocomplete="username"
                     spellcheck="false"
                     enterkeyhint="done"
-                    placeholder="alex@example.com"
+                    placeholder="{{ t('auth.common.email_placeholder') }}"
                     class="dh-input"
                 />
             </div>
 
             <button type="submit" id="send-btn" class="dh-btn-primary dh-touch w-full">
-                <span id="send-text">Send 6-Digit PIN</span>
+                <span id="send-text">{{ t('auth.otp.send_pin') }}</span>
             </button>
         </form>
 
         <form id="verify-otp-form" class="space-y-4 hidden">
             <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="dh-badge dh-badge--muted">
-                    TTL: <span id="otp-countdown" class="tabular-nums font-bold text-cyan-300 ml-1">05:00</span>
+                    {{ t('auth.otp.ttl_prefix') }} <span id="otp-countdown" class="tabular-nums font-bold text-cyan-300 ml-1">05:00</span>
                 </span>
                 {# The badge counts attempts for display only. The server enforces the real limit. #}
-                <span id="otp-attempts-badge" class="dh-badge dh-badge--cyan">3/3 ATTEMPTS</span>
+                <span id="otp-attempts-badge" class="dh-badge dh-badge--cyan">{{ t('auth.otp.attempts_badge', remaining=3) }}</span>
             </div>
 
             <div>
-                <label class="dh-label" for="otp-code">6-Digit Verification PIN</label>
+                <label class="dh-label" for="otp-code">{{ t('auth.otp.pin_label') }}</label>
                 <input
                     type="text"
                     id="otp-code"
@@ -66,16 +66,18 @@
             </div>
 
             <button type="submit" id="verify-btn" class="dh-btn-primary dh-touch w-full">
-                <span id="verify-text">Verify &amp; Log In</span>
+                <span id="verify-text">{{ t('auth.otp.verify_submit') }}</span>
             </button>
         </form>
 
         <div class="pt-3 border-t border-white/[0.08] text-center font-mono text-xs text-slate-400">
-            <a href="/login" class="inline-flex items-center min-h-[44px] hover:text-cyan-300 transition">Back to password login</a>
+            <a href="/login" class="inline-flex items-center min-h-[44px] hover:text-cyan-300 transition">{{ t('auth.common.back_to_password_login') }}</a>
         </div>
     </section>
 </div>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-otp-login.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-otp-login.js') }}"></script>
 {% endblock %}

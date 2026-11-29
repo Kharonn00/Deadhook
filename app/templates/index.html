@@ -1,32 +1,33 @@
 {# Authenticated dashboard. It shows KPI stats, a filterable event table, and a live WebSocket stream. #}
 {% extends "base.html" %}
-{% from "_hud_macros.html" import telemetry_badge, provider_badge %}
+{% from "_hud_macros.html" import telemetry_badge, provider_badge with context %}
 {% block robots %}noindex,nofollow{% endblock %}
+{% block title %}{{ t('dashboard.header.title') }} — {{ app_name or 'DeadHook' }}{% endblock %}
 
 {% block content %}
 <div id="live-region" class="space-y-6">
     <!-- Command Header -->
     <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div class="space-y-1">
-            <div class="font-mono text-[11px] tracking-[0.12em] uppercase text-cyan-400">TELEMETRY // LIVE STREAM</div>
-            <h1 class="text-2xl font-bold tracking-tight text-white">Webhook Activity &amp; DLQ</h1>
-            <p class="font-mono text-xs text-slate-400 flex items-center gap-2 tabular-nums">
+            <div class="font-mono text-[11px] tracking-[0.12em] uppercase text-cyan-400">{{ t('dashboard.header.kicker') }}</div>
+            <h1 class="text-2xl font-bold tracking-tight text-white">{{ t('dashboard.header.title') }}</h1>
+            <p class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-2 tabular-nums">
                 <span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span>
-                <span id="live-status-text" aria-live="polite">Connecting to live stream...</span>
+                <span id="live-status-text" aria-live="polite">{{ t('dashboard.header.connecting') }}</span>
                 <span class="text-slate-600" aria-hidden="true">//</span>
-                <span id="live-age">just now</span>
+                <span id="live-age">{{ t('dashboard.header.just_now') }}</span>
             </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2.5">
             <button id="dashboard-refresh-btn" type="button" data-action="refresh-dashboard" class="dh-btn-ghost dh-touch">
-                Refresh
+                {{ t('dashboard.header.refresh_btn') }}
             </button>
             <button id="batch-replay-btn" type="button" data-action="open-dlq-dialog" {% if stats.dead_letter == 0 %}hidden{% endif %} class="dh-btn-amber dh-touch">
-                Release DLQ (<span id="batch-dlq-count" class="tabular-nums">{{ stats.dead_letter }}</span>)
+                {{ t('dashboard.header.release_dlq_label') }} (<span id="batch-dlq-count" class="tabular-nums">{{ format_number(stats.dead_letter) }}</span>)
             </button>
             <a href="/endpoints-ui" class="dh-btn-primary dh-touch">
-                + New Endpoint
+                {{ t('dashboard.header.new_endpoint_btn') }}
             </a>
         </div>
     </div>
@@ -35,51 +36,58 @@
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-violet);">
-            <div class="flex items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-violet-300">Ingested</span>
-                <span class="dh-badge dh-badge--violet">TOTAL</span>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-violet-300">{{ t('dashboard.kpi.ingested_label') }}</span>
+                <span class="dh-badge dh-badge--violet">{{ t('dashboard.kpi.ingested_badge') }}</span>
             </div>
-            <div id="kpi-total" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ stats.total }}</div>
-            <div class="mt-1 font-mono text-[11px] text-slate-400">Buffered raw bytes</div>
+            <div id="kpi-total" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.total) }}</div>
+            <div class="mt-1 font-mono text-[11px] text-slate-400">{{ t('dashboard.kpi.ingested_sub') }}</div>
         </button>
 
         <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-emerald);">
-            <div class="flex items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">Delivered</span>
-                <span class="dh-badge dh-badge--emerald">2XX</span>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">{{ t('dashboard.kpi.delivered_label') }}</span>
+                <span class="dh-badge dh-badge--emerald">{{ t('dashboard.kpi.delivered_badge') }}</span>
             </div>
-            <div id="kpi-delivered" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ stats.delivered }}</div>
-            <div id="kpi-success-rate" class="mt-1 font-mono text-[11px] text-emerald-300/90 tabular-nums">{{ stats.success_rate }}% success rate</div>
+            <div id="kpi-delivered" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.delivered) }}</div>
+            <div id="kpi-success-rate" class="mt-1 font-mono text-[11px] text-emerald-300/90 tabular-nums">{{ t('dashboard.kpi.success_rate', rate=format_percent(stats.success_rate)) }}</div>
         </button>
 
         <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-amber);">
-            <div class="flex items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300">Retrying</span>
-                <span class="dh-badge dh-badge--amber">BACKOFF</span>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300">{{ t('dashboard.kpi.retrying_label') }}</span>
+                <span class="dh-badge dh-badge--amber">{{ t('dashboard.kpi.retrying_badge') }}</span>
             </div>
-            <div id="kpi-retrying" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ stats.retrying }}</div>
-            <div class="mt-1 font-mono text-[11px] text-amber-300/90">Bounded jitter queue</div>
+            <div id="kpi-retrying" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.retrying) }}</div>
+            <div class="mt-1 font-mono text-[11px] text-amber-300/90">{{ t('dashboard.kpi.retrying_sub') }}</div>
         </button>
 
         <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-crimson);">
-            <div class="flex items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-rose-300">DLQ Failed</span>
-                <span class="dh-badge dh-badge--crimson">TRIAGE</span>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-rose-300">{{ t('dashboard.kpi.dlq_label') }}</span>
+                <span class="dh-badge dh-badge--crimson">{{ t('dashboard.kpi.dlq_badge') }}</span>
             </div>
-            <div id="kpi-dead-letter" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ stats.dead_letter }}</div>
-            <div class="mt-1 font-mono text-[11px] text-rose-300/90">Exhausted retries</div>
+            <div id="kpi-dead-letter" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.dead_letter) }}</div>
+            <div class="mt-1 font-mono text-[11px] text-rose-300/90">{{ t('dashboard.kpi.dlq_sub') }}</div>
         </button>
     </div>
 
     <!-- Filter & Search Bar -->
     <search>
         <form id="filter-form" method="GET" action="/dashboard" class="dh-card p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by status">
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="{{ t('dashboard.filters.status_group_aria') }}">
                 {# Each chip link preserves the active endpoint and search query. #}
-                {% set statuses = [('', 'All'), ('delivered', 'Delivered'), ('retrying', 'Retrying'), ('dead_letter', 'DLQ'), ('pending', 'Pending'), ('filtered', 'Filtered')] %}
+                {% set statuses = [
+                    ('', t('dashboard.filters.status_all')),
+                    ('delivered', t('dashboard.filters.status_delivered')),
+                    ('retrying', t('dashboard.filters.status_retrying')),
+                    ('dead_letter', t('dashboard.filters.status_dlq')),
+                    ('pending', t('dashboard.filters.status_pending')),
+                    ('filtered', t('dashboard.filters.status_filtered'))
+                ] %}
                 {% for val, label in statuses %}
                 {% set qns = namespace(sep='?', url='/dashboard') %}
                 {% if val %}{% set qns.url = qns.url ~ qns.sep ~ 'status=' ~ (val | urlencode) %}{% set qns.sep = '&' %}{% endif %}
@@ -93,26 +101,26 @@
             </div>
 
             <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-0 max-w-full">
-                <div class="min-w-0 w-full sm:w-48 max-w-full">
-                    <label for="filter-endpoint" class="dh-sr-only">Filter by endpoint</label>
+                <div class="min-w-0 w-full sm:w-56 max-w-full">
+                    <label for="filter-endpoint" class="dh-sr-only">{{ t('dashboard.filters.endpoint_sr_label') }}</label>
                     <select id="filter-endpoint" name="endpoint_id" class="dh-select text-xs font-mono w-full max-w-full min-w-0">
-                        <option value="">All Endpoints</option>
+                        <option value="">{{ t('dashboard.filters.all_endpoints') }}</option>
                         {% for ep in endpoints %}
                         <option value="{{ ep.id }}" {% if filter_endpoint_id == ep.id %}selected{% endif %}>{{ ep.name }}</option>
                         {% endfor %}
                     </select>
                 </div>
 
-                <div class="min-w-0 w-full sm:w-48 max-w-full">
-                    <label for="filter-q" class="dh-sr-only">Search event ID</label>
-                    <input id="filter-q" name="q" type="search" value="{{ filter_q }}" placeholder="Search evt_..."
+                <div class="min-w-0 w-full sm:w-56 max-w-full">
+                    <label for="filter-q" class="dh-sr-only">{{ t('dashboard.filters.search_sr_label') }}</label>
+                    <input id="filter-q" name="q" type="search" value="{{ filter_q }}" placeholder="{{ t('dashboard.filters.search_placeholder') }}"
                            class="dh-input text-xs font-mono w-full max-w-full min-w-0" spellcheck="false" />
                 </div>
 
                 {% if filter_status %}
                 <input type="hidden" name="status" value="{{ filter_status }}" />
                 {% endif %}
-                <button type="submit" class="dh-btn-ghost dh-touch text-xs">Filter</button>
+                <button type="submit" class="dh-btn-ghost dh-touch text-xs">{{ t('dashboard.filters.submit_btn') }}</button>
             </div>
         </form>
     </search>
@@ -122,16 +130,16 @@
     {# Row and cell ids let the WebSocket handler update a row in place. #}
     <div tabindex="0" role="region" aria-labelledby="events-table-caption" class="dh-table-wrapper">
         <table class="dh-table dh-table--responsive">
-            <caption id="events-table-caption" class="dh-sr-only">Recent webhook events and delivery status</caption>
+            <caption id="events-table-caption" class="dh-sr-only">{{ t('dashboard.table.caption') }}</caption>
             <thead>
                 <tr>
-                    <th scope="col">Event ID</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Provider</th>
-                    <th scope="col">Endpoint</th>
-                    <th scope="col">Attempts</th>
-                    <th scope="col">Ingested</th>
-                    <th scope="col" class="text-right">Actions</th>
+                    <th scope="col">{{ t('dashboard.table.col_event_id') }}</th>
+                    <th scope="col">{{ t('dashboard.table.col_status') }}</th>
+                    <th scope="col">{{ t('dashboard.table.col_provider') }}</th>
+                    <th scope="col">{{ t('dashboard.table.col_endpoint') }}</th>
+                    <th scope="col">{{ t('dashboard.table.col_attempts') }}</th>
+                    <th scope="col">{{ t('dashboard.table.col_ingested') }}</th>
+                    <th scope="col" class="text-right">{{ t('dashboard.table.col_actions') }}</th>
                 </tr>
             </thead>
             <tbody id="events-tbody">
@@ -143,47 +151,51 @@
                             {{ evt.id }}
                         </button>
                     </th>
-                    <td id="status-cell-{{ evt.id }}" data-label="Status">
+                    <td id="status-cell-{{ evt.id }}" data-label="{{ t('dashboard.table.col_status') }}">
                         {% if evt.status.value == 'delivered' %}
-                            {{ telemetry_badge('DELIVERED', 'cyan') }}
+                            {{ telemetry_badge(t('dashboard.table.badge_delivered'), 'cyan') }}
                         {% elif evt.status.value == 'retrying' %}
-                            {{ telemetry_badge('RETRYING', 'amber') }}
+                            {{ telemetry_badge(t('dashboard.table.badge_retrying'), 'amber') }}
                         {% elif evt.status.value == 'dead_letter' %}
-                            {{ telemetry_badge('DLQ FAILED', 'crimson') }}
+                            {{ telemetry_badge(t('dashboard.table.badge_dlq_failed'), 'crimson') }}
                         {% elif evt.status.value == 'pending' %}
-                            {{ telemetry_badge('PENDING', 'violet') }}
+                            {{ telemetry_badge(t('dashboard.table.badge_pending'), 'violet') }}
+                        {% elif evt.status.value == 'filtered' %}
+                            {{ telemetry_badge(t('dashboard.table.badge_filtered'), 'muted') }}
+                        {% elif evt.status.value == 'manually_resolved' %}
+                            {{ telemetry_badge(t('dashboard.table.badge_manually_resolved'), 'muted') }}
                         {% else %}
                             {{ telemetry_badge(evt.status.value | upper, 'muted') }}
                         {% endif %}
                     </td>
-                    <td data-label="Provider">
+                    <td data-label="{{ t('dashboard.table.col_provider') }}">
                         {{ provider_badge(evt.provider, show_label=True) }}
                     </td>
-                    <td data-label="Endpoint" class="font-mono text-xs text-slate-300">
+                    <td data-label="{{ t('dashboard.table.col_endpoint') }}" class="font-mono text-xs text-slate-300">
                         {{ evt.endpoint.name if evt.endpoint else evt.endpoint_id }}
                     </td>
-                    <td data-label="Attempts" class="font-mono text-xs text-slate-300 tabular-nums">
-                        {{ evt.attempts_count }}
+                    <td data-label="{{ t('dashboard.table.col_attempts') }}" class="font-mono text-xs text-slate-300 tabular-nums">
+                        {{ format_number(evt.attempts_count) }}
                         {% if evt.last_status_code %}
                         <span class="text-slate-500">({{ evt.last_status_code }})</span>
                         {% endif %}
                     </td>
-                    <td data-label="Ingested" class="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
-                        {{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S') }}
+                    <td data-label="{{ t('dashboard.table.col_ingested') }}" class="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
+                        <time datetime="{{ evt.created_at.isoformat() }}Z" data-format="tooltip">{{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</time>
                     </td>
-                    <td data-label="Actions" class="text-right">
-                        <div class="inline-flex items-center justify-end gap-1.5">
+                    <td data-label="{{ t('dashboard.table.col_actions') }}" class="text-right">
+                        <div class="inline-flex flex-wrap items-center justify-end gap-1.5">
                             <button type="button" data-action="open-event-drawer" data-event-id="{{ evt.id }}" class="dh-btn-ghost dh-btn-micro dh-touch">
-                                Inspect
+                                {{ t('dashboard.table.action_inspect') }}
                             </button>
                             {% if evt.is_duplicate %}
-                            <button type="button" disabled title="Duplicate stub" class="dh-btn-amber dh-btn-micro dh-touch">
-                                Replay
+                            <button type="button" disabled title="{{ t('dashboard.table.duplicate_stub_title') }}" class="dh-btn-amber dh-btn-micro dh-touch">
+                                {{ t('dashboard.table.action_replay') }}
                             </button>
                             {% else %}
                             <button type="button" data-action="replay-event" data-event-id="{{ evt.id }}" data-already-delivered="{{ 'true' if evt.status.value == 'delivered' else 'false' }}"
                                     class="dh-btn-amber dh-btn-micro dh-touch">
-                                Replay
+                                {{ t('dashboard.table.action_replay') }}
                             </button>
                             {% endif %}
                         </div>
@@ -196,30 +208,30 @@
     {% else %}
     <div class="dh-card p-8 sm:p-10 text-center space-y-4">
         {% if stats.total > 0 %}
-        <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">NO EVENTS MATCHING FILTER</div>
-        <h2 class="text-lg font-bold text-white">No events match the current filter</h2>
+        <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('dashboard.empty.filtered_kicker') }}</div>
+        <h2 class="text-lg font-bold text-white">{{ t('dashboard.empty.filtered_heading') }}</h2>
         <p class="text-sm text-slate-400 max-w-md mx-auto">
-            Clear filters to see all {{ stats.total }} {{ 'event' if stats.total == 1 else 'events' }}.
+            {{ tn('dashboard.empty.clear_hint', stats.total, count=format_number(stats.total)) }}
         </p>
         <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <a href="/dashboard" class="dh-btn-primary dh-touch">Clear Filters</a>
-            <a href="/endpoints-ui" class="dh-btn-ghost dh-touch">Configure Endpoints</a>
+            <a href="/dashboard" class="dh-btn-primary dh-touch">{{ t('dashboard.empty.clear_filters_btn') }}</a>
+            <a href="/endpoints-ui" class="dh-btn-ghost dh-touch">{{ t('dashboard.empty.configure_endpoints_btn') }}</a>
         </div>
         {% else %}
-        <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">NO EVENTS RECORDED YET</div>
-        <h2 class="text-lg font-bold text-white">Waiting for inbound webhooks</h2>
+        <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('dashboard.empty.zero_kicker') }}</div>
+        <h2 class="text-lg font-bold text-white">{{ t('dashboard.empty.zero_heading') }}</h2>
         <p class="text-sm text-slate-400 max-w-md mx-auto">
             {% if endpoints %}
-            Send a POST request to <code class="font-mono text-cyan-300">{{ base_url }}/wh/{{ endpoints[0].slug }}</code> to start buffering and inspecting webhooks.
+            {{ t('dashboard.empty.zero_with_endpoint_before') }} <code class="font-mono text-cyan-300">{{ base_url }}/wh/{{ endpoints[0].slug }}</code> {{ t('dashboard.empty.zero_with_endpoint_after') }}
             {% else %}
-            Create your first endpoint route to start buffering and inspecting webhooks.
+            {{ t('dashboard.empty.zero_no_endpoint') }}
             {% endif %}
         </p>
         <div class="flex flex-wrap items-center justify-center gap-3 pt-2">
             {% if filter_status or filter_endpoint_id or filter_q %}
-            <a href="/dashboard" class="dh-btn-ghost dh-touch">Clear Filters</a>
+            <a href="/dashboard" class="dh-btn-ghost dh-touch">{{ t('dashboard.empty.clear_filters_btn') }}</a>
             {% endif %}
-            <a href="/endpoints-ui" class="dh-btn-primary dh-touch">Configure Endpoints</a>
+            <a href="/endpoints-ui" class="dh-btn-primary dh-touch">{{ t('dashboard.empty.configure_endpoints_btn') }}</a>
         </div>
         {% endif %}
     </div>
@@ -231,32 +243,34 @@
 <dialog id="dlq-batch-dialog" closedby="any" aria-labelledby="dlq-dialog-title">
     <div class="dh-modal-panel">
         <div class="dh-hud-frame-head">
-            <h2 id="dlq-dialog-title" class="dh-hud-frame-title">RELEASE DEAD-LETTER QUEUE</h2>
-            <span class="dh-badge dh-badge--amber">BATCH REPLAY</span>
+            <h2 id="dlq-dialog-title" class="dh-hud-frame-title">{{ t('dashboard.dlq_dialog.title') }}</h2>
+            <span class="dh-badge dh-badge--amber">{{ t('dashboard.dlq_dialog.badge') }}</span>
         </div>
         <form id="dlq-batch-form" class="p-5 space-y-4">
-            <p class="text-sm text-slate-300">Queue dead-lettered events for immediate paced replay.</p>
+            <p class="text-sm text-slate-300">{{ t('dashboard.dlq_dialog.description') }}</p>
             <div>
-                <label class="dh-label" for="dlq-endpoint-select">Scope Endpoint</label>
+                <label class="dh-label" for="dlq-endpoint-select">{{ t('dashboard.dlq_dialog.scope_label') }}</label>
                 <select id="dlq-endpoint-select" class="dh-select text-xs font-mono">
-                    <option value="">All Endpoints</option>
+                    <option value="">{{ t('dashboard.dlq_dialog.all_endpoints') }}</option>
                     {% for ep in endpoints %}
                     <option value="{{ ep.id }}">{{ ep.name }}</option>
                     {% endfor %}
                 </select>
             </div>
             <div>
-                <label class="dh-label" for="dlq-limit">Max Events (1–1000)</label>
+                <label class="dh-label" for="dlq-limit">{{ t('dashboard.dlq_dialog.limit_label') }}</label>
                 <input id="dlq-limit" type="number" min="1" max="1000" value="100" class="dh-input font-mono text-xs" />
             </div>
-            <div class="flex items-center justify-end gap-2.5 pt-2">
-                <button type="button" id="dlq-cancel-btn" autofocus class="dh-btn-ghost dh-touch">Cancel</button>
-                <button type="submit" class="dh-btn-amber dh-touch">Replay DLQ Batch</button>
+            <div class="flex flex-wrap items-center justify-end gap-2.5 pt-2">
+                <button type="button" id="dlq-cancel-btn" autofocus class="dh-btn-ghost dh-touch">{{ t('dashboard.dlq_dialog.cancel_btn') }}</button>
+                <button type="submit" class="dh-btn-amber dh-touch">{{ t('dashboard.dlq_dialog.submit_btn') }}</button>
             </div>
         </form>
     </div>
 </dialog>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-index.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-index.js') }}"></script>
 {% endblock %}

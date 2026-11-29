@@ -1,0 +1,72 @@
+{
+  "meta.default_title": "DeadHook — Webhook Retry Proxy & Dead-Letter Queue",
+  "meta.default_description": "DeadHook buffers incoming webhooks, retries failed deliveries with exponential backoff and jitter, and keeps a dead-letter queue you can replay.",
+  "meta.og_image_alt": "DeadHook: buffer, retry, and replay webhooks",
+
+  "nav.skip_to_main": "Skip to main content",
+  "nav.brand_home_aria": "DeadHook home",
+  "nav.primary_aria": "Primary",
+  "nav.mobile_nav_aria": "Mobile Navigation",
+  "nav.quick_jump": "Quick Jump...",
+  "nav.command_palette_aria": "Quick command palette",
+  "nav.live_stream": "Live Stream",
+  "nav.dlq_triage": "DLQ Triage",
+  "nav.endpoints_routes": "Endpoints & Routes",
+  "nav.developer_guide": "Developer Guide",
+  "nav.api_docs": "API Docs",
+  "nav.pro_plan_billing": "PRO PLAN · Billing",
+  "nav.upgrade_pro_cta": "Upgrade Pro · {price}/mo",
+  "nav.log_out": "Log out",
+  "nav.log_in": "Log In",
+  "nav.start_free": "Start Free",
+
+  "nav.dock.stream": "Stream",
+  "nav.dock.dlq": "DLQ",
+  "nav.dock.routes": "Routes",
+  "nav.dock.guide": "Guide",
+
+  "banner.session_expired": "Session expired — live stream paused.",
+  "banner.log_in_again": "Log in again",
+  "banner.email_unverified": "Email address not verified yet ({email}). Check your inbox for the verification link.",
+  "banner.resend_verification": "Resend verification email",
+
+  "footer.tagline_auth": "DEADHOOK // PRECISION WEBHOOK BUFFER & DLQ",
+  "footer.tagline_public": "DEADHOOK // ASYNC WEBHOOK BUFFER & DLQ",
+  "footer.landing": "Landing",
+  "footer.guide": "Guide",
+  "footer.privacy": "Privacy",
+  "footer.terms": "Terms",
+
+  "lang.switcher_aria": "Select language",
+  "lang.menu_label": "Language",
+  "lang.current_suffix": "(current)",
+
+  "macros.provider.generic": "GENERIC",
+  "macros.secret.masked": "•••••••••••••••• [MASKED]",
+  "macros.secret.reveal": "[REVEAL]",
+  "macros.secret.copy": "[COPY]",
+  "macros.secret.reveal_aria": "Reveal value for {key}",
+  "macros.secret.copy_aria": "Copy value for {key}",
+  "macros.help_aria": "Help: {text}",
+
+  "status.pending": "Pending",
+  "status.delivered": "Delivered",
+  "status.retrying": "Retrying",
+  "status.dead_letter": "DLQ",
+  "status.manually_resolved": "Resolved",
+  "status.filtered": "Filtered",
+  "status.duplicate_ignored": "Duplicate Ignored",
+
+  "units.days": {
+    "one": "{count} day",
+    "other": "{count} days"
+  },
+  "units.hours": {
+    "one": "{count} hour",
+    "other": "{count} hours"
+  },
+  "units.months": {
+    "one": "{count} month",
+    "other": "{count} months"
+  }
+}

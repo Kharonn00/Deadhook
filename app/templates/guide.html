@@ -1,30 +1,31 @@
 {% extends "base.html" %}
 
 {# =====================================================================
-   Public developer guide page.
+   Authenticated developer guide page.
    The anchor ids (#section-*, #input-ep-*) are a stable contract.
    The help buttons on endpoints.html and the table of contents link to
    these anchors.
-   tests/test_guide.py asserts the exact section text and every anchor id.
-   Do not rename an id or rewrite asserted text.
+   tests/test_guide.py asserts the exact English headings and terms.
+   Do not rename an id or break the default English catalog text.
    ===================================================================== #}
 
-{% block title %}DeadHook Developer Guide — Simple Reference Manual{% endblock %}
-{% block meta_description %}Clear, concise guide to DeadHook webhook buffering, signature checks, retries, Dead-Letter Queues, CLI forwarding, and endpoint settings.{% endblock %}
+{% block robots %}noindex,nofollow{% endblock %}
+{% block title %}{{ t('guide.page.title', app_name=app_name or 'DeadHook') }}{% endblock %}
+{% block meta_description %}{{ t('guide.page.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
 <div class="max-w-7xl mx-auto py-4 space-y-8">
     <!-- Guide Header -->
     <header class="border-b border-white/15 pb-5 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">
-            <span class="text-cyan-300">[DEADHOOK // DEVELOPER GUIDE]</span>
-            <span>LAST REVISION: 2026-11-21</span>
+            <span class="text-cyan-300">{{ t('guide.page.kicker') }}</span>
+            <span>{{ t('guide.page.last_revision', date='2026-11-21') }}</span>
         </div>
         <h1 class="text-3xl sm:text-4xl font-bold text-white tracking-tight">
-            DeadHook Developer Guide
+            {{ t('guide.page.heading', app_name=app_name or 'DeadHook') }}
         </h1>
         <p class="text-xs text-slate-400 font-mono">
-            Plain-English guide to catching webhooks safely, checking signatures, retrying failures, and setting up your endpoints.
+            {{ t('guide.page.subtitle') }}
         </p>
     </header>
 
@@ -33,50 +34,50 @@
 
         <!-- Left Rail: Sticky HUD Table of Contents -->
         <aside class="lg:col-span-3 lg:sticky lg:top-20 lg:max-h-[85dvh] lg:overflow-y-auto">
-            <nav aria-label="Table of Contents" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <nav aria-label="{{ t('guide.toc.aria_label') }}" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[INDEX // TOC]</span>
-                    <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">[show]</button>
+                    <span class="dh-hud-frame-title">{{ t('guide.toc.title') }}</span>
+                    <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">{{ t('guide.toc.show_btn') }}</button>
                 </header>
                 <div class="dh-hud-frame-body p-3">
                     <ol id="toc-list" class="hidden lg:block space-y-1.5 font-mono text-xs text-slate-300">
                         <li>
-                            <a href="#section-1" data-toc-link="section-1" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">1. How DeadHook Works</a>
+                            <a href="#section-1" data-toc-link="section-1" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_1') }}</a>
                             <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
-                                <li><a href="#section-1-1" class="block py-0.5 hover:text-white transition">1.1 Fast Catch &amp; Save</a></li>
-                                <li><a href="#section-1-2" class="block py-0.5 hover:text-white transition">1.2 Outbound Signing</a></li>
-                                <li><a href="#section-1-3" class="block py-0.5 hover:text-white transition">1.3 Circuit Breaker</a></li>
-                                <li><a href="#section-1-4" class="block py-0.5 hover:text-white transition">1.4 Dead-Letter Queue</a></li>
+                                <li><a href="#section-1-1" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_1_1') }}</a></li>
+                                <li><a href="#section-1-2" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_1_2') }}</a></li>
+                                <li><a href="#section-1-3" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_1_3') }}</a></li>
+                                <li><a href="#section-1-4" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_1_4') }}</a></li>
                             </ol>
                         </li>
                         <li>
-                            <a href="#section-2" data-toc-link="section-2" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">2. Endpoint Settings</a>
+                            <a href="#section-2" data-toc-link="section-2" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_2') }}</a>
                             <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
-                                <li><a href="#input-ep-name" class="block py-0.5 hover:text-white transition">2.1 Endpoint Name</a></li>
-                                <li><a href="#input-ep-slug" class="block py-0.5 hover:text-white transition">2.2 Slug (Web Link ID)</a></li>
-                                <li><a href="#input-ep-provider" class="block py-0.5 hover:text-white transition">2.3 Provider Preset</a></li>
-                                <li><a href="#input-ep-target" class="block py-0.5 hover:text-white transition">2.4 Destination URL</a></li>
-                                <li><a href="#input-ep-provider-secret" class="block py-0.5 hover:text-white transition">2.5 Signing Secret</a></li>
-                                <li><a href="#input-ep-retries" class="block py-0.5 hover:text-white transition">2.6 Max Retries</a></li>
-                                <li><a href="#input-ep-timeout" class="block py-0.5 hover:text-white transition">2.7 Timeout (sec)</a></li>
-                                <li><a href="#input-ep-rate-limit" class="block py-0.5 hover:text-white transition">2.8 Rate Limit</a></li>
-                                <li><a href="#input-ep-burst" class="block py-0.5 hover:text-white transition">2.9 Burst Capacity</a></li>
-                                <li><a href="#input-ep-filter-include" class="block py-0.5 hover:text-white transition">2.10 Include Filters</a></li>
-                                <li><a href="#input-ep-filter-exclude" class="block py-0.5 hover:text-white transition">2.11 Exclude Filters</a></li>
-                                <li><a href="#input-ep-retention-delivered" class="block py-0.5 hover:text-white transition">2.12 Delivered Storage</a></li>
-                                <li><a href="#input-ep-retention-dead-letter" class="block py-0.5 hover:text-white transition">2.13 DLQ Storage</a></li>
-                                <li><a href="#input-ep-archive-storage" class="block py-0.5 hover:text-white transition">2.14 Cold Archive</a></li>
-                                <li><a href="#input-ep-custom-headers" class="block py-0.5 hover:text-white transition">2.15 Custom Headers</a></li>
-                                <li><a href="#input-ep-transform-rules" class="block py-0.5 hover:text-white transition">2.16 Transformations</a></li>
-                                <li><a href="#input-ep-egress-proxy" class="block py-0.5 hover:text-white transition">2.17 Egress Proxy</a></li>
-                                <li><a href="#input-ep-mtls" class="block py-0.5 hover:text-white transition">2.18 Mutual TLS</a></li>
-                                <li><a href="#input-ep-dedup" class="block py-0.5 hover:text-white transition">2.19 Deduplication</a></li>
+                                <li><a href="#input-ep-name" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_1') }}</a></li>
+                                <li><a href="#input-ep-slug" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_2') }}</a></li>
+                                <li><a href="#input-ep-provider" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_3') }}</a></li>
+                                <li><a href="#input-ep-target" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_4') }}</a></li>
+                                <li><a href="#input-ep-provider-secret" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_5') }}</a></li>
+                                <li><a href="#input-ep-retries" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_6') }}</a></li>
+                                <li><a href="#input-ep-timeout" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_7') }}</a></li>
+                                <li><a href="#input-ep-rate-limit" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_8') }}</a></li>
+                                <li><a href="#input-ep-burst" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_9') }}</a></li>
+                                <li><a href="#input-ep-filter-include" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_10') }}</a></li>
+                                <li><a href="#input-ep-filter-exclude" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_11') }}</a></li>
+                                <li><a href="#input-ep-retention-delivered" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_12') }}</a></li>
+                                <li><a href="#input-ep-retention-dead-letter" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_13') }}</a></li>
+                                <li><a href="#input-ep-archive-storage" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_14') }}</a></li>
+                                <li><a href="#input-ep-custom-headers" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_15') }}</a></li>
+                                <li><a href="#input-ep-transform-rules" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_16') }}</a></li>
+                                <li><a href="#input-ep-egress-proxy" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_17') }}</a></li>
+                                <li><a href="#input-ep-mtls" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_18') }}</a></li>
+                                <li><a href="#input-ep-dedup" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_19') }}</a></li>
                             </ol>
                         </li>
-                        <li><a href="#section-3" data-toc-link="section-3" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">3. Provider Presets</a></li>
-                        <li><a href="#section-4" data-toc-link="section-4" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">4. Local CLI Forwarding</a></li>
-                        <li><a href="#section-5" data-toc-link="section-5" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">5. Transformations</a></li>
-                        <li><a href="#section-6" data-toc-link="section-6" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">6. Error Matrix</a></li>
+                        <li><a href="#section-3" data-toc-link="section-3" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_3') }}</a></li>
+                        <li><a href="#section-4" data-toc-link="section-4" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_4') }}</a></li>
+                        <li><a href="#section-5" data-toc-link="section-5" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_5') }}</a></li>
+                        <li><a href="#section-6" data-toc-link="section-6" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_6') }}</a></li>
                     </ol>
                 </div>
             </nav>
@@ -88,41 +89,41 @@
             <!-- Quick Overview Card -->
             <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[SYSTEM SPEC // DEADHOOK]</span>
-                    <span class="dh-hud-frame-status">BYTE-EXACT RELAY</span>
+                    <span class="dh-hud-frame-title">{{ t('guide.overview.frame_title') }}</span>
+                    <span class="dh-hud-frame-status">{{ t('guide.overview.frame_status') }}</span>
                 </header>
                 <div class="dh-hud-frame-body p-5 space-y-5">
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
                         <div class="md:col-span-2 space-y-3 text-sm text-slate-300 leading-relaxed">
                             <p>
-                                <strong class="text-white font-semibold">DeadHook</strong> sits between apps that send webhooks (Stripe, Shopify, GitHub, Twilio) and your own server.
+                                <strong class="text-white font-semibold">DeadHook</strong> {{ t('guide.overview.lead_after_brand') }}
                             </p>
                             <p class="text-xs sm:text-sm text-slate-300">
-                                If your server crashes, slows down, or restarts during a code deploy, DeadHook holds the webhook safely in raw binary form and replies <code class="font-mono text-xs bg-[#02050a] border border-white/10 px-1.5 py-0.5 text-cyan-300">202 Accepted</code> right away. Background workers deliver it when your server is ready.
+                                {{ t('guide.overview.body_before_code') }} <code class="font-mono text-xs bg-[#02050a] border border-white/10 px-1.5 py-0.5 text-cyan-300">202 Accepted</code> {{ t('guide.overview.body_after_code') }}
                             </p>
                         </div>
                         <div class="border border-cyan-400/30 bg-[#02050a] p-4 flex flex-col justify-center text-center">
-                            <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">WARM LATENCY (P50, LOCAL)</span>
-                            <span class="font-mono font-bold text-2xl text-cyan-300 tabular-nums my-1">29 ms</span>
-                            <span class="font-mono text-[10px] text-slate-400">60 requests · SQLite WAL</span>
+                            <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">{{ t('guide.overview.latency_label') }}</span>
+                            <span class="font-mono font-bold text-2xl text-cyan-300 tabular-nums my-1">{{ t('guide.overview.latency_value') }}</span>
+                            <span class="font-mono text-[10px] text-slate-400">{{ t('guide.overview.latency_sub') }}</span>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10 font-mono text-xs">
                         <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">INGEST RESPONSE</span>
-                            <span class="text-cyan-300 font-semibold">202 Accepted</span>
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_ingest_label') }}</span>
+                            <span class="text-cyan-300 font-semibold">{{ t('guide.overview.tile_ingest_val') }}</span>
                         </div>
                         <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">SAVED ENCRYPTION</span>
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_enc_label') }}</span>
                             <span class="text-white font-semibold">AES-256-GCM</span>
                         </div>
                         <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">OUTBOUND HEADER</span>
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_header_label') }}</span>
                             <span class="text-violet-300 font-semibold break-all">X-DeadHook-Signature</span>
                         </div>
                         <div class="bg-[#02050a] border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">CIRCUIT BREAKER</span>
+                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_cb_label') }}</span>
                             <span class="text-amber-300 font-semibold break-words">CLOSED · OPEN · HALF_OPEN</span>
                         </div>
                     </div>
@@ -132,64 +133,64 @@
             <!-- SECTION 1 -->
             <section id="section-1" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[MODULE 01 // HOW DEADHOOK WORKS]</span>
-                    <a href="#section-1" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 1">#</a>
+                    <span class="dh-hud-frame-title">{{ t('guide.sec_1.frame_title') }}</span>
+                    <a href="#section-1" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_1.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-5">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">1. How DeadHook Works</h2>
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_1.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
-                        DeadHook splits receiving and sending into two separate jobs. It saves incoming webhooks to the database immediately, then background workers forward them to your app without slowing down the sender.
+                        {{ t('guide.sec_1.intro') }}
                     </p>
 
                     <div class="border border-cyan-400/30 border-l-2 border-l-cyan-400 bg-[#02050a] p-4 text-xs text-slate-300 space-y-1">
-                        <span class="font-mono font-bold text-cyan-300 uppercase tracking-[0.08em]">[KEY RULE // EXACT RAW BYTES]</span>
+                        <span class="font-mono font-bold text-cyan-300 uppercase tracking-[0.08em]">{{ t('guide.sec_1.key_rule_title') }}</span>
                         <p>
-                            DeadHook stores the exact raw bytes (<code class="font-mono text-cyan-300">LargeBinary</code>) from each request without reformatting spacing or sorting JSON keys. Changing even one space would break cryptographic signature checks on your server.
+                            {{ t('guide.sec_1.key_rule_before') }}<code class="font-mono text-cyan-300">LargeBinary</code>{{ t('guide.sec_1.key_rule_after') }}
                         </p>
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-1" class="text-base sm:text-lg font-semibold text-white">1.1 Fast Catch &amp; Save</h3>
+                        <h3 id="section-1-1" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s1_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
-                            When a service sends a webhook to <code class="font-mono text-xs bg-[#02050a] border border-white/10 px-1.5 py-0.5 text-cyan-300">/wh/{slug}</code>, DeadHook runs four fast steps:
+                            {{ t('guide.sec_1.s1_intro_before') }} <code class="font-mono text-xs bg-[#02050a] border border-white/10 px-1.5 py-0.5 text-cyan-300">/wh/{slug}</code>{{ t('guide.sec_1.s1_intro_after') }}
                         </p>
                         <ol class="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm text-slate-300">
-                            <li>Looks up your endpoint slug in a 30-second memory cache so it does not have to query the database every time.</li>
-                            <li>Checks the sender's signature (HMAC) if you added a provider secret, rejecting fakes right away.</li>
-                            <li>Saves the exact raw body, headers, and query parameters under a unique ID (<code class="font-mono text-xs text-slate-200">evt_*</code>).</li>
-                            <li>Replies <code class="font-mono text-xs text-cyan-300">202 Accepted</code> immediately so the sender knows the message is safe.</li>
+                            <li>{{ t('guide.sec_1.s1_step_1') }}</li>
+                            <li>{{ t('guide.sec_1.s1_step_2') }}</li>
+                            <li>{{ t('guide.sec_1.s1_step_3_before') }}<code class="font-mono text-xs text-slate-200">evt_*</code>{{ t('guide.sec_1.s1_step_3_after') }}</li>
+                            <li>{{ t('guide.sec_1.s1_step_4_before') }} <code class="font-mono text-xs text-cyan-300">202 Accepted</code> {{ t('guide.sec_1.s1_step_4_after') }}</li>
                         </ol>
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-2" class="text-base sm:text-lg font-semibold text-white">1.2 Outbound Signing</h3>
+                        <h3 id="section-1-2" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s2_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
-                            Your server needs to know forwarded requests really came from DeadHook. Every forwarded webhook includes this signed header:
+                            {{ t('guide.sec_1.s2_intro') }}
                         </p>
                         <pre class="bg-[#02050a] border border-white/10 p-3 text-xs font-mono text-cyan-300 overflow-x-auto"><code>X-DeadHook-Signature: t=1730000000,v1=9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</code></pre>
                         <p class="text-xs text-slate-400">
-                            Check this header on your server using your endpoint's <code class="text-slate-200 font-mono">signing_secret</code> (you can view or rotate it in the endpoint card).
+                            {{ t('guide.sec_1.s2_note_before') }} <code class="text-slate-200 font-mono">signing_secret</code> {{ t('guide.sec_1.s2_note_after') }}
                         </p>
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-3" class="text-base sm:text-lg font-semibold text-white">1.3 Circuit Breaker</h3>
+                        <h3 id="section-1-3" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s3_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
-                            If your server goes down, hammering it with thousands of webhooks can keep it from booting back up. DeadHook's Circuit Breaker pauses traffic automatically using three states:
+                            {{ t('guide.sec_1.s3_intro') }}
                         </p>
                         <ul class="space-y-2 text-xs sm:text-sm text-slate-300">
-                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--cyan">CLOSED</span><span>Normal mode. DeadHook sends webhooks straight to your server.</span></li>
-                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--crimson">OPEN</span><span>Trips after 5 failed deliveries in a row. DeadHook pauses calls to your server and schedules retries instead.</span></li>
-                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--amber">HALF_OPEN</span><span>After a 30-second cooldown (longer if failures keep repeating), DeadHook sends 1 test webhook. Two successes in a row return it to <span class="font-mono text-cyan-300">CLOSED</span>.</span></li>
+                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--cyan">CLOSED</span><span>{{ t('guide.sec_1.s3_closed_desc') }}</span></li>
+                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--crimson">OPEN</span><span>{{ t('guide.sec_1.s3_open_desc') }}</span></li>
+                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--amber">HALF_OPEN</span><span>{{ t('guide.sec_1.s3_half_open_before') }} <span class="font-mono text-cyan-300">CLOSED</span>{{ t('guide.sec_1.s3_half_open_after') }}</span></li>
                         </ul>
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-4" class="text-base sm:text-lg font-semibold text-white">1.4 Dead-Letter Queue &amp; Retries</h3>
+                        <h3 id="section-1-4" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s4_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
-                            When delivery fails temporarily, DeadHook waits longer between each retry and adds slight random timing so retries do not spike at once:
+                            {{ t('guide.sec_1.s4_before_formula') }}
                             <code class="font-mono text-xs text-cyan-300 bg-[#02050a] border border-white/10 px-1.5 py-0.5">t = min(t_max, t_base * 2^(attempt-1)) ± jitter</code>.
-                            If all retries run out—or your server returns a permanent client error like <code class="font-mono text-xs text-rose-400">404</code>—the message moves to the Dead-Letter Queue (DLQ), where you can inspect and replay it later.
+                            {{ t('guide.sec_1.s4_mid_before_404') }} <code class="font-mono text-xs text-rose-400">404</code>{{ t('guide.sec_1.s4_after_404') }}
                         </p>
                     </div>
                 </div>
@@ -198,14 +199,14 @@
             <!-- SECTION 2: ENDPOINT INPUTS DICTIONARY -->
             <section id="section-2" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[MODULE 02 // ENDPOINT SETTINGS REFERENCE]</span>
-                    <a href="#section-2" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 2">#</a>
+                    <span class="dh-hud-frame-title">{{ t('guide.sec_2.frame_title') }}</span>
+                    <a href="#section-2" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_2.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-6">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-bold text-white">2. Endpoint Settings Reference (Dashboard Inputs)</h2>
+                        <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_2.heading') }}</h2>
                         <p class="text-sm text-slate-300 leading-relaxed mt-2">
-                            What every input box on the Endpoints &amp; Routes page controls. Clicking any <code class="font-mono text-xs text-cyan-300">?</code> icon on the dashboard jumps directly to its entry here.
+                            {{ t('guide.sec_2.intro_before') }} <code class="font-mono text-xs text-cyan-300">?</code> {{ t('guide.sec_2.intro_after') }}
                         </p>
                     </div>
 
@@ -215,14 +216,14 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Endpoint Name (<code class="text-xs text-cyan-300">ep-name</code>)</span>
+                                    <span>{{ t('guide.sec_2.name_title') }} (<code class="text-xs text-cyan-300">ep-name</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Text · Required</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.name_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">A nickname for this webhook route so you recognize it fast (like <em class="text-slate-200">"Shopify Orders"</em> or <em class="text-slate-200">"Stripe Billing"</em>).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.name_desc') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Where it shows up:</strong> Dashboard cards, audit logs, and failure alerts.</li>
-                                <li><strong class="text-slate-200">Limit:</strong> Plain text, up to 255 characters.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.name_b1_label') }}</strong> {{ t('guide.sec_2.name_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.name_b2_label') }}</strong> {{ t('guide.sec_2.name_b2_val') }}</li>
                             </ul>
                         </div>
 
@@ -231,17 +232,17 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Slug (Web Link ID) (<code class="text-xs text-cyan-300">ep-slug</code>)</span>
+                                    <span>{{ t('guide.sec_2.slug_title') }} (<code class="text-xs text-cyan-300">ep-slug</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">URL ID · Required · Unique</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.slug_badge') }}</span>
                             </div>
                             <p class="text-xs sm:text-sm text-slate-300">
-                                The ending of the DeadHook URL you paste into Stripe, GitHub, or another app:
+                                {{ t('guide.sec_2.slug_desc') }}
                                 <code class="font-mono text-xs text-cyan-300 bg-[#02050a] border border-white/10 px-2 py-0.5 inline-block mt-1">https://your-domain.com/wh/{slug}</code>
                             </p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Allowed characters:</strong> Letters, numbers, dashes (<code class="text-slate-300">-</code>), and underscores (<code class="text-slate-300">_</code>). Must be unique across your endpoints.</li>
-                                <li><strong class="text-slate-200">Speed:</strong> Cached in memory so incoming webhooks match their route instantly.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.slug_b1_label') }}</strong> {{ t('guide.sec_2.slug_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.slug_b2_label') }}</strong> {{ t('guide.sec_2.slug_b2_val') }}</li>
                             </ul>
                         </div>
 
@@ -250,17 +251,17 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Provider Preset (<code class="text-xs text-cyan-300">ep-provider</code>)</span>
+                                    <span>{{ t('guide.sec_2.provider_title') }} (<code class="text-xs text-cyan-300">ep-provider</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Choice · Required</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.provider_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Tells DeadHook which app sends the webhooks so it knows how to check the signature and read the event type.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.provider_desc') }}</p>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 pt-1">
-                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-cyan-300">Generic:</strong> Standard token check using a secret header or Bearer token.</div>
-                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-violet-300">Stripe:</strong> Checks <code class="text-slate-200">Stripe-Signature</code> with HMAC-SHA256 and timestamp checks.</div>
-                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-teal-300">Shopify:</strong> Checks <code class="text-slate-200">X-Shopify-Hmac-Sha256</code> base64 signature.</div>
-                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-slate-200">GitHub:</strong> Checks <code class="text-slate-200">X-Hub-Signature-256</code> hex signature.</div>
-                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-rose-300">Twilio:</strong> Checks <code class="text-slate-200">X-Twilio-Signature</code> across URL and sorted form fields.</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-cyan-300">{{ t('guide.sec_2.provider_generic_label') }}</strong> {{ t('guide.sec_2.provider_generic_val') }}</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-violet-300">Stripe:</strong> {{ t('guide.sec_2.provider_stripe_before') }} <code class="text-slate-200">Stripe-Signature</code> {{ t('guide.sec_2.provider_stripe_after') }}</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-teal-300">Shopify:</strong> {{ t('guide.sec_2.provider_shopify_before') }} <code class="text-slate-200">X-Shopify-Hmac-Sha256</code> {{ t('guide.sec_2.provider_shopify_after') }}</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-slate-200">GitHub:</strong> {{ t('guide.sec_2.provider_github_before') }} <code class="text-slate-200">X-Hub-Signature-256</code> {{ t('guide.sec_2.provider_github_after') }}</div>
+                                <div class="p-2.5 bg-[#02050a] border border-white/10"><strong class="text-rose-300">Twilio:</strong> {{ t('guide.sec_2.provider_twilio_before') }} <code class="text-slate-200">X-Twilio-Signature</code> {{ t('guide.sec_2.provider_twilio_after') }}</div>
                             </div>
                         </div>
 
@@ -269,13 +270,13 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Destination URL (<code class="text-xs text-cyan-300">ep-target</code>)</span>
+                                    <span>{{ t('guide.sec_2.target_title') }} (<code class="text-xs text-cyan-300">ep-target</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">URL · Required</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.target_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">The public HTTPS web address on your app where DeadHook forwards incoming webhooks.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.target_desc') }}</p>
                             <div class="border border-amber-400/30 border-l-2 border-l-amber-400 bg-[#02050a] p-3 text-xs text-amber-200">
-                                <strong>Safety Block (SSRF):</strong> DeadHook checks DNS before connecting and blocks private or local IP addresses (like <code class="font-mono">localhost</code>, <code class="font-mono">127.0.0.1</code>, <code class="font-mono">10.x</code>, <code class="font-mono">192.168.x</code>, or cloud metadata IPs). Use <code class="font-mono">deadhook listen</code> to test on your own computer.
+                                <strong>{{ t('guide.sec_2.target_ssrf_label') }}</strong> {{ t('guide.sec_2.target_ssrf_before_ips') }} <code class="font-mono">deadhook listen</code> {{ t('guide.sec_2.target_ssrf_after_cmd') }}
                             </div>
                         </div>
 
@@ -284,14 +285,14 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Provider Signing Secret (<code class="text-xs text-cyan-300">ep-provider-secret</code>)</span>
+                                    <span>{{ t('guide.sec_2.secret_title') }} (<code class="text-xs text-cyan-300">ep-provider-secret</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Secret · Optional</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.secret_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">The webhook secret key from your provider (for example, <code class="font-mono text-xs text-slate-200">whsec_...</code> from Stripe or your GitHub webhook secret).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.secret_desc_before') }} <code class="font-mono text-xs text-slate-200">whsec_...</code> {{ t('guide.sec_2.secret_desc_after') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Security:</strong> Encrypted with AES-256-GCM before saving to the database.</li>
-                                <li><strong class="text-slate-200">What happens on mismatch:</strong> If an incoming webhook fails the signature check, DeadHook blocks it with <code class="text-rose-400 font-mono">401 Unauthorized</code>.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.secret_b1_label') }}</strong> {{ t('guide.sec_2.secret_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.secret_b2_label') }}</strong> {{ t('guide.sec_2.secret_b2_before') }} <code class="text-rose-400 font-mono">401 Unauthorized</code>{{ t('guide.sec_2.secret_b2_after') }}</li>
                             </ul>
                         </div>
 
@@ -300,14 +301,14 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Max Retries (<code class="text-xs text-cyan-300">ep-retries</code>)</span>
+                                    <span>{{ t('guide.sec_2.retries_title') }} (<code class="text-xs text-cyan-300">ep-retries</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Number · Default: 5</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.retries_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">How many times DeadHook retries a failed webhook before moving it to the Dead-Letter Queue (<code class="font-mono text-xs text-rose-400">dead_letter</code>).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.retries_desc_before') }}<code class="font-mono text-xs text-rose-400">dead_letter</code>{{ t('guide.sec_2.retries_desc_after') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Allowed range:</strong> 0 to 20 retries. Set to 0 to disable automatic retries.</li>
-                                <li><strong class="text-slate-200">When retries run out:</strong> DeadHook moves the event to the DLQ and triggers your Slack/Discord alert webhook if configured.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.retries_b1_label') }}</strong> {{ t('guide.sec_2.retries_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.retries_b2_label') }}</strong> {{ t('guide.sec_2.retries_b2_val') }}</li>
                             </ul>
                         </div>
 
@@ -316,14 +317,14 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Timeout (seconds) (<code class="text-xs text-cyan-300">ep-timeout</code>)</span>
+                                    <span>{{ t('guide.sec_2.timeout_title') }} (<code class="text-xs text-cyan-300">ep-timeout</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Seconds · Default: 10.0</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.timeout_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">How long DeadHook waits for your server to reply before giving up on that attempt.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.timeout_desc') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Allowed range:</strong> 1.0 to 120.0 seconds.</li>
-                                <li><strong class="text-slate-200">On timeout:</strong> Logs a timeout error and schedules the next retry.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.timeout_b1_label') }}</strong> {{ t('guide.sec_2.timeout_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.timeout_b2_label') }}</strong> {{ t('guide.sec_2.timeout_b2_val') }}</li>
                             </ul>
                         </div>
 
@@ -332,13 +333,13 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Rate Limit (req/min) (<code class="text-xs text-cyan-300">ep-rate-limit</code>)</span>
+                                    <span>{{ t('guide.sec_2.rate_limit_title') }} (<code class="text-xs text-cyan-300">ep-rate-limit</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Number · Default: 60</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.rate_limit_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Maximum webhooks per minute DeadHook sends to your server so sudden traffic does not overload it.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.rate_limit_desc') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">No wasted retries:</strong> Messages waiting for rate-limit space are simply delayed—they do not count as failures.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.rate_limit_b1_label') }}</strong> {{ t('guide.sec_2.rate_limit_b1_val') }}</li>
                             </ul>
                         </div>
 
@@ -347,11 +348,11 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Burst Capacity (<code class="text-xs text-cyan-300">ep-burst</code>)</span>
+                                    <span>{{ t('guide.sec_2.burst_title') }} (<code class="text-xs text-cyan-300">ep-burst</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Number · Default: 10</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.burst_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">How many webhooks can go out all at once in a quick burst before the steady per-minute rate limit slows things down.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.burst_desc') }}</p>
                         </div>
 
                         <!-- 2.10 Include Event Patterns -->
@@ -359,13 +360,13 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Include Event Filters (<code class="text-xs text-cyan-300">ep-filter-include</code>)</span>
+                                    <span>{{ t('guide.sec_2.filter_inc_title') }} (<code class="text-xs text-cyan-300">ep-filter-include</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Patterns · Optional</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.filter_inc_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Comma-separated list of event names to forward, using <code class="font-mono text-xs text-cyan-300">*</code> as a wildcard (for example, <code class="font-mono text-xs text-cyan-300">payment_intent.*, orders/create</code>).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.filter_inc_desc_before') }} <code class="font-mono text-xs text-cyan-300">*</code> {{ t('guide.sec_2.filter_inc_desc_mid') }} <code class="font-mono text-xs text-cyan-300">payment_intent.*, orders/create</code>{{ t('guide.sec_2.filter_inc_desc_after') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">If an event does not match:</strong> DeadHook still saves it as <code class="text-slate-200 font-mono">filtered</code>, but skips sending it to your server.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.filter_inc_b1_label') }}</strong> {{ t('guide.sec_2.filter_inc_b1_before') }} <code class="text-slate-200 font-mono">filtered</code>{{ t('guide.sec_2.filter_inc_b1_after') }}</li>
                             </ul>
                         </div>
 
@@ -374,11 +375,11 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Exclude Event Filters (<code class="text-xs text-cyan-300">ep-filter-exclude</code>)</span>
+                                    <span>{{ t('guide.sec_2.filter_exc_title') }} (<code class="text-xs text-cyan-300">ep-filter-exclude</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Patterns · Optional</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.filter_exc_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Comma-separated event names to ignore (for example, <code class="font-mono text-xs text-cyan-300">charge.updated, ping</code>). Exclude rules always override include rules.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.filter_exc_desc_before') }} <code class="font-mono text-xs text-cyan-300">charge.updated, ping</code>{{ t('guide.sec_2.filter_exc_desc_after') }}</p>
                         </div>
 
                         <!-- 2.12 Delivered Retention Days -->
@@ -386,11 +387,11 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Delivered Storage (days) (<code class="text-xs text-cyan-300">ep-retention-delivered</code>)</span>
+                                    <span>{{ t('guide.sec_2.ret_del_title') }} (<code class="text-xs text-cyan-300">ep-retention-delivered</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Days · Optional</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.ret_del_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">How many days successfully delivered (<code class="text-cyan-300 font-mono text-xs">delivered</code>) and filtered events stay in your logs before automatic cleanup. Leave blank to use your plan default (1 day Free, 14 days Pro).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.ret_del_desc_before') }}<code class="text-cyan-300 font-mono text-xs">delivered</code>{{ t('guide.sec_2.ret_del_desc_after') }}</p>
                         </div>
 
                         <!-- 2.13 Dead-Letter Retention Days -->
@@ -398,11 +399,11 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>DLQ Storage (days) (<code class="text-xs text-cyan-300">ep-retention-dead-letter</code>)</span>
+                                    <span>{{ t('guide.sec_2.ret_dlq_title') }} (<code class="text-xs text-cyan-300">ep-retention-dead-letter</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Days · Optional</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.ret_dlq_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">How many days failed events stay in your Dead-Letter Queue before automatic cleanup. Leave blank for your plan default (7 days Free, 90 days Pro).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.ret_dlq_desc') }}</p>
                         </div>
 
                         <!-- 2.14 Archive Cold Storage -->
@@ -410,11 +411,11 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Archive Cold Storage (<code class="text-xs text-cyan-300">ep-archive-storage</code>)</span>
+                                    <span>{{ t('guide.sec_2.archive_title') }} (<code class="text-xs text-cyan-300">ep-archive-storage</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--muted">Checkbox · Pro Plan</span>
+                                <span class="dh-badge dh-badge--muted">{{ t('guide.sec_2.archive_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Saves expired webhooks into an encrypted archive file before deleting them from the main database (Pro plan only).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.archive_desc') }}</p>
                         </div>
 
                         <!-- 2.15 Custom Forwarding Headers -->
@@ -422,13 +423,13 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Custom Forwarding Headers (<code class="text-xs text-cyan-300">ep-custom-headers</code>)</span>
+                                    <span>{{ t('guide.sec_2.headers_title') }} (<code class="text-xs text-cyan-300">ep-custom-headers</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--cyan">JSON Object · Encrypted</span>
+                                <span class="dh-badge dh-badge--cyan">{{ t('guide.sec_2.headers_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Extra HTTP headers DeadHook adds when forwarding to your server (for example, <code class="font-mono text-xs text-slate-200">{"Authorization": "Bearer my-token", "X-Env": "prod"}</code>).</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.headers_desc_before') }} <code class="font-mono text-xs text-slate-200">{"Authorization": "Bearer my-token", "X-Env": "prod"}</code>{{ t('guide.sec_2.headers_desc_after') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Security:</strong> Stored encrypted with AES-256-GCM. Connection-level headers like <code class="text-slate-300">Host</code> or <code class="text-slate-300">Connection</code> are stripped automatically.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.headers_b1_label') }}</strong> {{ t('guide.sec_2.headers_b1_val') }}</li>
                             </ul>
                         </div>
 
@@ -437,12 +438,12 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Payload Transformation Rules (<code class="text-xs text-cyan-300">ep-transform-rules</code>)</span>
+                                    <span>{{ t('guide.sec_2.transforms_title') }} (<code class="text-xs text-cyan-300">ep-transform-rules</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--violet">JSON Array · Optional</span>
+                                <span class="dh-badge dh-badge--violet">{{ t('guide.sec_2.transforms_badge') }}</span>
                             </div>
                             <p class="text-xs sm:text-sm text-slate-300">
-                                A list of edits DeadHook makes to JSON payloads right before sending them out: <code class="text-cyan-300 font-mono">rename</code>, <code class="text-rose-400 font-mono">remove</code>, <code class="text-emerald-400 font-mono">set</code>, <code class="text-amber-400 font-mono">mask</code>, or <code class="text-violet-300 font-mono">extract_root</code>. See <a href="#section-5" class="text-cyan-300 underline hover:text-white">Section 5</a> for examples.
+                                {{ t('guide.sec_2.transforms_desc_before') }} <code class="text-cyan-300 font-mono">rename</code>, <code class="text-rose-400 font-mono">remove</code>, <code class="text-emerald-400 font-mono">set</code>, <code class="text-amber-400 font-mono">mask</code>, {{ t('guide.sec_2.transforms_desc_or') }} <code class="text-violet-300 font-mono">extract_root</code>. {{ t('guide.sec_2.transforms_desc_see') }} <a href="#section-5" class="text-cyan-300 underline hover:text-white">{{ t('guide.sec_2.transforms_desc_sec5') }}</a> {{ t('guide.sec_2.transforms_desc_after') }}
                             </p>
                         </div>
 
@@ -451,11 +452,11 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Static Egress Proxy (<code class="text-xs text-cyan-300">ep-egress-proxy</code>)</span>
+                                    <span>{{ t('guide.sec_2.proxy_title') }} (<code class="text-xs text-cyan-300">ep-egress-proxy</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--cyan">Proxy URL · Encrypted</span>
+                                <span class="dh-badge dh-badge--cyan">{{ t('guide.sec_2.proxy_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Routes outgoing webhooks through a proxy server you own (like <code class="font-mono text-xs text-slate-200">http://user:pass@proxy-host:8080</code>). Useful when your target server only allows traffic from a fixed IP address.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.proxy_desc_before') }} <code class="font-mono text-xs text-slate-200">http://user:pass@proxy-host:8080</code>{{ t('guide.sec_2.proxy_desc_after') }}</p>
                         </div>
 
                         <!-- 2.18 Mutual TLS (mTLS) -->
@@ -463,15 +464,15 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Mutual TLS (mTLS) (<code class="text-xs text-cyan-300">ep-mtls-enabled</code>)</span>
+                                    <span>{{ t('guide.sec_2.mtls_title') }} (<code class="text-xs text-cyan-300">ep-mtls-enabled</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--cyan">Client Certificate · Optional</span>
+                                <span class="dh-badge dh-badge--cyan">{{ t('guide.sec_2.mtls_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Two-way TLS verification. Turn this on only if your server requires DeadHook to present a client certificate to prove who it is.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.mtls_desc') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Cert PEM (<code class="text-slate-200">ep-mtls-cert</code>):</strong> Your public client certificate in PEM text format.</li>
-                                <li><strong class="text-slate-200">Private Key (<code class="text-slate-200">ep-mtls-key</code>):</strong> Matching private key (encrypted at rest with AES-256-GCM).</li>
-                                <li><strong class="text-slate-200">CA Cert PEM (<code class="text-slate-200">ep-mtls-ca</code>):</strong> Optional root certificate used to verify a server with a private certificate authority.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.mtls_b1_label') }} (<code class="text-slate-200">ep-mtls-cert</code>):</strong> {{ t('guide.sec_2.mtls_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.mtls_b2_label') }} (<code class="text-slate-200">ep-mtls-key</code>):</strong> {{ t('guide.sec_2.mtls_b2_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.mtls_b3_label') }} (<code class="text-slate-200">ep-mtls-ca</code>):</strong> {{ t('guide.sec_2.mtls_b3_val') }}</li>
                             </ul>
                         </div>
 
@@ -480,16 +481,16 @@
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
-                                    <span>Webhook Deduplication (<code class="text-xs text-cyan-300">ep-dedup-enabled</code>)</span>
+                                    <span>{{ t('guide.sec_2.dedup_title') }} (<code class="text-xs text-cyan-300">ep-dedup-enabled</code>)</span>
                                 </h3>
-                                <span class="dh-badge dh-badge--amber">Duplicate Guard</span>
+                                <span class="dh-badge dh-badge--amber">{{ t('guide.sec_2.dedup_badge') }}</span>
                             </div>
-                            <p class="text-xs sm:text-sm text-slate-300">Stops the exact same webhook from being delivered twice when the sending app retries too fast. Caught duplicates do not count against your daily quota.</p>
+                            <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.dedup_desc') }}</p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
-                                <li><strong class="text-slate-200">Window (<code class="text-slate-200">ep-dedup-window</code>):</strong> How long in seconds (1 to 86400) DeadHook remembers seen IDs.</li>
-                                <li><strong class="text-slate-200">Header (<code class="text-slate-200">ep-dedup-header</code>):</strong> Header carrying the event ID (like <code class="font-mono text-xs text-slate-200">Stripe-Event-Id</code> or <code class="font-mono text-xs text-slate-200">X-GitHub-Delivery</code>).</li>
-                                <li><strong class="text-slate-200">JSON Path (<code class="text-slate-200">ep-dedup-json-path</code>):</strong> Field inside the JSON body to use as the ID (like <code class="font-mono text-xs text-slate-200">event.id</code>).</li>
-                                <li><strong class="text-slate-200">Payload Hash (<code class="text-slate-200">ep-dedup-payload-hash</code>):</strong> Backup option that hashes the entire raw body (SHA-256) when no ID header or JSON field exists.</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.dedup_b1_label') }} (<code class="text-slate-200">ep-dedup-window</code>):</strong> {{ t('guide.sec_2.dedup_b1_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.dedup_b2_label') }} (<code class="text-slate-200">ep-dedup-header</code>):</strong> {{ t('guide.sec_2.dedup_b2_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.dedup_b3_label') }} (<code class="text-slate-200">ep-dedup-json-path</code>):</strong> {{ t('guide.sec_2.dedup_b3_val') }}</li>
+                                <li><strong class="text-slate-200">{{ t('guide.sec_2.dedup_b4_label') }} (<code class="text-slate-200">ep-dedup-payload-hash</code>):</strong> {{ t('guide.sec_2.dedup_b4_val') }}</li>
                             </ul>
                         </div>
                     </div>
@@ -499,18 +500,18 @@
             <!-- SECTION 3: PROVIDER PRESETS -->
             <section id="section-3" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[MODULE 03 // PROVIDER PRESETS &amp; SIGNATURES]</span>
-                    <a href="#section-3" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 3">#</a>
+                    <span class="dh-hud-frame-title">{{ t('guide.sec_3.frame_title') }}</span>
+                    <a href="#section-3" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_3.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-4">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">3. Provider Presets &amp; Signature Checks</h2>
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_3.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
-                        Each service signs webhooks differently. Pick a preset so DeadHook checks the right header before saving the event, or copy a <code class="font-mono text-xs text-cyan-300">curl</code> command to test your route.
+                        {{ t('guide.sec_3.intro_before') }} <code class="font-mono text-xs text-cyan-300">curl</code> {{ t('guide.sec_3.intro_after') }}
                     </p>
 
                     <!-- Provider filter tabs preserving guide-tab-btn and provider-pill hooks. -->
-                    <div class="flex flex-wrap gap-2" role="group" aria-label="Filter provider presets">
-                        <button type="button" data-provider-tab="all" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">[ALL PROVIDERS]</button>
+                    <div class="flex flex-wrap gap-2" role="group" aria-label="{{ t('guide.sec_3.filter_aria') }}">
+                        <button type="button" data-provider-tab="all" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">{{ t('guide.sec_3.tab_all') }}</button>
                         <button type="button" data-provider-tab="stripe" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[STRIPE]</button>
                         <button type="button" data-provider-tab="github" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[GITHUB]</button>
                         <button type="button" data-provider-tab="shopify" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[SHOPIFY]</button>
@@ -524,11 +525,11 @@
                                 <span class="dh-provider-tag dh-provider-tag--stripe">STRIPE</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">Stripe-Signature</code>
                             </div>
-                            <p class="text-slate-300">How it signs: HMAC-SHA256 with a timestamp (<code class="font-mono text-slate-200 break-all">t=timestamp,v1=hex_digest</code>) to block old replayed requests.</p>
-                            <p class="text-slate-400">Secret starts with: <code class="font-mono text-slate-200">whsec_...</code></p>
+                            <p class="text-slate-300">{{ t('guide.sec_3.stripe_how_before') }}<code class="font-mono text-slate-200 break-all">t=timestamp,v1=hex_digest</code>{{ t('guide.sec_3.stripe_how_after') }}</p>
+                            <p class="text-slate-400">{{ t('guide.sec_3.stripe_secret_prefix') }} <code class="font-mono text-slate-200">whsec_...</code></p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "Stripe-Signature: t=1730000000,v1=&lt;sig&gt;" -d '{"type":"invoice.paid"}'</code>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
@@ -538,11 +539,11 @@
                                 <span class="dh-provider-tag dh-provider-tag--github">GITHUB</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">X-Hub-Signature-256</code>
                             </div>
-                            <p class="text-slate-300">How it signs: HMAC-SHA256 hex signature (<code class="font-mono text-slate-200 break-all">sha256=hex_digest</code>) over the raw body.</p>
-                            <p class="text-slate-400">Secret format: Any secret string you set in your GitHub repo webhook settings.</p>
+                            <p class="text-slate-300">{{ t('guide.sec_3.github_how_before') }}<code class="font-mono text-slate-200 break-all">sha256=hex_digest</code>{{ t('guide.sec_3.github_how_after') }}</p>
+                            <p class="text-slate-400">{{ t('guide.sec_3.github_secret') }}</p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Hub-Signature-256: sha256=&lt;sig&gt;" -d '{"action":"opened"}'</code>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
@@ -552,11 +553,11 @@
                                 <span class="dh-provider-tag dh-provider-tag--shopify">SHOPIFY</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">X-Shopify-Hmac-Sha256</code>
                             </div>
-                            <p class="text-slate-300">How it signs: Base64-encoded HMAC-SHA256 hash of the raw request body.</p>
-                            <p class="text-slate-400">Secret format: Your Shopify app client secret or webhook signing secret.</p>
+                            <p class="text-slate-300">{{ t('guide.sec_3.shopify_how') }}</p>
+                            <p class="text-slate-400">{{ t('guide.sec_3.shopify_secret') }}</p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Shopify-Hmac-Sha256: &lt;b64_sig&gt;" -d '{"id":1001}'</code>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
@@ -566,11 +567,11 @@
                                 <span class="dh-provider-tag dh-provider-tag--twilio">TWILIO</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">X-Twilio-Signature</code>
                             </div>
-                            <p class="text-slate-300">How it signs: HMAC-SHA1 over the full request URL plus alphabetically sorted POST fields.</p>
-                            <p class="text-slate-400">Secret format: Your Twilio Auth Token.</p>
+                            <p class="text-slate-300">{{ t('guide.sec_3.twilio_how') }}</p>
+                            <p class="text-slate-400">{{ t('guide.sec_3.twilio_secret') }}</p>
                             <div class="bg-[#02050a] border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Twilio-Signature: &lt;b64_sig&gt;" -d "MessageSid=SM123"</code>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
                     </div>
@@ -580,37 +581,37 @@
             <!-- SECTION 4: LOCAL CLI FORWARDING -->
             <section id="section-4" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[MODULE 04 // LOCAL CLI FORWARDING]</span>
-                    <a href="#section-4" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 4">#</a>
+                    <span class="dh-hud-frame-title">{{ t('guide.sec_4.frame_title') }}</span>
+                    <a href="#section-4" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_4.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-4">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">4. Local CLI Forwarding (deadhook listen &amp; tail)</h2>
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_4.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
-                        Test live webhooks on your own computer without extra tools like ngrok. Create an API key on the <strong>Endpoints &amp; Routes</strong> page, then run the DeadHook CLI to stream events straight to <code class="font-mono text-xs text-cyan-300">localhost</code>.
+                        {{ t('guide.sec_4.intro_before') }} <strong>{{ t('guide.sec_4.intro_routes_label') }}</strong> {{ t('guide.sec_4.intro_after') }} <code class="font-mono text-xs text-cyan-300">localhost</code>.
                     </p>
 
                     <div class="space-y-3">
                         <div class="bg-[#02050a] border border-white/10 p-4 font-mono text-xs space-y-2">
-                            <div class="text-slate-400"># Forward live webhooks straight to your local app</div>
+                            <div class="text-slate-400">{{ t('guide.sec_4.cmd_1_comment') }}</div>
                             <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
                                 <span class="break-all">deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</span>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
                         <div class="bg-[#02050a] border border-white/10 p-4 font-mono text-xs space-y-2">
-                            <div class="text-slate-400"># Watch incoming webhook logs in your terminal (read-only)</div>
+                            <div class="text-slate-400">{{ t('guide.sec_4.cmd_2_comment') }}</div>
                             <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
                                 <span class="break-all">deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</span>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
                         <div class="bg-[#02050a] border border-white/10 p-4 font-mono text-xs space-y-2">
-                            <div class="text-slate-400"># Send a quick test webhook when running DeadHook locally</div>
+                            <div class="text-slate-400">{{ t('guide.sec_4.cmd_3_comment') }}</div>
                             <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
                                 <span class="break-all">curl -X POST http://localhost:8000/wh/&lt;slug&gt; -H "Content-Type: application/json" -d '{"event":"ping"}'</span>
-                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">[COPY]</button>
+                                <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
                     </div>
@@ -620,48 +621,48 @@
             <!-- SECTION 5: DECLARATIVE PAYLOAD TRANSFORMATIONS -->
             <section id="section-5" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[MODULE 05 // PAYLOAD TRANSFORMATIONS]</span>
-                    <a href="#section-5" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 5">#</a>
+                    <span class="dh-hud-frame-title">{{ t('guide.sec_5.frame_title') }}</span>
+                    <a href="#section-5" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_5.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-5">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">5. Declarative Payload Transformations</h2>
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_5.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
-                        Need to rename keys, hide private data, or reshape JSON before your server receives it? Add simple JSON rules in DeadHook instead of writing custom glue code.
+                        {{ t('guide.sec_5.intro') }}
                     </p>
 
                     <div class="overflow-x-auto border border-white/10 bg-[#02050a]">
                         <table class="w-full text-left text-xs">
                             <thead class="border-b border-white/10 text-slate-400 font-mono uppercase">
                                 <tr>
-                                    <th class="p-3">Action</th>
-                                    <th class="p-3">What it does</th>
-                                    <th class="p-3">Fields needed</th>
+                                    <th class="p-3">{{ t('guide.sec_5.col_action') }}</th>
+                                    <th class="p-3">{{ t('guide.sec_5.col_what') }}</th>
+                                    <th class="p-3">{{ t('guide.sec_5.col_fields') }}</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-white/10">
                                 <tr>
                                     <td class="p-3 font-mono text-cyan-300">rename</td>
-                                    <td class="p-3 text-slate-300">Moves or renames a field from <code class="font-mono">from_path</code> to <code class="font-mono">to_path</code>.</td>
+                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.rename_desc_1') }} <code class="font-mono">from_path</code> {{ t('guide.sec_5.rename_desc_2') }} <code class="font-mono">to_path</code>.</td>
                                     <td class="p-3 font-mono text-slate-400">from_path, to_path</td>
                                 </tr>
                                 <tr>
                                     <td class="p-3 font-mono text-rose-400">remove</td>
-                                    <td class="p-3 text-slate-300">Deletes the field at <code class="font-mono">path</code> before forwarding.</td>
+                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.remove_desc_1') }} <code class="font-mono">path</code> {{ t('guide.sec_5.remove_desc_2') }}</td>
                                     <td class="p-3 font-mono text-slate-400">path</td>
                                 </tr>
                                 <tr>
                                     <td class="p-3 font-mono text-amber-400">mask</td>
-                                    <td class="p-3 text-slate-300">Hides sensitive text (like card numbers or tokens) with asterisks.</td>
+                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.mask_desc') }}</td>
                                     <td class="p-3 font-mono text-slate-400">path</td>
                                 </tr>
                                 <tr>
                                     <td class="p-3 font-mono text-emerald-400">set</td>
-                                    <td class="p-3 text-slate-300">Adds or overwrites a fixed value (like an environment tag) at <code class="font-mono">path</code>.</td>
+                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.set_desc_1') }} <code class="font-mono">path</code>.</td>
                                     <td class="p-3 font-mono text-slate-400">path, value</td>
                                 </tr>
                                 <tr>
                                     <td class="p-3 font-mono text-violet-300">extract_root</td>
-                                    <td class="p-3 text-slate-300">Unwraps a nested JSON object at <code class="font-mono">path</code> so it becomes the whole payload.</td>
+                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.extract_desc_1') }} <code class="font-mono">path</code> {{ t('guide.sec_5.extract_desc_2') }}</td>
                                     <td class="p-3 font-mono text-slate-400">path</td>
                                 </tr>
                             </tbody>
@@ -671,8 +672,8 @@
                     <!-- Transformation Sandbox -->
                     <div class="dh-obsidian-card p-5 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
-                            <span class="font-mono text-xs uppercase tracking-[0.1em] text-white">Interactive Rule Preview</span>
-                            <div class="flex flex-wrap gap-1.5" role="group" aria-label="Rule presets">
+                            <span class="font-mono text-xs uppercase tracking-[0.1em] text-white">{{ t('guide.sec_5.sandbox_title') }}</span>
+                            <div class="flex flex-wrap gap-1.5" role="group" aria-label="{{ t('guide.sec_5.sandbox_presets_aria') }}">
                                 <button type="button" data-preset="rename" id="pr-rename" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
                                 <button type="button" data-preset="mask" id="pr-mask" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
                                 <button type="button" data-preset="remove" id="pr-remove" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
@@ -682,7 +683,7 @@
 
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
                             <div class="min-w-0">
-                                <span class="dh-label">[BEFORE (INCOMING JSON)]</span>
+                                <span class="dh-label">{{ t('guide.sec_5.before_label') }}</span>
                                 <pre id="payload-before" class="bg-[#02050a] p-3 border border-white/10 text-slate-200 overflow-x-auto">{
   "customer_id": "cus_123",
   "amount_in_cents": 5000,
@@ -690,7 +691,7 @@
 }</pre>
                             </div>
                             <div class="min-w-0">
-                                <span class="dh-label">[AFTER (SENT TO YOUR SERVER)]</span>
+                                <span class="dh-label">{{ t('guide.sec_5.after_label') }}</span>
                                 <pre id="payload-after" class="bg-[#02050a] p-3 border border-white/10 text-cyan-300 overflow-x-auto">{
   "user_id": "cus_123",
   "amount_in_cents": 5000,
@@ -705,26 +706,26 @@
             <!-- SECTION 6: ERROR CLASSIFICATION -->
             <section id="section-6" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">[MODULE 06 // ERROR HANDLING MATRIX]</span>
-                    <a href="#section-6" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="Link to section 6">#</a>
+                    <span class="dh-hud-frame-title">{{ t('guide.sec_6.frame_title') }}</span>
+                    <a href="#section-6" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_6.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-4">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">6. How DeadHook Handles Your Server's Reply</h2>
+                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_6.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
-                        Every time DeadHook forwards a webhook, it checks the HTTP status code your server returns and picks one of three paths:
+                        {{ t('guide.sec_6.intro') }}
                     </p>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
                         <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-cyan);">
-                            <span class="dh-badge dh-badge--cyan">2xx Status Codes</span>
-                            <p class="text-slate-300"><strong class="text-white">Delivered.</strong> Your server received it cleanly. Latency is logged and retries stop.</p>
+                            <span class="dh-badge dh-badge--cyan">{{ t('guide.sec_6.card_2xx_badge') }}</span>
+                            <p class="text-slate-300"><strong class="text-white">{{ t('guide.sec_6.card_2xx_strong') }}</strong> {{ t('guide.sec_6.card_2xx_desc') }}</p>
                         </div>
                         <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-amber);">
-                            <span class="dh-badge dh-badge--amber">5xx, 429, Timeout</span>
-                            <p class="text-slate-300"><strong class="text-white">Temporary Problem.</strong> Your server is busy or restarting, so DeadHook waits and retries automatically.</p>
+                            <span class="dh-badge dh-badge--amber">{{ t('guide.sec_6.card_5xx_badge') }}</span>
+                            <p class="text-slate-300"><strong class="text-white">{{ t('guide.sec_6.card_5xx_strong') }}</strong> {{ t('guide.sec_6.card_5xx_desc') }}</p>
                         </div>
                         <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-crimson);">
-                            <span class="dh-badge dh-badge--crimson">400, 401, 403, 404</span>
-                            <p class="text-slate-300"><strong class="text-white">Immediate DLQ.</strong> Your server rejected the URL, auth, or request format. Retrying will not help, so it goes straight to the Dead-Letter Queue for inspection.</p>
+                            <span class="dh-badge dh-badge--crimson">{{ t('guide.sec_6.card_4xx_badge') }}</span>
+                            <p class="text-slate-300"><strong class="text-white">{{ t('guide.sec_6.card_4xx_strong') }}</strong> {{ t('guide.sec_6.card_4xx_desc') }}</p>
                         </div>
                     </div>
                 </div>
@@ -732,7 +733,9 @@
         </div>
     </div>
 </div>
+{% endblock %}
 
-{# Page logic lives in app/static/js/page-guide.js; src scripts need no CSP nonce. #}
+{% block page_scripts %}
+{# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script src="{{ static_url('js/page-guide.js') }}"></script>
 {% endblock %}

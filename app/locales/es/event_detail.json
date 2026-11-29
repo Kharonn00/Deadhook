@@ -1,0 +1,93 @@
+{
+  "event_detail.page.title": "{event_id} | Inspector de webhooks de {app_name}",
+
+  "event_detail.breadcrumb.aria_label": "Ruta de navegación",
+  "event_detail.breadcrumb.console": "CONSOLA",
+  "event_detail.breadcrumb.events": "EVENTOS",
+
+  "event_detail.actions.replay_btn": "[↺ REENVIAR WEBHOOK]",
+  "event_detail.actions.duplicate_stub_title": "Registro duplicado",
+  "event_detail.actions.stream_btn": "[← FLUJO]",
+
+  "event_detail.overview.frame_title": "[INSPECTOR // TELEMETRÍA DEL EVENTO]",
+  "event_detail.overview.unknown_media": "MEDIO DESCONOCIDO",
+  "event_detail.overview.badge_delivered": "ENTREGADO",
+  "event_detail.overview.badge_retrying": "REINTENTANDO",
+  "event_detail.overview.badge_pending": "PENDIENTE",
+  "event_detail.overview.badge_dlq": "MENSAJE FALLIDO // DLQ",
+  "event_detail.overview.badge_duplicate_ignored": "DUPLICADO IGNORADO",
+  "event_detail.overview.badge_filtered": "FILTRADO",
+  "event_detail.overview.badge_resolved": "RESUELTO",
+  "event_detail.overview.label_endpoint": "ENDPOINT:",
+  "event_detail.overview.label_destination": "DESTINO:",
+  "event_detail.overview.label_target": "OBJETIVO:",
+  "event_detail.overview.na": "N/D",
+  "event_detail.overview.label_parent": "PADRE:",
+  "event_detail.overview.badge_type": "TIPO: {event_type}",
+  "event_detail.overview.type_unknown": "desconocido",
+  "event_detail.overview.badge_key": "CLAVE: {key}",
+  "event_detail.overview.key_title": "Clave de idempotencia",
+  "event_detail.overview.label_attempts": "INTENTOS:",
+  "event_detail.overview.label_next_retry": "PRÓX. REINTENTO:",
+  "event_detail.overview.label_ingested": "INGERIDO:",
+
+  "event_detail.fanout.frame_title": "[TOPOLOGÍA // DISTRIBUCIÓN MULTIDESTINO]",
+  "event_detail.fanout.targets_count": {
+    "one": "{count} DESTINO",
+    "other": "{count} DESTINOS"
+  },
+  "event_detail.fanout.badge_dead_letter": "DLQ",
+  "event_detail.fanout.label_tgt": "DEST:",
+  "event_detail.fanout.default_destination": "Destino",
+  "event_detail.fanout.custom_target": "Destino personalizado",
+
+  "event_detail.payload.frame_title": "[CARGA ÚTIL // BÚFER HOLOGRÁFICO]",
+  "event_detail.payload.hmac_preserved_badge": "[BYTES HMAC EXACTOS PRESERVADOS]",
+  "event_detail.payload.chars_count": {
+    "one": "{count} CARÁCTER",
+    "other": "{count} CARACTERES"
+  },
+  "event_detail.payload.mode_group_aria": "Modo de visualización de carga útil",
+  "event_detail.payload.tab_raw": "[BYTES EXACTOS]",
+  "event_detail.payload.tab_pretty": "[JSON FORMATEADO]",
+  "event_detail.payload.tab_diff": "[DIFF // ENTRANTE -> SALIENTE]",
+  "event_detail.payload.btn_wrap_on": "[AJUSTE: SÍ]",
+  "event_detail.payload.btn_copy": "[COPIAR CARGA ÚTIL]",
+  "event_detail.payload.legend_inbound": "- ENTRANTE SIN PROCESAR",
+  "event_detail.payload.legend_outbound": "+ SALIENTE TRANSFORMADO",
+  "event_detail.payload.viewer_aria": "Visor de carga útil del webhook",
+
+  "event_detail.headers.frame_title": "[INGRESO // ENCABEZADOS Y PARÁMETROS QUERY]",
+  "event_detail.headers.headers_count": {
+    "one": "{count} ENCABEZADO",
+    "other": "{count} ENCABEZADOS"
+  },
+  "event_detail.headers.btn_reveal_all": "[MOSTRAR TODOS LOS SECRETOS]",
+  "event_detail.headers.table_aria": "Encabezados HTTP entrantes",
+  "event_detail.headers.empty": "No se registraron encabezados entrantes.",
+  "event_detail.headers.query_params_summary": {
+    "one": "[PARÁMETROS QUERY // {count} CLAVE (SENSIBLES CENSURADOS)]",
+    "other": "[PARÁMETROS QUERY // {count} CLAVES (SENSIBLES CENSURADOS)]"
+  },
+  "event_detail.headers.redacted_badge": "[CENSURADO]",
+
+  "event_detail.attempts.frame_title": "[TELEMETRÍA // LÍNEA DE TIEMPO DE INTENTOS]",
+  "event_detail.attempts.attempts_count": {
+    "one": "{count} INTENTO",
+    "other": "{count} INTENTOS"
+  },
+  "event_detail.attempts.badge_attempt": "[INTENTO #{number}]",
+  "event_detail.attempts.badge_manual_replay": "[REENVÍO MANUAL]",
+  "event_detail.attempts.latency_title": "Latencia del intento",
+  "event_detail.attempts.http_ok": "HTTP {status} OK",
+  "event_detail.attempts.http_status": "HTTP {status}",
+  "event_detail.attempts.status_failed": "FALLIDO",
+  "event_detail.attempts.btn_diff_prev": "[DIFF RESP. ANTERIOR]",
+  "event_detail.attempts.response_headers_summary": {
+    "one": "[ENCABEZADOS DE RESPUESTA // {count} CLAVE]",
+    "other": "[ENCABEZADOS DE RESPUESTA // {count} CLAVES]"
+  },
+  "event_detail.attempts.response_body_summary": "[VISTA PREVIA DEL CUERPO DE RESPUESTA]",
+  "event_detail.attempts.response_body_aria": "Cuerpo de respuesta del servidor destino",
+  "event_detail.attempts.empty": "Aún no se han registrado intentos de entrega."
+}

@@ -4,32 +4,39 @@
 // else is byte-identical. Classic script (no defer/module): ordering vs
 // app-core.js is preserved by its position in the template body.
         (function () {
+            const t = typeof window.dhT === 'function' ? window.dhT : (_k, v, f) => {
+                if (typeof f !== 'string') return '';
+                if (!v) return f;
+                return f.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (v[k] !== undefined ? String(v[k]) : m));
+            };
+            const i18n = window.DeadHookI18n;
+            const hiddenTag = t('client_landing.sim.hidden_tag', null, '[HIDDEN]');
             const PROVIDERS = {
                 stripe: {
-                    label: 'SECURITY HEADER // Stripe-Signature',
+                    label: t('client_landing.sim.header_prefix', { header: 'Stripe-Signature' }, 'SECURITY HEADER // Stripe-Signature'),
                     sigKey: 'Stripe-Signature',
-                    sigMasked: 't=1731790381,v1=•••••••••••••••• [HIDDEN]',
+                    sigMasked: `t=1731790381,v1=•••••••••••••••• ${hiddenTag}`,
                     sigRaw: 't=1731790381,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd',
                     payload: { id: 'evt_3Q9kL2eZvKYlo2C01', type: 'invoice.payment_succeeded', data: { object: { customer: 'cus_R2m9x', amount_paid: 4900, currency: 'usd' } } }
                 },
                 shopify: {
-                    label: 'SECURITY HEADER // X-Shopify-Hmac-Sha256',
+                    label: t('client_landing.sim.header_prefix', { header: 'X-Shopify-Hmac-Sha256' }, 'SECURITY HEADER // X-Shopify-Hmac-Sha256'),
                     sigKey: 'X-Shopify-Hmac-Sha256',
-                    sigMasked: '•••••••••••••••• [HIDDEN]',
+                    sigMasked: `•••••••••••••••• ${hiddenTag}`,
                     sigRaw: '9mQ2vL8pT4xK7nR1wB6zF3jH5yD0cA8sE2uG4iM6oP0=',
                     payload: { id: 5910283741, topic: 'orders/paid', shop_domain: 'acme-gear.myshopify.com', total_price: '129.00', currency: 'USD' }
                 },
                 github: {
-                    label: 'SECURITY HEADER // X-Hub-Signature-256',
+                    label: t('client_landing.sim.header_prefix', { header: 'X-Hub-Signature-256' }, 'SECURITY HEADER // X-Hub-Signature-256'),
                     sigKey: 'X-Hub-Signature-256',
-                    sigMasked: 'sha256=•••••••••••••••• [HIDDEN]',
+                    sigMasked: `sha256=•••••••••••••••• ${hiddenTag}`,
                     sigRaw: 'sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17',
                     payload: { action: 'completed', repository: { full_name: 'deadhook/core-api' }, workflow_run: { conclusion: 'success', head_branch: 'main' } }
                 },
                 twilio: {
-                    label: 'SECURITY HEADER // X-Twilio-Signature',
+                    label: t('client_landing.sim.header_prefix', { header: 'X-Twilio-Signature' }, 'SECURITY HEADER // X-Twilio-Signature'),
                     sigKey: 'X-Twilio-Signature',
-                    sigMasked: '•••••••••••••••• [HIDDEN]',
+                    sigMasked: `•••••••••••••••• ${hiddenTag}`,
                     sigRaw: 'RSOYDt4T1cUTdK1PDd93/VVr8B8=',
                     payload: { MessageSid: 'SM8f2c19a0b4e', MessageStatus: 'delivered', To: '+15550199', From: '+15550100' }
                 }
@@ -235,7 +242,7 @@
                 tagEl.textContent = `[${tagText}]`;
 
                 const msgWrap = document.createElement('span');
-                msgWrap.className = 'text-slate-300 truncate flex-1';
+                msgWrap.className = 'text-slate-300 sm:truncate break-words flex-1';
 
                 const srOnly = document.createElement('span');
                 srOnly.className = 'dh-sr-only';
@@ -316,7 +323,7 @@
                         }
                         if (statusFlashTimer !== null) window.clearTimeout(statusFlashTimer);
                         statusPill.className = 'dh-badge dh-badge--cyan';
-                        statusPill.textContent = 'DEMO // ACTIVE HERE';
+                        statusPill.textContent = t('client_landing.sim.demo_active_badge', null, 'DEMO // ACTIVE HERE');
                         statusFlashTimer = window.setTimeout(() => {
                             clearStatusFlash(true);
                         }, 1400);
@@ -350,7 +357,9 @@
             revealBtn.addEventListener('click', () => {
                 revealed = !revealed;
                 revealBtn.setAttribute('aria-pressed', String(revealed));
-                revealBtn.textContent = revealed ? '[HIDE SECRET]' : '[SHOW SECRET]';
+                revealBtn.textContent = revealed
+                    ? t('client_landing.sim.btn_hide_secret', null, '[HIDE SECRET]')
+                    : t('client_landing.sim.btn_show_secret', null, '[SHOW SECRET]');
                 renderProvider(false);
             });
 
@@ -361,26 +370,38 @@
                 if (simConduit) simConduit.setAttribute('data-flow-state', 'error');
                 simDot.setAttribute('data-state', 'error');
                 statusPill.className = 'dh-badge dh-badge--crimson';
-                statusPill.textContent = '503 ORIGIN DOWN';
+                statusPill.textContent = t('client_landing.sim.status_503_down', null, '503 ORIGIN DOWN');
                 step3Val.className = 'text-rose-300 font-semibold mt-1';
-                step3Val.textContent = '503 Unavailable';
+                step3Val.textContent = t('client_landing.sim.step3_503', null, '503 Unavailable');
                 step4Val.className = 'text-amber-300 font-semibold mt-1';
-                step4Val.textContent = 'Backoff Queued';
+                step4Val.textContent = t('client_landing.sim.step4_backoff_queued', null, 'Backoff Queued');
                 pulseNode(step3, 'dh-step-node--error');
-                appendSimLog('503 ERR', `POST /wh/${currentProvider} -> 503 Service Unavailable`, 'text-rose-300', '41 ms');
+                const errLatency = i18n ? i18n.formatMs(41) : '41 ms';
+                appendSimLog(
+                    t('client_landing.sim.log_tag_503', null, '503 ERR'),
+                    t('client_landing.sim.log_msg_503', { provider: currentProvider }, `POST /wh/${currentProvider} -> 503 Service Unavailable`),
+                    'text-rose-300',
+                    errLatency
+                );
 
                 const completeBuffering = () => {
                     if (simConduit) simConduit.setAttribute('data-flow-state', 'backoff');
                     pulseNode(step2, 'dh-step-node--warn');
                     pulseNode(step4, 'dh-step-node--error');
+                    const bufferedStatus = t('client_landing.sim.status_dlq_buffered', null, 'DLQ BUFFERED // 503');
                     if (window.DeadHookHud?.scramble) {
-                        window.DeadHookHud.scramble(statusPill, 'DLQ BUFFERED // 503', 180);
+                        window.DeadHookHud.scramble(statusPill, bufferedStatus, 180);
                     } else {
-                        statusPill.textContent = 'DLQ BUFFERED // 503';
+                        statusPill.textContent = bufferedStatus;
                     }
                     step4Val.className = 'text-rose-300 font-semibold mt-1';
-                    step4Val.textContent = 'DLQ Buffered';
-                    appendSimLog('BUFFERED', 'AES-256-GCM encrypted & queued in DLQ · Ready to replay', 'text-amber-300', 'safe');
+                    step4Val.textContent = t('client_landing.sim.step4_dlq_buffered', null, 'DLQ Buffered');
+                    appendSimLog(
+                        t('client_landing.sim.log_tag_buffered', null, 'BUFFERED'),
+                        t('client_landing.sim.log_msg_buffered', null, 'AES-256-GCM encrypted & queued in DLQ · Ready to replay'),
+                        'text-amber-300',
+                        t('client_landing.sim.log_latency_safe', null, 'safe')
+                    );
                     replayBtn.disabled = false;
                 };
 
@@ -399,28 +420,60 @@
                 if (simConduit) simConduit.setAttribute('data-flow-state', 'replayed');
                 simDot.setAttribute('data-state', 'live');
                 statusPill.className = 'dh-badge dh-badge--emerald';
+                const replayedStatus = t('client_landing.sim.status_replayed_ok', null, 'REPLAYED // 200 OK');
                 if (window.DeadHookHud?.scramble) {
-                    window.DeadHookHud.scramble(statusPill, 'REPLAYED // 200 OK', 200);
+                    window.DeadHookHud.scramble(statusPill, replayedStatus, 200);
                 } else {
-                    statusPill.textContent = 'REPLAYED // 200 OK';
+                    statusPill.textContent = replayedStatus;
                 }
+                const okLatency = i18n ? i18n.formatMs(18) : '18 ms';
                 step3Val.className = 'text-emerald-300 font-semibold mt-1';
-                step3Val.textContent = '200 OK (18 ms)';
+                step3Val.textContent = t('client_landing.sim.step3_200_ok', { ms: okLatency }, `200 OK (${okLatency})`);
                 step4Val.className = 'text-emerald-300 font-semibold mt-1';
-                step4Val.textContent = 'Delivered';
+                step4Val.textContent = t('client_landing.sim.step4_delivered', null, 'Delivered');
                 pulseNode(step3, 'dh-step-node--success');
                 pulseNode(step4, 'dh-step-node--success');
-                appendSimLog('200 OK', `Raw bytes intact · ${currentProvider} webhook replayed`, 'text-emerald-300', '18 ms');
+                appendSimLog(
+                    t('client_landing.sim.log_tag_200', null, '200 OK'),
+                    t('client_landing.sim.log_msg_replayed', { provider: currentProvider }, `Raw bytes intact · ${currentProvider} webhook replayed`),
+                    'text-emerald-300',
+                    okLatency
+                );
                 replayBtn.disabled = true;
             });
 
             // Interactive pipeline tabs (with Arrow/Home/End keyboard navigation & signal rail)
             const STAGES = [
-                { tag: '[STEP 01 // BUFFER RAW BYTES]', title: 'Preserves the exact byte-for-byte payload', desc: 'DeadHook stores the raw request body without re-serializing JSON, so downstream HMAC signature checks on your server always match.', badge: '202 ACCEPTED' },
-                { tag: '[STEP 02 // HMAC & SIZE GUARD]', title: 'Verifies provider HMAC signatures at the edge', desc: 'Checks Stripe, Shopify, GitHub, and Twilio signatures immediately, and rejects malformed or >1 MB payloads before queuing.', badge: 'HMAC VERIFIED' },
-                { tag: '[STEP 03 // ENCRYPT AT REST]', title: 'Encrypts payloads and secrets with AES-256-GCM', desc: 'Encrypts raw payloads, headers, and signing secrets with AES-256-GCM before database persistence so events survive deploys and outages.', badge: 'AES-256-GCM' },
-                { tag: '[STEP 04 // EXPONENTIAL RETRY]', title: 'Retries with exponential backoff and full jitter', desc: 'When your origin returns 5xx, 429, or times out, background workers retry with increasing delays and jitter to prevent thundering herds.', badge: 'BACKOFF + JITTER' },
-                { tag: '[STEP 05 // DLQ & RECOVERY]', title: 'Isolates failures in the DLQ for one-click replay', desc: 'Exhausted retries and 4xx errors move to the dead-letter queue (DLQ). Inspect the response, fix your bug, and replay single events or batches.', badge: 'DLQ READY' }
+                {
+                    tag: t('client_landing.stages.s0_tag', null, '[STEP 01 // BUFFER RAW BYTES]'),
+                    title: t('client_landing.stages.s0_title', null, 'Preserves the exact byte-for-byte payload'),
+                    desc: t('client_landing.stages.s0_desc', null, 'DeadHook stores the raw request body without re-serializing JSON, so downstream HMAC signature checks on your server always match.'),
+                    badge: t('client_landing.stages.s0_badge', null, '202 ACCEPTED'),
+                },
+                {
+                    tag: t('client_landing.stages.s1_tag', null, '[STEP 02 // HMAC & SIZE GUARD]'),
+                    title: t('client_landing.stages.s1_title', null, 'Verifies provider HMAC signatures at the edge'),
+                    desc: t('client_landing.stages.s1_desc', null, 'Checks Stripe, Shopify, GitHub, and Twilio signatures immediately, and rejects malformed or >1 MB payloads before queuing.'),
+                    badge: t('client_landing.stages.s1_badge', null, 'HMAC VERIFIED'),
+                },
+                {
+                    tag: t('client_landing.stages.s2_tag', null, '[STEP 03 // ENCRYPT AT REST]'),
+                    title: t('client_landing.stages.s2_title', null, 'Encrypts payloads and secrets with AES-256-GCM'),
+                    desc: t('client_landing.stages.s2_desc', null, 'Encrypts raw payloads, headers, and signing secrets with AES-256-GCM before database persistence so events survive deploys and outages.'),
+                    badge: t('client_landing.stages.s2_badge', null, 'AES-256-GCM'),
+                },
+                {
+                    tag: t('client_landing.stages.s3_tag', null, '[STEP 04 // EXPONENTIAL RETRY]'),
+                    title: t('client_landing.stages.s3_title', null, 'Retries with exponential backoff and full jitter'),
+                    desc: t('client_landing.stages.s3_desc', null, 'When your origin returns 5xx, 429, or times out, background workers retry with increasing delays and jitter to prevent thundering herds.'),
+                    badge: t('client_landing.stages.s3_badge', null, 'BACKOFF + JITTER'),
+                },
+                {
+                    tag: t('client_landing.stages.s4_tag', null, '[STEP 05 // DLQ & RECOVERY]'),
+                    title: t('client_landing.stages.s4_title', null, 'Isolates failures in the DLQ for one-click replay'),
+                    desc: t('client_landing.stages.s4_desc', null, 'Exhausted retries and 4xx errors move to the dead-letter queue (DLQ). Inspect the response, fix your bug, and replay single events or batches.'),
+                    badge: t('client_landing.stages.s4_badge', null, 'DLQ READY'),
+                }
             ];
 
             const pipeTabs = Array.from(document.querySelectorAll('[data-pipe-stage]'));

@@ -1,0 +1,47 @@
+{
+  "client_landing.sim.header_prefix": "EN-TÊTE DE SÉCURITÉ // {header}",
+  "client_landing.sim.hidden_tag": "[MASQUÉ]",
+  "client_landing.sim.demo_active_badge": "DÉMO // ACTIF ICI",
+  "client_landing.sim.btn_hide_secret": "[MASQUER LE SECRET]",
+  "client_landing.sim.btn_show_secret": "[AFFICHER LE SECRET]",
+  "client_landing.sim.status_503_down": "503 ORIGINE HORS SERVICE",
+  "client_landing.sim.step3_503": "503 Indisponible",
+  "client_landing.sim.step4_backoff_queued": "Backoff en file",
+  "client_landing.sim.log_tag_503": "503 ERR",
+  "client_landing.sim.log_msg_503": "POST /wh/{provider} -> 503 Service Unavailable",
+  "client_landing.sim.status_dlq_buffered": "EN TAMPON DLQ // 503",
+  "client_landing.sim.step4_dlq_buffered": "Mis en tampon DLQ",
+  "client_landing.sim.log_tag_buffered": "EN TAMPON",
+  "client_landing.sim.log_msg_buffered": "Chiffré AES-256-GCM et mis en file dans la DLQ · Prêt à rejouer",
+  "client_landing.sim.log_latency_safe": "sûr",
+  "client_landing.sim.status_replayed_ok": "REJOUÉ // 200 OK",
+  "client_landing.sim.step3_200_ok": "200 OK ({ms})",
+  "client_landing.sim.step4_delivered": "Livré",
+  "client_landing.sim.log_tag_200": "200 OK",
+  "client_landing.sim.log_msg_replayed": "Octets bruts intacts · webhook {provider} rejoué",
+
+  "client_landing.stages.s0_tag": "[ÉTAPE 01 // TAMPON OCTETS BRUTS]",
+  "client_landing.stages.s0_title": "Préserve la charge utile exacte octet par octet",
+  "client_landing.stages.s0_desc": "DeadHook stocke le corps brut de la requête sans resérialiser le JSON, afin que les vérifications de signature HMAC en aval sur votre serveur correspondent toujours.",
+  "client_landing.stages.s0_badge": "202 ACCEPTED",
+
+  "client_landing.stages.s1_tag": "[ÉTAPE 02 // GARDE HMAC & TAILLE]",
+  "client_landing.stages.s1_title": "Vérifie les signatures HMAC des fournisseurs en périphérie",
+  "client_landing.stages.s1_desc": "Vérifie immédiatement les signatures Stripe, Shopify, GitHub et Twilio, et rejette les charges utiles malformées ou > 1 MB avant la mise en file.",
+  "client_landing.stages.s1_badge": "HMAC VÉRIFIÉ",
+
+  "client_landing.stages.s2_tag": "[ÉTAPE 03 // CHIFFREMENT AU REPOS]",
+  "client_landing.stages.s2_title": "Chiffre les charges utiles et secrets avec AES-256-GCM",
+  "client_landing.stages.s2_desc": "Chiffre les charges utiles brutes, en-têtes et secrets de signature avec AES-256-GCM avant persistance en base afin que les événements survivent aux déploiements et pannes.",
+  "client_landing.stages.s2_badge": "AES-256-GCM",
+
+  "client_landing.stages.s3_tag": "[ÉTAPE 04 // REJEU EXPONENTIEL]",
+  "client_landing.stages.s3_title": "Réessaie avec backoff exponentiel et jitter complet",
+  "client_landing.stages.s3_desc": "Lorsque votre origine renvoie 5xx, 429 ou expire, les workers en arrière-plan réessaient avec des délais croissants et du jitter pour éviter les pics simultanés.",
+  "client_landing.stages.s3_badge": "BACKOFF + JITTER",
+
+  "client_landing.stages.s4_tag": "[ÉTAPE 05 // DLQ & RÉCUPÉRATION]",
+  "client_landing.stages.s4_title": "Isole les échecs dans la DLQ pour un rejeu en un clic",
+  "client_landing.stages.s4_desc": "Les tentatives épuisées et erreurs 4xx passent en file de lettres mortes (DLQ). Inspectez la réponse, corrigez votre anomalie et rejouez des événements unitaires ou par lot.",
+  "client_landing.stages.s4_badge": "DLQ PRÊTE"
+}

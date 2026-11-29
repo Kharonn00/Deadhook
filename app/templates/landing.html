@@ -1,27 +1,40 @@
+{% from "_hud_macros.html" import language_switcher with context -%}
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="{{ locale }}" dir="ltr" class="dark" data-locale="{{ locale }}">
 <head>
     {# Public marketing page. It is standalone and does not extend base.html. #}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="view-transition" content="same-origin">
-    <title>DeadHook — Catch, Retry, and Replay Webhooks Safely</title>
-    <meta name="description" content="DeadHook buffers raw webhook payloads, verifies HMAC signatures, encrypts data with AES-256-GCM, and retries failed deliveries with exponential backoff.">
+    <title>{{ t('landing.meta.title') }}</title>
+    <meta name="description" content="{{ t('landing.meta.description') }}">
     <meta name="robots" content="index,follow">
-    <link rel="canonical" href="{{ base_url }}{{ request.url.path }}">
+    <link rel="canonical" href="{{ canonical_url }}">
+    {% if hreflang_alternates %}
+    {% for alt_code, alt_href in hreflang_alternates %}
+    <link rel="alternate" hreflang="{{ alt_code }}" href="{{ alt_href }}">
+    {% endfor %}
+    {% endif %}
     <meta name="theme-color" content="#090A0F">
     <meta name="color-scheme" content="dark">
     <meta property="og:site_name" content="DeadHook">
     <meta property="og:type" content="website">
-    <meta property="og:title" content="DeadHook — Catch, Retry, and Replay Webhooks Safely">
-    <meta property="og:description" content="DeadHook buffers raw webhook payloads, verifies HMAC signatures, encrypts data with AES-256-GCM, and retries failed deliveries with exponential backoff.">
-    <meta property="og:url" content="{{ base_url }}{{ request.url.path }}">
+    <meta property="og:locale" content="{{ og_locale }}">
+    {% for alt_og in og_locale_alternates %}
+    <meta property="og:locale:alternate" content="{{ alt_og }}">
+    {% endfor %}
+    <meta property="og:title" content="{{ t('landing.meta.title') }}">
+    <meta property="og:description" content="{{ t('landing.meta.description') }}">
+    <meta property="og:url" content="{{ canonical_url }}">
     <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{{ t('landing.meta.title') }}">
+    <meta name="twitter:description" content="{{ t('landing.meta.description') }}">
     <meta property="og:image" content="{{ base_url }}/static/og-image.png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="DeadHook: catch, retry, and replay webhooks">
+    <meta property="og:image:alt" content="{{ t('landing.meta.og_image_alt') }}">
     <meta name="twitter:image" content="{{ base_url }}/static/og-image.png">
+    <meta name="twitter:image:alt" content="{{ t('landing.meta.og_image_alt') }}">
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
@@ -29,28 +42,31 @@
     <link rel="preload" href="/static/fonts/jetbrains-mono-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
     <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
+    {# Non-executable JSON config island exposes resolved locale metadata to client scripts. #}
+    <script id="dh-i18n-config" type="application/json">{{ i18n_client_config | tojson }}</script>
     {# Structured data helps search engines describe DeadHook. #}
     <script type="application/ld+json">
 {{ {
   "@context": "https://schema.org",
   "@graph": [
-    {"@type": "Organization", "name": "DeadHook", "url": base_url, "logo": base_url ~ "/static/apple-touch-icon.png"},
-    {"@type": "WebSite", "name": "DeadHook", "url": base_url},
-    {"@type": "SoftwareApplication", "name": "DeadHook", "applicationCategory": "DeveloperApplication", "operatingSystem": "Web",
-     "description": "Webhook buffer, automatic retry proxy, and dead-letter queue."}
+    {"@type": "Organization", "@id": base_url ~ "/#organization", "name": "DeadHook", "url": base_url, "logo": base_url ~ "/static/apple-touch-icon.png"},
+    {"@type": "WebSite", "name": "DeadHook", "url": base_url, "inLanguage": supported_locales | list},
+    {"@type": "WebPage", "url": canonical_url, "inLanguage": locale, "name": t('landing.meta.title')},
+    {"@type": "SoftwareApplication", "name": "DeadHook", "url": canonical_url, "inLanguage": locale, "applicationCategory": "DeveloperApplication", "operatingSystem": "Web",
+     "description": t('landing.meta.jsonld_description')}
   ]
 } | tojson }}
     </script>
 </head>
 <body class="text-slate-100 min-h-[100dvh] flex flex-col antialiased">
     <div class="dh-grid-backdrop" aria-hidden="true"></div>
-    <a href="#main" class="dh-skip">Skip to main content</a>
+    <a href="#main" class="dh-skip">{{ t('nav.skip_to_main') }}</a>
 
     <!-- Top Navigation -->
     <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
             style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-        <div class="max-w-7xl mx-auto h-16 flex items-center justify-between gap-4">
-            <a href="/" class="inline-flex items-center gap-2.5 min-h-[44px]" aria-label="DeadHook home">
+        <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-4">
+            <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
                 <span class="dh-brand-mark" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
@@ -60,18 +76,18 @@
                 <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
             </a>
 
-            <nav aria-label="Primary" class="flex items-center gap-2 sm:gap-4 font-mono text-xs">
-                <a href="#pipeline" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">How It Works</a>
-                <a href="#features" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Features</a>
-                <a href="#pricing" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">Pricing</a>
+            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-wrap justify-end gap-1.5 sm:gap-4 font-mono text-xs">
+                <a href="#pipeline" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.how_it_works') }}</a>
+                <a href="#features" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.features') }}</a>
+                <a href="#pricing" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.pricing') }}</a>
                 {# docs_enabled hides the /docs link when OpenAPI docs are off. #}
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">API Docs ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
-                <a href="/login" class="inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition whitespace-nowrap">Log In</a>
-                <a href="/register" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs">
-                    <span class="hidden sm:inline">Start Free</span>
-                    <span class="sm:hidden">Start Free</span>
+                {{ language_switcher(panel_align='right') }}
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition">{{ t('landing.nav.log_in') }}</a>
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-[11px] sm:text-xs">
+                    {{ t('landing.nav.start_free') }}
                 </a>
             </nav>
         </div>
@@ -85,40 +101,40 @@
                 <div class="lg:col-span-5 space-y-6">
                     <div class="inline-flex items-center gap-2 dh-badge dh-badge--cyan">
                         <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                        <span>WEBHOOK BUFFER &amp; DLQ</span>
+                        <span>{{ t('landing.hero.badge') }}</span>
                     </div>
 
                     <h1 class="font-bold tracking-tight text-white leading-[1.08]" style="font-size: clamp(2rem, 1.4rem + 2.5vw, 3.35rem);">
-                        Never lose a webhook when your server goes down.
+                        {{ t('landing.hero.headline') }}
                     </h1>
 
                     <p class="text-base sm:text-lg text-slate-300 leading-relaxed">
-                        DeadHook buffers raw incoming webhooks, verifies HMAC signatures, and encrypts payloads at rest. If your app returns 5xx or times out, DeadHook retries with exponential backoff and lets you replay failed events from the DLQ.
+                        {{ t('landing.hero.subheadline') }}
                     </p>
 
                     <div class="flex flex-wrap items-center gap-3 pt-1">
-                        <a href="/register" class="dh-btn-primary dh-touch px-5 py-3 text-xs sm:text-sm">
-                            Start Free
+                        <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-5 py-3 text-xs sm:text-sm">
+                            {{ t('landing.hero.cta_primary') }}
                         </a>
                         <a href="#simulator" id="sim-locate-btn" class="dh-btn-ghost dh-touch px-5 py-3 text-xs sm:text-sm">
-                            <span>Try Live Demo</span>
+                            <span>{{ t('landing.hero.cta_demo') }}</span>
                             <span class="dh-locate-arrow dh-locate-arrow--desktop" aria-hidden="true">→</span>
                             <span class="dh-locate-arrow dh-locate-arrow--mobile" aria-hidden="true">↓</span>
                         </a>
                     </div>
 
-                    <dl class="grid grid-cols-3 gap-4 pt-4 border-t border-white/[0.08] font-mono">
+                    <dl class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-white/[0.08] font-mono">
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Ingest Latency</dt>
-                            <dd class="text-lg font-bold text-cyan-300 tabular-nums mt-0.5">&lt;30 ms</dd>
+                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_latency_label') }}</dt>
+                            <dd class="text-base sm:text-lg font-bold text-cyan-300 tabular-nums mt-0.5">{{ t('landing.hero.metric_latency_value', latency=format_ms(30, max_dec=0)) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">Payload Format</dt>
-                            <dd class="text-lg font-bold text-white tabular-nums mt-0.5">Raw Bytes</dd>
+                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_format_label') }}</dt>
+                            <dd class="text-base sm:text-lg font-bold text-white tabular-nums mt-0.5">{{ t('landing.hero.metric_format_value') }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">At-Rest Cipher</dt>
-                            <dd class="text-lg font-bold text-emerald-300 tabular-nums mt-0.5">AES-256-GCM</dd>
+                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_cipher_label') }}</dt>
+                            <dd class="text-base sm:text-lg font-bold text-emerald-300 tabular-nums mt-0.5">{{ t('landing.hero.metric_cipher_value') }}</dd>
                         </div>
                     </dl>
                 </div>
@@ -128,15 +144,15 @@
                     <div class="dh-hud-frame-head flex-wrap">
                         <div class="flex items-center gap-2">
                             <span id="sim-dot" class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                            <span class="dh-hud-frame-title">LIVE INGRESS SIMULATOR</span>
+                            <span class="dh-hud-frame-title">{{ t('landing.sim.title') }}</span>
                         </div>
-                        <span id="sim-status-pill" class="dh-badge dh-badge--emerald">READY</span>
+                        <span id="sim-status-pill" class="dh-badge dh-badge--emerald">{{ t('landing.sim.status_ready') }}</span>
                     </div>
 
                     <div class="p-4 sm:p-5 space-y-4">
                         <!-- Controls -->
                         <div class="flex flex-wrap items-center justify-between gap-2.5">
-                            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Select webhook provider">
+                            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="{{ t('landing.sim.provider_group_aria') }}">
                                 <button type="button" data-sim-provider="stripe" aria-pressed="true" class="dh-btn-ghost dh-btn-micro dh-touch border-cyan-400/50 text-cyan-300">Stripe</button>
                                 <button type="button" data-sim-provider="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
                                 <button type="button" data-sim-provider="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
@@ -144,10 +160,10 @@
                             </div>
                             <div class="flex flex-wrap items-center gap-2">
                                 <button type="button" id="sim-trigger-503" class="dh-btn-amber dh-btn-micro dh-touch">
-                                    Simulate 503 Outage
+                                    {{ t('landing.sim.trigger_503') }}
                                 </button>
                                 <button type="button" id="sim-replay-btn" disabled class="dh-btn-primary dh-btn-micro dh-touch">
-                                    Replay from DLQ
+                                    {{ t('landing.sim.replay_btn') }}
                                 </button>
                             </div>
                         </div>
@@ -168,34 +184,34 @@
 
                         <!-- Live Signal Flow Strip -->
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]" aria-live="polite">
-                            <div id="sim-step-1" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">01 // INGEST</div>
-                                <div class="text-white font-semibold mt-1">202 Accepted</div>
+                            <div id="sim-step-1" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                                <div class="text-slate-400">{{ t('landing.sim.step1_label') }}</div>
+                                <div class="text-white font-semibold mt-1">{{ t('landing.sim.step1_value') }}</div>
                             </div>
-                            <div id="sim-step-2" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">02 // ENCRYPT</div>
-                                <div class="text-white font-semibold mt-1">AES-256-GCM</div>
+                            <div id="sim-step-2" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                                <div class="text-slate-400">{{ t('landing.sim.step2_label') }}</div>
+                                <div class="text-white font-semibold mt-1">{{ t('landing.sim.step2_value') }}</div>
                             </div>
-                            <div id="sim-step-3" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">03 // ORIGIN</div>
-                                <div id="sim-step-3-val" class="text-slate-300 font-semibold mt-1">Idle</div>
+                            <div id="sim-step-3" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                                <div class="text-slate-400">{{ t('landing.sim.step3_label') }}</div>
+                                <div id="sim-step-3-val" class="text-slate-300 font-semibold mt-1">{{ t('landing.sim.step3_idle') }}</div>
                             </div>
-                            <div id="sim-step-4" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F]">
-                                <div class="text-slate-400">04 // STATE</div>
-                                <div id="sim-step-4-val" class="text-emerald-300 font-semibold mt-1">Ready</div>
+                            <div id="sim-step-4" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                                <div class="text-slate-400">{{ t('landing.sim.step4_label') }}</div>
+                                <div id="sim-step-4-val" class="text-emerald-300 font-semibold mt-1">{{ t('landing.sim.step4_ready') }}</div>
                             </div>
                         </div>
 
                         <!-- Raw Headers & JSON Inspector -->
                         <div class="dh-code-viewer">
-                            <div class="dh-code-viewer-head">
-                                <span id="sim-header-label">SECURITY HEADER // Stripe-Signature</span>
-                                <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">[SHOW SECRET]</button>
+                            <div class="dh-code-viewer-head flex-wrap">
+                                <span id="sim-header-label">{{ t('landing.sim.header_label', header='Stripe-Signature') }}</span>
+                                <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">{{ t('landing.sim.show_secret') }}</button>
                             </div>
                             <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-[11px] space-y-1 bg-[#090A0F]/60">
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400" id="sim-sig-key">Stripe-Signature</span>
-                                    <span class="text-slate-300 break-all" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• [HIDDEN]</span>
+                                    <span class="text-slate-300 break-all" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• {{ t('landing.sim.hidden_tag') }}</span>
                                 </div>
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400">X-DeadHook-Event-ID</span>
@@ -206,14 +222,14 @@
                         </div>
 
                         <!-- Live Telemetry Event Log -->
-                        <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="Simulated webhook activity log">
+                        <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="{{ t('landing.sim.log_aria') }}">
                             <div class="dh-sim-log-row">
-                                <span class="text-cyan-300 font-semibold shrink-0">[READY]</span>
-                                <span class="text-slate-300 truncate flex-1">
-                                    <span class="dh-sr-only">Simulator ready. Click Simulate 503 Outage to see DeadHook buffer a failed webhook.</span>
-                                    <span id="sim-initial-log-text" data-sim-log-visual="true" aria-hidden="true">Simulator ready. Click Simulate 503 Outage to see DeadHook buffer a failed webhook.</span>
+                                <span class="text-cyan-300 font-semibold shrink-0">{{ t('landing.sim.log_ready_tag') }}</span>
+                                <span class="text-slate-300 sm:truncate break-words flex-1 min-w-0">
+                                    <span class="dh-sr-only">{{ t('landing.sim.log_initial') }}</span>
+                                    <span id="sim-initial-log-text" data-sim-log-visual="true" aria-hidden="true">{{ t('landing.sim.log_initial') }}</span>
                                 </span>
-                                <span class="text-slate-400 tabular-nums shrink-0">0 ms</span>
+                                <span class="text-slate-400 tabular-nums shrink-0">{{ format_ms(0, max_dec=0) }}</span>
                             </div>
                         </div>
                     </div>
@@ -225,50 +241,50 @@
         <section id="pipeline" class="border-y border-white/[0.08] bg-[#0D1017]/60 py-14 sm:py-20">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="max-w-2xl space-y-2">
-                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">How It Works // 5 Steps</div>
-                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">How DeadHook protects every webhook</h2>
-                    <p class="text-sm sm:text-base text-slate-300">Click each step below to see what DeadHook does with your data.</p>
+                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.pipeline.kicker') }}</div>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.pipeline.heading') }}</h2>
+                    <p class="text-sm sm:text-base text-slate-300">{{ t('landing.pipeline.subheading') }}</p>
                 </div>
 
                 <div class="dh-pipe-rail" aria-hidden="true">
                     <div id="pipe-progress-bar" class="dh-pipe-progress" style="--dh-pipe-ratio: 0.2;"></div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="Pipeline stages">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="{{ t('landing.pipeline.tablist_aria') }}">
                     <button type="button" id="pipe-tab-0" role="tab" aria-selected="true" tabindex="0" data-pipe-stage="0" style="--dh-delay: 0ms;" class="dh-card dh-reveal p-4 text-left border-cyan-400/50 bg-cyan-500/[0.06]">
-                        <div class="font-mono text-[11px] text-cyan-300">01 // INGEST</div>
-                        <div class="font-semibold text-white mt-1">Buffer Raw Bytes</div>
-                        <div class="text-xs text-slate-400 mt-1">Stripe, Shopify, GitHub, Twilio, Custom</div>
+                        <div class="font-mono text-[11px] text-cyan-300">{{ t('landing.pipeline.step1_tag') }}</div>
+                        <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step1_title') }}</div>
+                        <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step1_sub') }}</div>
                     </button>
                     <button type="button" id="pipe-tab-1" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="1" style="--dh-delay: 60ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">02 // VERIFY</div>
-                        <div class="font-semibold text-white mt-1">HMAC &amp; Size Guard</div>
-                        <div class="text-xs text-slate-400 mt-1">Signature check + 1 MB cap</div>
+                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step2_tag') }}</div>
+                        <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step2_title') }}</div>
+                        <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step2_sub', size=format_bytes(1, 'MB', max_dec=0)) }}</div>
                     </button>
                     <button type="button" id="pipe-tab-2" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="2" style="--dh-delay: 120ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">03 // ENCRYPT</div>
-                        <div class="font-semibold text-white mt-1">Encrypt at Rest</div>
-                        <div class="text-xs text-slate-400 mt-1">Raw BLOB + AES-256-GCM</div>
+                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step3_tag') }}</div>
+                        <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step3_title') }}</div>
+                        <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step3_sub') }}</div>
                     </button>
                     <button type="button" id="pipe-tab-3" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="3" style="--dh-delay: 180ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">04 // BACKOFF</div>
-                        <div class="font-semibold text-white mt-1">Exponential Retry</div>
-                        <div class="text-xs text-slate-400 mt-1">Backoff + full jitter</div>
+                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step4_tag') }}</div>
+                        <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step4_title') }}</div>
+                        <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step4_sub') }}</div>
                     </button>
                     <button type="button" id="pipe-tab-4" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="4" style="--dh-delay: 240ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">05 // REPLAY</div>
-                        <div class="font-semibold text-white mt-1">DLQ &amp; Recovery</div>
-                        <div class="text-xs text-slate-400 mt-1">Circuit breaker + 1-click replay</div>
+                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step5_tag') }}</div>
+                        <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step5_title') }}</div>
+                        <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step5_sub') }}</div>
                     </button>
                 </div>
 
                 <div id="pipe-detail" role="tabpanel" tabindex="0" aria-labelledby="pipe-tab-0" class="dh-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div class="space-y-1.5">
-                        <div id="pipe-detail-tag" class="font-mono text-xs text-cyan-300">[STEP 01 // BUFFER RAW BYTES]</div>
-                        <h3 id="pipe-detail-title" class="text-lg font-bold text-white">Preserves the exact byte-for-byte payload</h3>
-                        <p id="pipe-detail-desc" class="text-sm text-slate-300 max-w-3xl">DeadHook stores the raw request body without re-serializing JSON, so downstream HMAC signature checks on your server always match.</p>
+                        <div id="pipe-detail-tag" class="font-mono text-xs text-cyan-300">{{ t('landing.pipeline.detail_tag') }}</div>
+                        <h3 id="pipe-detail-title" class="text-lg font-bold text-white">{{ t('landing.pipeline.detail_title') }}</h3>
+                        <p id="pipe-detail-desc" class="text-sm text-slate-300 max-w-3xl">{{ t('landing.pipeline.detail_desc') }}</p>
                     </div>
-                    <span id="pipe-detail-badge" class="dh-badge dh-badge--cyan shrink-0">202 ACCEPTED</span>
+                    <span id="pipe-detail-badge" class="dh-badge dh-badge--cyan shrink-0">{{ t('landing.pipeline.detail_badge') }}</span>
                 </div>
             </div>
         </section>
@@ -276,45 +292,45 @@
         <!-- Bento Feature & Trust Grid -->
         <section id="features" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-8">
             <div class="max-w-2xl space-y-2">
-                <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Features // Built for Safety</div>
-                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Tools that keep your webhooks safe</h2>
+                <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.features.kicker') }}</div>
+                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.features.heading') }}</h2>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--cyan">HMAC VERIFICATION</span>
-                    <h3 class="text-lg font-bold text-white">Verify signatures at the edge</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Validates HMAC signatures from Stripe, Shopify, GitHub, and Twilio. Drops forged requests before they hit your origin server.</p>
+                    <span class="dh-badge dh-badge--cyan">{{ t('landing.features.hmac_badge') }}</span>
+                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.hmac_title') }}</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.hmac_desc') }}</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--violet">SCHEMA DRIFT</span>
-                    <h3 class="text-lg font-bold text-white">Detect payload schema drift</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Tracks JSON and form field paths and types without storing private values. Alerts you when a provider adds, removes, or changes a field type.</p>
+                    <span class="dh-badge dh-badge--violet">{{ t('landing.features.drift_badge') }}</span>
+                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.drift_title') }}</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.drift_desc') }}</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--emerald">IDEMPOTENCY</span>
-                    <h3 class="text-lg font-bold text-white">Deduplicate &amp; batch replay</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Deduplicates repeat webhooks by header, JSON path, or SHA-256 body hash. Replay single DLQ events or batches up to 1,000 safely.</p>
+                    <span class="dh-badge dh-badge--emerald">{{ t('landing.features.dedup_badge') }}</span>
+                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.dedup_title') }}</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.dedup_desc', max_batch=format_number(1000)) }}</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--amber">CIRCUIT BREAKER</span>
-                    <h3 class="text-lg font-bold text-white">Protect degraded origins</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Trips an automatic circuit breaker after repeated failures, then sends a half-open probe after cooldown so your origin can recover.</p>
+                    <span class="dh-badge dh-badge--amber">{{ t('landing.features.cb_badge') }}</span>
+                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.cb_title') }}</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.cb_desc') }}</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--crimson">SSRF &amp; mTLS</span>
-                    <h3 class="text-lg font-bold text-white">Hardened egress delivery</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Pins DNS and blocks private/metadata CIDRs (SSRF protection). Supports encrypted egress proxies and mutual TLS (mTLS) client certificates.</p>
+                    <span class="dh-badge dh-badge--crimson">{{ t('landing.features.egress_badge') }}</span>
+                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.egress_title') }}</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.egress_desc') }}</p>
                 </article>
 
                 <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--muted">CLI TUNNEL</span>
-                    <h3 class="text-lg font-bold text-white">Forward webhooks to localhost</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">Stream live webhooks directly to <code class="font-mono text-cyan-300">localhost:3000</code> via WebSocket tunnel with <code class="font-mono text-cyan-300">deadhook listen</code> and <code class="font-mono text-cyan-300">deadhook tail</code>.</p>
+                    <span class="dh-badge dh-badge--muted">{{ t('landing.features.cli_badge') }}</span>
+                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.cli_title') }}</h3>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.cli_desc_before_host') }} <code class="font-mono text-cyan-300">localhost:3000</code> {{ t('landing.features.cli_desc_before_listen') }} <code class="font-mono text-cyan-300">deadhook listen</code> {{ t('landing.features.cli_desc_between_cmds') }} <code class="font-mono text-cyan-300">deadhook tail</code>{{ t('landing.features.cli_desc_after_tail') }}</p>
                 </article>
             </div>
         </section>
@@ -323,43 +339,43 @@
         <section id="pricing" class="border-t border-white/[0.08] bg-[#0D1017]/60 py-14 sm:py-20">
             <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="text-center space-y-2">
-                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">Pricing // Simple Plans</div>
-                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Start free. Upgrade when you grow.</h2>
+                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.pricing.kicker') }}</div>
+                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.pricing.heading') }}</h2>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div class="dh-card dh-reveal p-6 sm:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
                         <div class="space-y-3">
-                            <span class="dh-badge dh-badge--muted">FREE // STARTER</span>
+                            <span class="dh-badge dh-badge--muted">{{ t('landing.pricing.free_badge') }}</span>
                             <div class="flex items-baseline gap-1">
-                                <span class="text-4xl font-bold text-white tabular-nums">$0</span>
-                                <span class="font-mono text-xs text-slate-400">/ month</span>
+                                <span class="text-4xl font-bold text-white tabular-nums">{{ format_currency(0) }}</span>
+                                <span class="font-mono text-xs text-slate-400">{{ t('landing.pricing.per_month') }}</span>
                             </div>
-                            <p class="text-sm text-slate-300">Includes HMAC verification, AES-256-GCM storage, and one-click DLQ replay for small apps and test projects.</p>
+                            <p class="text-sm text-slate-300">{{ t('landing.pricing.free_desc') }}</p>
                             <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
-                                <li>• {{ "{:,}".format(free_daily_quota | default(1000)) }} webhooks/day · {{ (free_delivered_days | default(1)) * 24 }}h delivered · {{ free_dlq_days | default(7) }}d DLQ retention</li>
-                                <li>• Up to 3 active endpoints (10 total) · 1 active fan-out target (3 total)</li>
-                                <li>• Provider HMAC verification + CLI tunnel + masked secrets</li>
+                                <li>• {{ t('landing.pricing.free_bullet_quota', quota=format_number(free_daily_quota | default(1000)), delivered_hours=(free_delivered_days | default(1)) * 24, dlq_days=free_dlq_days | default(7)) }}</li>
+                                <li>• {{ t('landing.pricing.free_bullet_limits') }}</li>
+                                <li>• {{ t('landing.pricing.free_bullet_security') }}</li>
                             </ul>
                         </div>
-                        <a href="/register" class="dh-btn-ghost dh-touch w-full">Create Free Account</a>
+                        <a href="{{ locale_url('/register') }}" class="dh-btn-ghost dh-touch w-full">{{ t('landing.pricing.free_cta') }}</a>
                     </div>
 
                     <div class="dh-card dh-reveal p-6 sm:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
                         <div class="space-y-3">
-                            <span class="dh-badge dh-badge--cyan">PRO // LIVE APPS</span>
+                            <span class="dh-badge dh-badge--cyan">{{ t('landing.pricing.pro_badge') }}</span>
                             <div class="flex items-baseline gap-1">
-                                <span class="text-4xl font-bold text-white tabular-nums">$19</span>
-                                <span class="font-mono text-xs text-slate-400">/ month</span>
+                                <span class="text-4xl font-bold text-white tabular-nums">{{ format_currency(19) }}</span>
+                                <span class="font-mono text-xs text-slate-400">{{ t('landing.pricing.per_month') }}</span>
                             </div>
-                            <p class="text-sm text-slate-300">Extended retention, up to 10 active fan-out targets, payload transforms, and egress proxy or mTLS support.</p>
+                            <p class="text-sm text-slate-300">{{ t('landing.pricing.pro_desc') }}</p>
                             <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
-                                <li>• {{ "{:,}".format(pro_daily_quota | default(50000)) }} webhooks/day · {{ pro_delivered_days | default(14) }}d delivered · {{ pro_dlq_days | default(90) }}d DLQ retention</li>
-                                <li>• Unlimited endpoints · Up to 10 active fan-out targets + JSON transforms</li>
-                                <li>• Schema drift alerts + egress proxy &amp; mTLS</li>
+                                <li>• {{ t('landing.pricing.pro_bullet_quota', quota=format_number(pro_daily_quota | default(50000)), delivered_days=pro_delivered_days | default(14), dlq_days=pro_dlq_days | default(90)) }}</li>
+                                <li>• {{ t('landing.pricing.pro_bullet_limits') }}</li>
+                                <li>• {{ t('landing.pricing.pro_bullet_security') }}</li>
                             </ul>
                         </div>
-                        <a href="/register" class="dh-btn-primary dh-touch w-full">Start Pro Plan</a>
+                        <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch w-full">{{ t('landing.pricing.pro_cta') }}</a>
                     </div>
                 </div>
             </div>
@@ -369,20 +385,32 @@
     <footer class="relative z-10 border-t border-white/[0.08] py-6 px-4 sm:px-6 lg:px-8 font-mono text-xs text-slate-400 bg-[#090A0F]"
             style="padding-bottom: max(1.5rem, env(safe-area-inset-bottom, 0px));">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-            <span>DEADHOOK // WEBHOOK BUFFER, RETRY PROXY &amp; DLQ</span>
-            <div class="flex items-center gap-4">
-                <a href="/privacy" class="hover:text-cyan-300 transition">Privacy</a>
-                <a href="/terms" class="hover:text-cyan-300 transition">Terms</a>
-                <a href="/login" class="hover:text-cyan-300 transition">Log in</a>
+            <span>{{ t('landing.footer.tagline') }}</span>
+            <div class="flex flex-wrap items-center justify-center gap-4">
+                <a href="{{ locale_url('/privacy') }}" class="hover:text-cyan-300 transition">{{ t('footer.privacy') }}</a>
+                <a href="{{ locale_url('/terms') }}" class="hover:text-cyan-300 transition">{{ t('footer.terms') }}</a>
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hover:text-cyan-300 transition">{{ t('landing.footer.log_in') }}</a>
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">API Docs ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
+                {% endif %}
+                {% if locale_switch_urls %}
+                <span class="text-slate-600" aria-hidden="true">|</span>
+                <nav aria-label="{{ t('lang.menu_label') }}" class="inline-flex items-center gap-2">
+                    {% for code in supported_locales %}
+                    {% if code in locale_switch_urls %}
+                    <a href="{{ locale_switch_urls[code] }}" hreflang="{{ code }}" lang="{{ code }}" data-locale-switch="{{ code }}" class="transition {% if code == locale %}text-cyan-300 font-semibold{% else %}hover:text-cyan-300{% endif %}"{% if code == locale %} aria-current="true"{% endif %}>{{ code | upper }}</a>
+                    {% endif %}
+                    {% endfor %}
+                </nav>
                 {% endif %}
             </div>
         </div>
     </footer>
 
+    {# Load compiled client translations before core and page scripts. #}
+    <script src="{{ i18n_bundle_url }}"></script>
+    <script src="{{ static_url('js/app-i18n.js') }}"></script>
     <script src="{{ static_url('js/app-core.js') }}"></script>
-{# Page logic lives in app/static/js/page-landing.js; src scripts need no CSP nonce. #}
     <script src="{{ static_url('js/page-landing.js') }}"></script>
 </body>
 </html>

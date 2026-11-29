@@ -7,8 +7,11 @@ import mimetypes
 import os
 import secrets
 from contextlib import asynccontextmanager
-from urllib.parse import urlparse
-from fastapi import FastAPI
+from http.cookies import SimpleCookie
+from urllib.parse import parse_qs, urlparse
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -16,12 +19,28 @@ from starlette.datastructures import MutableHeaders
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import text
 
 from app.config import settings
 import app.database as db_module
 from app.database import init_db
+from app.services.i18n import (
+    DEFAULT_LOCALE,
+    LOCALE_COOKIE_NAME,
+    LocalizedHTTPException,
+    NON_DEFAULT_LOCALES,
+    TIER1_PUBLIC_PATHS,
+    has_plural_key,
+    has_translation_key,
+    is_supported_locale,
+    parse_accept_language,
+    resolve_error_detail,
+    t,
+    tn,
+    validate_locale,
+)
 from app.services.partition import ensure_monthly_partitions
 from app.services.redis_client import init_redis_client, close_redis_client
 from app.services.auth import is_allowed_host, shutdown_scrypt_executor
@@ -218,13 +237,18 @@ class RequestBodyLimitMiddleware:
                 has_body_header = True
                 try:
                     if int(value) > self.max_body_bytes:
+                        req_locale = scope.get("state", {}).get(
+                            "locale", DEFAULT_LOCALE
+                        )
                         response = JSONResponse(
                             status_code=413,
                             content={
-                                "detail": (
-                                    "Request body exceeds maximum allowed "
-                                    f"size of {self.max_body_bytes} bytes."
+                                "detail": t(
+                                    req_locale,
+                                    "errors.api.body_too_large",
+                                    max_bytes=self.max_body_bytes,
                                 ),
+                                "error_code": "errors.api.body_too_large",
                             },
                         )
                         await response(scope, receive, send)
@@ -262,22 +286,131 @@ class RequestBodyLimitMiddleware:
             await self.app(scope, metered_receive, tracked_send)
         except _BodyTooLargeException:
             if not response_started:
+                req_locale = scope.get("state", {}).get("locale", DEFAULT_LOCALE)
                 response = JSONResponse(
                     status_code=413,
                     content={
-                        "detail": (
-                            "Request body exceeds maximum allowed "
-                            f"size of {self.max_body_bytes} bytes."
+                        "detail": t(
+                            req_locale,
+                            "errors.api.body_too_large",
+                            max_bytes=self.max_body_bytes,
                         ),
+                        "error_code": "errors.api.body_too_large",
                     },
                 )
                 await response(scope, receive, send)
+
+
+_LOCALE_SKIP_PREFIXES = ("/wh/", "/static/", "/i18n/")
+_LOCALE_SKIP_EXACT = frozenset(
+    {
+        "/healthz",
+        "/readyz",
+        "/metrics",
+        "/favicon.ico",
+        "/robots.txt",
+        "/sitemap.xml",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+    }
+)
+_TIER1_SUBPATHS = frozenset({"/landing", "/privacy", "/terms", "/register", "/signup"})
+_QUERY_LANG_PATHS = frozenset(
+    {"/login", "/auth/verify-email", "/auth/reset-password"}
+)
+
+
+def _match_tier1_path_locale(path: str) -> str | None:
+    """Return the path-locked locale for a Tier 1 public route, or None."""
+    if path in TIER1_PUBLIC_PATHS:
+        return DEFAULT_LOCALE
+    for loc in NON_DEFAULT_LOCALES:
+        prefix = f"/{loc}"
+        if path == prefix or path == f"{prefix}/":
+            return loc
+        if path.startswith(f"{prefix}/"):
+            rest = path[len(prefix) :].rstrip("/")
+            if rest in _TIER1_SUBPATHS:
+                return loc
+    return None
+
+
+def _extract_cookie_locale(scope: Scope) -> str | None:
+    """Read and validate the locale cookie from raw ASGI headers."""
+    for key, value in scope.get("headers", []):
+        if key.lower() != b"cookie":
+            continue
+        jar = SimpleCookie()
+        try:
+            jar.load(value.decode("latin-1"))
+        except Exception:
+            continue
+        morsel = jar.get(LOCALE_COOKIE_NAME)
+        if morsel is not None and is_supported_locale(morsel.value):
+            return validate_locale(morsel.value)
+    return None
+
+
+def _extract_accept_language_locale(scope: Scope) -> str | None:
+    """Negotiate a supported locale from the ASGI Accept-Language header."""
+    for key, value in scope.get("headers", []):
+        if key.lower() == b"accept-language":
+            return parse_accept_language(value.decode("latin-1"))
+    return None
+
+
+class LocaleMiddleware:
+    """Resolve `request.state.locale` once per HTTP request.
+
+    Tier 1 public routes lock locale strictly to the URL path so shared caches
+    cannot mix languages. Tier 2 and API routes use query, cookie, and
+    Accept-Language negotiation.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        locale = DEFAULT_LOCALE
+
+        if not (
+            path.startswith(_LOCALE_SKIP_PREFIXES) or path in _LOCALE_SKIP_EXACT
+        ):
+            tier1_locale = _match_tier1_path_locale(path)
+            if tier1_locale is not None:
+                locale = tier1_locale
+            else:
+                resolved: str | None = None
+                if path in _QUERY_LANG_PATHS:
+                    qs = scope.get("query_string", b"").decode("latin-1")
+                    if qs:
+                        lang_vals = parse_qs(qs, keep_blank_values=False).get("lang")
+                        if lang_vals and is_supported_locale(lang_vals[0]):
+                            resolved = validate_locale(lang_vals[0])
+                if resolved is None:
+                    resolved = _extract_cookie_locale(scope)
+                if resolved is None:
+                    resolved = _extract_accept_language_locale(scope)
+                locale = resolved or DEFAULT_LOCALE
+
+        scope.setdefault("state", {})["locale"] = locale
+        await self.app(scope, receive, send)
 
 
 app.add_middleware(
     RequestBodyLimitMiddleware,
     max_body_bytes=settings.MAX_BODY_BYTES,
 )
+
+# Register LocaleMiddleware outside RequestBodyLimitMiddleware so 413 responses
+# read the resolved locale before entering route handlers.
+app.add_middleware(LocaleMiddleware)
 
 app.add_middleware(
     CORSMiddleware,
@@ -365,10 +498,17 @@ def _ws_connect_sources() -> str:
     return _ws_connect_sources_cached(settings.BASE_URL, bool(settings.DEBUG))
 
 
-_NON_HTML_PREFIXES = ("/wh/", "/api/", "/static/")
+_NON_HTML_PREFIXES = ("/wh/", "/api/", "/static/", "/i18n/")
 _NON_HTML_EXACT = ("/metrics", "/favicon.ico", "/robots.txt", "/sitemap.xml")
 _PROBE_PATHS = ("/healthz", "/readyz")
-_NO_STORE_HTML_PREFIXES = ("/dashboard", "/endpoints-ui", "/events/", "/guide", "/auth/")
+_NO_STORE_HTML_PREFIXES = (
+    "/dashboard",
+    "/endpoints-ui",
+    "/events/",
+    "/guide",
+    "/auth/",
+    "/login",
+)
 _DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
 _COMPACT_API_CSP = "default-src 'none'; frame-ancestors 'none';"
 _PERMISSIONS_POLICY = "camera=(), microphone=(), geolocation=(), payment=()"
@@ -455,6 +595,8 @@ class SecurityHeadersMiddleware:
                         "form-action 'self'; "
                         "frame-ancestors 'none';"
                     )
+                    req_locale = scope.get("state", {}).get("locale", DEFAULT_LOCALE)
+                    headers.setdefault("Content-Language", req_locale)
 
                 if not settings.DEBUG:
                     headers["Strict-Transport-Security"] = (
@@ -519,6 +661,79 @@ app.include_router(api.router)
 app.include_router(dashboard.router)
 app.include_router(metrics.router)
 app.include_router(tunnel.router)
+
+
+def _translate_validation_error(err: dict[str, Any], locale: str) -> dict[str, Any]:
+    """Translate a single Pydantic v2 validation error entry for non-English locales."""
+    err_type = str(err.get("type") or "")
+    if not err_type:
+        return err
+
+    key = f"errors.validation.{err_type}"
+    ctx = err.get("ctx") if isinstance(err.get("ctx"), dict) else {}
+    translated: str | None = None
+
+    if err_type == "string_too_short" and "min_length" in ctx and has_plural_key(
+        locale, key
+    ):
+        translated = tn(locale, key, ctx["min_length"], **ctx)
+    elif err_type == "string_too_long" and "max_length" in ctx and has_plural_key(
+        locale, key
+    ):
+        translated = tn(locale, key, ctx["max_length"], **ctx)
+    elif "count" in ctx and has_plural_key(locale, key):
+        rest = {k: v for k, v in ctx.items() if k != "count"}
+        translated = tn(locale, key, ctx["count"], **rest)
+    elif has_translation_key(locale, key):
+        translated = t(locale, key, **ctx)
+
+    if translated is None:
+        return err
+
+    updated = dict(err)
+    updated["msg"] = translated
+    return updated
+
+
+@app.exception_handler(LocalizedHTTPException)
+async def localized_http_exception_handler(
+    request: Request,
+    exc: LocalizedHTTPException,
+) -> JSONResponse:
+    """Resolve `LocalizedHTTPException` into a localized JSON error response."""
+    locale = getattr(request.state, "locale", DEFAULT_LOCALE)
+    detail = resolve_error_detail(
+        locale,
+        exc.error_code,
+        exc.error_params,
+        fallback=exc.detail if isinstance(exc.detail, str) else None,
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "detail": detail,
+            "error_code": exc.error_code,
+            "error_params": jsonable_encoder(exc.error_params),
+        },
+        headers=exc.headers,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Translate 422 validation errors for non-English locales.
+
+    English requests return FastAPI's exact default 422 structure untouched.
+    """
+    raw_errors = jsonable_encoder(exc.errors())
+    locale = getattr(request.state, "locale", DEFAULT_LOCALE)
+    if locale == DEFAULT_LOCALE:
+        return JSONResponse(status_code=422, content={"detail": raw_errors})
+    translated = [_translate_validation_error(err, locale) for err in raw_errors]
+    return JSONResponse(status_code=422, content={"detail": translated})
 
 
 @app.get("/healthz", tags=["System"])

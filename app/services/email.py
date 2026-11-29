@@ -16,6 +16,7 @@ import httpx
 
 from app.config import settings
 from app.services.http_pool import get_saas_http_client
+from app.services.i18n import DEFAULT_LOCALE, t, tn, validate_locale
 
 logger = logging.getLogger("deadhook.email")
 
@@ -128,22 +129,33 @@ def _support_reply_to() -> Optional[str]:
     return raw or None
 
 
-def _render_email_shell(*, heading: str, body_html: str) -> str:
-    """Render a minimal HTML shell with escaped brand and support copy.
+def _render_email_shell(
+    *,
+    heading: str,
+    body_html: str,
+    locale: str = DEFAULT_LOCALE,
+) -> str:
+    """Render a minimal HTML shell with escaped brand, heading, and support copy.
 
-    html.escape treats settings values as data, so a value cannot inject
-    markup into the message body.
+    html.escape treats settings and catalog strings as data, so a value cannot
+    inject markup into the message body.
     """
+    loc = validate_locale(locale)
     brand = html.escape(settings.APP_NAME, quote=True)
     safe_heading = html.escape(heading, quote=True)
     support = _support_reply_to()
     support_line = ""
     if support:
-        safe_support = html.escape(support, quote=True)
-        support_line = f"<p style=\"color:#64748b;font-size:12px;\">Need help? Contact {safe_support}.</p>"
+        safe_support_copy = html.escape(
+            t(loc, "emails.shell.support_html", support=support),
+            quote=True,
+        )
+        support_line = (
+            f"<p style=\"color:#64748b;font-size:12px;\">{safe_support_copy}</p>"
+        )
 
     return (
-        "<!DOCTYPE html><html><body style=\"background:#090A0F;color:#F1F5F9;"
+        f"<!DOCTYPE html><html lang=\"{loc}\"><body style=\"background:#090A0F;color:#F1F5F9;"
         "font-family:Arial,sans-serif;padding:24px;\">"
         "<div style=\"max-width:520px;margin:0 auto;background:#131722;"
         "border:1px solid #1E293B;border-radius:8px;padding:24px;\">"
@@ -155,123 +167,179 @@ def _render_email_shell(*, heading: str, body_html: str) -> str:
     )
 
 
-async def send_otp_email(to_email: str, code: str, ttl_minutes: int = 5) -> None:
-    """Send a single-use 6-digit login PIN email.
+async def send_otp_email(
+    to_email: str,
+    code: str,
+    ttl_minutes: int = 5,
+    *,
+    locale: str = DEFAULT_LOCALE,
+) -> None:
+    """Send a single-use 6-digit login PIN email in the requested locale.
 
     The PIN travels as plain text inside the message. TLS on the Resend HTTPS
     call is the only protection, so the TTL must stay short.
     """
+    loc = validate_locale(locale)
     brand = settings.APP_NAME
     safe_code = html.escape(code, quote=True)
     support = _support_reply_to()
+    duration = tn(loc, "emails.ttl_minutes", ttl_minutes)
 
     text_lines = [
-        f"Your {brand} login PIN is: {code}",
+        t(loc, "emails.otp.text_intro", brand=brand, code=code),
         "",
-        f"This code expires in {ttl_minutes} minutes and can be used one time.",
-        "If you did not ask for this code, ignore this email.",
+        t(loc, "emails.otp.text_expires", duration=duration),
+        t(loc, "emails.otp.text_ignore"),
     ]
     if support:
-        text_lines.extend(["", f"Support: {support}"])
+        text_lines.extend(["", t(loc, "emails.shell.support_text", support=support)])
+
+    html_intro = html.escape(
+        t(loc, "emails.otp.html_intro", brand=brand),
+        quote=True,
+    )
+    html_expires = html.escape(
+        t(loc, "emails.otp.html_expires", duration=duration),
+        quote=True,
+    )
+    html_ignore = html.escape(t(loc, "emails.otp.html_ignore"), quote=True)
 
     body_html = (
-        f"<p>Use this single-use PIN to sign in to {html.escape(brand, quote=True)}:</p>"
+        f"<p>{html_intro}</p>"
         "<div style=\"font-family:monospace;font-size:28px;font-weight:700;"
         "letter-spacing:6px;padding:12px 16px;background:#090A0F;"
         f"border:1px solid #22D3EE;border-radius:6px;display:inline-block;\">{safe_code}</div>"
-        f"<p style=\"margin-top:16px;\">This code expires in {ttl_minutes} minutes.</p>"
-        "<p style=\"color:#94A3B8;font-size:13px;\">If you did not request this PIN, ignore this message.</p>"
+        f"<p style=\"margin-top:16px;\">{html_expires}</p>"
+        f"<p style=\"color:#94A3B8;font-size:13px;\">{html_ignore}</p>"
     )
 
     await send_email(
         EmailMessage(
             to=to_email,
-            subject=f"Your {brand} sign-in PIN",
+            subject=t(loc, "emails.otp.subject", brand=brand),
             text_body="\n".join(text_lines),
             html_body=_render_email_shell(
-                heading="Your single-use sign-in PIN",
+                heading=t(loc, "emails.otp.heading"),
                 body_html=body_html,
+                locale=loc,
             ),
             reply_to=support,
         )
     )
 
 
-async def send_verification_email(to_email: str, verify_url: str, ttl_hours: int = 24) -> None:
-    """Send an account email verification link."""
+async def send_verification_email(
+    to_email: str,
+    verify_url: str,
+    ttl_hours: int = 24,
+    *,
+    locale: str = DEFAULT_LOCALE,
+) -> None:
+    """Send an account email verification link in the requested locale."""
+    loc = validate_locale(locale)
     brand = settings.APP_NAME
-    safe_brand = html.escape(brand, quote=True)
     safe_url = html.escape(verify_url, quote=True)
     support = _support_reply_to()
+    duration = tn(loc, "emails.ttl_hours", ttl_hours)
 
     text_lines = [
-        f"Verify your email address for {brand}:",
+        t(loc, "emails.verify.text_intro", brand=brand),
         verify_url,
         "",
-        f"This link expires in {ttl_hours} hours.",
-        "If you did not create this account, ignore this email.",
+        t(loc, "emails.verify.text_expires", duration=duration),
+        t(loc, "emails.verify.text_ignore"),
     ]
     if support:
-        text_lines.extend(["", f"Support: {support}"])
+        text_lines.extend(["", t(loc, "emails.shell.support_text", support=support)])
+
+    html_intro = html.escape(
+        t(loc, "emails.verify.html_intro", brand=brand),
+        quote=True,
+    )
+    html_cta = html.escape(t(loc, "emails.verify.cta"), quote=True)
+    html_expires = html.escape(
+        t(loc, "emails.verify.html_expires", duration=duration),
+        quote=True,
+    )
 
     body_html = (
-        f"<p>Confirm your email address for your {safe_brand} account.</p>"
+        f"<p>{html_intro}</p>"
         f"<p><a href=\"{safe_url}\" style=\"display:inline-block;padding:10px 18px;"
         "background:#22D3EE;color:#05080D;text-decoration:none;font-weight:700;"
-        "border-radius:6px;\">Verify Email Address</a></p>"
+        f"border-radius:6px;\">{html_cta}</a></p>"
         f"<p style=\"font-size:12px;color:#94A3B8;word-break:break-all;\">{safe_url}</p>"
-        f"<p>This link expires in {ttl_hours} hours.</p>"
+        f"<p>{html_expires}</p>"
     )
 
     await send_email(
         EmailMessage(
             to=to_email,
-            subject=f"Verify your {brand} email address",
+            subject=t(loc, "emails.verify.subject", brand=brand),
             text_body="\n".join(text_lines),
             html_body=_render_email_shell(
-                heading="Verify your email address",
+                heading=t(loc, "emails.verify.heading"),
                 body_html=body_html,
+                locale=loc,
             ),
             reply_to=support,
         )
     )
 
 
-async def send_password_reset_email(to_email: str, reset_url: str, ttl_minutes: int = 30) -> None:
-    """Send a password reset confirmation link."""
+async def send_password_reset_email(
+    to_email: str,
+    reset_url: str,
+    ttl_minutes: int = 30,
+    *,
+    locale: str = DEFAULT_LOCALE,
+) -> None:
+    """Send a password reset confirmation link in the requested locale."""
+    loc = validate_locale(locale)
     brand = settings.APP_NAME
-    safe_brand = html.escape(brand, quote=True)
     safe_url = html.escape(reset_url, quote=True)
     support = _support_reply_to()
+    duration = tn(loc, "emails.ttl_minutes", ttl_minutes)
 
     text_lines = [
-        f"Reset your {brand} password using this link:",
+        t(loc, "emails.reset.text_intro", brand=brand),
         reset_url,
         "",
-        f"This link expires in {ttl_minutes} minutes and works one time.",
-        "If you did not request a password reset, ignore this email.",
+        t(loc, "emails.reset.text_expires", duration=duration),
+        t(loc, "emails.reset.text_ignore"),
     ]
     if support:
-        text_lines.extend(["", f"Support: {support}"])
+        text_lines.extend(["", t(loc, "emails.shell.support_text", support=support)])
+
+    html_intro = html.escape(
+        t(loc, "emails.reset.html_intro", brand=brand),
+        quote=True,
+    )
+    html_cta = html.escape(t(loc, "emails.reset.cta"), quote=True)
+    html_expires = html.escape(
+        t(loc, "emails.reset.html_expires", duration=duration),
+        quote=True,
+    )
+    html_ignore = html.escape(t(loc, "emails.reset.html_ignore"), quote=True)
 
     body_html = (
-        f"<p>We received a request to reset the password for your {safe_brand} account.</p>"
+        f"<p>{html_intro}</p>"
         f"<p><a href=\"{safe_url}\" style=\"display:inline-block;padding:10px 18px;"
         "background:#22D3EE;color:#05080D;text-decoration:none;font-weight:700;"
-        "border-radius:6px;\">Reset Password</a></p>"
+        f"border-radius:6px;\">{html_cta}</a></p>"
         f"<p style=\"font-size:12px;color:#94A3B8;word-break:break-all;\">{safe_url}</p>"
-        f"<p>This link expires in {ttl_minutes} minutes and works one time.</p>"
-        "<p style=\"color:#94A3B8;font-size:13px;\">If you did not ask for this reset, ignore this email.</p>"
+        f"<p>{html_expires}</p>"
+        f"<p style=\"color:#94A3B8;font-size:13px;\">{html_ignore}</p>"
     )
 
     await send_email(
         EmailMessage(
             to=to_email,
-            subject=f"Reset your {brand} password",
+            subject=t(loc, "emails.reset.subject", brand=brand),
             text_body="\n".join(text_lines),
             html_body=_render_email_shell(
-                heading="Reset your password",
+                heading=t(loc, "emails.reset.heading"),
                 body_html=body_html,
+                locale=loc,
             ),
             reply_to=support,
         )

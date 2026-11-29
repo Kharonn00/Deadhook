@@ -2,6 +2,26 @@
 // Function declarations stay at the top level. Inline handlers can then call them.
 // The file loads after app-core.js and uses its helpers for toasts, errors, and dialogs.
 
+function _dashT(key, vars, fallback) {
+    if (typeof window.dhT === 'function') {
+        return window.dhT(key, vars, fallback);
+    }
+    if (typeof fallback !== 'string') return String(key || '');
+    if (!vars || typeof vars !== 'object') return fallback;
+    return fallback.replace(/\{([a-zA-Z0-9_]+)\}/g, (m, k) => (
+        Object.prototype.hasOwnProperty.call(vars, k) && vars[k] !== undefined && vars[k] !== null
+            ? String(vars[k])
+            : m
+    ));
+}
+
+function _dashHomeUrl() {
+    if (window.DeadHookI18n && typeof window.DeadHookI18n.getLocaleHomeUrl === 'function') {
+        return window.DeadHookI18n.getLocaleHomeUrl();
+    }
+    return '/';
+}
+
 function triggerRowReplayFeedback(eventId) {
     const row = document.getElementById(`event-row-${eventId}`);
     if (row) {
@@ -17,10 +37,14 @@ function triggerRowReplayFeedback(eventId) {
 
     const statusCell = document.getElementById(`status-cell-${eventId}`);
     if (statusCell) {
-        statusCell.innerHTML = '<span class="dh-badge dh-badge--amber">[RETRYING]</span>';
-        const badgeEl = statusCell.querySelector('.dh-badge');
-        if (badgeEl && window.DeadHookHud && typeof window.DeadHookHud.scramble === 'function') {
-            window.DeadHookHud.scramble(badgeEl, '[RETRYING]', 220);
+        const retryingLabel = _dashT('client_app.dashboard.badge_retrying_bracket', null, '[RETRYING]');
+        const badgeEl = document.createElement('span');
+        badgeEl.className = 'dh-badge dh-badge--amber';
+        badgeEl.textContent = retryingLabel;
+        statusCell.textContent = '';
+        statusCell.appendChild(badgeEl);
+        if (window.DeadHookHud && typeof window.DeadHookHud.scramble === 'function') {
+            window.DeadHookHud.scramble(badgeEl, retryingLabel, 220);
         }
     }
 }
@@ -33,12 +57,16 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
     if (!skipConfirm && (alreadyDelivered || isCoarseOrMobile)) {
         const confirmed = window.DeadHookHud && typeof window.DeadHookHud.confirmModal === 'function'
             ? await window.DeadHookHud.confirmModal({
-                title: alreadyDelivered ? 'REPLAY DELIVERED EVENT' : 'CONFIRM EVENT REPLAY',
+                title: alreadyDelivered
+                    ? _dashT('client_app.dashboard.confirm_replay_delivered_title', null, 'REPLAY DELIVERED EVENT')
+                    : _dashT('client_app.dashboard.confirm_replay_title', null, 'CONFIRM EVENT REPLAY'),
                 message: alreadyDelivered
-                    ? 'This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?'
-                    : `Queue webhook event ${eventId} for immediate downstream replay?`,
-                confirmLabel: alreadyDelivered ? 'REPLAY ANYWAY' : 'QUEUE REPLAY',
-                cancelLabel: 'ABORT',
+                    ? _dashT('client_app.dashboard.confirm_replay_delivered_msg', null, 'This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?')
+                    : _dashT('client_app.dashboard.confirm_replay_msg', { event_id: eventId }, `Queue webhook event ${eventId} for immediate downstream replay?`),
+                confirmLabel: alreadyDelivered
+                    ? _dashT('client_app.dashboard.confirm_replay_delivered_btn', null, 'REPLAY ANYWAY')
+                    : _dashT('client_app.dashboard.confirm_replay_btn', null, 'QUEUE REPLAY'),
+                cancelLabel: _dashT('client_app.dashboard.confirm_abort', null, 'ABORT'),
                 tone: 'amber',
             })
             : false;
@@ -48,31 +76,33 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
         const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
         const res = await fetch(url, { method: 'POST' });
         if (res.ok) {
+            const queuedMsg = _dashT('client_app.dashboard.replay_queued', { event_id: eventId }, `Replay queued for ${eventId}`);
             // A page without the table cannot show the row feedback. The code reloads and shows the toast then.
             if (document.getElementById('events-tbody')) {
                 triggerRowReplayFeedback(eventId);
                 // The drawer flow sets skipConfirm and suppresses the duplicate toast.
                 if (!skipConfirm) {
-                    showToast(`Replay queued for ${eventId}`);
+                    showToast(queuedMsg);
                 }
                 if (typeof window.refreshDashboardStats === 'function') {
                     window.refreshDashboardStats();
                 }
             } else {
-                reloadWithToast(`Replay queued for ${eventId}`);
+                reloadWithToast(queuedMsg);
             }
             return true;
         } else {
-            showToast(await readApiError(res, "Replay failed"), "error");
+            showToast(await readApiError(res, _dashT('client_app.dashboard.replay_failed', null, 'Replay failed')), 'error');
             return false;
         }
     } catch (err) {
-        showToast("Network error triggering replay", "error");
+        showToast(_dashT('client_app.dashboard.replay_network_error', null, 'Network error triggering replay'), 'error');
         return false;
     }
 }
 
 async function handleLogout() {
+    const homeUrl = _dashHomeUrl();
     try {
         const res = await fetch('/auth/logout', {
             method: 'POST',
@@ -82,11 +112,11 @@ async function handleLogout() {
         });
         if (res.ok) {
             // The replace call drops the signed-in page from the session history.
-            window.location.replace('/');
+            window.location.replace(homeUrl);
             return;
         }
     } catch (err) { /* Fall back to the home page. */ }
-    window.location.replace('/');
+    window.location.replace(homeUrl);
 }
 
 // A restored back-forward cache page can show stale session state. A reload refreshes the data.
@@ -121,7 +151,7 @@ document.addEventListener('click', (event) => {
 
 async function startCheckout() {
     try {
-        showToast("Opening Stripe checkout...");
+        showToast(_dashT('client_app.dashboard.checkout_opening', null, 'Opening Stripe checkout...'));
         const res = await fetch('/api/billing/checkout', { method: 'POST' });
         if (res.ok) {
             const data = await res.json();
@@ -129,16 +159,16 @@ async function startCheckout() {
                 window.location.href = data.checkout_url;
             }
         } else {
-            showToast(await readApiError(res, "Checkout error"), "error");
+            showToast(await readApiError(res, _dashT('client_app.dashboard.checkout_error', null, 'Checkout error')), 'error');
         }
     } catch (err) {
-        showToast("Network error starting checkout", "error");
+        showToast(_dashT('client_app.dashboard.checkout_network_error', null, 'Network error starting checkout'), 'error');
     }
 }
 
 async function openPortal() {
     try {
-        showToast("Opening billing portal...");
+        showToast(_dashT('client_app.dashboard.portal_opening', null, 'Opening billing portal...'));
         const res = await fetch('/api/billing/portal', { method: 'POST' });
         if (res.ok) {
             const data = await res.json();
@@ -146,10 +176,10 @@ async function openPortal() {
                 window.location.href = data.portal_url;
             }
         } else {
-            showToast(await readApiError(res, "Billing portal error"), "error");
+            showToast(await readApiError(res, _dashT('client_app.dashboard.portal_error', null, 'Billing portal error')), 'error');
         }
     } catch (err) {
-        showToast("Network error opening billing portal", "error");
+        showToast(_dashT('client_app.dashboard.portal_network_error', null, 'Network error opening billing portal'), 'error');
     }
 }
 
@@ -164,14 +194,17 @@ function parseUtcTimestamp(isoStr) {
 }
 
 function formatRelativeTime(diffSec) {
-    if (diffSec < 5) return 'just now';
-    if (diffSec < 60) return `${diffSec}s ago`;
+    if (diffSec < 5) return _dashT('client_app.dashboard.time_just_now', null, 'just now');
+    if (window.DeadHookI18n && typeof window.DeadHookI18n.formatRelativeTime === 'function') {
+        return window.DeadHookI18n.formatRelativeTime(Date.now() - (diffSec * 1000), Date.now());
+    }
+    if (diffSec < 60) return _dashT('client_app.dashboard.time_sec_ago', { count: diffSec }, `${diffSec}s ago`);
     const mins = Math.floor(diffSec / 60);
-    if (mins < 60) return `${mins}m ago`;
+    if (mins < 60) return _dashT('client_app.dashboard.time_min_ago', { count: mins }, `${mins}m ago`);
     const hours = Math.floor(mins / 60);
-    if (hours < 24) return `${hours}h ago`;
+    if (hours < 24) return _dashT('client_app.dashboard.time_hour_ago', { count: hours }, `${hours}h ago`);
     const days = Math.floor(hours / 24);
-    return `${days}d ago`;
+    return _dashT('client_app.dashboard.time_day_ago', { count: days }, `${days}d ago`);
 }
 
 function updateTimeElements() {
@@ -188,13 +221,13 @@ function updateTimeElements() {
         if (Number.isNaN(ts)) return;
         const remSec = Math.round((ts - now) / 1000);
         if (remSec <= 0) {
-            el.textContent = '(due now)';
+            el.textContent = _dashT('client_app.dashboard.countdown_due_now', null, '(due now)');
         } else if (remSec < 60) {
-            el.textContent = `(in ${remSec}s)`;
+            el.textContent = _dashT('client_app.dashboard.countdown_sec', { sec: remSec }, `(in ${remSec}s)`);
         } else {
             const mins = Math.floor(remSec / 60);
             const secs = remSec % 60;
-            el.textContent = `(in ${mins}m ${secs}s)`;
+            el.textContent = _dashT('client_app.dashboard.countdown_min_sec', { min: mins, sec: secs }, `(in ${mins}m ${secs}s)`);
         }
     });
 }

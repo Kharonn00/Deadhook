@@ -14,6 +14,8 @@ import ssl
 import tempfile
 from typing import Callable, Dict, Optional, Tuple
 
+from app.services.i18n import DEFAULT_LOCALE, t
+
 logger = logging.getLogger(__name__)
 
 _default_ssl_context: Optional[ssl.SSLContext] = None
@@ -37,25 +39,25 @@ def validate_mtls_credentials(
     cert_pem: str,
     key_pem: str,
     ca_pem: Optional[str] = None,
+    *,
+    locale: str = DEFAULT_LOCALE,
 ) -> Tuple[bool, Optional[str]]:
-    """
-    Validate that an X.509 certificate and private key match and can form an SSLContext.
+    """Validate that an X.509 certificate and private key match and compile.
 
-    Returns:
-        Tuple[bool, Optional[str]]: (is_valid, error_message)
+    Returns a tuple of (is_valid, error_message) localized for the given locale.
     """
     if not cert_pem or not cert_pem.strip():
-        return False, "Certificate PEM cannot be empty"
+        return False, t(locale, "errors.api.mtls_cert_empty")
     if not key_pem or not key_pem.strip():
-        return False, "Private key PEM cannot be empty"
+        return False, t(locale, "errors.api.mtls_key_empty")
 
     if "-----BEGIN CERTIFICATE-----" not in cert_pem:
-        return False, "Certificate PEM must contain '-----BEGIN CERTIFICATE-----'"
+        return False, t(locale, "errors.api.mtls_cert_header_missing")
 
     # The OpenSSL loader cannot supply a passphrase here, so an encrypted
     # key cannot load. Reject it early with a clear message.
     if "-----BEGIN ENCRYPTED PRIVATE KEY-----" in key_pem:
-        return False, "Encrypted private keys are not supported. Provide an unencrypted PEM private key."
+        return False, t(locale, "errors.api.mtls_encrypted_key_unsupported")
 
     has_valid_key_header = any(
         h in key_pem
@@ -66,15 +68,21 @@ def validate_mtls_credentials(
         ]
     )
     if not has_valid_key_header:
-        return False, "Private key PEM must contain a recognized PEM header (e.g. '-----BEGIN PRIVATE KEY-----')"
+        return False, t(locale, "errors.api.mtls_key_header_invalid")
 
     try:
         build_ssl_context(cert_pem=cert_pem, key_pem=key_pem, ca_pem=ca_pem)
         return True, None
     except ssl.SSLError as ssl_err:
-        return False, f"SSL/TLS validation failed: {ssl_err}"
+        err_code = getattr(ssl_err, "code", None)
+        if isinstance(err_code, str):
+            err_params = getattr(ssl_err, "params", {}) or {}
+            inner_msg = t(locale, err_code, **err_params)
+        else:
+            inner_msg = str(ssl_err)
+        return False, t(locale, "errors.api.mtls_ssl_error", error=inner_msg)
     except Exception as exc:
-        return False, f"Invalid mTLS credentials: {str(exc)}"
+        return False, t(locale, "errors.api.mtls_invalid_credentials", error=str(exc))
 
 
 def build_ssl_context(
@@ -95,7 +103,10 @@ def build_ssl_context(
         try:
             ctx.load_verify_locations(cadata=ca_pem.strip())
         except Exception as e:
-            raise ssl.SSLError(f"Failed to load custom CA certificate: {e}")
+            ca_err = ssl.SSLError(f"Failed to load custom CA certificate: {e}")
+            ca_err.code = "errors.api.mtls_ca_load_failed"  # type: ignore[attr-defined]
+            ca_err.params = {"error": str(e)}  # type: ignore[attr-defined]
+            raise ca_err
 
     # 2. Safely stage certificate and private key to temporary files for OpenSSL loader
     cert_path = None

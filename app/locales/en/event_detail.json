@@ -1,0 +1,93 @@
+{
+  "event_detail.page.title": "{event_id} | {app_name} Webhook Inspector",
+
+  "event_detail.breadcrumb.aria_label": "Breadcrumb",
+  "event_detail.breadcrumb.console": "CONSOLE",
+  "event_detail.breadcrumb.events": "EVENTS",
+
+  "event_detail.actions.replay_btn": "[↺ REPLAY WEBHOOK]",
+  "event_detail.actions.duplicate_stub_title": "Duplicate stub",
+  "event_detail.actions.stream_btn": "[← STREAM]",
+
+  "event_detail.overview.frame_title": "[INSPECTOR // EVENT TELEMETRY]",
+  "event_detail.overview.unknown_media": "UNKNOWN MEDIA",
+  "event_detail.overview.badge_delivered": "DELIVERED",
+  "event_detail.overview.badge_retrying": "RETRYING",
+  "event_detail.overview.badge_pending": "PENDING",
+  "event_detail.overview.badge_dlq": "DEAD LETTER // DLQ",
+  "event_detail.overview.badge_duplicate_ignored": "DUPLICATE IGNORED",
+  "event_detail.overview.badge_filtered": "FILTERED",
+  "event_detail.overview.badge_resolved": "RESOLVED",
+  "event_detail.overview.label_endpoint": "ENDPOINT:",
+  "event_detail.overview.label_destination": "DESTINATION:",
+  "event_detail.overview.label_target": "TARGET:",
+  "event_detail.overview.na": "N/A",
+  "event_detail.overview.label_parent": "PARENT:",
+  "event_detail.overview.badge_type": "TYPE: {event_type}",
+  "event_detail.overview.type_unknown": "unknown",
+  "event_detail.overview.badge_key": "KEY: {key}",
+  "event_detail.overview.key_title": "Idempotency Key",
+  "event_detail.overview.label_attempts": "ATTEMPTS:",
+  "event_detail.overview.label_next_retry": "NEXT RETRY:",
+  "event_detail.overview.label_ingested": "INGESTED:",
+
+  "event_detail.fanout.frame_title": "[TOPOLOGY // MULTI-DESTINATION FAN-OUT]",
+  "event_detail.fanout.targets_count": {
+    "one": "{count} TARGET",
+    "other": "{count} TARGETS"
+  },
+  "event_detail.fanout.badge_dead_letter": "DEAD LETTER",
+  "event_detail.fanout.label_tgt": "TGT:",
+  "event_detail.fanout.default_destination": "Destination",
+  "event_detail.fanout.custom_target": "Custom Target",
+
+  "event_detail.payload.frame_title": "[PAYLOAD // HOLOGRAPHIC BUFFER]",
+  "event_detail.payload.hmac_preserved_badge": "[EXACT HMAC BYTES PRESERVED]",
+  "event_detail.payload.chars_count": {
+    "one": "{count} CHAR",
+    "other": "{count} CHARS"
+  },
+  "event_detail.payload.mode_group_aria": "Payload display mode",
+  "event_detail.payload.tab_raw": "[RAW BYTES]",
+  "event_detail.payload.tab_pretty": "[PRETTY JSON]",
+  "event_detail.payload.tab_diff": "[DIFF // INBOUND -> OUTBOUND]",
+  "event_detail.payload.btn_wrap_on": "[WRAP: ON]",
+  "event_detail.payload.btn_copy": "[COPY PAYLOAD]",
+  "event_detail.payload.legend_inbound": "- INBOUND RAW",
+  "event_detail.payload.legend_outbound": "+ TRANSFORMED OUTBOUND",
+  "event_detail.payload.viewer_aria": "Webhook payload viewer",
+
+  "event_detail.headers.frame_title": "[INGRESS // HEADERS & QUERY PARAMS]",
+  "event_detail.headers.headers_count": {
+    "one": "{count} HEADER",
+    "other": "{count} HEADERS"
+  },
+  "event_detail.headers.btn_reveal_all": "[REVEAL ALL SECRETS]",
+  "event_detail.headers.table_aria": "Inbound HTTP headers",
+  "event_detail.headers.empty": "No inbound headers recorded.",
+  "event_detail.headers.query_params_summary": {
+    "one": "[QUERY PARAMS // {count} KEY (SENSITIVE REDACTED)]",
+    "other": "[QUERY PARAMS // {count} KEYS (SENSITIVE REDACTED)]"
+  },
+  "event_detail.headers.redacted_badge": "[REDACTED]",
+
+  "event_detail.attempts.frame_title": "[TELEMETRY // DELIVERY ATTEMPT TIMELINE]",
+  "event_detail.attempts.attempts_count": {
+    "one": "{count} ATTEMPT",
+    "other": "{count} ATTEMPTS"
+  },
+  "event_detail.attempts.badge_attempt": "[ATTEMPT #{number}]",
+  "event_detail.attempts.badge_manual_replay": "[MANUAL REPLAY]",
+  "event_detail.attempts.latency_title": "Attempt latency",
+  "event_detail.attempts.http_ok": "HTTP {status} OK",
+  "event_detail.attempts.http_status": "HTTP {status}",
+  "event_detail.attempts.status_failed": "FAILED",
+  "event_detail.attempts.btn_diff_prev": "[DIFF PREV RESPONSE]",
+  "event_detail.attempts.response_headers_summary": {
+    "one": "[RESPONSE HEADERS // {count} KEY]",
+    "other": "[RESPONSE HEADERS // {count} KEYS]"
+  },
+  "event_detail.attempts.response_body_summary": "[RESPONSE BODY PREVIEW]",
+  "event_detail.attempts.response_body_aria": "Downstream response body",
+  "event_detail.attempts.empty": "No delivery attempts recorded yet."
+}

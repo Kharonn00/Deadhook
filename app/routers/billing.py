@@ -20,10 +20,21 @@ from app.services.billing import (
     process_billing_event,
     verify_stripe_signature,
 )
+from app.services.i18n import (
+    LocalizedHTTPException,
+    format_currency,
+    resolve_request_locale,
+    t,
+)
 
 logger = logging.getLogger("billing")
 
 router = APIRouter(prefix="/api/billing", tags=["Stripe Billing"])
+
+
+def _request_locale(request: Request) -> str:
+    """Return the active locale for a billing API request."""
+    return getattr(request.state, "locale", None) or resolve_request_locale(request)
 
 
 def _billing_user_snapshot(user: User) -> SimpleNamespace:
@@ -75,24 +86,27 @@ async def create_checkout(
     base = settings.BASE_URL.rstrip("/")
     success_url = f"{base}/dashboard?billing=success"
     cancel_url = f"{base}/dashboard?billing=cancel"
+    locale = _request_locale(request)
 
     try:
         checkout_url = await create_checkout_session(
             user=billing_user,
             success_url=success_url,
             cancel_url=cancel_url,
+            locale=locale,
         )
         return {"checkout_url": checkout_url}
     except BillingNotConfiguredError as exc:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            error_code=exc.code or "errors.billing.not_configured",
+            detail=None if exc.code else str(exc),
         )
     except Exception as exc:
         logger.error(f"Error creating checkout session: {exc}")
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to initialize payment checkout session.",
+            error_code="errors.billing.checkout_init_failed",
         )
 
 
@@ -122,34 +136,39 @@ async def create_portal(
 
     base = settings.BASE_URL.rstrip("/")
     return_url = f"{base}/dashboard"
+    locale = _request_locale(request)
 
     try:
         portal_url = await create_customer_portal_session(
             user=billing_user,
             return_url=return_url,
+            locale=locale,
         )
         return {"portal_url": portal_url}
     except BillingNotConfiguredError as exc:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
+            error_code=exc.code or "errors.billing.portal_not_configured",
+            detail=None if exc.code else str(exc),
         )
     except Exception as exc:
         logger.error(f"Error creating customer portal session: {exc}")
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Failed to generate customer billing portal session.",
+            error_code="errors.billing.portal_init_failed",
         )
 
 
 @router.post("/simulate-upgrade")
 async def simulate_plan_toggle(
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Toggle between Free and Pro plans in debug mode.
 
     Args:
+        request: Incoming FastAPI request object.
         user: Authenticated user whose plan is toggled.
         db: Async database session.
 
@@ -159,20 +178,25 @@ async def simulate_plan_toggle(
     Raises:
         HTTPException: With 403 when `DEBUG` is false.
     """
+    locale = _request_locale(request)
     if not settings.DEBUG:
-        raise HTTPException(
+        raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Plan simulation is disabled in production.",
+            error_code="errors.billing.simulation_disabled",
         )
 
     if user.plan == "pro":
         user.plan = "free"
         user.subscription_status = "canceled"
-        msg = "Account switched to Free plan."
+        msg = t(locale, "errors.billing.switched_to_free")
     else:
         user.plan = "pro"
         user.subscription_status = "active"
-        msg = "Account upgraded to Pro ($19/mo) plan."
+        msg = t(
+            locale,
+            "errors.billing.upgraded_to_pro",
+            price=format_currency(19, locale, "USD"),
+        )
 
     await db.commit()
     await db.refresh(user)

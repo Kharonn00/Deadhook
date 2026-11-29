@@ -51,6 +51,19 @@ class ResolvedTarget:
     sni_hostname: Optional[str]
 
 
+class SSRFValidationError(ValueError):
+    """Carry a translation code and parameters on an SSRF validation error.
+
+    The string representation stays in English for logs and internal callers.
+    API routers translate code and params for the caller locale.
+    """
+
+    def __init__(self, message: str, code: str, **params: object) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params = params
+
+
 BLOCKED_NETWORKS = [
     ipaddress.ip_network("0.0.0.0/8"),
     ipaddress.ip_network("10.0.0.0/8"),
@@ -108,8 +121,10 @@ def _validate_target_scheme(scheme: str, allow_private: bool = False) -> None:
         ValueError: If the scheme is disallowed.
     """
     if scheme not in ("http", "https"):
-        raise ValueError(
-            f"Disallowed URL scheme: '{scheme}'. Only HTTP and HTTPS are permitted."
+        raise SSRFValidationError(
+            f"Disallowed URL scheme: '{scheme}'. Only HTTP and HTTPS are permitted.",
+            "errors.api.ssrf_disallowed_scheme",
+            scheme=scheme,
         )
     if (
         scheme == "http"
@@ -117,9 +132,10 @@ def _validate_target_scheme(scheme: str, allow_private: bool = False) -> None:
         and not allow_private
         and not settings.ALLOW_PRIVATE_TARGETS
     ):
-        raise ValueError(
+        raise SSRFValidationError(
             "Plain HTTP target URLs are not permitted in production. "
-            "Use HTTPS or a CLI tunnel."
+            "Use HTTPS or a CLI tunnel.",
+            "errors.api.ssrf_http_not_permitted_prod",
         )
 
 
@@ -130,7 +146,10 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     Raises ValueError if URL is invalid or targets a forbidden network.
     """
     if not url:
-        raise ValueError("Target URL cannot be empty.")
+        raise SSRFValidationError(
+            "Target URL cannot be empty.",
+            "errors.api.ssrf_target_empty",
+        )
 
     if url == "tunnel" or url.startswith("tunnel://"):
         return url
@@ -139,11 +158,17 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username or parsed.password:
-        raise ValueError("Target URL must not contain embedded user credentials.")
+        raise SSRFValidationError(
+            "Target URL must not contain embedded user credentials.",
+            "errors.api.ssrf_target_userinfo",
+        )
 
     hostname = parsed.hostname
     if not hostname:
-        raise ValueError("Target URL lacks a valid hostname.")
+        raise SSRFValidationError(
+            "Target URL lacks a valid hostname.",
+            "errors.api.ssrf_target_no_host",
+        )
 
     if allow_private or settings.ALLOW_PRIVATE_TARGETS:
         return url
@@ -153,13 +178,20 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     try:
         addr_info = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise ValueError(f"Cannot resolve target hostname '{hostname}': {exc}") from exc
+        raise SSRFValidationError(
+            f"Cannot resolve target hostname '{hostname}': {exc}",
+            "errors.api.ssrf_dns_unresolvable",
+            hostname=hostname,
+            error=str(exc),
+        ) from exc
 
     for _, _, _, _, sockaddr in addr_info:
         ip_str = sockaddr[0]
         if is_private_ip(ip_str):
-            raise ValueError(
-                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}"
+            raise SSRFValidationError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}",
+                "errors.api.ssrf_private_ip",
+                ip=ip_str,
             )
 
     return url
@@ -172,7 +204,10 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
     Raises ValueError if URL is invalid or targets a forbidden network.
     """
     if not url or not url.strip():
-        raise ValueError("Target URL cannot be empty.")
+        raise SSRFValidationError(
+            "Target URL cannot be empty.",
+            "errors.api.ssrf_target_empty",
+        )
 
     url_clean = url.strip()
     if url_clean == "tunnel" or url_clean.startswith("tunnel://"):
@@ -182,11 +217,17 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username or parsed.password:
-        raise ValueError("Target URL must not contain embedded user credentials.")
+        raise SSRFValidationError(
+            "Target URL must not contain embedded user credentials.",
+            "errors.api.ssrf_target_userinfo",
+        )
 
     hostname = parsed.hostname
     if not hostname:
-        raise ValueError("Target URL lacks a valid hostname.")
+        raise SSRFValidationError(
+            "Target URL lacks a valid hostname.",
+            "errors.api.ssrf_target_no_host",
+        )
 
     if allow_private or settings.ALLOW_PRIVATE_TARGETS:
         return url_clean
@@ -199,8 +240,10 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
 
     if is_ip_literal:
         if is_private_ip(hostname):
-            raise ValueError(
-                f"Target URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            raise SSRFValidationError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {hostname}",
+                "errors.api.ssrf_private_ip",
+                ip=hostname,
             )
         return url_clean
 
@@ -212,17 +255,26 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
 def _parse_target(url: str, allow_private: bool = False):
     """Parses the URL and checks its shape. Raises ValueError on a bad URL."""
     if not url:
-        raise ValueError("Target URL cannot be empty.")
+        raise SSRFValidationError(
+            "Target URL cannot be empty.",
+            "errors.api.ssrf_target_empty",
+        )
 
     parsed = urlparse(url)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username or parsed.password:
-        raise ValueError("Target URL must not contain embedded user credentials.")
+        raise SSRFValidationError(
+            "Target URL must not contain embedded user credentials.",
+            "errors.api.ssrf_target_userinfo",
+        )
 
     hostname = parsed.hostname
     if not hostname:
-        raise ValueError("Target URL lacks a valid hostname.")
+        raise SSRFValidationError(
+            "Target URL lacks a valid hostname.",
+            "errors.api.ssrf_target_no_host",
+        )
 
     port = parsed.port or DEFAULT_PORTS[parsed.scheme]
     return parsed, hostname, port, parsed.scheme
@@ -288,21 +340,36 @@ async def _do_resolve_public_ip(hostname: str, port: int, cache_key: Tuple[str, 
             timeout=5.0,
         )
     except asyncio.TimeoutError as exc:
-        raise ValueError(f"DNS resolution timed out for '{hostname}'") from exc
+        raise SSRFValidationError(
+            f"DNS resolution timed out for '{hostname}'",
+            "errors.api.ssrf_dns_timeout",
+            hostname=hostname,
+        ) from exc
     except socket.gaierror as exc:
-        raise ValueError(f"Cannot resolve target hostname '{hostname}': {exc}") from exc
+        raise SSRFValidationError(
+            f"Cannot resolve target hostname '{hostname}': {exc}",
+            "errors.api.ssrf_dns_unresolvable",
+            hostname=hostname,
+            error=str(exc),
+        ) from exc
 
     resolved_ips = []
     for entry in addr_info:
         sockaddr = entry[4]
         resolved_ips.append(str(sockaddr[0]))
     if not resolved_ips:
-        raise ValueError(f"Cannot resolve target hostname '{hostname}': no addresses returned")
+        raise SSRFValidationError(
+            f"Cannot resolve target hostname '{hostname}': no addresses returned",
+            "errors.api.ssrf_dns_no_addresses",
+            hostname=hostname,
+        )
 
     for ip_str in resolved_ips:
         if is_private_ip(ip_str):
-            raise ValueError(
-                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}"
+            raise SSRFValidationError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}",
+                "errors.api.ssrf_private_ip",
+                ip=ip_str,
             )
 
     chosen_ip = next((ip for ip in resolved_ips if ":" not in ip), resolved_ips[0])
@@ -375,8 +442,10 @@ async def resolve_and_validate(url: str, allow_private: bool = False) -> Resolve
 
     if is_ip_literal:
         if is_private_ip(hostname):
-            raise ValueError(
-                f"Target URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            raise SSRFValidationError(
+                f"Target URL resolves to restricted private or cloud metadata IP address: {hostname}",
+                "errors.api.ssrf_private_ip",
+                ip=hostname,
             )
         return ResolvedTarget(
             original_url=url,
@@ -425,18 +494,26 @@ def validate_proxy_url(url: str, allow_private: bool = False) -> str:
     Raises ValueError if the proxy URL is invalid or targets a forbidden network.
     """
     if not url or not url.strip():
-        raise ValueError("Proxy URL cannot be empty.")
+        raise SSRFValidationError(
+            "Proxy URL cannot be empty.",
+            "errors.api.ssrf_proxy_empty",
+        )
 
     url_str = url.strip()
     parsed = urlparse(url_str)
     if parsed.scheme not in ("http", "https"):
-        raise ValueError(
-            f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted."
+        raise SSRFValidationError(
+            f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted.",
+            "errors.api.ssrf_proxy_disallowed_scheme",
+            scheme=parsed.scheme,
         )
 
     hostname = parsed.hostname
     if not hostname:
-        raise ValueError("Proxy URL lacks a valid hostname.")
+        raise SSRFValidationError(
+            "Proxy URL lacks a valid hostname.",
+            "errors.api.ssrf_proxy_no_host",
+        )
 
     if allow_private or settings.ALLOW_PRIVATE_TARGETS:
         return url_str
@@ -449,8 +526,10 @@ def validate_proxy_url(url: str, allow_private: bool = False) -> str:
 
     if is_ip_literal:
         if is_private_ip(hostname):
-            raise ValueError(
-                f"Proxy URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            raise SSRFValidationError(
+                f"Proxy URL resolves to restricted private or cloud metadata IP address: {hostname}",
+                "errors.api.ssrf_proxy_private_ip",
+                ip=hostname,
             )
         return url_str
 
@@ -458,14 +537,21 @@ def validate_proxy_url(url: str, allow_private: bool = False) -> str:
     try:
         addr_info = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise ValueError(f"Cannot resolve proxy hostname '{hostname}': {exc}") from exc
+        raise SSRFValidationError(
+            f"Cannot resolve proxy hostname '{hostname}': {exc}",
+            "errors.api.ssrf_proxy_unresolvable",
+            hostname=hostname,
+            error=str(exc),
+        ) from exc
 
     for entry in addr_info:
         sockaddr = entry[4]
         ip_str = sockaddr[0]
         if is_private_ip(ip_str):
-            raise ValueError(
-                f"Proxy URL resolves to restricted private or cloud metadata IP address: {ip_str}"
+            raise SSRFValidationError(
+                f"Proxy URL resolves to restricted private or cloud metadata IP address: {ip_str}",
+                "errors.api.ssrf_proxy_private_ip",
+                ip=ip_str,
             )
 
     return url_str
@@ -478,18 +564,26 @@ async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> s
     Raises ValueError if the proxy URL is invalid or resolves to a restricted address.
     """
     if not url or not url.strip():
-        raise ValueError("Proxy URL cannot be empty.")
+        raise SSRFValidationError(
+            "Proxy URL cannot be empty.",
+            "errors.api.ssrf_proxy_empty",
+        )
 
     url_str = url.strip()
     parsed = urlparse(url_str)
     if parsed.scheme not in ("http", "https"):
-        raise ValueError(
-            f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted."
+        raise SSRFValidationError(
+            f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted.",
+            "errors.api.ssrf_proxy_disallowed_scheme",
+            scheme=parsed.scheme,
         )
 
     hostname = parsed.hostname
     if not hostname:
-        raise ValueError("Proxy URL lacks a valid hostname.")
+        raise SSRFValidationError(
+            "Proxy URL lacks a valid hostname.",
+            "errors.api.ssrf_proxy_no_host",
+        )
 
     if allow_private or settings.ALLOW_PRIVATE_TARGETS:
         return url_str
@@ -502,8 +596,10 @@ async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> s
 
     if is_ip_literal:
         if is_private_ip(hostname):
-            raise ValueError(
-                f"Proxy URL resolves to restricted private or cloud metadata IP address: {hostname}"
+            raise SSRFValidationError(
+                f"Proxy URL resolves to restricted private or cloud metadata IP address: {hostname}",
+                "errors.api.ssrf_proxy_private_ip",
+                ip=hostname,
             )
         return url_str
 

@@ -1,0 +1,93 @@
+{
+  "event_detail.page.title": "{event_id} | {app_name} Webhook-inspector",
+
+  "event_detail.breadcrumb.aria_label": "Kruimelpad",
+  "event_detail.breadcrumb.console": "CONSOLE",
+  "event_detail.breadcrumb.events": "EVENTS",
+
+  "event_detail.actions.replay_btn": "[↺ WEBHOOK OPNIEUW VERZENDEN]",
+  "event_detail.actions.duplicate_stub_title": "Duplicaat-stub",
+  "event_detail.actions.stream_btn": "[← STROOM]",
+
+  "event_detail.overview.frame_title": "[INSPECTOR // EVENT-TELEMETRIE]",
+  "event_detail.overview.unknown_media": "ONBEKEND MEDIATYPE",
+  "event_detail.overview.badge_delivered": "AFGELEVERD",
+  "event_detail.overview.badge_retrying": "OPNIEUW PROBEREN",
+  "event_detail.overview.badge_pending": "IN WACHTRIJ",
+  "event_detail.overview.badge_dlq": "DEAD LETTER // DLQ",
+  "event_detail.overview.badge_duplicate_ignored": "DUPLICAAT GENEGEERD",
+  "event_detail.overview.badge_filtered": "GEFILTERD",
+  "event_detail.overview.badge_resolved": "OPGELOST",
+  "event_detail.overview.label_endpoint": "ENDPOINT:",
+  "event_detail.overview.label_destination": "BESTEMMING:",
+  "event_detail.overview.label_target": "DOEL:",
+  "event_detail.overview.na": "N.V.T.",
+  "event_detail.overview.label_parent": "BOVENLIGGEND:",
+  "event_detail.overview.badge_type": "TYPE: {event_type}",
+  "event_detail.overview.type_unknown": "onbekend",
+  "event_detail.overview.badge_key": "SLEUTEL: {key}",
+  "event_detail.overview.key_title": "Idempotentiesleutel",
+  "event_detail.overview.label_attempts": "POGINGEN:",
+  "event_detail.overview.label_next_retry": "VOLGENDE POGING:",
+  "event_detail.overview.label_ingested": "ONTVANGEN:",
+
+  "event_detail.fanout.frame_title": "[TOPOLOGIE // MULTI-BESTEMMING FAN-OUT]",
+  "event_detail.fanout.targets_count": {
+    "one": "{count} DOEL",
+    "other": "{count} DOELEN"
+  },
+  "event_detail.fanout.badge_dead_letter": "DEAD LETTER",
+  "event_detail.fanout.label_tgt": "DOEL:",
+  "event_detail.fanout.default_destination": "Bestemming",
+  "event_detail.fanout.custom_target": "Aangepast doel",
+
+  "event_detail.payload.frame_title": "[PAYLOAD // HOLOGRAFISCHE BUFFER]",
+  "event_detail.payload.hmac_preserved_badge": "[EXACTE HMAC-BYTES BEHOUDEN]",
+  "event_detail.payload.chars_count": {
+    "one": "{count} TEKEN",
+    "other": "{count} TEKENS"
+  },
+  "event_detail.payload.mode_group_aria": "Weergavemodus voor payload",
+  "event_detail.payload.tab_raw": "[RUWE BYTES]",
+  "event_detail.payload.tab_pretty": "[OPGEMAAKTE JSON]",
+  "event_detail.payload.tab_diff": "[VERSCHIL // INKOMEND -> UITGAAND]",
+  "event_detail.payload.btn_wrap_on": "[TERUGLOOP: AAN]",
+  "event_detail.payload.btn_copy": "[PAYLOAD KOPIËREN]",
+  "event_detail.payload.legend_inbound": "- INKOMEND RUW",
+  "event_detail.payload.legend_outbound": "+ GETRANSFORMEERD UITGAAND",
+  "event_detail.payload.viewer_aria": "Webhook-payloadviewer",
+
+  "event_detail.headers.frame_title": "[INGANG // HEADERS & QUERYPARAMETERS]",
+  "event_detail.headers.headers_count": {
+    "one": "{count} HEADER",
+    "other": "{count} HEADERS"
+  },
+  "event_detail.headers.btn_reveal_all": "[ALLE GEHEIMEN TONEN]",
+  "event_detail.headers.table_aria": "Inkomende HTTP-headers",
+  "event_detail.headers.empty": "Geen inkomende headers vastgelegd.",
+  "event_detail.headers.query_params_summary": {
+    "one": "[QUERYPARAMETERS // {count} SLEUTEL (GEVOELIG WEGGELAKT)]",
+    "other": "[QUERYPARAMETERS // {count} SLEUTELS (GEVOELIG WEGGELAKT)]"
+  },
+  "event_detail.headers.redacted_badge": "[WEGGELAKT]",
+
+  "event_detail.attempts.frame_title": "[TELEMETRIE // TIJDLIJN AFLEVERPOGINGEN]",
+  "event_detail.attempts.attempts_count": {
+    "one": "{count} POGING",
+    "other": "{count} POGINGEN"
+  },
+  "event_detail.attempts.badge_attempt": "[POGING #{number}]",
+  "event_detail.attempts.badge_manual_replay": "[HANDMATIGE HERVERZENDING]",
+  "event_detail.attempts.latency_title": "Latentie van poging",
+  "event_detail.attempts.http_ok": "HTTP {status} OK",
+  "event_detail.attempts.http_status": "HTTP {status}",
+  "event_detail.attempts.status_failed": "MISLUKT",
+  "event_detail.attempts.btn_diff_prev": "[VERSCHIL MET VORIGE RESPONS]",
+  "event_detail.attempts.response_headers_summary": {
+    "one": "[RESPONSHEADERS // {count} SLEUTEL]",
+    "other": "[RESPONSHEADERS // {count} SLEUTELS]"
+  },
+  "event_detail.attempts.response_body_summary": "[VOORBEELD RESPONSBODY]",
+  "event_detail.attempts.response_body_aria": "Responsbody van doelserver",
+  "event_detail.attempts.empty": "Nog geen afleverpogingen vastgelegd."
+}

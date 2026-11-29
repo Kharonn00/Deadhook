@@ -1,0 +1,72 @@
+{
+  "meta.default_title": "DeadHook — Webhook-herzendingsproxy & Dead-Letter Queue",
+  "meta.default_description": "DeadHook buffert inkomende webhooks, probeert mislukte afleveringen opnieuw met exponentiële backoff en jitter, en bewaart een Dead-Letter Queue die je opnieuw kunt verzenden.",
+  "meta.og_image_alt": "DeadHook: webhooks bufferen, opnieuw proberen en opnieuw verzenden",
+
+  "nav.skip_to_main": "Ga naar hoofdinhoud",
+  "nav.brand_home_aria": "DeadHook startpagina",
+  "nav.primary_aria": "Hoofdnavigatie",
+  "nav.mobile_nav_aria": "Mobiele navigatie",
+  "nav.quick_jump": "Snel springen...",
+  "nav.command_palette_aria": "Snel opdrachtpalet",
+  "nav.live_stream": "Live Stroom",
+  "nav.dlq_triage": "DLQ-triage",
+  "nav.endpoints_routes": "Endpoints & Routes",
+  "nav.developer_guide": "Ontwikkelaarsgids",
+  "nav.api_docs": "API-documentatie",
+  "nav.pro_plan_billing": "PRO-ABONNEMENT · Facturatie",
+  "nav.upgrade_pro_cta": "Upgrade naar Pro · {price}/mnd",
+  "nav.log_out": "Uitloggen",
+  "nav.log_in": "Inloggen",
+  "nav.start_free": "Gratis starten",
+
+  "nav.dock.stream": "Stroom",
+  "nav.dock.dlq": "DLQ",
+  "nav.dock.routes": "Routes",
+  "nav.dock.guide": "Gids",
+
+  "banner.session_expired": "Sessie verlopen — live stroom gepauzeerd.",
+  "banner.log_in_again": "Opnieuw inloggen",
+  "banner.email_unverified": "E-mailadres nog niet geverifieerd ({email}). Controleer je inbox voor de verificatielink.",
+  "banner.resend_verification": "Verificatie-e-mail opnieuw verzenden",
+
+  "footer.tagline_auth": "DEADHOOK // PRECISIE WEBHOOK-BUFFER & DLQ",
+  "footer.tagline_public": "DEADHOOK // ASYNCHRONE WEBHOOK-BUFFER & DLQ",
+  "footer.landing": "Startpagina",
+  "footer.guide": "Gids",
+  "footer.privacy": "Privacy",
+  "footer.terms": "Voorwaarden",
+
+  "lang.switcher_aria": "Taal selecteren",
+  "lang.menu_label": "Taal",
+  "lang.current_suffix": "(huidig)",
+
+  "macros.provider.generic": "GENERIEK",
+  "macros.secret.masked": "•••••••••••••••• [GEMASKEERD]",
+  "macros.secret.reveal": "[TONEN]",
+  "macros.secret.copy": "[KOPIËREN]",
+  "macros.secret.reveal_aria": "Waarde tonen voor {key}",
+  "macros.secret.copy_aria": "Waarde kopiëren voor {key}",
+  "macros.help_aria": "Hulp: {text}",
+
+  "status.pending": "In wachtrij",
+  "status.delivered": "Afgeleverd",
+  "status.retrying": "Opnieuw proberen",
+  "status.dead_letter": "DLQ",
+  "status.manually_resolved": "Opgelost",
+  "status.filtered": "Gefilterd",
+  "status.duplicate_ignored": "Duplicaat genegeerd",
+
+  "units.days": {
+    "one": "{count} dag",
+    "other": "{count} dagen"
+  },
+  "units.hours": {
+    "one": "{count} uur",
+    "other": "{count} uur"
+  },
+  "units.months": {
+    "one": "{count} maand",
+    "other": "{count} maanden"
+  }
+}
