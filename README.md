@@ -5,7 +5,7 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-467%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-486%20passed-brightgreen.svg)]()
 [![Live Service](https://img.shields.io/badge/service-live%20on%20railway-brightgreen)](https://deadhook.dev/)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-purple.svg)](LICENSE)
 
@@ -85,13 +85,18 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
 - **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
 - **Multi-Factor, Email & OAuth**: RFC 6238 TOTP authentication with backup codes, Resend HTTPS email transport (`EMAIL_PROVIDER=resend`) for email verification, password reset, and login OTP, GitHub/Google OAuth sign-in and account linking/unlinking, and instant session version invalidation.
-- **Browser & Header Hardening**: Enforces per-request CSP script nonces on HTML responses, `Cache-Control: no-store` on authenticated routes, and `Host` header validation on HTTP and WebSocket scopes.
+- **Browser & Header Hardening**: Enforces `script-src 'self'` CSP on HTML responses (all executable scripts are external versioned assets — zero inline JavaScript), `Cache-Control: no-store` on authenticated routes, and `Host` header validation on HTTP and WebSocket scopes.
 - **Login Throttling**: Per-IP and per-account token buckets on `/auth/login` resist both single-source and distributed password spraying.
 
 ### ⚡ Distributed State & Process Decoupling
 - **Decoupled Roles**: Run dedicated processes for ingress (`deadhook api`), background retries (`deadhook worker`), or development (`deadhook server`).
 - **Redis State Plane**: Optional distributed Redis backend (`STATE_BACKEND=redis`) for distributed token buckets, circuit breaker states, and retry promotion.
 - **Ingress Burst Absorption**: In-memory 30-second TTL cache for endpoint lookups eliminates datastore load spikes during webhook floods.
+
+### 🌍 Multi-Language Interface
+- **4 Locales**: Full UI coverage in English, Spanish, French, and Dutch with CI-gated translation-key parity across catalogs.
+- **Path-Locked Public URLs**: Tier-1 public pages resolve locale from the URL path (`/fr/terms`, `/es/landing`), emit canonical/hreflang alternates, and stay CDN-cacheable without cache-poisoning `Vary` combinations.
+- **Locale Resolution**: Authenticated routes honor `?lang=`, the locale cookie, then `Accept-Language`; a CSRF-protected preferences endpoint persists the choice.
 
 ### 📊 Observability & Compliance
 - **W3C Distributed Tracing**: Propagates `traceparent` headers across all dispatches and exports spans via non-blocking OTLP JSON.
@@ -193,7 +198,7 @@ DeadHook ships with a two-stage [Dockerfile](Dockerfile) (Node 22 Tailwind CSS b
 - Create consistent PostgreSQL backups with `scripts/backup_prod_db.py`:
 
 ```bash
-./.venv/Scripts/python.exe scripts/backup_prod_db.py <dsn-file> [--out-dir DIR] [--keep N]
+python scripts/backup_prod_db.py <dsn-file> [--out-dir DIR] [--keep N]
 ```
 
 ---
@@ -240,6 +245,7 @@ deadhook db current
 | **Circuit & SLA** | `GET` | `/api/endpoints/{id_or_slug}/circuit` | Inspect downstream circuit breaker status |
 | | `POST` | `/api/endpoints/{id_or_slug}/circuit/reset` | Manually reset open circuit breaker |
 | | `GET` | `/api/endpoints/{id_or_slug}/latency` | Query rolling p50/p95 latency SLA metrics |
+| | `GET` | `/api/endpoints/telemetry` | Batched circuit-breaker and latency telemetry for all endpoints |
 | **Fan-Out** | `GET` | `/api/endpoints/{id}/destinations` | List secondary fan-out destinations |
 | | `POST` | `/api/endpoints/{id}/destinations` | Add secondary fan-out target with SSRF checks |
 | | `PUT` | `/api/endpoints/{id}/destinations/{dst_id}` | Update secondary target configuration |
@@ -255,6 +261,7 @@ deadhook db current
 | | `POST` | `/auth/login` | Authenticate with email and password |
 | | `POST` | `/auth/2fa` | Complete pending TOTP or backup-code 2FA login |
 | | `POST` | `/auth/logout` | Invalidate session and disconnect active WebSockets |
+| | `DELETE` | `/api/auth/account` | Self-service account deletion (cancels Stripe subscription) |
 | | `GET` | `/auth/me` | Return current authenticated user profile |
 | | `POST` | `/auth/verify-email` | Verify account email with OTP code |
 | | `POST` | `/auth/verify-email/resend` | Resend email verification OTP |
@@ -271,6 +278,7 @@ deadhook db current
 | | `GET` | `/api/keys` | List active developer API keys |
 | | `POST` | `/api/keys` | Generate a new hashed API key |
 | | `DELETE` | `/api/keys/{key_id}` | Revoke an API key |
+| **Preferences** | `POST` | `/api/preferences/locale` | Persist UI locale preference (CSRF-protected) |
 | **Billing & Metrics** | `POST` | `/api/billing/checkout` | Create Stripe checkout session for Pro upgrade |
 | | `POST` | `/api/billing/portal` | Access Stripe customer billing portal |
 | | `POST` | `/api/billing/webhook` | Handle Stripe billing webhook events |
@@ -297,15 +305,15 @@ python simulation/traffic_generator.py --provider github --url http://localhost:
 
 ---
 
-## 🧪 Automated Testing Suite (467 Tests)
+## 🧪 Automated Testing Suite (490 Tests)
 
-DeadHook maintains comprehensive automated test coverage across 56 specialized test modules:
+DeadHook maintains comprehensive automated test coverage across 58 specialized test modules:
 
 ```bash
 pytest -v
 ```
 
-Current baseline: **467 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
+Current baseline: **486 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
 
 | Test Module | Coverage Scope |
 |---|---|
@@ -345,6 +353,8 @@ Current baseline: **467 passed, 4 skipped** (the 4 skips are environment-gated: 
 | `test_archival.py` | Retention sweeps, cold storage JSONL export, WAL checkpoints |
 | `test_cli.py` | CLI commands (`server`, `api`, `worker`, `ping`, `listen`, `tail`, `db`) |
 | `test_guide.py` | Developer guide access and contextual anchor tooltips |
+| `test_i18n.py` | Locale catalogs, tier-1 path-locked routing, Accept-Language resolution, client bundles |
+| `test_compliance_fixes.py` | Legal-compliance and security alignment fixes (legal pages, effective dates) |
 | `test_tailwind_build.py` | Compiled Tailwind CSS covers every template utility class |
 | `test_status_normalization.py` | Legacy status value normalization |
 | `test_backup_prod_db.py` | Production backup script behavior |
