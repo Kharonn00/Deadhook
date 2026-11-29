@@ -239,10 +239,29 @@ function reloadWithToast(message, type = 'success') {
     window.location.reload();
 }
 
-async function copyToClipboard(text) {
+async function copyToClipboard(text, triggerBtn) {
     try {
         await navigator.clipboard.writeText(text);
         showToast(_coreT('client_public.core.copied', null, 'Copied to clipboard'));
+        if (triggerBtn && triggerBtn.isConnected) {
+            if (!triggerBtn.dataset.copyOrigText) {
+                triggerBtn.dataset.copyOrigText = triggerBtn.textContent || '';
+            }
+            if (triggerBtn._copyTimer) {
+                window.clearTimeout(triggerBtn._copyTimer);
+            }
+            triggerBtn.textContent = _coreT('client_public.core.btn_copied', null, '[COPIED]');
+            triggerBtn.classList.remove('dh-copy-success');
+            // Force a reflow so repeated clicks replay the pop keyframe cleanly.
+            void triggerBtn.offsetWidth;
+            triggerBtn.classList.add('dh-copy-success');
+            triggerBtn._copyTimer = window.setTimeout(() => {
+                triggerBtn.textContent = triggerBtn.dataset.copyOrigText || _coreT('client_app.drawer.btn_copy', null, '[COPY]');
+                triggerBtn.classList.remove('dh-copy-success');
+                delete triggerBtn.dataset.copyOrigText;
+                triggerBtn._copyTimer = null;
+            }, 1200);
+        }
     } catch (err) {
         showToast(_coreT('client_public.core.copy_failed', null, 'Failed to copy'), 'error');
     }
@@ -476,7 +495,7 @@ function escapeHtml(str) {
                 const raw = secretEl
                     ? (secretEl.getAttribute('data-secret-val') || '')
                     : (copyEl ? (copyEl.getAttribute('data-copy-value') || copyEl.textContent || '') : '');
-                copyToClipboard(raw);
+                copyToClipboard(raw, btn);
             });
         });
     }
@@ -769,7 +788,7 @@ function escapeHtml(str) {
                     }
                     return;
                 }
-                copyToClipboard(rawPayload);
+                copyToClipboard(rawPayload, e.currentTarget);
             });
 
             meta.textContent = _coreT('client_app.drawer.meta_attempts', { count: attemptsDisplay }, `Attempts: ${attemptsDisplay}`);

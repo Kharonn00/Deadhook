@@ -4,6 +4,7 @@
   "client_public.core.toast_ok_prefix": "[OK] ",
   "client_public.core.toast_err_prefix": "[ERR] ",
   "client_public.core.copied": "Copiado al portapapeles",
+  "client_public.core.btn_copied": "[COPIADO]",
   "client_public.core.copy_failed": "Error al copiar",
   "client_public.core.masked_text": "•••••••••••••••• [OCULTO]",
   "client_public.core.btn_mask": "[OCULTAR]",

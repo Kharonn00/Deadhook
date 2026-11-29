@@ -178,13 +178,13 @@
                     openDeleteEndpointModal(btn.dataset.epId, btn.dataset.epName, btn.dataset.epSlug, Number(btn.dataset.epEvents || 0));
                     break;
                 case 'copy-text':
-                    copyToClipboard(btn.dataset.copyText || '');
+                    copyToClipboard(btn.dataset.copyText || '', btn);
                     break;
                 case 'copy-el-text':
-                    copyToClipboard(document.getElementById(btn.dataset.targetId)?.textContent || '');
+                    copyToClipboard(document.getElementById(btn.dataset.targetId)?.textContent || '', btn);
                     break;
                 case 'copy-el-value':
-                    copyToClipboard(document.getElementById(btn.dataset.targetId)?.value || '');
+                    copyToClipboard(document.getElementById(btn.dataset.targetId)?.value || '', btn);
                     break;
                 case 'open-create-key':
                     openCreateKeyModal();

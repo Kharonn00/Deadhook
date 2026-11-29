@@ -1701,6 +1701,28 @@ dialog.dh-cmd-palette {
   }
 }
 
+.dh-btn-ghost.dh-copy-success,
+.dh-copy-success {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+@keyframes dhCopyPop {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.5);
+  }
+  50% {
+    transform: scale(1.04);
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.18);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .dh-type-caret::after {
     animation: dhCaretBlink 750ms steps(1, end) infinite;
@@ -1708,6 +1730,10 @@ dialog.dh-cmd-palette {
 
   .dh-sim-spotlight {
     animation: dhSimBeacon 650ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  .dh-copy-success {
+    animation: dhCopyPop 260ms cubic-bezier(0.22, 1, 0.36, 1) 1;
   }
 
   :where(a, button):hover .dh-locate-arrow--desktop,
