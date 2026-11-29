@@ -20,7 +20,7 @@
 <div class="space-y-6">
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
-            <div class="font-mono text-[10px] tracking-[0.14em] uppercase text-purple-300">{{ t('endpoints.page.kicker') }}</div>
+            <div class="font-mono text-xs tracking-[0.14em] uppercase text-purple-300">{{ t('endpoints.page.kicker') }}</div>
             <h1 class="text-2xl font-bold tracking-tight text-white">{{ t('endpoints.page.heading') }}</h1>
             <p class="text-slate-400 text-sm mt-1">{{ t('endpoints.page.subtitle') }}</p>
         </div>
@@ -98,7 +98,7 @@
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
                             <span class="min-w-0">{{ t('endpoints.create.policy_summary') }} <span class="text-slate-400 font-normal">{{ t('endpoints.create.policy_defaults') }}</span></span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
                         </summary>
                         <div class="dh-collapse-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                             <div>
@@ -136,7 +136,7 @@
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
                             <span class="min-w-0">{{ t('endpoints.create.filter_retention_summary') }} <span class="text-slate-400 font-normal">{% if user.plan == 'free' %}{{ t('endpoints.create.retention_summary_free', delivered_days=free_delivered_days, dlq_days=free_dlq_days) }}{% else %}{{ t('endpoints.create.retention_summary_pro', delivered_days=pro_delivered_days, dlq_days=pro_dlq_days) }}{% endif %}</span></span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -191,7 +191,7 @@
                     <details id="ep-advanced-security-details" class="dh-collapse group">
                         <summary class="dh-collapse-head">
                             <span class="min-w-0">{{ t('endpoints.create.outbound_summary') }}</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <div>
@@ -226,7 +226,7 @@
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
                             <span class="min-w-0">{{ t('endpoints.create.mtls_summary') }}</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <label for="ep-mtls-enabled" class="dh-check-row">
@@ -273,7 +273,7 @@
                     <details class="dh-collapse group">
                         <summary class="dh-collapse-head">
                             <span class="min-w-0">{{ t('endpoints.create.dedup_summary') }}</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
                         </summary>
                         <div class="dh-collapse-body space-y-4">
                             <label for="ep-dedup-enabled" class="dh-check-row">
@@ -425,7 +425,7 @@
                             <!-- Secondary Fan-Out Destinations -->
                             {% if ep.destinations %}
                             <div class="pt-2 space-y-2">
-                                <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">
+                                <div class="font-mono text-xs uppercase tracking-[0.1em] text-slate-400">
                                     {{ t('endpoints.list.fanout_heading', count=format_number(ep.destinations | length)) }}
                                 </div>
                                 <div class="flex flex-wrap gap-2">
@@ -507,7 +507,7 @@
                     <!-- Webhook Ingest URLs -->
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
                         <div class="dh-code-well p-3 border border-white/10 space-y-1 min-w-0">
-                            <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.secret_url_label') }}</div>
+                            <div class="font-mono text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.secret_url_label') }}</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 {# Secret ingest URL masking:
                                    The server sends only the masked URL, never the full one.
@@ -527,7 +527,7 @@
                         </div>
 
                         <div class="dh-code-well p-3 border border-white/10 space-y-1 min-w-0">
-                            <div class="font-mono text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.friendly_url_label') }}</div>
+                            <div class="font-mono text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.friendly_url_label') }}</div>
                             <div class="flex items-center justify-between gap-2 min-w-0">
                                 <code class="font-mono text-purple-300 truncate min-w-0 flex-1">{{ base_url }}/wh/{{ ep.slug }}</code>
                                 <button type="button" data-action="copy-text" data-copy-text="{{ base_url }}/wh/{{ ep.slug }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.list.btn_copy') }}</button>
@@ -548,7 +548,7 @@
                         </div>
                         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/5 text-slate-400">
                             <div class="flex items-center gap-2 flex-wrap">
-                                <label for="cli-target-{{ ep.id }}" class="font-mono text-[11px] text-slate-400">
+                                <label for="cli-target-{{ ep.id }}" class="font-mono text-xs text-slate-400">
                                     {{ t('endpoints.list.cli_local_target') }}
                                     {{ help_tip('section-4', t('endpoints.help.cli_target')) }}
                                 </label>
@@ -760,7 +760,7 @@
                     <div class="p-3 dh-code-well border border-white/10 flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="font-mono text-xs font-semibold text-white">GITHUB</div>
-                            <div class="font-mono text-[11px] text-slate-400 truncate">
+                            <div class="font-mono text-xs text-slate-400 truncate">
                                 {{ linked_oauth_providers.get('github') or t('endpoints.security.oauth_not_connected') }}
                             </div>
                         </div>
@@ -779,7 +779,7 @@
                     <div class="p-3 dh-code-well border border-white/10 flex flex-wrap items-center justify-between gap-3">
                         <div class="min-w-0">
                             <div class="font-mono text-xs font-semibold text-white">GOOGLE</div>
-                            <div class="font-mono text-[11px] text-slate-400 truncate">
+                            <div class="font-mono text-xs text-slate-400 truncate">
                                 {{ linked_oauth_providers.get('google') or t('endpoints.security.oauth_not_connected') }}
                             </div>
                         </div>
@@ -938,6 +938,7 @@
             <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
             <button id="delete-account-confirm-btn" type="button" data-action="confirm-delete-account" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.delete_account_btn_confirm') }}</button>
         </div>
+        <p id="delete-account-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
     </div>
 </dialog>
 
@@ -971,7 +972,7 @@
             <details class="dh-collapse group">
                 <summary class="dh-collapse-head">
                     <span class="min-w-0">{{ t('endpoints.modals.dest_mtls_summary') }}</span>
-                    <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0">▾</span>
+                    <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
                 </summary>
                 <div class="dh-collapse-body space-y-3">
                     <label for="dest-mtls-enabled" class="dh-check-row">
@@ -1034,7 +1035,7 @@
                     {{ t('endpoints.create.transform_rules_label') }}
                     {{ help_tip('section-5', t('endpoints.help.transform_rules_modal')) }}
                 </label>
-                <span class="font-mono text-[11px] text-slate-400">{{ t('endpoints.modals.transform_actions_hint') }}</span>
+                <span class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.transform_actions_hint') }}</span>
             </div>
             <textarea id="transform-rules-input" rows="6" class="dh-input"></textarea>
         </div>
@@ -1054,7 +1055,7 @@
                             {{ t('endpoints.modals.transform_sample_label') }}
                             {{ help_tip('section-5', t('endpoints.help.transform_sample_modal')) }}
                         </label>
-                        <button type="button" data-action="load-latest-sample" class="font-mono text-[11px] text-cyan-300 hover:underline">
+                        <button type="button" data-action="load-latest-sample" class="font-mono text-xs text-cyan-300 hover:underline">
                             {{ t('endpoints.modals.transform_btn_load_latest') }}
                         </button>
                     </div>
@@ -1089,26 +1090,26 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
             <div class="dh-code-well border border-white/10 p-3">
-                <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_total') }}</div>
+                <div class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.schema_stat_total') }}</div>
                 <div id="schema-field-count" class="font-mono text-lg font-bold text-white tabular-nums">-</div>
             </div>
             <div class="dh-code-well border border-white/10 p-3">
-                <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_active') }}</div>
+                <div class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.schema_stat_active') }}</div>
                 <div id="schema-active-count" class="font-mono text-lg font-bold text-white tabular-nums">-</div>
             </div>
             <div class="dh-code-well border border-white/10 p-3">
-                <div class="font-mono text-[10px] text-slate-400">{{ t('endpoints.modals.schema_stat_last_observed') }}</div>
+                <div class="font-mono text-xs text-slate-400">{{ t('endpoints.modals.schema_stat_last_observed') }}</div>
                 <div id="schema-last-observed" class="font-mono text-xs font-semibold text-slate-200 mt-1">-</div>
             </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-                <div class="font-mono text-[10px] uppercase text-slate-400 mb-2">{{ t('endpoints.modals.schema_heading_fields') }}</div>
+                <div class="font-mono text-xs uppercase text-slate-400 mb-2">{{ t('endpoints.modals.schema_heading_fields') }}</div>
                 <div id="schema-fields-list" class="space-y-1 max-h-[45vh] overflow-y-auto pr-1"></div>
             </div>
             <div>
-                <div class="font-mono text-[10px] uppercase text-slate-400 mb-2">{{ t('endpoints.modals.schema_heading_drifts') }}</div>
+                <div class="font-mono text-xs uppercase text-slate-400 mb-2">{{ t('endpoints.modals.schema_heading_drifts') }}</div>
                 <div id="schema-drifts-list" class="space-y-1 max-h-[45vh] overflow-y-auto pr-1"></div>
             </div>
         </div>

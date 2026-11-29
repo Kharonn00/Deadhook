@@ -36,7 +36,7 @@
                         </svg>
                         <span>{{ t('auth.login.continue_github') }}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
+                    <span class="font-mono text-xs text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
 
@@ -51,14 +51,14 @@
                         </svg>
                         <span>{{ t('auth.login.continue_google') }}</span>
                     </span>
-                    <span class="font-mono text-[10px] text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
+                    <span class="font-mono text-xs text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
             </div>
 
             <div class="relative flex items-center justify-center">
                 <div class="border-t border-white/10 w-full"></div>
-                <span class="bg-[#131722] px-3 font-mono text-[10px] tracking-[0.14em] text-slate-400 uppercase absolute">{{ t('auth.common.or_email') }}</span>
+                <span class="bg-[#131722] px-3 font-mono text-xs tracking-[0.14em] text-slate-400 uppercase absolute">{{ t('auth.common.or_email') }}</span>
             </div>
             {% endif %}
 
@@ -82,7 +82,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                         <label class="dh-label mb-0" for="password">{{ t('auth.common.password') }}</label>
                         <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="{{ t('auth.common.show_password_aria') }}"
-                                class="dh-touch font-mono text-[11px] text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
+                                class="dh-touch font-mono text-xs text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
                             {{ t('auth.common.show_password') }}
                         </button>
                     </div>
@@ -154,7 +154,7 @@
                 </div>
             </div>
 
-            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-2">
+            <div class="px-6 py-3 border-t border-white/[0.08] bg-[#090A0F]/60 font-mono text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2">
                 <span>{{ t('auth.login.aside_footer_left') }}</span>
                 <span class="text-emerald-300">{{ t('auth.login.aside_footer_right') }}</span>
             </div>

@@ -79,13 +79,13 @@
                 <div class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
                     <span>{{ t('event_detail.overview.label_endpoint') }} <strong class="text-slate-200">{{ event.endpoint.name if event.endpoint else event.endpoint_id }}</strong></span>
                     {% if event.destination_name %}
-                    <span class="text-slate-600">//</span>
+                    <span class="text-slate-600" aria-hidden="true">//</span>
                     <span>{{ t('event_detail.overview.label_destination') }} <strong class="text-cyan-300">{{ event.destination_name }}</strong></span>
                     {% endif %}
-                    <span class="text-slate-600">//</span>
+                    <span class="text-slate-600" aria-hidden="true">//</span>
                     <span class="break-all">{{ t('event_detail.overview.label_target') }} <span class="text-cyan-300">{{ event.destination.target_url if event.destination else (event.endpoint.target_url if event.endpoint else t('event_detail.overview.na')) }}</span></span>
                     {% if event.parent_event_id %}
-                    <span class="text-slate-600">//</span>
+                    <span class="text-slate-600" aria-hidden="true">//</span>
                     <span>{{ t('event_detail.overview.label_parent') }} <a href="/events/{{ event.parent_event_id }}" class="text-purple-300 hover:underline">{{ event.parent_event_id }}</a></span>
                     {% endif %}
                 </div>
@@ -148,7 +148,7 @@
                         <span class="shrink-0">{{ t('event_detail.fanout.label_tgt') }}</span>
                         <span class="truncate">{{ child.destination_name or t('event_detail.fanout.default_destination') }}</span>
                     </div>
-                    <div class="font-mono text-[11px] text-slate-400 truncate">{{ child.destination.target_url if child.destination else t('event_detail.fanout.custom_target') }}</div>
+                    <div class="font-mono text-xs text-slate-400 truncate">{{ child.destination.target_url if child.destination else t('event_detail.fanout.custom_target') }}</div>
                 </a>
                 {% endfor %}
             </div>
@@ -177,7 +177,7 @@
             </div>
         </header>
         <div class="p-3 sm:p-4 dh-code-well space-y-2">
-            <div id="payload-diff-legend" hidden class="flex items-center justify-between gap-2 flex-wrap font-mono text-[11px] px-2 py-1 border border-white/10 bg-black/60">
+            <div id="payload-diff-legend" hidden class="flex items-center justify-between gap-2 flex-wrap font-mono text-xs px-2 py-1 border border-white/10 bg-black/60">
                 <div class="flex items-center gap-3">
                     <span class="text-rose-300">{{ t('event_detail.payload.legend_inbound') }}</span>
                     <span class="text-cyan-300">{{ t('event_detail.payload.legend_outbound') }}</span>
@@ -218,7 +218,7 @@
                         {{ masked_kv_row(k, v, force_mask=extra_mask, copyable=True) }}
                         {% else %}
                         <tr>
-                            <td colspan="2" class="p-4 font-mono text-xs text-slate-500">{{ t('event_detail.headers.empty') }}</td>
+                            <td colspan="2" class="p-4 font-mono text-xs text-slate-400">{{ t('event_detail.headers.empty') }}</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -229,7 +229,7 @@
             <details class="border-t border-white/10 bg-black/50" open>
                 <summary class="px-4 py-3 cursor-pointer font-mono text-xs text-cyan-300 flex items-center justify-between select-none">
                     <span>{{ tn('event_detail.headers.query_params_summary', redacted_query_params | length, count=format_number(redacted_query_params | length)) }}</span>
-                    <span class="text-slate-400">▾</span>
+                    <span class="text-slate-400" aria-hidden="true">▾</span>
                 </summary>
                 <div class="border-t border-white/10 dh-code-well overflow-x-auto">
                     <table class="dh-kv-table w-full text-left font-mono text-xs">
@@ -324,7 +324,7 @@
                     <details class="border border-white/10 dh-code-well">
                         <summary class="px-3 py-2 cursor-pointer font-mono text-xs text-slate-300 flex items-center justify-between select-none">
                             <span>{{ tn('event_detail.attempts.response_headers_summary', att.response_headers | length, count=format_number(att.response_headers | length)) }}</span>
-                            <span class="text-slate-500">▾</span>
+                            <span class="text-slate-400" aria-hidden="true">▾</span>
                         </summary>
                         <div class="border-t border-white/10 overflow-x-auto">
                             <table class="dh-kv-table w-full text-left font-mono text-xs">
@@ -342,7 +342,7 @@
                     <details class="border border-white/10 dh-code-well" open>
                         <summary class="px-3 py-2 cursor-pointer font-mono text-xs text-slate-300 flex items-center justify-between select-none">
                             <span>{{ t('event_detail.attempts.response_body_summary') }}</span>
-                            <span class="text-slate-500">▾</span>
+                            <span class="text-slate-400" aria-hidden="true">▾</span>
                         </summary>
                         <pre tabindex="0" aria-label="{{ t('event_detail.attempts.response_body_aria') }}" class="p-3 border-t border-white/10 font-mono text-xs text-slate-300 whitespace-pre-wrap break-words max-h-48 overflow-y-auto">{{ att.response_body }}</pre>
                     </details>

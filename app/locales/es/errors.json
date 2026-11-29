@@ -249,5 +249,10 @@
   "errors.fields.limit": "Límite de eventos",
   "errors.fields.rate_limit_per_second": "Límite de tasa de reenvío (req/s)",
   "errors.fields.payload": "Carga útil de ejemplo",
-  "errors.fields.rules": "Reglas de transformación"
+  "errors.fields.rules": "Reglas de transformación",
+  "errors.not_found.title": "Página no encontrada — DeadHook",
+  "errors.not_found.meta": "La página que buscas no existe.",
+  "errors.not_found.heading": "404 — Página no encontrada",
+  "errors.not_found.body": "La ruta que seguiste no existe en este sitio. Verifica la dirección o vuelve a la página de inicio.",
+  "errors.not_found.return_home": "Volver a la página de inicio"
 }

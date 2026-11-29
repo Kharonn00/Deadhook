@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 from pathlib import Path
@@ -693,6 +694,29 @@ def _translate_validation_error(err: dict[str, Any], locale: str) -> dict[str, A
     updated = dict(err)
     updated["msg"] = translated
     return updated
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(
+    request: Request,
+    exc: StarletteHTTPException,
+) -> Response:
+    """Render the localized 404 page for HTML navigation, keep JSON elsewhere.
+
+    Browsers send ``Accept: text/html`` and get the branded 404 template;
+    API clients and tests (no such header) receive the default JSON body, so
+    every existing JSON error contract is preserved.
+    """
+    wants_html = "text/html" in request.headers.get("accept", "")
+    if exc.status_code == 404 and wants_html:
+        from app.routers.dashboard import render_404_page
+
+        return render_404_page(request)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=exc.headers,
+    )
 
 
 @app.exception_handler(LocalizedHTTPException)

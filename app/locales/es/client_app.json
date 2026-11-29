@@ -29,7 +29,6 @@
   "client_app.drawer.duplicate_no_replay": "Registro duplicado (sin reenvío)",
   "client_app.drawer.failed_fallback": "Error al cargar el evento",
   "client_app.drawer.error_meta": "Error",
-
   "client_app.cmd.dialog_aria": "Paleta de comandos rápida",
   "client_app.cmd.placeholder": "Ir a ruta, triaje DLQ, endpoints o ID de evento...",
   "client_app.cmd.esc_kbd": "ESC",
@@ -41,7 +40,6 @@
   "client_app.cmd.cmd_inspect_event": "Inspeccionar evento {id}",
   "client_app.cmd.hint_slide_over": "Panel lateral",
   "client_app.cmd.no_matches": "No hay comandos coincidentes",
-
   "client_app.dashboard.badge_retrying_bracket": "[REINTENTANDO]",
   "client_app.dashboard.confirm_replay_delivered_title": "REENVIAR EVENTO ENTREGADO",
   "client_app.dashboard.confirm_replay_delivered_msg": "Este webhook ya fue entregado. Un reenvío puede crear un pedido duplicado en tu sistema. ¿Reenviar de todas formas?",
@@ -67,12 +65,10 @@
   "client_app.dashboard.countdown_due_now": "(ahora)",
   "client_app.dashboard.countdown_sec": "(en {sec}s)",
   "client_app.dashboard.countdown_min_sec": "(en {min}m {sec}s)",
-
   "client_app.verify_banner.sending": "Enviando...",
   "client_app.verify_banner.sent": "Correo de verificación enviado.",
   "client_app.verify_banner.send_failed": "No se pudo enviar el correo de verificación.",
   "client_app.verify_banner.network_error": "Error de red. Inténtalo de nuevo.",
-
   "client_app.index.dlq_queued": "Reenvío en lote de DLQ encolado",
   "client_app.index.dlq_failed": "Error en el reenvío en lote",
   "client_app.index.dlq_network_error": "Error de red al ejecutar el reenvío en lote",
@@ -87,7 +83,6 @@
   "client_app.index.ws_connected": "Telemetría en vivo conectada",
   "client_app.index.ws_expired": "Flujo desconectado — sesión expirada",
   "client_app.index.ws_reconnecting": "Flujo desconectado — reconectando...",
-
   "client_app.endpoints.oauth_linked_toast": "Cuenta de {provider} vinculada correctamente",
   "client_app.endpoints.circuit_open": "CIRCUIT: OPEN ({seconds}s)",
   "client_app.endpoints.circuit_probing": "CIRCUIT: SONDEANDO",
@@ -228,7 +223,6 @@
   "client_app.endpoints.schema_reset_success": "Línea base del esquema reiniciada",
   "client_app.endpoints.schema_reset_failed": "Error al reiniciar la línea base del esquema",
   "client_app.endpoints.schema_reset_network_error": "Error de red al reiniciar la línea base del esquema",
-
   "client_app.event_detail.invalid_json_title": "La carga útil no es JSON válido",
   "client_app.event_detail.diff_fallback_note": "Respaldo para carga útil grande: comparación lado a lado",
   "client_app.event_detail.diff_inbound_raw": "[ENTRANTE SIN PROCESAR]",
@@ -247,7 +241,8 @@
   "client_app.event_detail.diff_identical": "Los cuerpos de respuesta son idénticos.",
   "client_app.event_detail.diff_vs_attempt": "[DIFF vs INTENTO #{number}]",
   "client_app.event_detail.diff_status_transition": "ESTADO: {prev} -> {curr}",
-
   "client_app.guide.toc_show": "[mostrar]",
-  "client_app.guide.toc_hide": "[ocultar]"
+  "client_app.guide.toc_hide": "[ocultar]",
+  "client_app.cmd.input_aria": "Buscar comandos",
+  "client_app.cmd.list_aria": "Comandos coincidentes"
 }

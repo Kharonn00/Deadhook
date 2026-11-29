@@ -29,7 +29,6 @@
   "client_app.drawer.duplicate_no_replay": "Duplicaat-stub (geen herverzending)",
   "client_app.drawer.failed_fallback": "Laden van event mislukt",
   "client_app.drawer.error_meta": "Fout",
-
   "client_app.cmd.dialog_aria": "Snel opdrachtpalet",
   "client_app.cmd.placeholder": "Spring naar route, DLQ-triage, endpoints of event-ID...",
   "client_app.cmd.esc_kbd": "ESC",
@@ -41,7 +40,6 @@
   "client_app.cmd.cmd_inspect_event": "Inspecteer event {id}",
   "client_app.cmd.hint_slide_over": "Schuifpaneel",
   "client_app.cmd.no_matches": "Geen overeenkomende opdrachten",
-
   "client_app.dashboard.badge_retrying_bracket": "[OPNIEUW PROBEREN]",
   "client_app.dashboard.confirm_replay_delivered_title": "AFGELEVERD EVENT OPNIEUW VERZENDEN",
   "client_app.dashboard.confirm_replay_delivered_msg": "Deze webhook is al afgeleverd. Opnieuw verzenden kan een dubbele order veroorzaken op de doelserver. Toch opnieuw verzenden?",
@@ -67,12 +65,10 @@
   "client_app.dashboard.countdown_due_now": "(nu gepland)",
   "client_app.dashboard.countdown_sec": "(over {sec}s)",
   "client_app.dashboard.countdown_min_sec": "(over {min}m {sec}s)",
-
   "client_app.verify_banner.sending": "Verzenden...",
   "client_app.verify_banner.sent": "Verificatie-e-mail verzonden.",
   "client_app.verify_banner.send_failed": "Kon verificatie-e-mail niet verzenden.",
   "client_app.verify_banner.network_error": "Netwerkfout. Probeer het opnieuw.",
-
   "client_app.index.dlq_queued": "DLQ-batch-herverzending ingepland",
   "client_app.index.dlq_failed": "Batch-herverzending mislukt",
   "client_app.index.dlq_network_error": "Netwerkfout bij uitvoeren van batch-herverzending",
@@ -87,7 +83,6 @@
   "client_app.index.ws_connected": "Live telemetrie verbonden",
   "client_app.index.ws_expired": "Stroom verbroken — sessie verlopen",
   "client_app.index.ws_reconnecting": "Stroom verbroken — opnieuw verbinden...",
-
   "client_app.endpoints.oauth_linked_toast": "{provider}-account succesvol gekoppeld",
   "client_app.endpoints.circuit_open": "CIRCUIT: OPEN ({seconds}s)",
   "client_app.endpoints.circuit_probing": "CIRCUIT: TESTEN",
@@ -228,7 +223,6 @@
   "client_app.endpoints.schema_reset_success": "Schemabasilijn gereset",
   "client_app.endpoints.schema_reset_failed": "Kon schemabasilijn niet resetten",
   "client_app.endpoints.schema_reset_network_error": "Netwerkfout bij resetten van schemabasilijn",
-
   "client_app.event_detail.invalid_json_title": "Payload is geen geldige JSON",
   "client_app.event_detail.diff_fallback_note": "Terugval voor grote payload: vergelijking naast elkaar",
   "client_app.event_detail.diff_inbound_raw": "[INKOMEND RUW]",
@@ -247,7 +241,8 @@
   "client_app.event_detail.diff_identical": "Responsbody's zijn identiek.",
   "client_app.event_detail.diff_vs_attempt": "[VERSCHIL t.o.v. POGING #{number}]",
   "client_app.event_detail.diff_status_transition": "STATUS: {prev} -> {curr}",
-
   "client_app.guide.toc_show": "[tonen]",
-  "client_app.guide.toc_hide": "[verbergen]"
+  "client_app.guide.toc_hide": "[verbergen]",
+  "client_app.cmd.input_aria": "Zoek opdrachten",
+  "client_app.cmd.list_aria": "Overeenkomende opdrachten"
 }

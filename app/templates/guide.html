@@ -17,7 +17,7 @@
 <div class="max-w-7xl mx-auto py-4 space-y-8">
     <!-- Guide Header -->
     <header class="border-b border-white/15 pb-5 space-y-2">
-        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs tracking-[0.12em] uppercase text-slate-400">
             <span class="text-cyan-300">{{ t('guide.page.kicker') }}</span>
             <span>{{ t('guide.page.last_revision', date='2026-11-21') }}</span>
         </div>
@@ -37,13 +37,13 @@
             <nav aria-label="{{ t('guide.toc.aria_label') }}" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
                 <header class="dh-hud-frame-head">
                     <span class="dh-hud-frame-title">{{ t('guide.toc.title') }}</span>
-                    <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-[10px] text-cyan-300 hover:text-white tracking-[0.1em] uppercase">{{ t('guide.toc.show_btn') }}</button>
+                    <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-xs text-cyan-300 hover:text-white tracking-[0.1em] uppercase">{{ t('guide.toc.show_btn') }}</button>
                 </header>
                 <div class="dh-hud-frame-body p-3">
                     <ol id="toc-list" class="hidden lg:block space-y-1.5 font-mono text-xs text-slate-300">
                         <li>
                             <a href="#section-1" data-toc-link="section-1" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.sec_1.heading') }}</a>
-                            <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
+                            <ol class="pl-3 mt-1 space-y-0.5 text-xs text-slate-400">
                                 <li><a href="#section-1-1" class="block py-0.5 hover:text-white transition">{{ t('guide.sec_1.s1_heading') }}</a></li>
                                 <li><a href="#section-1-2" class="block py-0.5 hover:text-white transition">{{ t('guide.sec_1.s2_heading') }}</a></li>
                                 <li><a href="#section-1-3" class="block py-0.5 hover:text-white transition">{{ t('guide.sec_1.s3_heading') }}</a></li>
@@ -52,7 +52,7 @@
                         </li>
                         <li>
                             <a href="#section-2" data-toc-link="section-2" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.toc.sec_2') }}</a>
-                            <ol class="pl-3 mt-1 space-y-0.5 text-[11px] text-slate-400">
+                            <ol class="pl-3 mt-1 space-y-0.5 text-xs text-slate-400">
                                 <li><a href="#input-ep-name" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_1') }}</a></li>
                                 <li><a href="#input-ep-slug" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_2') }}</a></li>
                                 <li><a href="#input-ep-provider" class="block py-0.5 hover:text-white transition">{{ t('guide.toc.sec_2_3') }}</a></li>
@@ -103,27 +103,27 @@
                             </p>
                         </div>
                         <div class="border border-cyan-400/30 dh-code-well p-4 flex flex-col justify-center text-center">
-                            <span class="font-mono text-[10px] tracking-[0.12em] uppercase text-slate-400">{{ t('guide.overview.latency_label') }}</span>
+                            <span class="font-mono text-xs tracking-[0.12em] uppercase text-slate-400">{{ t('guide.overview.latency_label') }}</span>
                             <span class="font-mono font-bold text-2xl text-cyan-300 tabular-nums my-1">{{ t('guide.overview.latency_value') }}</span>
-                            <span class="font-mono text-[10px] text-slate-400">{{ t('guide.overview.latency_sub') }}</span>
+                            <span class="font-mono text-xs text-slate-400">{{ t('guide.overview.latency_sub') }}</span>
                         </div>
                     </div>
 
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10 font-mono text-xs">
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_ingest_label') }}</span>
+                            <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_ingest_label') }}</span>
                             <span class="text-cyan-300 font-semibold">{{ t('guide.overview.tile_ingest_val') }}</span>
                         </div>
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_enc_label') }}</span>
+                            <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_enc_label') }}</span>
                             <span class="text-white font-semibold">AES-256-GCM</span>
                         </div>
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_header_label') }}</span>
+                            <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_header_label') }}</span>
                             <span class="text-violet-300 font-semibold break-all">X-DeadHook-Signature</span>
                         </div>
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
-                            <span class="block text-[10px] uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_cb_label') }}</span>
+                            <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_cb_label') }}</span>
                             <span class="text-amber-300 font-semibold break-words">CLOSED · OPEN · HALF_OPEN</span>
                         </div>
                     </div>
@@ -527,7 +527,7 @@
                             </div>
                             <p class="text-slate-300">{{ t('guide.sec_3.stripe_how_before') }}<code class="font-mono text-slate-200 break-all">t=timestamp,v1=hex_digest</code>{{ t('guide.sec_3.stripe_how_after') }}</p>
                             <p class="text-slate-400">{{ t('guide.sec_3.stripe_secret_prefix') }} <code class="font-mono text-slate-200">whsec_...</code></p>
-                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-xs flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "Stripe-Signature: t=1730000000,v1=&lt;sig&gt;" -d '{"type":"invoice.paid"}'</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
@@ -541,7 +541,7 @@
                             </div>
                             <p class="text-slate-300">{{ t('guide.sec_3.github_how_before') }}<code class="font-mono text-slate-200 break-all">sha256=hex_digest</code>{{ t('guide.sec_3.github_how_after') }}</p>
                             <p class="text-slate-400">{{ t('guide.sec_3.github_secret') }}</p>
-                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-xs flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Hub-Signature-256: sha256=&lt;sig&gt;" -d '{"action":"opened"}'</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
@@ -555,7 +555,7 @@
                             </div>
                             <p class="text-slate-300">{{ t('guide.sec_3.shopify_how') }}</p>
                             <p class="text-slate-400">{{ t('guide.sec_3.shopify_secret') }}</p>
-                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-xs flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Shopify-Hmac-Sha256: &lt;b64_sig&gt;" -d '{"id":1001}'</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
@@ -569,7 +569,7 @@
                             </div>
                             <p class="text-slate-300">{{ t('guide.sec_3.twilio_how') }}</p>
                             <p class="text-slate-400">{{ t('guide.sec_3.twilio_secret') }}</p>
-                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-[11px] flex items-center justify-between gap-2 min-w-0">
+                            <div class="dh-code-well border border-white/10 p-2.5 font-mono text-xs flex items-center justify-between gap-2 min-w-0">
                                 <code class="text-slate-200 truncate min-w-0 flex-1">curl -X POST https://your-domain.com/wh/&lt;slug&gt; -H "X-Twilio-Signature: &lt;b64_sig&gt;" -d "MessageSid=SM123"</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>

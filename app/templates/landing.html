@@ -86,7 +86,7 @@
                 {% endif %}
                 {{ language_switcher(panel_align='right') }}
                 <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition">{{ t('landing.nav.log_in') }}</a>
-                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-[11px] sm:text-xs">
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs sm:text-xs">
                     {{ t('landing.nav.start_free') }}
                 </a>
             </nav>
@@ -125,15 +125,15 @@
 
                     <dl class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-white/[0.08] font-mono">
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_latency_label') }}</dt>
+                            <dt class="text-xs uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_latency_label') }}</dt>
                             <dd class="text-base sm:text-lg font-bold text-cyan-300 tabular-nums mt-0.5">{{ t('landing.hero.metric_latency_value', latency=format_ms(30, max_dec=0)) }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_format_label') }}</dt>
+                            <dt class="text-xs uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_format_label') }}</dt>
                             <dd class="text-base sm:text-lg font-bold text-white tabular-nums mt-0.5">{{ t('landing.hero.metric_format_value') }}</dd>
                         </div>
                         <div>
-                            <dt class="text-[11px] uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_cipher_label') }}</dt>
+                            <dt class="text-xs uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_cipher_label') }}</dt>
                             <dd class="text-base sm:text-lg font-bold text-emerald-300 tabular-nums mt-0.5">{{ t('landing.hero.metric_cipher_value') }}</dd>
                         </div>
                     </dl>
@@ -183,7 +183,7 @@
                         </div>
 
                         <!-- Live Signal Flow Strip -->
-                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-[11px]" aria-live="polite">
+                        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs" aria-live="polite">
                             <div id="sim-step-1" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
                                 <div class="text-slate-400">{{ t('landing.sim.step1_label') }}</div>
                                 <div class="text-white font-semibold mt-1">{{ t('landing.sim.step1_value') }}</div>
@@ -208,7 +208,7 @@
                                 <span id="sim-header-label">{{ t('landing.sim.header_label', header='Stripe-Signature') }}</span>
                                 <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">{{ t('landing.sim.show_secret') }}</button>
                             </div>
-                            <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-[11px] space-y-1 bg-[#090A0F]/60">
+                            <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-xs space-y-1 bg-[#090A0F]/60">
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400" id="sim-sig-key">Stripe-Signature</span>
                                     <span class="text-slate-300 break-all" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• {{ t('landing.sim.hidden_tag') }}</span>
@@ -252,27 +252,27 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="{{ t('landing.pipeline.tablist_aria') }}">
                     <button type="button" id="pipe-tab-0" role="tab" aria-selected="true" tabindex="0" data-pipe-stage="0" style="--dh-delay: 0ms;" class="dh-card dh-reveal p-4 text-left border-cyan-400/50 bg-cyan-500/[0.06]">
-                        <div class="font-mono text-[11px] text-cyan-300">{{ t('landing.pipeline.step1_tag') }}</div>
+                        <div class="font-mono text-xs text-cyan-300">{{ t('landing.pipeline.step1_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step1_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step1_sub') }}</div>
                     </button>
                     <button type="button" id="pipe-tab-1" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="1" style="--dh-delay: 60ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step2_tag') }}</div>
+                        <div class="font-mono text-xs text-slate-400">{{ t('landing.pipeline.step2_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step2_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step2_sub', size=format_bytes(1, 'MB', max_dec=0)) }}</div>
                     </button>
                     <button type="button" id="pipe-tab-2" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="2" style="--dh-delay: 120ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step3_tag') }}</div>
+                        <div class="font-mono text-xs text-slate-400">{{ t('landing.pipeline.step3_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step3_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step3_sub') }}</div>
                     </button>
                     <button type="button" id="pipe-tab-3" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="3" style="--dh-delay: 180ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step4_tag') }}</div>
+                        <div class="font-mono text-xs text-slate-400">{{ t('landing.pipeline.step4_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step4_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step4_sub') }}</div>
                     </button>
                     <button type="button" id="pipe-tab-4" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="4" style="--dh-delay: 240ms;" class="dh-card dh-reveal p-4 text-left">
-                        <div class="font-mono text-[11px] text-slate-400">{{ t('landing.pipeline.step5_tag') }}</div>
+                        <div class="font-mono text-xs text-slate-400">{{ t('landing.pipeline.step5_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step5_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step5_sub') }}</div>
                     </button>

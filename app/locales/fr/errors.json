@@ -249,5 +249,10 @@
   "errors.fields.limit": "Limite d'événements",
   "errors.fields.rate_limit_per_second": "Limite de débit de rejeu (req/s)",
   "errors.fields.payload": "Payload d'exemple",
-  "errors.fields.rules": "Règles de transformation"
+  "errors.fields.rules": "Règles de transformation",
+  "errors.not_found.title": "Page introuvable — DeadHook",
+  "errors.not_found.meta": "La page que vous recherchez n'existe pas.",
+  "errors.not_found.heading": "404 — Page introuvable",
+  "errors.not_found.body": "Le chemin suivi n'existe pas sur ce site. Vérifiez l'adresse ou revenez à la page d'accueil.",
+  "errors.not_found.return_home": "Retour à la page d'accueil"
 }

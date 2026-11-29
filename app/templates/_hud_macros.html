@@ -92,7 +92,7 @@
 {# Tier 1 pages emit real hreflang links; Tier 2 pages emit preference buttons. #}
 {% macro language_switcher(panel_dir='down', panel_align='left') %}
 <details class="dh-lang-menu">
-  <summary class="dh-lang-trigger dh-btn-ghost dh-btn-micro dh-touch" aria-label="{{ t('lang.switcher_aria') }}">
+  <summary class="dh-lang-trigger dh-btn-ghost dh-btn-micro dh-touch" aria-label="{{ t('lang.switcher_aria') }} ({{ locale | upper }})">
     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <circle cx="12" cy="12" r="10"/>
       <path d="M2 12h20"/>
@@ -106,12 +106,12 @@
       {% if locale_url_mode and locale_switch_urls and code in locale_switch_urls %}
       <a href="{{ locale_switch_urls[code] }}" hreflang="{{ code }}" lang="{{ code }}" data-locale-switch="{{ code }}" class="dh-lang-item"{% if code == locale %} aria-current="true"{% endif %}>
         <span>{{ locale_endonyms[code] }}</span>
-        <span class="text-[10px] opacity-75">{{ code | upper }}</span>
+        <span class="text-xs">{{ code | upper }}</span>
       </a>
       {% else %}
       <button type="button" data-action="set-locale" data-locale="{{ code }}" lang="{{ code }}" class="dh-lang-item"{% if code == locale %} aria-current="true"{% endif %}>
         <span>{{ locale_endonyms[code] }}</span>
-        <span class="text-[10px] opacity-75">{{ code | upper }}</span>
+        <span class="text-xs">{{ code | upper }}</span>
       </button>
       {% endif %}
     {% endfor %}

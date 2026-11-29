@@ -124,11 +124,11 @@
                 td.innerHTML = `
                     <div class="dh-diff-split">
                         <div class="p-2 border border-rose-500/30 bg-black/70 overflow-auto max-h-80">
-                            <div class="font-mono text-[10px] text-rose-300 mb-1">${escapeHtml(t('client_app.event_detail.diff_inbound_raw', null, '[INBOUND RAW]'))}</div>
+                            <div class="font-mono text-xs text-rose-300 mb-1">${escapeHtml(t('client_app.event_detail.diff_inbound_raw', null, '[INBOUND RAW]'))}</div>
                             <pre class="font-mono text-xs text-slate-300 whitespace-pre-wrap">${escapeHtml(leftText)}</pre>
                         </div>
                         <div class="p-2 border border-cyan-500/30 bg-black/70 overflow-auto max-h-80">
-                            <div class="font-mono text-[10px] text-cyan-300 mb-1">${escapeHtml(t('client_app.event_detail.diff_transformed_outbound', null, '[TRANSFORMED OUTBOUND]'))}</div>
+                            <div class="font-mono text-xs text-cyan-300 mb-1">${escapeHtml(t('client_app.event_detail.diff_transformed_outbound', null, '[TRANSFORMED OUTBOUND]'))}</div>
                             <pre class="font-mono text-xs text-slate-200 whitespace-pre-wrap">${escapeHtml(rightText)}</pre>
                         </div>
                     </div>

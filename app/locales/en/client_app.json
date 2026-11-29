@@ -29,7 +29,6 @@
   "client_app.drawer.duplicate_no_replay": "Duplicate Stub (No Replay)",
   "client_app.drawer.failed_fallback": "Failed to load event",
   "client_app.drawer.error_meta": "Error",
-
   "client_app.cmd.dialog_aria": "Quick command palette",
   "client_app.cmd.placeholder": "Jump to route, DLQ triage, endpoints, or event ID...",
   "client_app.cmd.esc_kbd": "ESC",
@@ -41,7 +40,6 @@
   "client_app.cmd.cmd_inspect_event": "Inspect Event {id}",
   "client_app.cmd.hint_slide_over": "Slide-over",
   "client_app.cmd.no_matches": "No matching commands",
-
   "client_app.dashboard.badge_retrying_bracket": "[RETRYING]",
   "client_app.dashboard.confirm_replay_delivered_title": "REPLAY DELIVERED EVENT",
   "client_app.dashboard.confirm_replay_delivered_msg": "This webhook was already delivered. A replay can create a duplicate order downstream. Replay anyway?",
@@ -67,12 +65,10 @@
   "client_app.dashboard.countdown_due_now": "(due now)",
   "client_app.dashboard.countdown_sec": "(in {sec}s)",
   "client_app.dashboard.countdown_min_sec": "(in {min}m {sec}s)",
-
   "client_app.verify_banner.sending": "Sending...",
   "client_app.verify_banner.sent": "Verification email sent.",
   "client_app.verify_banner.send_failed": "Could not send verification email.",
   "client_app.verify_banner.network_error": "Network error. Please try again.",
-
   "client_app.index.dlq_queued": "DLQ batch replay queued",
   "client_app.index.dlq_failed": "Batch replay failed",
   "client_app.index.dlq_network_error": "Network error executing batch replay",
@@ -87,7 +83,6 @@
   "client_app.index.ws_connected": "Live telemetry connected",
   "client_app.index.ws_expired": "Stream disconnected — session expired",
   "client_app.index.ws_reconnecting": "Stream disconnected — reconnecting...",
-
   "client_app.endpoints.oauth_linked_toast": "{provider} account linked successfully",
   "client_app.endpoints.circuit_open": "CIRCUIT: OPEN ({seconds}s)",
   "client_app.endpoints.circuit_probing": "CIRCUIT: PROBING",
@@ -228,7 +223,6 @@
   "client_app.endpoints.schema_reset_success": "Schema baseline reset",
   "client_app.endpoints.schema_reset_failed": "Failed to reset schema baseline",
   "client_app.endpoints.schema_reset_network_error": "Network error resetting schema baseline",
-
   "client_app.event_detail.invalid_json_title": "Payload is not valid JSON",
   "client_app.event_detail.diff_fallback_note": "Large payload fallback: side-by-side comparison",
   "client_app.event_detail.diff_inbound_raw": "[INBOUND RAW]",
@@ -247,7 +241,8 @@
   "client_app.event_detail.diff_identical": "Response bodies are identical.",
   "client_app.event_detail.diff_vs_attempt": "[DIFF vs ATTEMPT #{number}]",
   "client_app.event_detail.diff_status_transition": "STATUS: {prev} -> {curr}",
-
   "client_app.guide.toc_show": "[show]",
-  "client_app.guide.toc_hide": "[hide]"
+  "client_app.guide.toc_hide": "[hide]",
+  "client_app.cmd.input_aria": "Search commands",
+  "client_app.cmd.list_aria": "Matching commands"
 }

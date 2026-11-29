@@ -9,7 +9,7 @@
     <!-- Command Header -->
     <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div class="space-y-1">
-            <div class="font-mono text-[11px] tracking-[0.12em] uppercase text-cyan-400">{{ t('dashboard.header.kicker') }}</div>
+            <div class="font-mono text-xs tracking-[0.12em] uppercase text-cyan-400">{{ t('dashboard.header.kicker') }}</div>
             <h1 class="text-2xl font-bold tracking-tight text-white">{{ t('dashboard.header.title') }}</h1>
             <p class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-2 tabular-nums">
                 <span id="live-dot" class="dh-live-dot" data-state="connecting" aria-hidden="true"></span>
@@ -37,41 +37,41 @@
         <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-violet);">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-violet-300">{{ t('dashboard.kpi.ingested_label') }}</span>
+                <span class="font-mono text-xs font-semibold uppercase tracking-wider text-violet-300">{{ t('dashboard.kpi.ingested_label') }}</span>
                 <span class="dh-badge dh-badge--violet">{{ t('dashboard.kpi.ingested_badge') }}</span>
             </div>
             <div id="kpi-total" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.total) }}</div>
-            <div class="mt-1 font-mono text-[11px] text-slate-400">{{ t('dashboard.kpi.ingested_sub') }}</div>
+            <div class="mt-1 font-mono text-xs text-slate-400">{{ t('dashboard.kpi.ingested_sub') }}</div>
         </button>
 
         <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-emerald);">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">{{ t('dashboard.kpi.delivered_label') }}</span>
+                <span class="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-300">{{ t('dashboard.kpi.delivered_label') }}</span>
                 <span class="dh-badge dh-badge--emerald">{{ t('dashboard.kpi.delivered_badge') }}</span>
             </div>
             <div id="kpi-delivered" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.delivered) }}</div>
-            <div id="kpi-success-rate" class="mt-1 font-mono text-[11px] text-emerald-300/90 tabular-nums">{{ t('dashboard.kpi.success_rate', rate=format_percent(stats.success_rate)) }}</div>
+            <div id="kpi-success-rate" class="mt-1 font-mono text-xs text-emerald-300/90 tabular-nums">{{ t('dashboard.kpi.success_rate', rate=format_percent(stats.success_rate)) }}</div>
         </button>
 
         <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-amber);">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-amber-300">{{ t('dashboard.kpi.retrying_label') }}</span>
+                <span class="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">{{ t('dashboard.kpi.retrying_label') }}</span>
                 <span class="dh-badge dh-badge--amber">{{ t('dashboard.kpi.retrying_badge') }}</span>
             </div>
             <div id="kpi-retrying" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.retrying) }}</div>
-            <div class="mt-1 font-mono text-[11px] text-amber-300/90">{{ t('dashboard.kpi.retrying_sub') }}</div>
+            <div class="mt-1 font-mono text-xs text-amber-300/90">{{ t('dashboard.kpi.retrying_sub') }}</div>
         </button>
 
         <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}"
                 class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-crimson);">
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <span class="font-mono text-[11px] font-semibold uppercase tracking-wider text-rose-300">{{ t('dashboard.kpi.dlq_label') }}</span>
+                <span class="font-mono text-xs font-semibold uppercase tracking-wider text-rose-300">{{ t('dashboard.kpi.dlq_label') }}</span>
                 <span class="dh-badge dh-badge--crimson">{{ t('dashboard.kpi.dlq_badge') }}</span>
             </div>
             <div id="kpi-dead-letter" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.dead_letter) }}</div>
-            <div class="mt-1 font-mono text-[11px] text-rose-300/90">{{ t('dashboard.kpi.dlq_sub') }}</div>
+            <div class="mt-1 font-mono text-xs text-rose-300/90">{{ t('dashboard.kpi.dlq_sub') }}</div>
         </button>
     </div>
 
@@ -177,7 +177,7 @@
                     <td data-label="{{ t('dashboard.table.col_attempts') }}" class="font-mono text-xs text-slate-300 tabular-nums">
                         {{ format_number(evt.attempts_count) }}
                         {% if evt.last_status_code %}
-                        <span class="text-slate-500">({{ evt.last_status_code }})</span>
+                        <span class="text-slate-400">({{ evt.last_status_code }})</span>
                         {% endif %}
                     </td>
                     <td data-label="{{ t('dashboard.table.col_ingested') }}" class="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">

@@ -249,5 +249,10 @@
   "errors.fields.limit": "Event limit",
   "errors.fields.rate_limit_per_second": "Replay rate limit (req/s)",
   "errors.fields.payload": "Sample payload",
-  "errors.fields.rules": "Transformation rules"
+  "errors.fields.rules": "Transformation rules",
+  "errors.not_found.title": "Page not found — DeadHook",
+  "errors.not_found.meta": "The page you are looking for does not exist.",
+  "errors.not_found.heading": "404 — Page not found",
+  "errors.not_found.body": "The route you followed does not exist on this site. Check the address or head back to the homepage.",
+  "errors.not_found.return_home": "Return to homepage"
 }

@@ -70,5 +70,8 @@
 
   "client_public.verify_email.verified_success": "Adresse e-mail vérifiée.",
   "client_public.verify_email.invalid_link": "Lien de vérification invalide ou expiré.",
-  "client_public.verify_email.submit_default": "Vérifier l'adresse e-mail"
+  "client_public.verify_email.submit_default": "Vérifier l'adresse e-mail",
+  "client_public.core.verify_gate_resend": "Renvoyer l'e-mail de vérification",
+  "client_public.core.verify_gate_sending": "E-mail de vérification envoyé.",
+  "client_public.core.verify_gate_resend_failed": "Impossible de renvoyer l'e-mail de vérification."
 }

@@ -249,5 +249,10 @@
   "errors.fields.limit": "Eventlimiet",
   "errors.fields.rate_limit_per_second": "Snelheidslimiet herverzending (verzoeken/s)",
   "errors.fields.payload": "Voorbeeldpayload",
-  "errors.fields.rules": "Transformatieregels"
+  "errors.fields.rules": "Transformatieregels",
+  "errors.not_found.title": "Pagina niet gevonden — DeadHook",
+  "errors.not_found.meta": "De pagina die u zoekt bestaat niet.",
+  "errors.not_found.heading": "404 — Pagina niet gevonden",
+  "errors.not_found.body": "De route die u volgde bestaat niet op deze site. Controleer het adres of ga terug naar de homepage.",
+  "errors.not_found.return_home": "Terug naar de homepage"
 }

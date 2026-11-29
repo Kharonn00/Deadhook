@@ -337,6 +337,23 @@ templates.env.globals["static_url"] = (
 LEGAL_EFFECTIVE_DATE = date(2026, 11, 28)
 
 
+def render_404_page(request: Request) -> HTMLResponse:
+    """Render the localized branded 404 page.
+
+    Args:
+        request: Incoming HTTP request (supplies locale + CSP nonce context).
+
+    Returns:
+        HTMLResponse: The 404 template with a 404 status code.
+    """
+    return templates.TemplateResponse(
+        request=request,
+        name="404.html",
+        context=_common_context(getattr(request.state, "locale", DEFAULT_LOCALE)),
+        status_code=404,
+    )
+
+
 def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
     """Return shared brand, retention, quota, and email flags for templates.
 

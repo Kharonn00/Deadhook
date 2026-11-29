@@ -63,6 +63,13 @@
             if (dlqDialog && !dlqDialog.open) dlqDialog.showModal();
         };
         document.getElementById('dashboard-refresh-btn')?.addEventListener('click', () => window.refreshDashboard());
+        // The filter form's native GET submit serializes empty controls into
+        // the URL (e.g. ?endpoint_id=&q=x). Route the submit through the URL
+        // builder so empty params are omitted.
+        document.getElementById('filter-form')?.addEventListener('submit', (e) => {
+            e.preventDefault();
+            window.refreshDashboard();
+        });
         document.getElementById('batch-replay-btn')?.addEventListener('click', () => window.openDlqDialog());
         document.getElementById('dlq-cancel-btn')?.addEventListener('click', () => dlqDialog?.close());
         document.getElementById('dlq-batch-form')?.addEventListener('submit', async (e) => {

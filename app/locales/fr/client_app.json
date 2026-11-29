@@ -249,5 +249,7 @@
   "client_app.event_detail.diff_status_transition": "STATUT\u00a0: {prev} -> {curr}",
 
   "client_app.guide.toc_show": "[afficher]",
-  "client_app.guide.toc_hide": "[masquer]"
+  "client_app.guide.toc_hide": "[masquer]",
+  "client_app.cmd.input_aria": "Rechercher des commandes",
+  "client_app.cmd.list_aria": "Commandes correspondantes"
 }

@@ -111,6 +111,11 @@
             deleteAccountModal.addEventListener('close', () => {
                 if (deleteAccountModal.open) return;
                 clearDeleteAccountInputs();
+                const errEl = document.getElementById('delete-account-error');
+                if (errEl) {
+                    errEl.hidden = true;
+                    errEl.textContent = '';
+                }
             });
         }
 
@@ -844,10 +849,22 @@
         document.getElementById('delete-account-email')?.focus();
     }
 
+    // Inline failure message inside the destructive modal. A page-level toast
+    // detaches the error from the dialog context; keep it where the action is.
+    function showDeleteAccountError(message) {
+        const el = document.getElementById('delete-account-error');
+        if (!el) {
+            showToast(message, 'error');
+            return;
+        }
+        el.textContent = message;
+        el.hidden = false;
+    }
+
     async function confirmDeleteAccount() {
         const confirmEmail = (document.getElementById('delete-account-email')?.value || '').trim();
         if (!confirmEmail) {
-            showToast(_epT('client_app.endpoints.acct_email_required', null, 'Enter your account email to confirm deletion'), 'error');
+            showDeleteAccountError(_epT('client_app.endpoints.acct_email_required', null, 'Enter your account email to confirm deletion'));
             document.getElementById('delete-account-email')?.focus();
             return;
         }
@@ -856,7 +873,7 @@
         const payload = { confirm_email: confirmEmail };
         if (passwordEl) {
             if (!passwordEl.value) {
-                showToast(_epT('client_app.endpoints.acct_password_required', null, 'Enter your current password'), 'error');
+                showDeleteAccountError(_epT('client_app.endpoints.acct_password_required', null, 'Enter your current password'));
                 passwordEl.focus();
                 return;
             }
@@ -865,7 +882,7 @@
         if (totpEl) {
             const totpCode = totpEl.value.trim();
             if (!totpCode) {
-                showToast(_epT('client_app.endpoints.acct_totp_required', null, 'Enter your 2FA code or recovery PIN'), 'error');
+                showDeleteAccountError(_epT('client_app.endpoints.acct_totp_required', null, 'Enter your 2FA code or recovery PIN'));
                 totpEl.focus();
                 return;
             }
@@ -889,7 +906,9 @@
                 window.location.replace(homeUrl);
                 return;
             }
-            showToast(await readApiError(res, _epT('client_app.endpoints.acct_delete_failed', null, 'Failed to delete account')), 'error');
+            const message = await readApiError(res, _epT('client_app.endpoints.acct_delete_failed', null, 'Failed to delete account'));
+            showToast(message, 'error');
+            showDeleteAccountError(message);
         } catch (err) {
             showToast(_epT('client_app.endpoints.acct_delete_network_error', null, 'Network error deleting account'), 'error');
         } finally {
@@ -1362,7 +1381,7 @@
             name.className = 'font-mono text-xs text-slate-200 break-all';
             name.textContent = field.path;
             const meta = document.createElement('div');
-            meta.className = 'font-mono text-[11px] text-slate-400 mt-0.5';
+            meta.className = 'font-mono text-xs text-slate-400 mt-0.5';
             const tags = [schemaTypeList(field.types)];
             if (field.is_baseline) tags.push(_epT('client_app.endpoints.schema_tag_baseline', null, 'baseline'));
             if (!field.is_active) tags.push(_epT('client_app.endpoints.schema_tag_inactive', null, 'inactive'));
@@ -1405,7 +1424,7 @@
             path.className = 'font-mono text-xs text-slate-200 break-all mt-0.5';
             path.textContent = drift.field_path;
             const time = document.createElement('div');
-            time.className = 'font-mono text-[11px] text-slate-500 mt-0.5';
+            time.className = 'font-mono text-xs text-slate-500 mt-0.5';
             time.textContent = drift.detected_at ? _epFormatDate(drift.detected_at) : '-';
             row.appendChild(head);
             row.appendChild(path);

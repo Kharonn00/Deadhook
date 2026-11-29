@@ -74,7 +74,7 @@
             <div class="p-3 border-b border-white/[0.08]">
                 <button type="button" id="dh-cmd-trigger" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-white/10 bg-[#090A0F] text-xs font-mono text-slate-400 hover:text-white hover:border-white/20 transition">
                     <span class="truncate min-w-0">{{ t('nav.quick_jump') }}</span>
-                    <kbd class="text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400 shrink-0">⌘K</kbd>
+                    <kbd class="text-xs px-1.5 py-0.5 border border-white/15 rounded text-slate-400 shrink-0">⌘K</kbd>
                 </button>
             </div>
 
@@ -119,11 +119,11 @@
                 </button>
                 {% endif %}
                 <div class="flex items-center justify-between gap-2 px-1">
-                    <span class="font-mono text-[11px] text-slate-400">{{ t('lang.menu_label') }}</span>
+                    <span class="font-mono text-xs text-slate-400">{{ t('lang.menu_label') }}</span>
                     {{ language_switcher(panel_dir='up', panel_align='right') }}
                 </div>
                 <div class="flex items-center justify-between gap-2 px-1">
-                    <span class="font-mono text-[11px] text-slate-400 truncate min-w-0" title="{{ user.email }}">{{ user.email }}</span>
+                    <span class="font-mono text-xs text-slate-400 truncate min-w-0" title="{{ user.email }}">{{ user.email }}</span>
                     <button type="button" data-action="logout" class="dh-btn-ghost dh-btn-micro text-slate-300 hover:text-rose-300 shrink-0">
                         {{ t('nav.log_out') }}
                     </button>
@@ -184,7 +184,7 @@
                         <a href="{{ locale_url('/privacy') }}" class="hover:text-cyan-300 transition">{{ t('footer.privacy') }}</a>
                         <a href="{{ locale_url('/terms') }}" class="hover:text-cyan-300 transition">{{ t('footer.terms') }}</a>
                         {% if docs_enabled %}
-                        <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
+                        <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                         {% endif %}
                         {{ language_switcher(panel_dir='up', panel_align='right') }}
                     </div>
@@ -194,7 +194,7 @@
 
         <!-- Mobile Bottom Navigation Dock -->
         <nav aria-label="{{ t('nav.mobile_nav_aria') }}" class="dh-mobile-dock lg:hidden">
-            <div class="grid grid-cols-4 gap-1 px-2 pt-1 font-mono text-[11px]">
+            <div class="grid grid-cols-4 gap-1 px-2 pt-1 font-mono text-xs">
                 <a href="/dashboard" {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}aria-current="page"{% endif %}
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}text-cyan-300{% else %}text-slate-400{% endif %}">
                     <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.stream') }}</span>
@@ -231,11 +231,11 @@
 
             <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-wrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                 {% endif %}
                 {{ language_switcher(panel_align='right') }}
                 <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
-                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3 text-[11px] sm:text-xs">{{ t('nav.start_free') }}</a>
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3 text-xs sm:text-xs">{{ t('nav.start_free') }}</a>
             </nav>
         </div>
     </header>
@@ -253,7 +253,7 @@
                 <a href="{{ locale_url('/privacy') }}" class="hover:text-cyan-300 transition">{{ t('footer.privacy') }}</a>
                 <a href="{{ locale_url('/terms') }}" class="hover:text-cyan-300 transition">{{ t('footer.terms') }}</a>
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                 {% endif %}
                 {{ language_switcher(panel_dir='up', panel_align='right') }}
             </div>

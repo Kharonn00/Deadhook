@@ -147,11 +147,58 @@ async function readApiError(res, fallback = _coreT('client_public.core.request_f
     if (!trimmed) return fallback;
     try {
         const parsed = JSON.parse(trimmed);
+        if (parsed && parsed.error_code === 'errors.api.verify_email_required') {
+            showVerifyGate(parsed.detail);
+        }
         return extractErrorMessage(parsed, fallback);
     } catch (_) {
         if (trimmed.startsWith('<')) return fallback;
         return trimmed.length > 240 ? `${trimmed.slice(0, 240)}...` : trimmed;
     }
+}
+
+// The email-verification 403 is a dead end when it only fires a transient
+// toast. base.html already renders a persistent #verify-email-banner with a
+// resend action when the mail backend is configured; only inject this gate
+// when that banner is absent (banner-less contexts would strand the user).
+function showVerifyGate(message) {
+    if (document.getElementById('dh-verify-gate')) return;
+    if (document.getElementById('verify-email-banner')) return;
+    const host = document.getElementById('main') || document.body;
+    const banner = document.createElement('div');
+    banner.id = 'dh-verify-gate';
+    banner.setAttribute('role', 'alert');
+    banner.className = 'dh-verify-gate';
+    const text = document.createElement('span');
+    text.className = 'dh-verify-gate-msg';
+    text.textContent = message || '';
+    const resend = document.createElement('button');
+    resend.type = 'button';
+    resend.id = 'dh-verify-gate-resend';
+    resend.className = 'dh-btn-ghost dh-touch';
+    resend.textContent = _coreT('client_public.core.verify_gate_resend', null, 'Resend verification email');
+    resend.addEventListener('click', async () => {
+        resend.disabled = true;
+        try {
+            const res = await fetch('/auth/verify-email/resend', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                showToast(data.message || _coreT('client_public.core.verify_gate_sending', null, 'Verification email sent.'), 'success');
+            } else {
+                showToast(await readApiError(res, _coreT('client_public.core.verify_gate_resend_failed', null, 'Could not resend the verification email.')), 'error');
+            }
+        } catch (_) {
+            showToast(_coreT('client_public.core.verify_gate_resend_failed', null, 'Could not resend the verification email.'), 'error');
+        } finally {
+            resend.disabled = false;
+        }
+    });
+    banner.appendChild(text);
+    banner.appendChild(resend);
+    host.prepend(banner);
 }
 
 function showToast(message, type = 'success') {
@@ -682,7 +729,7 @@ function escapeHtml(str) {
                             <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro" ${payloadTruncated ? 'data-copy-truncated="true"' : ''}>${escapeHtml(btnCopyLabel)}</button>
                         </div>
                     </div>
-                    ${payloadTruncated ? `<div class="dh-badge dh-badge--muted dh-alert-banner w-full py-1.5 font-mono text-[11px]">${escapeHtml(_coreT('client_app.drawer.truncated_notice', null, 'PAYLOAD TRUNCATED — OPEN THE EVENT PAGE FOR THE FULL PAYLOAD'))}</div>` : ''}
+                    ${payloadTruncated ? `<div class="dh-badge dh-badge--muted dh-alert-banner w-full py-1.5 font-mono text-xs">${escapeHtml(_coreT('client_app.drawer.truncated_notice', null, 'PAYLOAD TRUNCATED — OPEN THE EVENT PAGE FOR THE FULL PAYLOAD'))}</div>` : ''}
                     <pre id="dh-drawer-payload-pre" class="dh-code-pre max-h-64" data-wrap="true">${highlightJson(rawPayload)}</pre>
                 </div>
                 <div class="dh-card overflow-hidden">
@@ -692,7 +739,7 @@ function escapeHtml(str) {
                     </div>
                 </div>
                 <div class="dh-card p-3.5 space-y-2">
-                    <div class="font-mono text-[11px] uppercase tracking-wider text-slate-400">${escapeHtml(_coreT('client_app.drawer.attempt_history_heading', null, 'Attempt History'))}</div>
+                    <div class="font-mono text-xs uppercase tracking-wider text-slate-400">${escapeHtml(_coreT('client_app.drawer.attempt_history_heading', null, 'Attempt History'))}</div>
                     ${attemptRows}
                 </div>
             `;
@@ -761,11 +808,12 @@ function escapeHtml(str) {
             <div class="p-3 border-b border-white/10 flex items-center gap-2">
                 <span class="font-mono text-xs text-cyan-400">&gt;_</span>
                 <input id="dh-cmd-input" type="search" autocomplete="off" spellcheck="false"
+                       aria-label="${escapeHtml(_coreT('client_app.cmd.input_aria', null, 'Search commands'))}"
                        placeholder="${escapeHtml(_coreT('client_app.cmd.placeholder', null, 'Jump to route, DLQ triage, endpoints, or event ID...'))}"
-                       class="w-full bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none min-h-[36px]" />
-                <kbd class="font-mono text-[10px] px-1.5 py-0.5 border border-white/15 rounded text-slate-400">${escapeHtml(_coreT('client_app.cmd.esc_kbd', null, 'ESC'))}</kbd>
+                       class="w-full bg-transparent text-sm text-white placeholder-slate-500 min-h-[36px]" />
+                <kbd class="font-mono text-xs px-1.5 py-0.5 border border-white/15 rounded text-slate-400">${escapeHtml(_coreT('client_app.cmd.esc_kbd', null, 'ESC'))}</kbd>
             </div>
-            <div id="dh-cmd-list" class="max-h-72 overflow-y-auto p-2 space-y-1"></div>
+            <div id="dh-cmd-list" role="listbox" aria-label="${escapeHtml(_coreT('client_app.cmd.list_aria', null, 'Matching commands'))}" class="max-h-72 overflow-y-auto p-2 space-y-1"></div>
         `;
         document.body.appendChild(dialog);
         enableLightDismissFallback(dialog);
@@ -819,15 +867,16 @@ function escapeHtml(str) {
                 : allItems;
             list.innerHTML = '';
             if (filtered.length === 0) {
-                list.innerHTML = `<div class="px-3 py-4 font-mono text-xs text-slate-500 text-center">${escapeHtml(_coreT('client_app.cmd.no_matches', null, 'No matching commands'))}</div>`;
+                list.innerHTML = `<div class="px-3 py-4 font-mono text-xs text-slate-400 text-center">${escapeHtml(_coreT('client_app.cmd.no_matches', null, 'No matching commands'))}</div>`;
                 return;
             }
             filtered.forEach((item, idx) => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'dh-cmd-item';
+                btn.setAttribute('role', 'option');
                 btn.setAttribute('aria-selected', String(idx === 0));
-                btn.innerHTML = `<span class="min-w-0 truncate">${escapeHtml(item.label)}</span><span class="shrink-0 text-[11px] text-slate-400">${escapeHtml(item.hint)}</span>`;
+                btn.innerHTML = `<span class="min-w-0 truncate">${escapeHtml(item.label)}</span><span class="shrink-0 text-xs text-slate-400">${escapeHtml(item.hint)}</span>`;
                 btn.addEventListener('click', () => {
                     dialog.close();
                     item.action();

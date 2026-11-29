@@ -1,0 +1,16 @@
+{# 404 error page. Rendered by the StarletteHTTPException handler for HTML #}
+{# navigation (Accept: text/html); API clients keep the JSON error body. #}
+{% extends "base.html" %}
+
+{% block title %}{{ t('errors.not_found.title') }}{% endblock %}
+{% block meta_description %}{{ t('errors.not_found.meta') }}{% endblock %}
+{% block robots %}noindex,nofollow{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto py-12 sm:py-20 text-center space-y-6">
+    <p class="font-mono text-xs tracking-widest text-cyan-400">// 404</p>
+    <h1 class="text-3xl sm:text-4xl font-bold tracking-tight text-white">{{ t('errors.not_found.heading') }}</h1>
+    <p class="text-sm text-slate-400">{{ t('errors.not_found.body') }}</p>
+    <a href="{{ locale_url('/') }}" class="dh-btn-primary dh-touch">{{ t('errors.not_found.return_home') }}</a>
+</div>
+{% endblock %}
