@@ -243,8 +243,9 @@ def validate_locale(
     """Return a canonical supported locale code, or the fallback value."""
     if isinstance(value, str):
         cleaned = value.strip().lower()
-        if cleaned in SUPPORTED_LOCALE_SET:
-            return cleaned
+        for code in SUPPORTED_LOCALES:
+            if cleaned == code:
+                return code
     return default
 
 

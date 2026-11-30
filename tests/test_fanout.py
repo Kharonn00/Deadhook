@@ -273,10 +273,10 @@ async def test_fanout_dispatcher_independent_states():
     # analytics -> 503 Service Unavailable (retrying)
     # staging -> 404 Not Found (permanent 4xx -> dead letter)
     async def mock_send_handler(request, **kwargs):
-        url = str(request.url)
-        if "prod.billing.com" in url:
+        host = request.url.host
+        if host == "prod.billing.com":
             return httpx_response(200, content=b'{"status": "ok"}', headers={"content-type": "application/json"})
-        if "analytics.billing.com" in url:
+        if host == "analytics.billing.com":
             return httpx_response(503, content=b'{"error": "busy"}', headers={"content-type": "application/json"})
         return httpx_response(404, content=b'{"error": "route not found"}', headers={"content-type": "application/json"})
 

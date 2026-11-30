@@ -295,6 +295,7 @@ function escapeHtml(str) {
 
     const scrambleRafMap = new WeakMap();
     const boundControls = new WeakSet();
+    let confirmDialogSeq = 0;
 
     function prefersReducedMotion() {
         return typeof window.matchMedia === 'function'
@@ -371,7 +372,7 @@ function escapeHtml(str) {
 
         // The function builds a fresh dialog for each call and removes it after the close event.
         return new Promise((resolve) => {
-            const uid = 'dh-confirm-' + Math.random().toString(36).slice(2, 8);
+            const uid = 'dh-confirm-' + (++confirmDialogSeq);
             const dialog = document.createElement('dialog');
             dialog.setAttribute('closedby', 'any');
             dialog.setAttribute('aria-labelledby', uid + '-title');
