@@ -52,8 +52,11 @@ from app.schemas import (
     PasswordResetConfirmRequest,
 )
 from app.services.auth import (
+    clear_auth_cookies,
     create_session_token,
     create_2fa_pending_token,
+    set_session_cookie,
+    verify_2fa_pending_payload,
     verify_2fa_pending_token,
     generate_totp_secret,
     get_totp_uri,
@@ -165,16 +168,15 @@ def _reissue_session_cookie_if_cookie_auth(
         request.headers.get("x-api-key")
         or (request.headers.get("authorization") or "").lower().startswith("bearer ")
     )
-    if request.cookies.get(settings.SESSION_COOKIE_NAME) and not has_api_key:
-        token = create_session_token(user.id, session_version=user.session_version)
-        response.set_cookie(
-            key=settings.SESSION_COOKIE_NAME,
-            value=token,
-            max_age=settings.SESSION_EXPIRY_SECONDS,
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
+    if request.cookies.get(settings.session_cookie_name) and not has_api_key:
+        existing_payload = getattr(request.state, "session_payload", None) or {}
+        remember_me = bool(existing_payload.get("rem", False))
+        token = create_session_token(
+            user.id,
+            session_version=user.session_version,
+            remember_me=remember_me,
         )
+        set_session_cookie(response, token, remember_me=remember_me)
 
 
 async def _disconnect_user_sockets(user_id: str, code: int = 1008) -> None:
@@ -365,15 +367,12 @@ async def register(
     await db.refresh(user)
 
     # Bind the session cookie to the user's initial session_version.
-    token = create_session_token(user.id, session_version=user.session_version)
-    response.set_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        value=token,
-        max_age=settings.SESSION_EXPIRY_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
+    token = create_session_token(
+        user.id,
+        session_version=user.session_version,
+        remember_me=False,
     )
+    set_session_cookie(response, token, remember_me=False)
 
     if is_email_configured():
         await _dispatch_verification_email(
@@ -460,6 +459,7 @@ async def login(
         pending_token = create_2fa_pending_token(
             user.id,
             session_version=user.session_version or 1,
+            remember_me=bool(payload.remember_me),
         )
         response.set_cookie(
             key="deadhook_2fa_pending",
@@ -476,15 +476,12 @@ async def login(
             requires_2fa=True,
         )
 
-    token = create_session_token(user.id, session_version=user.session_version)
-    response.set_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        value=token,
-        max_age=settings.SESSION_EXPIRY_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
+    token = create_session_token(
+        user.id,
+        session_version=user.session_version,
+        remember_me=bool(payload.remember_me),
     )
+    set_session_cookie(response, token, remember_me=bool(payload.remember_me))
 
     return user
 
@@ -518,13 +515,15 @@ async def verify_2fa_challenge(
             error_code="errors.auth.twofa_no_pending_challenge",
         )
 
-    pending = verify_2fa_pending_token(pending_token)
-    if not pending:
+    pending_payload = verify_2fa_pending_payload(pending_token)
+    if not pending_payload:
         raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             error_code="errors.auth.twofa_challenge_expired",
         )
-    user_id, pending_session_version = pending
+    user_id = pending_payload.get("sub")
+    pending_session_version = int(pending_payload["sv"])
+    pending_remember_me = bool(pending_payload.get("rem", False))
 
     client_ip = get_client_ip(request)
     for limiter_key in (f"2fa_chal:{user_id}", f"2fa_ip:{client_ip}"):
@@ -640,15 +639,12 @@ async def verify_2fa_challenge(
         status="success",
     )
 
-    token = create_session_token(user.id, session_version=user.session_version)
-    response.set_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        value=token,
-        max_age=settings.SESSION_EXPIRY_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
+    token = create_session_token(
+        user.id,
+        session_version=user.session_version,
+        remember_me=pending_remember_me,
     )
+    set_session_cookie(response, token, remember_me=pending_remember_me)
 
     return user
 
@@ -922,20 +918,7 @@ async def confirm_password_reset(
     await invalidate_email_otps(db, email=user.email, purpose="verify_email")
     await _disconnect_user_sockets(user.id)
 
-    response.delete_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
-    response.delete_cookie(
-        key="deadhook_2fa_pending",
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
+    clear_auth_cookies(response)
 
     record_audit_event(
         event_type=AuditEventType.PASSWORD_RESET_COMPLETED,
@@ -1337,6 +1320,7 @@ async def verify_email_otp_login(
         pending_token = create_2fa_pending_token(
             user.id,
             session_version=user.session_version or 1,
+            remember_me=bool(payload.remember_me),
         )
         response.set_cookie(
             key="deadhook_2fa_pending",
@@ -1353,15 +1337,12 @@ async def verify_email_otp_login(
             requires_2fa=True,
         )
 
-    token = create_session_token(user.id, session_version=user.session_version)
-    response.set_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        value=token,
-        max_age=settings.SESSION_EXPIRY_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
+    token = create_session_token(
+        user.id,
+        session_version=user.session_version,
+        remember_me=bool(payload.remember_me),
     )
+    set_session_cookie(response, token, remember_me=bool(payload.remember_me))
 
     return user
 
@@ -1392,23 +1373,48 @@ async def logout(
         await _disconnect_user_sockets(user.id)
 
     # Clear auth cookies only; keep deadhook_locale intact for the browser UI.
-    response.delete_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
     # Delete the pending 2FA cookie so a pre-logout challenge cannot create
     # a new session after logout.
-    response.delete_cookie(
-        key="deadhook_2fa_pending",
-        path="/",
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
+    clear_auth_cookies(response)
     return {"message": t(locale, "errors.auth.logged_out")}
+
+
+@router.post("/api/auth/sessions/revoke-all")
+async def revoke_other_sessions(
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Revoke all active sessions and WebSockets and rotate the current cookie."""
+    _enforce_csrf(request)
+    locale = _request_locale(request)
+    await _enforce_rate_limit(
+        f"sess_revoke:{user.id}",
+        rate_per_minute=10,
+        burst=5,
+        prefix_key="errors.auth.rate_limit_sessions_revoke",
+        locale=locale,
+    )
+
+    user.session_version = (user.session_version or 1) + 1
+    await db.commit()
+    await _disconnect_user_sockets(user.id)
+    _reissue_session_cookie_if_cookie_auth(request, response, user)
+    response.headers["Cache-Control"] = (
+        "no-store, no-cache, must-revalidate, private"
+    )
+
+    record_audit_event(
+        event_type=AuditEventType.SESSIONS_REVOKED,
+        actor_user_id=user.id,
+        actor_email=user.email,
+        actor_ip=get_client_ip(request),
+        resource_type="user",
+        resource_id=user.id,
+        status="success",
+    )
+    return {"message": t(locale, "errors.auth.sessions_revoked")}
 
 
 @router.get("/auth/me", response_model=UserResponse)
@@ -1611,18 +1617,7 @@ async def delete_account(
         await latency_sla.reset_async(f"dst_{dst_id}")
 
     # Clear auth cookies only; keep deadhook_locale intact for the browser UI.
-    for cookie_name in (
-        settings.SESSION_COOKIE_NAME,
-        "deadhook_2fa_pending",
-        "deadhook_oauth_nonce",
-    ):
-        response.delete_cookie(
-            key=cookie_name,
-            path="/",
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
-        )
+    clear_auth_cookies(response, include_oauth_nonce=True)
 
     response.headers["Cache-Control"] = (
         "no-store, no-cache, must-revalidate, private"
@@ -2355,18 +2350,15 @@ async def oauth_callback(
         )
         return redir_res
 
-    token = create_session_token(user.id, session_version=user.session_version)
+    token = create_session_token(
+        user.id,
+        session_version=user.session_version,
+        remember_me=False,
+    )
     redir_res = RedirectResponse(
         url=redirect_target,
         status_code=status.HTTP_302_FOUND,
     )
     redir_res.delete_cookie(key="deadhook_oauth_nonce")
-    redir_res.set_cookie(
-        key=settings.SESSION_COOKIE_NAME,
-        value=token,
-        max_age=settings.SESSION_EXPIRY_SECONDS,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
+    set_session_cookie(redir_res, token, remember_me=False)
     return redir_res

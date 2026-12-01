@@ -21,7 +21,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, Tuple, List
 from urllib.parse import quote, urlparse
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -283,25 +283,46 @@ def create_session_token(
     user_id: str,
     expiry_seconds: Optional[int] = None,
     session_version: int = 1,
+    idle_seconds: Optional[int] = None,
+    remember_me: bool = False,
+    issued_at: Optional[int] = None,
+    absolute_exp: Optional[int] = None,
+    jti: Optional[str] = None,
 ) -> str:
-    """Create a signed HMAC-SHA256 session token with a session version.
+    """Create a signed HMAC-SHA256 session token with absolute and idle bounds.
 
     Args:
         user_id: The user ID to store in the `sub` claim.
-        expiry_seconds: Token lifetime. Defaults to `SESSION_EXPIRY_SECONDS`.
+        expiry_seconds: Maximum token lifetime. Defaults to `SESSION_EXPIRY_SECONDS`.
         session_version: The user session version. A mismatch revokes the token.
+        idle_seconds: Inactivity timeout. Defaults to `SESSION_IDLE_TIMEOUT_SECONDS`.
+        remember_me: Whether the browser should persist the cookie across restarts.
+        issued_at: Original login epoch timestamp preserved across sliding refreshes.
+        absolute_exp: Hard expiry timestamp preserved across sliding refreshes.
+        jti: Optional session identifier preserved across sliding refreshes.
 
     Returns:
         A string in the format `<base64url payload>.<hex signature>`.
     """
+    now = int(time.time())
     if expiry_seconds is None:
         expiry_seconds = settings.SESSION_EXPIRY_SECONDS
+    if idle_seconds is None:
+        idle_seconds = settings.SESSION_IDLE_TIMEOUT_SECONDS
+
+    iat = int(issued_at if issued_at is not None else now)
+    exp = int(absolute_exp if absolute_exp is not None else (now + expiry_seconds))
+    idle_exp = min(exp, now + max(1, int(idle_seconds)))
 
     payload = {
         "type": "session",
         "sub": user_id,
-        "exp": int(time.time()) + expiry_seconds,
+        "iat": iat,
+        "exp": exp,
+        "idle": idle_exp,
         "ver": session_version,
+        "rem": bool(remember_me),
+        "jti": jti or secrets.token_hex(16),
     }
     payload_raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     payload_b64 = base64.urlsafe_b64encode(payload_raw).decode("utf-8").rstrip("=")
@@ -316,13 +337,13 @@ def create_session_token(
 
 
 def verify_session_token(token: str) -> Optional[dict]:
-    """Verify an HMAC session token and return its payload.
+    """Verify an HMAC session token and check both absolute and idle deadlines.
 
     Args:
         token: The token string from the session cookie.
 
     Returns:
-        The payload dictionary, or None when the token is invalid or expired.
+        The payload dictionary, or None when invalid, revoked, or expired.
     """
     try:
         parts = token.split(".")
@@ -354,12 +375,78 @@ def verify_session_token(token: str) -> Optional[dict]:
         if not isinstance(payload.get("ver"), int):
             return None
 
-        if payload.get("exp", 0) < int(time.time()):
+        now = int(time.time())
+        if payload.get("exp", 0) < now:
+            return None
+
+        idle_exp = payload.get("idle")
+        if not isinstance(idle_exp, int) or idle_exp < now:
             return None
 
         return payload
     except Exception:
         return None
+
+
+def set_session_cookie(
+    response: Response,
+    token: str,
+    *,
+    remember_me: bool = False,
+    max_age_seconds: Optional[int] = None,
+) -> None:
+    """Attach the session cookie to a response with hardened security flags.
+
+    Browser-session cookies omit `max_age` when `remember_me` is False so the
+    browser removes them when closed.
+    """
+    cookie_kwargs: dict = {
+        "key": settings.session_cookie_name,
+        "value": token,
+        "path": "/",
+        "httponly": True,
+        "samesite": "lax",
+        "secure": settings.cookie_secure,
+    }
+    if remember_me:
+        cookie_kwargs["max_age"] = (
+            max_age_seconds
+            if max_age_seconds is not None
+            else settings.SESSION_EXPIRY_SECONDS
+        )
+    response.set_cookie(**cookie_kwargs)
+
+    # Clear any legacy unprefixed cookie when `__Host-` is enforced.
+    if settings.session_cookie_name != settings.SESSION_COOKIE_NAME:
+        response.delete_cookie(
+            key=settings.SESSION_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
+def clear_auth_cookies(
+    response: Response,
+    *,
+    include_oauth_nonce: bool = False,
+) -> None:
+    """Delete active session and auth challenge cookies from a response."""
+    names = [settings.session_cookie_name]
+    if settings.SESSION_COOKIE_NAME not in names:
+        names.append(settings.SESSION_COOKIE_NAME)
+    names.append("deadhook_2fa_pending")
+    if include_oauth_nonce:
+        names.append("deadhook_oauth_nonce")
+    for cookie_name in names:
+        response.delete_cookie(
+            key=cookie_name,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
 
 
 def generate_api_key() -> Tuple[str, str, str]:
@@ -450,7 +537,7 @@ async def get_optional_user(
     Raises:
         HTTPException: 403 when a cookie-authenticated write fails the CSRF check.
     """
-    session_cookie = request.cookies.get(settings.SESSION_COOKIE_NAME)
+    session_cookie = request.cookies.get(settings.session_cookie_name)
     has_api_key = bool(
         request.headers.get("x-api-key")
         or (request.headers.get("authorization") or "").lower().startswith("bearer ")
@@ -479,6 +566,8 @@ async def get_optional_user(
                                 status_code=status.HTTP_403_FORBIDDEN,
                                 error_code="errors.auth.csrf_cookie_required",
                             )
+                    request.state.session_payload = payload
+                    request.state.session_user_id = user.id
                     return user
 
     api_key_header = request.headers.get("x-api-key")
@@ -550,7 +639,10 @@ async def get_current_user(
 
 
 def create_2fa_pending_token(
-    user_id: str, session_version: int, expiry_seconds: int = 300
+    user_id: str,
+    session_version: int,
+    expiry_seconds: int = 300,
+    remember_me: bool = False,
 ) -> str:
     """Create a short-lived HMAC token for the intermediate 2FA challenge.
 
@@ -561,6 +653,7 @@ def create_2fa_pending_token(
         user_id: The user ID to store in the `sub` claim.
         session_version: The user session version.
         expiry_seconds: Token lifetime in seconds.
+        remember_me: Whether the resulting session should persist after 2FA.
 
     Returns:
         A string in the format `<base64url payload>.<hex signature>`.
@@ -569,6 +662,7 @@ def create_2fa_pending_token(
         "sub": user_id,
         "type": "2fa_pending",
         "sv": int(session_version or 1),
+        "rem": bool(remember_me),
         "exp": int(time.time()) + expiry_seconds,
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
@@ -581,19 +675,8 @@ def create_2fa_pending_token(
     return f"{b64}.{sig}"
 
 
-def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
-    """Verify a 2FA challenge token.
-
-    Tokens without a session version are rejected. Their 5-minute lifetime
-    makes this safe.
-
-    Args:
-        token: The token from `create_2fa_pending_token`.
-
-    Returns:
-        A tuple of (user ID, session version), or None when the token is
-        invalid, expired, or has no session version.
-    """
+def verify_2fa_pending_payload(token: str) -> Optional[dict]:
+    """Verify a 2FA challenge token and return its decoded payload dictionary."""
     try:
         parts = token.split(".")
         if len(parts) != 2:
@@ -617,9 +700,28 @@ def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
         if sv is None:
             # A token without the version binding cannot be revoked. Reject it.
             return None
-        return data.get("sub"), int(sv)
+        return data
     except Exception:
         return None
+
+
+def verify_2fa_pending_token(token: str) -> Optional[tuple[str, int]]:
+    """Verify a 2FA challenge token.
+
+    Tokens without a session version are rejected. Their 5-minute lifetime
+    makes this safe.
+
+    Args:
+        token: The token from `create_2fa_pending_token`.
+
+    Returns:
+        A tuple of (user ID, session version), or None when the token is
+        invalid, expired, or has no session version.
+    """
+    data = verify_2fa_pending_payload(token)
+    if not data:
+        return None
+    return data.get("sub"), int(data["sv"])
 
 
 def generate_totp_secret() -> str:

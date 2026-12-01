@@ -8,6 +8,7 @@
         const form = document.getElementById('login-form');
         const emailInput = document.getElementById('email');
         const passwordInput = document.getElementById('password');
+        const rememberInput = document.getElementById('remember-me');
         const alertBox = document.getElementById('error-alert');
         const submitBtn = document.getElementById('submit-btn');
         const submitTextEl = document.getElementById('submit-text');
@@ -16,6 +17,7 @@
         function setControlsDisabled(disabled) {
             emailInput.disabled = disabled;
             passwordInput.disabled = disabled;
+            if (rememberInput) rememberInput.disabled = disabled;
             submitBtn.disabled = disabled;
         }
 
@@ -23,6 +25,7 @@
             e.preventDefault();
             const email = emailInput.value.trim();
             const password = passwordInput.value;
+            const remember_me = Boolean(rememberInput && rememberInput.checked);
 
             alertBox.classList.add('hidden');
             setControlsDisabled(true);
@@ -32,7 +35,7 @@
                 const res = await fetch('/auth/login', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ email, password })
+                    body: JSON.stringify({ email, password, remember_me })
                 });
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));

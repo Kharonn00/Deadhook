@@ -380,6 +380,8 @@ def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
         "partition_retention_months": settings.PARTITION_RETENTION_MONTHS,
         "schema_drift_retention_days": settings.SCHEMA_DRIFT_RETENTION_DAYS,
         "session_expiry_days": max(1, settings.SESSION_EXPIRY_SECONDS // 86400),
+        "session_idle_minutes": max(1, settings.SESSION_IDLE_TIMEOUT_SECONDS // 60),
+        "session_cookie_name": settings.session_cookie_name,
         "free_daily_quota": settings.INGEST_DAILY_QUOTA_FREE,
         "pro_daily_quota": settings.INGEST_DAILY_QUOTA_PRO,
     }

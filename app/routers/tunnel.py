@@ -123,7 +123,7 @@ async def _authenticate_websocket(
         )
 
     if not secret_key:
-        session_cookie = websocket.cookies.get(settings.SESSION_COOKIE_NAME)
+        session_cookie = websocket.cookies.get(settings.session_cookie_name)
         if session_cookie:
             payload = verify_session_token(session_cookie)
             if payload:

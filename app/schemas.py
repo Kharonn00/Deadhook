@@ -1038,6 +1038,7 @@ class UserLogin(BaseModel):
 
     email: str
     password: str
+    remember_me: bool = False
 
 
 class AccountDeleteRequest(BaseModel):
@@ -1226,6 +1227,7 @@ class OtpVerifyRequest(BaseModel):
 
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
+    remember_me: bool = False
 
 
 class EmailVerifyRequest(BaseModel):
