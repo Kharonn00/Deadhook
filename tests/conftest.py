@@ -63,6 +63,9 @@ async def setup_test_db():
     db_module.AsyncSessionLocal = TestSessionLocal
     db_module.engine = test_engine
     settings.ALLOW_PRIVATE_TARGETS = True
+    orig_cookie_secure = settings.COOKIE_SECURE
+    # Keep the http://test fixture cookie name aligned unless a test opts into Secure mode.
+    settings.COOKIE_SECURE = False
 
     from app.services.limiter import limiter
     from app.routers.auth import auth_limiter
@@ -78,6 +81,7 @@ async def setup_test_db():
 
     yield
 
+    settings.COOKIE_SECURE = orig_cookie_secure
     await asyncio.sleep(0.05)
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)

@@ -98,6 +98,13 @@
                     />
                 </div>
 
+                <div>
+                    <label for="remember-me" class="dh-touch inline-flex items-center gap-2.5 text-xs font-mono text-slate-300 cursor-pointer select-none">
+                        <input type="checkbox" id="remember-me" name="remember_me" class="dh-checkbox" />
+                        <span>{{ t('auth.login.remember_me') }}</span>
+                    </label>
+                </div>
+
                 <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
                     <span id="submit-text">{{ t('auth.login.submit') }}</span>
                 </button>

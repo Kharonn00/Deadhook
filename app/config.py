@@ -214,7 +214,9 @@ class Settings(BaseSettings):
     # Authentication and session cookie settings.
     SECRET_KEY: str = INSECURE_DEFAULT_SECRET_KEY
     SESSION_COOKIE_NAME: str = "deadhook_session"
-    SESSION_EXPIRY_SECONDS: int = 86400 * 7  # Seven days in seconds.
+    SESSION_EXPIRY_SECONDS: int = 86400  # 24 hours maximum session lifetime.
+    SESSION_IDLE_TIMEOUT_SECONDS: int = 3600  # 60 minutes inactivity timeout.
+    SESSION_SLIDING_REFRESH_INTERVAL_SECONDS: int = 300  # Refresh idle cookie every 5 minutes.
     # Leave None to enable Secure cookies whenever DEBUG is False.
     COOKIE_SECURE: Optional[bool] = None
 
@@ -334,6 +336,18 @@ class Settings(BaseSettings):
         if self.COOKIE_SECURE is not None:
             return self.COOKIE_SECURE
         return not self.DEBUG
+
+    @property
+    def session_cookie_name(self) -> str:
+        """Return the active session cookie name.
+
+        Uses the `__Host-` prefix whenever `Secure` cookies are active so
+        compromised subdomains cannot inject or overwrite session cookies.
+        """
+        base = self.SESSION_COOKIE_NAME
+        if self.cookie_secure and not base.startswith("__Host-"):
+            return f"__Host-{base}"
+        return base
 
     # At-rest AES-256-GCM payload encryption settings.
     ENCRYPT_PAYLOADS_AT_REST: bool = True
@@ -522,6 +536,16 @@ class Settings(BaseSettings):
                     "EMAIL_FROM='onboarding@resend.dev'. Verify a custom sending "
                     "domain in Resend first."
                 )
+        if self.SESSION_EXPIRY_SECONDS < 300:
+            raise ValueError("SESSION_EXPIRY_SECONDS must be at least 300 seconds.")
+        if self.SESSION_IDLE_TIMEOUT_SECONDS < 60:
+            raise ValueError(
+                "SESSION_IDLE_TIMEOUT_SECONDS must be at least 60 seconds."
+            )
+        if self.SESSION_SLIDING_REFRESH_INTERVAL_SECONDS < 1:
+            raise ValueError(
+                "SESSION_SLIDING_REFRESH_INTERVAL_SECONDS must be at least 1 second."
+            )
         if is_production and "sqlite" in self.DATABASE_URL.lower():
             raise ValueError(
                 "Refusing to start in production environment with SQLite database. "

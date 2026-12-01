@@ -216,6 +216,9 @@
                 case 'unlink-oauth':
                     unlinkOAuthProvider(btn.dataset.provider);
                     break;
+                case 'revoke-other-sessions':
+                    revokeOtherSessions();
+                    break;
                 case 'close-dialog':
                     closeDialogEl(document.getElementById(btn.dataset.dialogId));
                     break;
@@ -523,6 +526,31 @@
             }
         } catch (err) {
             showToast(_epT('client_app.endpoints.oauth_unlink_network_error', null, 'Network error unlinking provider'), 'error');
+        }
+    }
+
+    async function revokeOtherSessions() {
+        const ok = await DeadHookHud.confirmModal({
+            title: _epT('client_app.endpoints.sessions_revoke_title', null, 'SIGN OUT OTHER SESSIONS'),
+            message: _epT('client_app.endpoints.sessions_revoke_msg', null, 'Invalidate all other browser sessions and active WebSockets? This browser stays signed in with a new session cookie.'),
+            confirmLabel: _epT('client_app.endpoints.sessions_revoke_confirm', null, 'SIGN OUT OTHERS'),
+            cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'ABORT'),
+            tone: 'amber',
+        });
+        if (!ok) return;
+
+        try {
+            const res = await fetch('/api/auth/sessions/revoke-all', {
+                method: 'POST',
+            });
+            if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                showToast(data.message || _epT('client_app.endpoints.sessions_revoke_success', null, 'All other active sessions have been signed out.'));
+            } else {
+                showToast(await readApiError(res, _epT('client_app.endpoints.sessions_revoke_failed', null, 'Failed to revoke sessions')), 'error');
+            }
+        } catch (err) {
+            showToast(_epT('client_app.endpoints.sessions_revoke_network_error', null, 'Network error revoking sessions'), 'error');
         }
     }
 

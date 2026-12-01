@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlparse
@@ -44,7 +45,12 @@ from app.services.i18n import (
 )
 from app.services.partition import ensure_monthly_partitions
 from app.services.redis_client import init_redis_client, close_redis_client
-from app.services.auth import is_allowed_host, shutdown_scrypt_executor
+from app.services.auth import (
+    create_session_token,
+    is_allowed_host,
+    set_session_cookie,
+    shutdown_scrypt_executor,
+)
 from app.services.http_pool import close_shared_http_clients
 from app.services.mtls import get_default_ssl_context
 from app.services.worker import retry_worker
@@ -603,9 +609,92 @@ class SecurityHeadersMiddleware:
                     headers["Strict-Transport-Security"] = (
                         "max-age=31536000; includeSubDomains"
                     )
+
+                _maybe_append_sliding_session_cookie(
+                    scope=scope,
+                    path=path,
+                    status_code=message.get("status", 200),
+                    headers=headers,
+                )
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+_IDLE_EXCLUDED_PATHS = frozenset(
+    {
+        "/api/endpoints/telemetry",
+        "/auth/logout",
+        "/api/auth/account",
+        "/api/auth/sessions/revoke-all",
+    }
+)
+
+
+def _maybe_append_sliding_session_cookie(
+    *,
+    scope: Scope,
+    path: str,
+    status_code: int,
+    headers: MutableHeaders,
+) -> None:
+    """Refresh the sliding idle deadline for active cookie-authenticated users."""
+    if status_code >= 400 or path in _IDLE_EXCLUDED_PATHS:
+        return
+    state = scope.get("state")
+    if not isinstance(state, dict):
+        return
+    session_payload = state.get("session_payload")
+    session_user_id = state.get("session_user_id")
+    if not isinstance(session_payload, dict) or not session_user_id:
+        return
+
+    cookie_prefix = f"{settings.session_cookie_name}="
+    if any(
+        k.lower() == "set-cookie" and cookie_prefix in v for k, v in headers.items()
+    ):
+        return
+
+    idle_exp = session_payload.get("idle")
+    abs_exp = session_payload.get("exp")
+    token_ver = session_payload.get("ver")
+    if not (
+        isinstance(idle_exp, int)
+        and isinstance(abs_exp, int)
+        and isinstance(token_ver, int)
+    ):
+        return
+
+    now = int(time.time())
+    if idle_exp >= abs_exp or idle_exp < now:
+        return
+
+    idle_timeout = settings.SESSION_IDLE_TIMEOUT_SECONDS
+    refresh_interval = min(
+        settings.SESSION_SLIDING_REFRESH_INTERVAL_SECONDS,
+        max(1, idle_timeout // 4),
+    )
+    if (idle_exp - now) > (idle_timeout - refresh_interval):
+        return
+
+    remember_me = bool(session_payload.get("rem", False))
+    refreshed_token = create_session_token(
+        user_id=session_user_id,
+        session_version=token_ver,
+        remember_me=remember_me,
+        issued_at=session_payload.get("iat"),
+        absolute_exp=abs_exp,
+        jti=session_payload.get("jti"),
+    )
+    tmp_response = Response()
+    set_session_cookie(
+        tmp_response,
+        refreshed_token,
+        remember_me=remember_me,
+        max_age_seconds=max(1, abs_exp - now),
+    )
+    for cookie_header in tmp_response.headers.getlist("set-cookie"):
+        headers.append("set-cookie", cookie_header)
 
 
 app.add_middleware(SecurityHeadersMiddleware)

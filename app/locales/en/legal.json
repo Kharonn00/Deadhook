@@ -93,7 +93,7 @@
   "legal.privacy.cookies_heading": "Cookies & Browser Storage",
   "legal.privacy.cookies_intro": "{app_name} uses strictly necessary security and preference cookies plus transient browser storage. We do not use advertising or third-party tracking cookies.",
   "legal.privacy.cookie_in_prod": "in production",
-  "legal.privacy.cookie_session_desc": "Signed session cookie, valid for {session_days}.",
+  "legal.privacy.cookie_session_desc": "Signed session cookie (browser session by default, or up to {session_days} when Keep me signed in is checked; expires after {idle_minutes} minutes of inactivity).",
   "legal.privacy.cookie_2fa_desc": "Short-lived 2FA challenge cookie (300 seconds).",
   "legal.privacy.cookie_oauth_desc": "OAuth CSRF state cookie (600 seconds).",
   "legal.privacy.cookie_locale_desc": "Stores your chosen interface language (en, es, fr, or nl) for 1 year.",

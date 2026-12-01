@@ -93,7 +93,7 @@
   "legal.privacy.cookies_heading": "Cookies y almacenamiento del navegador",
   "legal.privacy.cookies_intro": "{app_name} utiliza cookies de seguridad y preferencia estrictamente necesarias, además de almacenamiento transitorio en el navegador. No utilizamos cookies publicitarias ni de seguimiento de terceros.",
   "legal.privacy.cookie_in_prod": "en producción",
-  "legal.privacy.cookie_session_desc": "Cookie de sesión firmada, válida durante {session_days}.",
+  "legal.privacy.cookie_session_desc": "Cookie de sesión firmada (sesión del navegador por defecto, o hasta {session_days} si se marca Mantener sesión; expira tras {idle_minutes} minutos de inactividad).",
   "legal.privacy.cookie_2fa_desc": "Cookie de desafío 2FA de corta duración (300 segundos).",
   "legal.privacy.cookie_oauth_desc": "Cookie de estado CSRF de OAuth (600 segundos).",
   "legal.privacy.cookie_locale_desc": "Almacena el idioma de interfaz elegido (en, es, fr o nl) durante 1 año.",

@@ -93,7 +93,7 @@
   "legal.privacy.cookies_heading": "Cookies & browseropslag",
   "legal.privacy.cookies_intro": "{app_name} gebruikt strikt noodzakelijke beveiligings- en voorkeurscookies plus tijdelijke browseropslag. Wij gebruiken geen advertentie- of trackingcookies van derden.",
   "legal.privacy.cookie_in_prod": "in productie",
-  "legal.privacy.cookie_session_desc": "Ondertekende sessiecookie, geldig gedurende {session_days}.",
+  "legal.privacy.cookie_session_desc": "Ondertekende sessiecookie (standaard browsersessie, of tot {session_days} als Ingelogd blijven is aangevinkt; verloopt na {idle_minutes} minuten inactiviteit).",
   "legal.privacy.cookie_2fa_desc": "Kortlevende 2FA-verificatiecookie (300 seconden).",
   "legal.privacy.cookie_oauth_desc": "OAuth CSRF-statecookie (600 seconden).",
   "legal.privacy.cookie_locale_desc": "Slaat uw gekozen interfacetaal (en, es, fr of nl) gedurende 1 jaar op.",

@@ -800,6 +800,17 @@
             <div class="pt-5 border-t border-white/[0.08] space-y-3">
                 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                     <div>
+                        <div class="dh-label mb-1">{{ t('endpoints.security.sessions_heading') }}</div>
+                        <p class="text-xs text-slate-400">{{ t('endpoints.security.sessions_desc') }}</p>
+                    </div>
+                    <button type="button" data-action="revoke-other-sessions" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">
+                        {{ t('endpoints.security.btn_revoke_sessions') }}
+                    </button>
+                </div>
+            </div>
+            <div class="pt-5 border-t border-white/[0.08] space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
                         <div class="dh-label text-rose-300 mb-1">{{ t('endpoints.security.danger_heading') }}</div>
                         <p class="text-xs text-slate-400">{{ t('endpoints.security.danger_desc') }}</p>
                     </div>
