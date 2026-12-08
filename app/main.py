@@ -2,13 +2,14 @@
 
 import asyncio
 from functools import lru_cache
+import ipaddress
 import logging
 import mimetypes
 import os
 import time
 from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -46,6 +47,7 @@ from app.services.partition import ensure_monthly_partitions
 from app.services.redis_client import init_redis_client, close_redis_client
 from app.services.auth import (
     create_session_token,
+    extract_host_name,
     is_allowed_host,
     set_session_cookie,
     shutdown_scrypt_executor,
@@ -449,6 +451,9 @@ app.add_middleware(
 )
 
 
+_PROBE_PATHS = ("/healthz", "/readyz")
+
+
 class HostHeaderValidationMiddleware:
     """Reject HTTP and WebSocket requests whose `Host` header is not allowed.
 
@@ -472,10 +477,7 @@ class HostHeaderValidationMiddleware:
             receive: ASGI receive callable.
             send: ASGI send callable.
         """
-        if scope["type"] not in ("http", "websocket") or scope.get("path") in (
-            "/healthz",
-            "/readyz",
-        ):
+        if scope["type"] not in ("http", "websocket") or scope.get("path") in _PROBE_PATHS:
             await self.app(scope, receive, send)
             return
 
@@ -505,6 +507,82 @@ class HostHeaderValidationMiddleware:
         await self.app(scope, receive, send)
 
 
+def _canonical_www_redirect_url(
+    base_url: str,
+    host: str | None,
+    path: str,
+    query_string: bytes,
+) -> str | None:
+    """Return the canonical apex URL when a `www.` host mirrors `BASE_URL`."""
+    parsed_base = urlparse(base_url)
+    base_host = extract_host_name(parsed_base.hostname)
+    if (
+        not base_host
+        or parsed_base.scheme not in ("http", "https")
+        or not parsed_base.netloc
+        or base_host == "localhost"
+        or base_host.startswith("www.")
+    ):
+        return None
+    try:
+        ipaddress.ip_address(base_host)
+        return None
+    except ValueError:
+        pass
+
+    req_host = extract_host_name(host)
+    if req_host != f"www.{base_host}":
+        return None
+
+    raw_path = path or "/"
+    target_path = _is_tier1_trailing_slash_path(raw_path) or raw_path
+    qs = query_string.decode("latin-1")
+    candidate = f"{target_path}?{qs}" if qs else target_path
+    if (
+        any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in candidate)
+        or "\\" in candidate
+        or not candidate.startswith("/")
+        or candidate.startswith("//")
+    ):
+        safe_rel = "/"
+    else:
+        parsed_rel = urlsplit(candidate)
+        safe_rel = "/" if (parsed_rel.scheme or parsed_rel.netloc) else candidate
+
+    return f"{parsed_base.scheme}://{parsed_base.netloc}{safe_rel}"
+
+
+class WwwRedirectMiddleware:
+    """Issue permanent 301 redirects from `www.<apex>` to `BASE_URL`."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        path = scope.get("path", "")
+        if (
+            scope["type"] == "http"
+            and scope.get("method") in ("GET", "HEAD")
+            and path not in _PROBE_PATHS
+        ):
+            host = None
+            for key, value in scope.get("headers", []):
+                if key.lower() == b"host":
+                    host = value.decode("latin-1")
+                    break
+            target = _canonical_www_redirect_url(
+                settings.BASE_URL,
+                host,
+                path,
+                scope.get("query_string", b""),
+            )
+            if target is not None:
+                response = RedirectResponse(url=target, status_code=301)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 class TrailingSlashRedirectMiddleware:
     """Issue permanent 301 redirects for trailing slashes on Tier 1 public paths."""
 
@@ -524,6 +602,7 @@ class TrailingSlashRedirectMiddleware:
 
 
 app.add_middleware(TrailingSlashRedirectMiddleware)
+app.add_middleware(WwwRedirectMiddleware)
 app.add_middleware(HostHeaderValidationMiddleware)
 
 
@@ -556,7 +635,6 @@ _NON_HTML_EXACT = (
     "/.well-known/security.txt",
     "/site.webmanifest",
 )
-_PROBE_PATHS = ("/healthz", "/readyz")
 _NO_STORE_HTML_PREFIXES = (
     "/dashboard",
     "/endpoints-ui",
