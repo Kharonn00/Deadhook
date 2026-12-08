@@ -2,6 +2,10 @@
    Unified tokens, hairline grids, native <dialog> drawers/modals,
    container-query responsive tables, and WCAG AA accessible controls. */
 
+@view-transition {
+  navigation: auto;
+}
+
 @font-face {
   font-family: "Plus Jakarta Sans";
   font-style: normal;
@@ -11,11 +15,29 @@
 }
 
 @font-face {
+  font-family: "Plus Jakarta Sans Fallback";
+  src: local("Segoe UI"), local("Arial");
+  size-adjust: 103%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
   font-family: "JetBrains Mono";
   font-style: normal;
   font-weight: 400 800;
   font-display: swap;
   src: url("/static/fonts/jetbrains-mono-latin-var.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  src: local("Consolas"), local("Courier New");
+  size-adjust: 102%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
 }
 
 :root {
@@ -44,8 +66,8 @@
   --dh-text: #F1F5F9;
   --dh-text-secondary: #94A3B8;
   --dh-text-muted: #8496AB;
-  --dh-font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --dh-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --dh-font-display: "Plus Jakarta Sans", "Plus Jakarta Sans Fallback", system-ui, -apple-system, sans-serif;
+  --dh-font-mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, SFMono-Regular, Menlo, monospace;
 
   /* Radii & Spacing */
   --dh-radius-sm: 6px;
@@ -1649,7 +1671,7 @@ dialog.dh-cmd-palette {
 
 /* Landing Simulator Typewriter & Cross-Device Locator Indicator */
 .dh-sim-payload {
-  min-block-size: 11.5rem;
+  min-block-size: 14rem;
 }
 
 .dh-type-caret::after {

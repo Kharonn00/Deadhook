@@ -52,7 +52,23 @@ async def test_tier1_localized_routes_seo_and_sitemap(client):
     # Check default English and localized public routes.
     for loc in SUPPORTED_LOCALES:
         prefix = "" if loc == "en" else f"/{loc}"
-        for path in ("", "/landing", "/privacy", "/terms", "/register", "/signup"):
+        for path in (
+            "",
+            "/landing",
+            "/guide",
+            "/tools",
+            "/tools/hmac-verifier",
+            "/tools/backoff-calculator",
+            "/tools/payload-transform",
+            "/integrations",
+            "/integrations/stripe",
+            "/integrations/shopify",
+            "/integrations/github",
+            "/integrations/twilio",
+            "/privacy",
+            "/terms",
+            "/register",
+        ):
             route = f"{prefix}{path}" or "/"
             res = await client.get(route)
             assert res.status_code == 200, f"{route} returned {res.status_code}"
@@ -100,13 +116,15 @@ async def test_tier1_localized_routes_seo_and_sitemap(client):
     assert web_page["inLanguage"] == "es"
     assert software["inLanguage"] == "es"
 
-    signup_en = await client.get("/signup")
-    assert f'<link rel="canonical" href="{base}/register">' in signup_en.text
+    signup_en = await client.get("/signup", follow_redirects=False)
+    assert signup_en.status_code == 301
+    assert signup_en.headers["location"] == "/register"
 
-    signup_fr = await client.get("/fr/signup")
-    assert f'<link rel="canonical" href="{base}/fr/register">' in signup_fr.text
+    signup_fr = await client.get("/fr/signup?plan=pro", follow_redirects=False)
+    assert signup_fr.status_code == 301
+    assert signup_fr.headers["location"] == "/fr/register?plan=pro"
 
-    # Sitemap publishes 16 canonical entries with 5 bidirectional xhtml:link tags each.
+    # Sitemap publishes 56 canonical entries (14 paths x 4 locales) with 5 bidirectional xhtml:link tags each.
     sitemap_res = await client.get("/sitemap.xml")
     assert sitemap_res.status_code == 200
     assert 'xmlns:xhtml="http://www.w3.org/1999/xhtml"' in sitemap_res.text
@@ -117,7 +135,7 @@ async def test_tier1_localized_routes_seo_and_sitemap(client):
         "xhtml": "http://www.w3.org/1999/xhtml",
     }
     urls = root.findall("sm:url", ns)
-    assert len(urls) == 16
+    assert len(urls) == 56
     for url_el in urls:
         links = url_el.findall("xhtml:link", ns)
         hreflangs = {link.attrib["hreflang"] for link in links}

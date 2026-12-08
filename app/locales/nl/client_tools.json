@@ -1,0 +1,14 @@
+{
+  "client_tools.hmac.valid": "GELDIG // HANDTEKENING KLOPT",
+  "client_tools.hmac.valid_expired": "HMAC KLOPT // TIMESTAMP >300s",
+  "client_tools.hmac.invalid": "ONGELDIG // MISMATCH",
+  "client_tools.hmac.generated": "GEGENEREERD // KLAAR",
+  "client_tools.hmac.missing_secret": "Vul een signing secret in om de HMAC te berekenen.",
+  "client_tools.hmac.missing_header": "Vul een signature-header in om te verifiëren.",
+  "client_tools.backoff.within_24h": "Binnen 24u-limiet",
+  "client_tools.backoff.exceeds_24h": "Overschrijdt 24u (auto-DLQ)",
+  "client_tools.backoff.cb_trip": "Triggert Circuit Breaker",
+  "client_tools.transform.ok": "Getransformeerd ({count} regels toegepast)",
+  "client_tools.transform.err_json": "Ongeldige JSON: {msg}",
+  "client_tools.transform.err_rules": "Regels moeten een JSON-array van objecten zijn."
+}

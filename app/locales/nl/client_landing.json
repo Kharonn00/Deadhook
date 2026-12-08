@@ -19,29 +19,25 @@
   "client_landing.sim.step4_delivered": "Afgeleverd",
   "client_landing.sim.log_tag_200": "200 OK",
   "client_landing.sim.log_msg_replayed": "Ruwe bytes intact · {provider}-webhook opnieuw verzonden",
-
   "client_landing.stages.s0_tag": "[STAP 01 // RUWE BYTES BUFFEREN]",
   "client_landing.stages.s0_title": "Behoudt de exacte payload byte voor byte",
   "client_landing.stages.s0_desc": "DeadHook slaat de ruwe request-body op zonder JSON opnieuw te serialiseren, zodat HMAC-handtekeningcontroles op je server altijd kloppen.",
   "client_landing.stages.s0_badge": "202 ACCEPTED",
-
   "client_landing.stages.s1_tag": "[STAP 02 // HMAC & GROOTTEBEWAKING]",
   "client_landing.stages.s1_title": "Verifieert HMAC-handtekeningen van providers direct aan de rand",
   "client_landing.stages.s1_desc": "Controleert direct handtekeningen van Stripe, Shopify, GitHub en Twilio, en weigert ongeldige payloads of payloads >1 MB voordat ze in de wachtrij komen.",
   "client_landing.stages.s1_badge": "HMAC GEVERIFIEERD",
-
   "client_landing.stages.s2_tag": "[STAP 03 // VERSLEUTELING IN RUST]",
   "client_landing.stages.s2_title": "Versleutelt payloads en geheimen met AES-256-GCM",
   "client_landing.stages.s2_desc": "Versleutelt ruwe payloads, headers en ondertekeningsgeheimen met AES-256-GCM vóór opslag in de database, zodat events deploys en storingen overleven.",
   "client_landing.stages.s2_badge": "AES-256-GCM",
-
   "client_landing.stages.s3_tag": "[STAP 04 // EXPONENTIËLE HERKANSING]",
   "client_landing.stages.s3_title": "Probeert opnieuw met exponentiële backoff en volledige jitter",
   "client_landing.stages.s3_desc": "Wanneer je doelserver 5xx, 429 of een time-out retourneert, proberen achtergrondworkers het opnieuw met oplopende wachttijden en jitter om piekbelasting te voorkomen.",
   "client_landing.stages.s3_badge": "BACKOFF + JITTER",
-
   "client_landing.stages.s4_tag": "[STAP 05 // DLQ & HERSTEL]",
   "client_landing.stages.s4_title": "Isoleert mislukte events in de DLQ voor herverzending met één klik",
   "client_landing.stages.s4_desc": "Uitgeputte herkansingen en 4xx-fouten verhuizen naar de Dead-Letter Queue (DLQ), de wachtrij voor mislukte events. Inspecteer de respons, los de bug op en verzend losse events of batches opnieuw.",
-  "client_landing.stages.s4_badge": "DLQ GEREED"
+  "client_landing.stages.s4_badge": "DLQ GEREED",
+  "client_landing.sim.cta_after_replay": "Buffer je echte webhooks gratis →"
 }

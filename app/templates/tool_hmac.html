@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('tools.hmac.meta_title') }}{% endblock %}
+{% block meta_description %}{{ t('tools.hmac.meta_description') }}{% endblock %}
+{% block head_extra %}
+<script type="application/ld+json">
+{{ {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "@id": canonical_url ~ "#app",
+      "name": t('tools.hmac.heading'),
+      "description": t('tools.hmac.meta_description'),
+      "url": canonical_url,
+      "inLanguage": locale,
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Web",
+      "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+      "publisher": {"@id": base_url ~ "/#organization"}
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": app_name or "DeadHook", "item": base_url ~ locale_url('/')},
+        {"@type": "ListItem", "position": 2, "name": t('nav.tools'), "item": base_url ~ locale_url('/tools')},
+        {"@type": "ListItem", "position": 3, "name": t('tools.hmac.heading'), "item": canonical_url}
+      ]
+    }
+  ]
+} | tojson }}
+</script>
+{% endblock %}
+
+{% block content %}
+<div class="w-full max-w-5xl mx-auto space-y-6">
+    <header class="border-b border-white/15 pb-5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs uppercase tracking-[0.12em]">
+            <span class="text-cyan-300">{{ t('tools.hmac.kicker') }}</span>
+            <span class="dh-badge dh-badge--emerald">{{ t('tools.hub.privacy_badge') }}</span>
+        </div>
+        <h1 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('tools.hmac.heading') }}</h1>
+        <p class="text-sm text-slate-300 dh-prose">{{ t('tools.hmac.subtitle') }}</p>
+    </header>
+
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <header class="dh-hud-frame-head">
+            <h2 class="dh-hud-frame-title">{{ t('tools.hmac.provider_label') }}</h2>
+            <button type="button" id="hmac-sample-btn" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.load_sample') }}</button>
+        </header>
+        <div class="dh-hud-frame-body p-5 space-y-5">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap gap-2" role="group" aria-label="{{ t('tools.hmac.provider_label') }}">
+                    <button type="button" data-hmac-provider="stripe" class="dh-btn-primary dh-btn-micro dh-touch">Stripe</button>
+                    <button type="button" data-hmac-provider="shopify" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
+                    <button type="button" data-hmac-provider="github" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
+                    <button type="button" data-hmac-provider="twilio" class="dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
+                    <button type="button" data-hmac-provider="deadhook" class="dh-btn-ghost dh-btn-micro dh-touch">DeadHook</button>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button type="button" data-hmac-mode="verify" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.hmac.mode_verify') }}</button>
+                    <button type="button" data-hmac-mode="generate" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.mode_generate') }}</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="hmac-secret" class="dh-label">{{ t('tools.hmac.secret_label') }}</label>
+                    <input id="hmac-secret" type="text" class="dh-input font-mono text-xs" value="whsec_test_secret_key_for_local_debug">
+                </div>
+                <div id="hmac-header-wrap">
+                    <label for="hmac-header" class="dh-label">{{ t('tools.hmac.header_label') }} (<span id="hmac-header-name" class="text-cyan-300">Stripe-Signature</span>)</label>
+                    <input id="hmac-header" type="text" class="dh-input font-mono text-xs" placeholder="t=...,v1=...">
+                </div>
+            </div>
+
+            <div id="hmac-url-wrap" hidden>
+                <label for="hmac-url" class="dh-label">{{ t('tools.hmac.url_label') }}</label>
+                <input id="hmac-url" type="url" class="dh-input font-mono text-xs" value="https://example.com/wh/twilio-sms">
+            </div>
+
+            <div>
+                <label for="hmac-payload" class="dh-label">{{ t('tools.hmac.payload_label') }}</label>
+                <textarea id="hmac-payload" rows="7" class="dh-input font-mono text-xs"></textarea>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button" id="hmac-run-btn" class="dh-btn-primary dh-touch text-xs">{{ t('tools.hmac.run_btn') }}</button>
+                <span id="hmac-status-badge" class="dh-badge dh-badge--muted">READY</span>
+            </div>
+
+            <div class="dh-obsidian-card p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.hmac.expected_label') }}</span>
+                    <button type="button" id="hmac-copy-expected" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
+                </div>
+                <pre id="hmac-expected-out" class="dh-code-well p-3 font-mono text-xs text-cyan-300 overflow-x-auto"></pre>
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.hmac.curl_label') }}</span>
+                    <button type="button" id="hmac-copy-curl" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
+                </div>
+                <pre id="hmac-curl-out" class="dh-code-well p-3 font-mono text-xs text-slate-200 overflow-x-auto"></pre>
+            </div>
+        </div>
+    </section>
+
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 font-mono text-xs">
+        <div class="flex flex-wrap gap-3">
+            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.backoff.heading') }} →</a>
+            <a href="{{ locale_url('/tools/payload-transform') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.transform.heading') }} →</a>
+        </div>
+        <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>
+    </div>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+<script defer src="{{ static_url('js/page-tool-hmac.js') }}"></script>
+{% endblock %}

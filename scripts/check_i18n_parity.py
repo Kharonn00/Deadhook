@@ -21,6 +21,7 @@ EXPECTED_FILES: tuple[str, ...] = (
     "client_app.json",
     "client_landing.json",
     "client_public.json",
+    "client_tools.json",
     "common.json",
     "dashboard.json",
     "emails.json",
@@ -28,8 +29,10 @@ EXPECTED_FILES: tuple[str, ...] = (
     "errors.json",
     "event_detail.json",
     "guide.json",
+    "integrations.json",
     "landing.json",
     "legal.json",
+    "tools.json",
 )
 
 DOCK_MAX_LEN: int = 9

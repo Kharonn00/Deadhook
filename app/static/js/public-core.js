@@ -1,0 +1,274 @@
+// Lightweight shared client behavior for public, auth, tools, and legal DeadHook pages.
+// Keeps authenticated dashboard drawers/command palette out of public bundles.
+
+(function () {
+    const originalFetch = window.fetch;
+    window.fetch = async function (url, options = {}) {
+        const opts = options || {};
+        const rawUrl = (url instanceof Request) ? url.url : String(url);
+        let isSameOrigin = false;
+        try {
+            isSameOrigin = new URL(rawUrl, window.location.origin).origin === window.location.origin;
+        } catch (_) {
+            isSameOrigin = false;
+        }
+        const nextOptions = Object.assign({}, opts);
+        if (isSameOrigin) {
+            const headers = new Headers(opts.headers || (url instanceof Request ? url.headers : undefined));
+            if (!headers.has('X-Requested-With')) {
+                headers.set('X-Requested-With', 'XMLHttpRequest');
+            }
+            nextOptions.headers = headers;
+        }
+        return originalFetch(url, nextOptions);
+    };
+})();
+
+function _coreT(key, vars, fallback) {
+    if (typeof window !== 'undefined' && typeof window.dhT === 'function') {
+        return window.dhT(key, vars, fallback);
+    }
+    if (typeof fallback !== 'string') return String(key || '');
+    if (!vars || typeof vars !== 'object') return fallback;
+    return fallback.replace(/\{([a-zA-Z0-9_]+)\}/g, (match, name) => (
+        Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null
+            ? String(vars[name])
+            : match
+    ));
+}
+
+function _localizeFieldName(field) {
+    if (!field) return '';
+    const errKey = `errors.fields.${field}`;
+    const errVal = _coreT(errKey, null, errKey);
+    if (errVal !== errKey) return errVal;
+    const pubKey = `client_public.fields.${field}`;
+    const pubVal = _coreT(pubKey, null, pubKey);
+    if (pubVal !== pubKey) return pubVal;
+    return field;
+}
+
+function extractErrorMessage(data, fallback = _coreT('client_public.core.request_failed', null, 'Request failed.')) {
+    if (data === null || data === undefined) return fallback;
+    if (typeof data === 'string') return data.trim() || fallback;
+    if (typeof data === 'object') {
+        if (Array.isArray(data)) return extractErrorMessage({ detail: data }, fallback);
+        const detail = (data.detail !== undefined && data.detail !== null)
+            ? data.detail
+            : ((data.error !== undefined && data.error !== null) ? data.error : data.message);
+        if (typeof detail === 'string') return detail.trim() || fallback;
+        if (Array.isArray(detail)) {
+            const wrappers = new Set(['body', 'query', 'path', 'header', 'cookie']);
+            const parts = [];
+            const seen = new Set();
+            for (const item of detail) {
+                let entry = '';
+                if (typeof item === 'string') entry = item.trim();
+                else if (item && typeof item === 'object') {
+                    const rawMsg = typeof item.msg === 'string' ? item.msg.trim() : (typeof item.message === 'string' ? item.message.trim() : '');
+                    if (!rawMsg) continue;
+                    const cleanMsg = rawMsg.replace(/^Value error,\s*/i, '');
+                    const rawLoc = Array.isArray(item.loc) ? item.loc.map((seg) => String(seg)) : [];
+                    const locParts = (rawLoc.length > 0 && wrappers.has(rawLoc[0])) ? rawLoc.slice(1) : rawLoc;
+                    const field = _localizeFieldName(locParts.join('.'));
+                    entry = field ? `${field}: ${cleanMsg}` : cleanMsg;
+                }
+                if (entry && !seen.has(entry)) {
+                    seen.add(entry);
+                    parts.push(entry);
+                }
+            }
+            if (parts.length > 0) return parts.join(' ');
+        }
+    }
+    return fallback;
+}
+
+async function readApiError(res, fallback = _coreT('client_public.core.request_failed', null, 'Request failed.')) {
+    try {
+        const raw = await res.text();
+        if (!raw) return fallback;
+        try {
+            return extractErrorMessage(JSON.parse(raw), fallback);
+        } catch (_) {
+            return raw.trim() || fallback;
+        }
+    } catch (_) {
+        return fallback;
+    }
+}
+
+let toastTimer = null;
+function showToast(message, type = 'success') {
+    const toast = document.getElementById('toast');
+    if (!toast) return;
+    const prefix = type === 'error'
+        ? _coreT('client_public.core.toast_err_prefix', null, '[ERR] ')
+        : _coreT('client_public.core.toast_ok_prefix', null, '[OK] ');
+    toast.textContent = prefix + message;
+    toast.className = 'dh-hud-toast ' + (type === 'error' ? 'border-rose-400/50 text-rose-200' : 'border-cyan-400/50 text-cyan-200');
+    toast.classList.remove('translate-y-20', 'opacity-0', 'pointer-events-none');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+        toast.classList.add('translate-y-20', 'opacity-0', 'pointer-events-none');
+    }, 3200);
+}
+
+async function copyToClipboard(text, btnElement = null) {
+    try {
+        await navigator.clipboard.writeText(text);
+        showToast(_coreT('client_public.core.copied', null, 'Copied to clipboard'));
+        if (btnElement) {
+            const orig = btnElement.textContent;
+            btnElement.textContent = _coreT('client_public.core.btn_copied', null, '[COPIED]');
+            setTimeout(() => { btnElement.textContent = orig; }, 1600);
+        }
+    } catch (_) {
+        showToast(_coreT('client_public.core.copy_failed', null, 'Failed to copy'), 'error');
+    }
+}
+
+function scramble(el, targetText, durationMs = 260) {
+    if (!el || typeof targetText !== 'string') return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        el.textContent = targetText;
+        return;
+    }
+    const glyphs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-';
+    const start = performance.now();
+    const len = targetText.length;
+    function frame(now) {
+        const progress = Math.min(1, (now - start) / durationMs);
+        const locked = Math.floor(progress * len);
+        let out = '';
+        for (let i = 0; i < len; i++) {
+            const ch = targetText[i];
+            if (i < locked || ch === ' ' || ch === '.' || ch === ':') out += ch;
+            else out += glyphs[Math.floor(Math.random() * glyphs.length)];
+        }
+        el.textContent = out;
+        if (progress < 1) requestAnimationFrame(frame);
+        else el.textContent = targetText;
+    }
+    requestAnimationFrame(frame);
+}
+
+function sanitizeNextPath(rawNext, fallback = '/dashboard') {
+    if (typeof rawNext !== 'string') return fallback;
+    const candidate = rawNext.trim();
+    if (!candidate.startsWith('/') || candidate.startsWith('//')) return fallback;
+    if (candidate.includes('\\')) return fallback;
+    for (let i = 0; i < candidate.length; i++) {
+        const code = candidate.charCodeAt(i);
+        if (code < 0x20 || code === 0x7f) return fallback;
+    }
+    return candidate;
+}
+
+function triggerShake(elementOrId) {
+    const el = typeof elementOrId === 'string' ? document.getElementById(elementOrId) : elementOrId;
+    if (!el) return;
+    el.classList.remove('dh-shake');
+    void el.offsetWidth;
+    el.classList.add('dh-shake');
+}
+
+function highlightJson(jsonText) {
+    const escaped = String(jsonText).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    return escaped.replace(
+        /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
+        (match) => {
+            let cls = 'dh-json-number';
+            if (/^"/.test(match)) cls = /:$/.test(match) ? 'dh-json-key' : 'dh-json-string';
+            else if (/true|false/.test(match)) cls = 'dh-json-bool';
+            else if (/null/.test(match)) cls = 'dh-json-null';
+            return `<span class="${cls}">${match}</span>`;
+        }
+    );
+}
+
+function bindPasswordToggles(root = document) {
+    root.querySelectorAll('[data-pw-toggle]').forEach((btn) => {
+        if (btn.dataset.bound === '1') return;
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-pw-toggle');
+            const input = targetId ? document.getElementById(targetId) : null;
+            if (!input) return;
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            btn.setAttribute('aria-pressed', String(show));
+            btn.textContent = show ? _coreT('client_public.core.hide_password', null, 'Hide') : _coreT('client_public.core.show_password', null, 'Show');
+            btn.setAttribute('aria-label', show ? _coreT('client_public.core.hide_password_aria', null, 'Hide password') : _coreT('client_public.core.show_password_aria', null, 'Show password'));
+        });
+    });
+}
+
+async function switchLocalePreference(nextLocale) {
+    try {
+        const res = await fetch('/api/preferences/locale', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ locale: nextLocale }),
+        });
+        if (!res.ok) {
+            showToast(await readApiError(res, _coreT('client_public.lang.switch_error', null, 'Could not update language preference.')), 'error');
+            return;
+        }
+        window.location.reload();
+    } catch (_) {
+        showToast(_coreT('client_public.lang.switch_error', null, 'Could not update language preference.'), 'error');
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    bindPasswordToggles();
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            document.querySelectorAll('.dh-lang-menu[open]').forEach((menu) => {
+                const summary = menu.querySelector('summary');
+                menu.removeAttribute('open');
+                if (summary && typeof summary.focus === 'function') summary.focus();
+            });
+        }
+    });
+
+    document.addEventListener('click', (e) => {
+        const target = e.target instanceof Element ? e.target : null;
+        document.querySelectorAll('.dh-lang-menu[open]').forEach((menu) => {
+            if (!target || !menu.contains(target)) menu.removeAttribute('open');
+        });
+        const switchLink = target ? target.closest('[data-locale-switch]') : null;
+        if (switchLink) {
+            const nextLocale = switchLink.getAttribute('data-locale-switch');
+            if (nextLocale) {
+                const secureFlag = window.location.protocol === 'https:' ? '; Secure' : '';
+                document.cookie = `deadhook_locale=${encodeURIComponent(nextLocale)}; Path=/; Max-Age=31536000; SameSite=Lax${secureFlag}`;
+            }
+            const hash = window.location.hash;
+            if (hash && switchLink instanceof HTMLAnchorElement) {
+                const rawHref = switchLink.getAttribute('href') || '';
+                if (rawHref && !rawHref.includes('#')) switchLink.setAttribute('href', `${rawHref}${hash}`);
+            }
+            return;
+        }
+        const setLocaleBtn = target ? target.closest('[data-action="set-locale"]') : null;
+        if (setLocaleBtn) {
+            const nextLocale = setLocaleBtn.getAttribute('data-locale');
+            if (nextLocale) switchLocalePreference(nextLocale);
+        }
+    });
+});
+
+window.DeadHookHud = {
+    extractErrorMessage,
+    readApiError,
+    scramble,
+    sanitizeNextPath,
+    triggerShake,
+    highlightJson,
+    copyToClipboard,
+    showToast,
+    bindPasswordToggles,
+};

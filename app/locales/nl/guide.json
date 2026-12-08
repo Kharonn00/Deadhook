@@ -1,11 +1,10 @@
 {
-  "guide.page.title": "{app_name} Ontwikkelaarsgids — Eenvoudige handleiding",
-  "guide.page.meta_description": "Duidelijke, beknopte gids voor {app_name}-webhookbuffering, handtekeningcontroles, herkansingen, Dead-Letter Queues (DLQ), CLI-doorzending en endpoint-instellingen.",
+  "guide.page.title": "{app_name} Gids — Webhooks, HMAC, Backoff & DLQ Docs",
+  "guide.page.meta_description": "Complete {app_name}-documentatie over ruwe webhook-buffering, HMAC-verificatie, exponentiële backoff, DLQ-replay en lokaal testen via de CLI-tunnel.",
   "guide.page.kicker": "[DEADHOOK // ONTWIKKELAARSGIDS]",
   "guide.page.last_revision": "LAATSTE HERZIENING: {date}",
   "guide.page.heading": "{app_name} Ontwikkelaarsgids",
   "guide.page.subtitle": "Duidelijke uitleg voor het veilig opvangen van webhooks, controleren van handtekeningen, opnieuw proberen bij fouten en instellen van je endpoints.",
-
   "guide.toc.aria_label": "Inhoudsopgave",
   "guide.toc.title": "[INDEX // INHOUD]",
   "guide.toc.show_btn": "[tonen]",
@@ -33,21 +32,19 @@
   "guide.toc.sec_4": "4. Lokale CLI-doorzending",
   "guide.toc.sec_5": "5. Transformaties",
   "guide.toc.sec_6": "6. Foutenmatrix",
-
   "guide.overview.frame_title": "[SYSTEEMSPEC // DEADHOOK]",
   "guide.overview.frame_status": "BYTE-EXACTE DOORGIFTE",
   "guide.overview.lead_after_brand": "staat tussen apps die webhooks versturen (Stripe, Shopify, GitHub, Twilio) en je eigen server.",
   "guide.overview.body_before_code": "Als je server crasht, vertraagt of herstart tijdens een deploy, bewaart DeadHook de webhook veilig in ruwe binaire vorm en antwoordt direct met",
   "guide.overview.body_after_code": ". Achtergrondworkers leveren hem af zodra je server weer klaar is.",
   "guide.overview.latency_label": "WARME LATENTIE (P50, LOKAAL)",
-  "guide.overview.latency_value": "29 ms",
+  "guide.overview.latency_value": "202 Accepted",
   "guide.overview.latency_sub": "60 verzoeken · SQLite WAL",
   "guide.overview.tile_ingest_label": "INGEST-RESPONS",
   "guide.overview.tile_ingest_val": "202 Accepted",
   "guide.overview.tile_enc_label": "VERSLEUTELING",
   "guide.overview.tile_header_label": "UITGAANDE HEADER",
   "guide.overview.tile_cb_label": "CIRCUIT BREAKER",
-
   "guide.sec_1.frame_title": "[MODULE 01 // HOE DEADHOOK WERKT]",
   "guide.sec_1.anchor_aria": "Link naar sectie 1",
   "guide.sec_1.heading": "1. Hoe DeadHook werkt",
@@ -78,13 +75,11 @@
   "guide.sec_1.s4_before_formula": "Wanneer aflevering tijdelijk mislukt, wacht DeadHook steeds langer tussen elke poging en voegt een kleine willekeurige spreiding toe zodat herkansingen niet tegelijk pieken:",
   "guide.sec_1.s4_mid_before_404": "Als alle herkansingen zijn opgebruikt—of als je server een permanente clientfout retourneert zoals",
   "guide.sec_1.s4_after_404": "—verhuist het bericht naar de Dead-Letter Queue (DLQ), de wachtrij voor mislukte events, waar je het later kunt inspecteren en opnieuw verzenden.",
-
   "guide.sec_2.frame_title": "[MODULE 02 // REFERENTIE ENDPOINT-INSTELLINGEN]",
   "guide.sec_2.anchor_aria": "Link naar sectie 2",
   "guide.sec_2.heading": "2. Referentie endpoint-instellingen (dashboardinvoer)",
   "guide.sec_2.intro_before": "Wat elk invoerveld op de pagina Endpoints & Routes regelt. Klikken op een",
   "guide.sec_2.intro_after": "-icoon op het dashboard springt direct naar de uitleg hier.",
-
   "guide.sec_2.name_title": "Endpoint-naam",
   "guide.sec_2.name_badge": "Tekst · Verplicht",
   "guide.sec_2.name_desc": "Een herkenbare naam voor deze webhook-route zodat je hem snel herkent (zoals \"Shopify Bestellingen\" of \"Stripe Facturatie\").",
@@ -92,7 +87,6 @@
   "guide.sec_2.name_b1_val": "Dashboardkaarten, auditlogs en foutmeldingen.",
   "guide.sec_2.name_b2_label": "Limiet:",
   "guide.sec_2.name_b2_val": "Platte tekst, maximaal 255 tekens.",
-
   "guide.sec_2.slug_title": "Slug (Weblink-ID)",
   "guide.sec_2.slug_badge": "URL-ID · Verplicht · Uniek",
   "guide.sec_2.slug_desc": "Het einde van de DeadHook-URL die je in Stripe, GitHub of een andere app plakt:",
@@ -100,7 +94,6 @@
   "guide.sec_2.slug_b1_val": "Letters, cijfers, koppeltekens (-) en underscores (_). Moet uniek zijn binnen je endpoints.",
   "guide.sec_2.slug_b2_label": "Snelheid:",
   "guide.sec_2.slug_b2_val": "Gecachet in het geheugen zodat inkomende webhooks direct bij hun route uitkomen.",
-
   "guide.sec_2.provider_title": "Provider-voorinstelling",
   "guide.sec_2.provider_badge": "Keuze · Verplicht",
   "guide.sec_2.provider_desc": "Vertelt DeadHook welke app de webhooks verstuurt, zodat het weet hoe de handtekening gecontroleerd en het eventtype gelezen moet worden.",
@@ -114,14 +107,12 @@
   "guide.sec_2.provider_github_after": "hex-handtekening.",
   "guide.sec_2.provider_twilio_before": "Controleert",
   "guide.sec_2.provider_twilio_after": "over URL en gesorteerde formuliervelden.",
-
   "guide.sec_2.target_title": "Doel-URL",
   "guide.sec_2.target_badge": "URL · Verplicht",
   "guide.sec_2.target_desc": "Het openbare HTTPS-webadres van je app waarnaar DeadHook inkomende webhooks doorstuurt.",
   "guide.sec_2.target_ssrf_label": "Veiligheidsblokkade (SSRF):",
   "guide.sec_2.target_ssrf_before_ips": "DeadHook controleert DNS vóór het verbinden en blokkeert privé- of lokale IP-adressen (zoals localhost, 127.0.0.1, 10.x, 192.168.x of cloudmetadata-IP's). Gebruik",
   "guide.sec_2.target_ssrf_after_cmd": "om op je eigen computer te testen.",
-
   "guide.sec_2.secret_title": "Provider-ondertekeningsgeheim",
   "guide.sec_2.secret_badge": "Geheim · Optioneel",
   "guide.sec_2.secret_desc_before": "De geheime webhooksleutel van je provider (bijvoorbeeld",
@@ -131,7 +122,6 @@
   "guide.sec_2.secret_b2_label": "Wat er gebeurt bij mismatch:",
   "guide.sec_2.secret_b2_before": "Als een inkomende webhook niet door de handtekeningcontrole komt, blokkeert DeadHook deze met",
   "guide.sec_2.secret_b2_after": ".",
-
   "guide.sec_2.retries_title": "Max. herkansingen",
   "guide.sec_2.retries_badge": "Getal · Standaard: 5",
   "guide.sec_2.retries_desc_before": "Hoe vaak DeadHook een mislukte webhook opnieuw probeert voordat deze naar de Dead-Letter Queue (",
@@ -140,7 +130,6 @@
   "guide.sec_2.retries_b1_val": "0 tot 20 herkansingen. Zet op 0 om automatische herkansingen uit te schakelen.",
   "guide.sec_2.retries_b2_label": "Wanneer herkansingen op zijn:",
   "guide.sec_2.retries_b2_val": "DeadHook verplaatst het event naar de DLQ en activeert je Slack-/Discord-meldingswebhook indien geconfigureerd.",
-
   "guide.sec_2.timeout_title": "Time-out (seconden)",
   "guide.sec_2.timeout_badge": "Seconden · Standaard: 10.0",
   "guide.sec_2.timeout_desc": "Hoe lang DeadHook wacht op een antwoord van je server voordat die poging wordt opgegeven.",
@@ -148,17 +137,14 @@
   "guide.sec_2.timeout_b1_val": "1.0 tot 120.0 seconden.",
   "guide.sec_2.timeout_b2_label": "Bij time-out:",
   "guide.sec_2.timeout_b2_val": "Legt een time-outfout vast en plant de volgende poging in.",
-
   "guide.sec_2.rate_limit_title": "Snelheidslimiet (verzoeken/min)",
   "guide.sec_2.rate_limit_badge": "Getal · Standaard: 60",
   "guide.sec_2.rate_limit_desc": "Maximaal aantal webhooks per minuut dat DeadHook naar je server stuurt, zodat plotseling verkeer hem niet overbelast.",
   "guide.sec_2.rate_limit_b1_label": "Geen verspilde pogingen:",
   "guide.sec_2.rate_limit_b1_val": "Berichten die wachten op ruimte binnen de snelheidslimiet worden gewoon vertraagd—ze tellen niet als mislukkingen.",
-
   "guide.sec_2.burst_title": "Piekcapaciteit",
   "guide.sec_2.burst_badge": "Getal · Standaard: 10",
   "guide.sec_2.burst_desc": "Hoeveel webhooks er tegelijk in een korte piek verstuurd kunnen worden voordat de vaste limiet per minuut het tempo afremt.",
-
   "guide.sec_2.filter_inc_title": "Opnemen-eventfilters",
   "guide.sec_2.filter_inc_badge": "Patronen · Optioneel",
   "guide.sec_2.filter_inc_desc_before": "Kommagescheiden lijst van eventnamen om door te sturen, met",
@@ -167,32 +153,26 @@
   "guide.sec_2.filter_inc_b1_label": "Als een event niet overeenkomt:",
   "guide.sec_2.filter_inc_b1_before": "DeadHook slaat het nog steeds op als",
   "guide.sec_2.filter_inc_b1_after": ", maar stuurt het niet door naar je server.",
-
   "guide.sec_2.filter_exc_title": "Uitsluiten-eventfilters",
   "guide.sec_2.filter_exc_badge": "Patronen · Optioneel",
   "guide.sec_2.filter_exc_desc_before": "Kommagescheiden eventnamen om te negeren (bijvoorbeeld",
   "guide.sec_2.filter_exc_desc_after": "). Uitsluitregels overschrijven altijd opneemregels.",
-
   "guide.sec_2.ret_del_title": "Opslag afgeleverd (dagen)",
   "guide.sec_2.ret_del_badge": "Dagen · Optioneel",
   "guide.sec_2.ret_del_desc_before": "Hoeveel dagen succesvol afgeleverde (",
   "guide.sec_2.ret_del_desc_after": ") en gefilterde events in je logs blijven staan vóór automatische opschoning. Laat leeg om de standaardwaarde van je abonnement te gebruiken (1 dag Gratis, 14 dagen Pro).",
-
   "guide.sec_2.ret_dlq_title": "DLQ-opslag (dagen)",
   "guide.sec_2.ret_dlq_badge": "Dagen · Optioneel",
   "guide.sec_2.ret_dlq_desc": "Hoeveel dagen mislukte events in je Dead-Letter Queue blijven staan vóór automatische opschoning. Laat leeg voor de standaardwaarde van je abonnement (7 dagen Gratis, 90 dagen Pro).",
-
   "guide.sec_2.archive_title": "Koud archief",
   "guide.sec_2.archive_badge": "Selectievakje · Pro-abonnement",
   "guide.sec_2.archive_desc": "Slaat verlopen webhooks op in een versleuteld archiefbestand voordat ze uit de hoofddatabase worden verwijderd (alleen Pro-abonnement).",
-
   "guide.sec_2.headers_title": "Aangepaste doorzendheaders",
   "guide.sec_2.headers_badge": "JSON-object · Versleuteld",
   "guide.sec_2.headers_desc_before": "Extra HTTP-headers die DeadHook toevoegt bij doorzending naar je server (bijvoorbeeld",
   "guide.sec_2.headers_desc_after": ").",
   "guide.sec_2.headers_b1_label": "Beveiliging:",
   "guide.sec_2.headers_b1_val": "Versleuteld opgeslagen met AES-256-GCM. Verbindingsheaders zoals Host of Connection worden automatisch verwijderd.",
-
   "guide.sec_2.transforms_title": "Payload-transformatieregels",
   "guide.sec_2.transforms_badge": "JSON-array · Optioneel",
   "guide.sec_2.transforms_desc_before": "Een lijst met bewerkingen die DeadHook uitvoert op JSON-payloads vlak voor verzending:",
@@ -200,12 +180,10 @@
   "guide.sec_2.transforms_desc_see": "Zie",
   "guide.sec_2.transforms_desc_sec5": "Sectie 5",
   "guide.sec_2.transforms_desc_after": "voor voorbeelden.",
-
   "guide.sec_2.proxy_title": "Statische uitgaande proxy",
   "guide.sec_2.proxy_badge": "Proxy-URL · Versleuteld",
   "guide.sec_2.proxy_desc_before": "Leidt uitgaande webhooks via een eigen proxyserver (zoals",
   "guide.sec_2.proxy_desc_after": "). Handig wanneer je doelserver alleen verkeer van een vast IP-adres toestaat.",
-
   "guide.sec_2.mtls_title": "Mutual TLS (mTLS)",
   "guide.sec_2.mtls_badge": "Clientcertificaat · Optioneel",
   "guide.sec_2.mtls_desc": "Tweezijdige TLS-verificatie. Schakel dit alleen in als je server vereist dat DeadHook een clientcertificaat toont om zijn identiteit te bewijzen.",
@@ -215,7 +193,6 @@
   "guide.sec_2.mtls_b2_val": "Bijbehorende privésleutel (in rust versleuteld met AES-256-GCM).",
   "guide.sec_2.mtls_b3_label": "CA-cert PEM",
   "guide.sec_2.mtls_b3_val": "Optioneel basiscertificaat om een server met een eigen privécertificaatautoriteit te verifiëren.",
-
   "guide.sec_2.dedup_title": "Webhook-deduplicatie",
   "guide.sec_2.dedup_badge": "Duplicaatbewaking",
   "guide.sec_2.dedup_desc": "Voorkomt dat exact dezelfde webhook twee keer wordt afgeleverd wanneer de afzendende app te snel opnieuw probeert. Onderschepte duplicaten tellen niet mee voor je dagelijkse quotum.",
@@ -227,7 +204,6 @@
   "guide.sec_2.dedup_b3_val": "Veld in de JSON-body om als ID te gebruiken (zoals event.id).",
   "guide.sec_2.dedup_b4_label": "Payload-hash",
   "guide.sec_2.dedup_b4_val": "Terugvaloptie die de volledige ruwe body hasht (SHA-256) als er geen ID-header of JSON-veld bestaat.",
-
   "guide.sec_3.frame_title": "[MODULE 03 // PROVIDER-VOORINSTELLINGEN & HANDTEKENINGEN]",
   "guide.sec_3.anchor_aria": "Link naar sectie 3",
   "guide.sec_3.heading": "3. Provider-voorinstellingen & handtekeningcontroles",
@@ -246,7 +222,6 @@
   "guide.sec_3.shopify_secret": "Geheimformaat: Het clientgeheim van je Shopify-app of webhook-ondertekeningsgeheim.",
   "guide.sec_3.twilio_how": "Ondertekening: HMAC-SHA1 over de volledige verzoek-URL plus alfabetisch gesorteerde POST-velden.",
   "guide.sec_3.twilio_secret": "Geheimformaat: Je Twilio Auth Token.",
-
   "guide.sec_4.frame_title": "[MODULE 04 // LOKALE CLI-DOORZENDING]",
   "guide.sec_4.anchor_aria": "Link naar sectie 4",
   "guide.sec_4.heading": "4. Lokale CLI-doorzending (deadhook listen & tail)",
@@ -256,7 +231,6 @@
   "guide.sec_4.cmd_1_comment": "# Stuur live webhooks rechtstreeks door naar je lokale app",
   "guide.sec_4.cmd_2_comment": "# Bekijk inkomende webhook-logs in je terminal (alleen-lezen)",
   "guide.sec_4.cmd_3_comment": "# Stuur een snelle testwebhook wanneer DeadHook lokaal draait",
-
   "guide.sec_5.frame_title": "[MODULE 05 // PAYLOADTRANSFORMATIES]",
   "guide.sec_5.anchor_aria": "Link naar sectie 5",
   "guide.sec_5.heading": "5. Declaratieve payloadtransformaties",
@@ -276,7 +250,6 @@
   "guide.sec_5.sandbox_presets_aria": "Regelvoorbeelden",
   "guide.sec_5.before_label": "[VOOR (INKOMENDE JSON)]",
   "guide.sec_5.after_label": "[NA (VERZONDEN NAAR JE SERVER)]",
-
   "guide.sec_6.frame_title": "[MODULE 06 // FOUTAFHANDELINGSMATRIX]",
   "guide.sec_6.anchor_aria": "Link naar sectie 6",
   "guide.sec_6.heading": "6. Hoe DeadHook het antwoord van je server verwerkt",

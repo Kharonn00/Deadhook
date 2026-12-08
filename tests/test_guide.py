@@ -3,10 +3,15 @@ import pytest
 
 @pytest.mark.asyncio
 async def test_guide_page_unauthenticated(client):
-    """Ensure the /guide route redirects unauthenticated visitors to login."""
+    """Ensure /guide is publicly accessible, indexable, and has TechArticle JSON-LD."""
     response = await client.get("/guide", follow_redirects=False)
-    assert response.status_code in (302, 307)
-    assert "/login" in response.headers["location"]
+    assert response.status_code == 200
+    html = response.text
+    assert '<meta name="robots" content="index,follow">' in html
+    assert 'TechArticle' in html
+    assert "DeadHook Developer Guide" in html
+    assert "Provider Presets" in html
+    assert "Log out" not in html
 
 
 @pytest.mark.asyncio
@@ -34,10 +39,12 @@ async def test_guide_page_authenticated(auth_client):
 
 @pytest.mark.asyncio
 async def test_guide_navigation_links(client, auth_client):
-    """Ensure public pages hide the /guide link, and authenticated pages show it."""
+    """Ensure public and authenticated pages link to /guide (plus public tools & integrations)."""
     public_res = await client.get("/")
     assert public_res.status_code == 200
-    assert 'href="/guide"' not in public_res.text
+    assert 'href="/guide"' in public_res.text
+    assert 'href="/tools"' in public_res.text
+    assert 'href="/integrations"' in public_res.text
 
     auth_res = await auth_client.get("/dashboard")
     assert auth_res.status_code == 200

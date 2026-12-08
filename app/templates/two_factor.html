@@ -42,5 +42,5 @@
 
 {% block page_scripts %}
 {# Page logic loads after i18n and core scripts at the end of base.html. #}
-<script src="{{ static_url('js/page-two-factor.js') }}"></script>
+<script defer src="{{ static_url('js/page-two-factor.js') }}"></script>
 {% endblock %}

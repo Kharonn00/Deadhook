@@ -440,79 +440,44 @@
                     okLatency
                 );
                 replayBtn.disabled = true;
+                const replayCta = document.getElementById('sim-replay-cta');
+                if (replayCta) replayCta.hidden = false;
             });
 
-            // Interactive pipeline tabs (with Arrow/Home/End keyboard navigation & signal rail)
-            const STAGES = [
-                {
-                    tag: t('client_landing.stages.s0_tag', null, '[STEP 01 // BUFFER RAW BYTES]'),
-                    title: t('client_landing.stages.s0_title', null, 'Preserves the exact byte-for-byte payload'),
-                    desc: t('client_landing.stages.s0_desc', null, 'DeadHook stores the raw request body without re-serializing JSON, so downstream HMAC signature checks on your server always match.'),
-                    badge: t('client_landing.stages.s0_badge', null, '202 ACCEPTED'),
-                },
-                {
-                    tag: t('client_landing.stages.s1_tag', null, '[STEP 02 // HMAC & SIZE GUARD]'),
-                    title: t('client_landing.stages.s1_title', null, 'Verifies provider HMAC signatures at the edge'),
-                    desc: t('client_landing.stages.s1_desc', null, 'Checks Stripe, Shopify, GitHub, and Twilio signatures immediately, and rejects malformed or >1 MB payloads before queuing.'),
-                    badge: t('client_landing.stages.s1_badge', null, 'HMAC VERIFIED'),
-                },
-                {
-                    tag: t('client_landing.stages.s2_tag', null, '[STEP 03 // ENCRYPT AT REST]'),
-                    title: t('client_landing.stages.s2_title', null, 'Encrypts payloads and secrets with AES-256-GCM'),
-                    desc: t('client_landing.stages.s2_desc', null, 'Encrypts raw payloads, headers, and signing secrets with AES-256-GCM before database persistence so events survive deploys and outages.'),
-                    badge: t('client_landing.stages.s2_badge', null, 'AES-256-GCM'),
-                },
-                {
-                    tag: t('client_landing.stages.s3_tag', null, '[STEP 04 // EXPONENTIAL RETRY]'),
-                    title: t('client_landing.stages.s3_title', null, 'Retries with exponential backoff and full jitter'),
-                    desc: t('client_landing.stages.s3_desc', null, 'When your origin returns 5xx, 429, or times out, background workers retry with increasing delays and jitter to prevent thundering herds.'),
-                    badge: t('client_landing.stages.s3_badge', null, 'BACKOFF + JITTER'),
-                },
-                {
-                    tag: t('client_landing.stages.s4_tag', null, '[STEP 05 // DLQ & RECOVERY]'),
-                    title: t('client_landing.stages.s4_title', null, 'Isolates failures in the DLQ for one-click replay'),
-                    desc: t('client_landing.stages.s4_desc', null, 'Exhausted retries and 4xx errors move to the dead-letter queue (DLQ). Inspect the response, fix your bug, and replay single events or batches.'),
-                    badge: t('client_landing.stages.s4_badge', null, 'DLQ READY'),
-                }
-            ];
-
+            // Interactive pipeline tabs (with Arrow/Home/End keyboard navigation & SSR panels)
             const pipeTabs = Array.from(document.querySelectorAll('[data-pipe-stage]'));
-            const pipeDetail = document.getElementById('pipe-detail');
+            const pipePanels = Array.from(document.querySelectorAll('[data-pipe-panel]'));
             const pipeProgress = document.getElementById('pipe-progress-bar');
 
             function selectPipeStage(idx, moveFocus = false) {
-                const safeIdx = ((idx % STAGES.length) + STAGES.length) % STAGES.length;
-                const s = STAGES[safeIdx];
+                const count = pipeTabs.length || 5;
+                const safeIdx = ((idx % count) + count) % count;
                 const activeTab = pipeTabs[safeIdx];
-                pipeTabs.forEach((t, i) => {
+                const activePanel = pipePanels[safeIdx];
+                pipeTabs.forEach((tab, i) => {
                     const sel = i === safeIdx;
-                    t.setAttribute('aria-selected', String(sel));
-                    t.setAttribute('tabindex', sel ? '0' : '-1');
-                    t.classList.toggle('border-cyan-400/50', sel);
-                    t.classList.toggle('bg-cyan-500/[0.06]', sel);
+                    tab.setAttribute('aria-selected', String(sel));
+                    tab.setAttribute('tabindex', sel ? '0' : '-1');
+                    tab.classList.toggle('border-cyan-400/50', sel);
+                    tab.classList.toggle('bg-cyan-500/[0.06]', sel);
+                });
+                pipePanels.forEach((panel, i) => {
+                    panel.hidden = i !== safeIdx;
                 });
                 if (pipeProgress) {
-                    pipeProgress.style.setProperty('--dh-pipe-ratio', String((safeIdx + 1) / STAGES.length));
+                    pipeProgress.style.setProperty('--dh-pipe-ratio', String((safeIdx + 1) / count));
                 }
-                if (pipeDetail && activeTab) {
-                    pipeDetail.setAttribute('aria-labelledby', activeTab.id);
-                    if (!prefersReduced()) {
-                        pipeDetail.classList.remove('dh-pipe-detail-enter');
-                        void pipeDetail.offsetWidth;
-                        pipeDetail.classList.add('dh-pipe-detail-enter');
+                if (activePanel && !prefersReduced()) {
+                    activePanel.classList.remove('dh-pipe-detail-enter');
+                    void activePanel.offsetWidth;
+                    activePanel.classList.add('dh-pipe-detail-enter');
+                    const tagEl = activePanel.querySelector('[data-pipe-tag]');
+                    const badgeEl = activePanel.querySelector('[data-pipe-badge]');
+                    if (window.DeadHookHud?.scramble) {
+                        if (tagEl) window.DeadHookHud.scramble(tagEl, tagEl.textContent, 160);
+                        if (badgeEl) window.DeadHookHud.scramble(badgeEl, badgeEl.textContent, 140);
                     }
                 }
-                const tagEl = document.getElementById('pipe-detail-tag');
-                const badgeEl = document.getElementById('pipe-detail-badge');
-                if (window.DeadHookHud?.scramble && !prefersReduced()) {
-                    window.DeadHookHud.scramble(tagEl, s.tag, 160);
-                    window.DeadHookHud.scramble(badgeEl, s.badge, 140);
-                } else {
-                    if (tagEl) tagEl.textContent = s.tag;
-                    if (badgeEl) badgeEl.textContent = s.badge;
-                }
-                document.getElementById('pipe-detail-title').textContent = s.title;
-                document.getElementById('pipe-detail-desc').textContent = s.desc;
                 if (moveFocus && activeTab) activeTab.focus();
             }
 
@@ -557,7 +522,7 @@
                 }
             }
 
-            renderProvider(true);
+            renderProvider(false);
             const initialLogEl = document.getElementById('sim-initial-log-text');
             if (initialLogEl) {
                 typeLogText(initialLogEl, initialLogEl.textContent.trim(), 560);

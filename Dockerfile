@@ -7,6 +7,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY tailwind.config.js ./
+COPY scripts/minify_css.mjs ./scripts/minify_css.mjs
+COPY app/static/deadhook.css ./app/static/deadhook.css
 COPY app/templates ./app/templates
 COPY app/static/js ./app/static/js
 COPY app/static/tailwind.src.css ./app/static/tailwind.src.css
@@ -32,6 +34,7 @@ COPY pyproject.toml README.md alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
 COPY --from=css-builder /build/app/static/tailwind.css ./app/static/tailwind.css
+COPY --from=css-builder /build/app/static/deadhook.min.css ./app/static/deadhook.min.css
 
 # Editable install keeps app/ in /app so Alembic finds /app/alembic.ini.
 # Keep /app owned by root (world-readable) and grant appuser ownership only on runtime-writable dirs.

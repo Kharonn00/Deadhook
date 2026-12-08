@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% set p = provider_slug %}
+{% set pname = t('integrations.' ~ p ~ '.name') %}
+{% set sig_headers = {'stripe': 'Stripe-Signature', 'shopify': 'X-Shopify-Hmac-Sha256', 'github': 'X-Hub-Signature-256', 'twilio': 'X-Twilio-Signature'} %}
+{% set sig_header = sig_headers.get(p, 'X-DeadHook-Signature') %}
+
+{% block title %}{{ t('integrations.' ~ p ~ '.meta_title') }}{% endblock %}
+{% block meta_description %}{{ t('integrations.' ~ p ~ '.meta_description') }}{% endblock %}
+{% block head_extra %}
+<script type="application/ld+json">
+{{ {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "@id": canonical_url ~ "#article",
+      "headline": t('integrations.' ~ p ~ '.heading'),
+      "description": t('integrations.' ~ p ~ '.meta_description'),
+      "url": canonical_url,
+      "inLanguage": locale,
+      "author": {"@id": base_url ~ "/#organization"},
+      "publisher": {"@id": base_url ~ "/#organization"},
+      "isPartOf": {"@id": base_url ~ "/#website"}
+    },
+    {
+      "@type": "FAQPage",
+      "@id": canonical_url ~ "#faq",
+      "inLanguage": locale,
+      "mainEntity": [
+        {"@type": "Question", "name": t('integrations.' ~ p ~ '.q1'), "acceptedAnswer": {"@type": "Answer", "text": t('integrations.' ~ p ~ '.a1')}},
+        {"@type": "Question", "name": t('integrations.' ~ p ~ '.q2'), "acceptedAnswer": {"@type": "Answer", "text": t('integrations.' ~ p ~ '.a2')}},
+        {"@type": "Question", "name": t('integrations.' ~ p ~ '.q3'), "acceptedAnswer": {"@type": "Answer", "text": t('integrations.' ~ p ~ '.a3')}}
+      ]
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": app_name or "DeadHook", "item": base_url ~ locale_url('/')},
+        {"@type": "ListItem", "position": 2, "name": t('nav.integrations'), "item": base_url ~ locale_url('/integrations')},
+        {"@type": "ListItem", "position": 3, "name": pname, "item": canonical_url}
+      ]
+    }
+  ]
+} | tojson }}
+</script>
+{% endblock %}
+
+{% block content %}
+<div class="w-full max-w-4xl mx-auto space-y-8">
+    <header class="border-b border-white/15 pb-6 space-y-3">
+        <div class="font-mono text-xs uppercase tracking-[0.12em] text-cyan-300">[{{ t('integrations.common.kicker_prefix') }} // {{ p | upper }}]</div>
+        <h1 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('integrations.' ~ p ~ '.heading') }}</h1>
+        <p class="text-sm sm:text-base text-slate-300 dh-prose">{{ t('integrations.' ~ p ~ '.lead') }}</p>
+        <div class="flex flex-wrap items-center gap-3 pt-1">
+            <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('integrations.common.cta_signup', provider=pname) }}</a>
+            <a href="{{ locale_url('/tools/hmac-verifier') }}?provider={{ p }}" class="dh-btn-ghost dh-touch text-xs">{{ t('integrations.common.cta_verifier', provider=pname) }}</a>
+        </div>
+    </header>
+
+    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 font-mono text-xs">
+        <div class="dh-card p-4 space-y-1">
+            <dt class="text-slate-400 uppercase">{{ t('integrations.common.sig_header') }}</dt>
+            <dd class="text-cyan-300 font-semibold">{{ sig_header }}</dd>
+        </div>
+        <div class="dh-card p-4 space-y-1">
+            <dt class="text-slate-400 uppercase">{{ t('integrations.common.algorithm') }}</dt>
+            <dd class="text-white">{{ t('integrations.' ~ p ~ '.algo', t='t', raw_body='raw_body') }}</dd>
+        </div>
+        <div class="dh-card p-4 space-y-1">
+            <dt class="text-slate-400 uppercase">{{ t('integrations.common.event_field') }}</dt>
+            <dd class="text-white">{{ t('integrations.' ~ p ~ '.event_source') }}</dd>
+        </div>
+        <div class="dh-card p-4 space-y-1">
+            <dt class="text-slate-400 uppercase">{{ t('integrations.common.dedup_header') }}</dt>
+            <dd class="text-white">{{ t('integrations.' ~ p ~ '.dedup') }}</dd>
+        </div>
+    </dl>
+
+    <section class="dh-card p-6 space-y-4">
+        <h2 class="text-xl font-bold text-white">{{ t('integrations.common.why_title', provider=pname) }}</h2>
+        <ul class="list-disc list-inside space-y-2 text-sm text-slate-300">
+            <li>{{ t('integrations.' ~ p ~ '.why_1') }}</li>
+            <li>{{ t('integrations.' ~ p ~ '.why_2') }}</li>
+            <li>{{ t('integrations.' ~ p ~ '.why_3') }}</li>
+        </ul>
+    </section>
+
+    <section class="dh-card p-6 space-y-4">
+        <h2 class="text-xl font-bold text-white">{{ t('integrations.common.setup_title') }}</h2>
+        <pre class="dh-code-well p-4 font-mono text-xs text-cyan-300 overflow-x-auto">deadhook listen -e {{ p }}-prod -f http://localhost:3000/webhooks/{{ p }} -k $DEADHOOK_API_KEY</pre>
+        <h3 class="text-base font-semibold text-white pt-2">{{ t('integrations.common.curl_title') }}</h3>
+        {% if p == 'twilio' %}
+        <pre class="dh-code-well p-4 font-mono text-xs text-slate-200 overflow-x-auto">curl -X POST "{{ base_url }}/wh/{{ p }}-prod" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -H "X-Twilio-Signature: &lt;hmac_sha1_base64&gt;" \
+  -d "MessageSid=SM123&amp;SmsStatus=delivered"</pre>
+        {% else %}
+        <pre class="dh-code-well p-4 font-mono text-xs text-slate-200 overflow-x-auto">curl -X POST "{{ base_url }}/wh/{{ p }}-prod" \
+  -H "Content-Type: application/json" \
+  -H "{{ sig_header }}: &lt;signature&gt;" \
+  -d '{"id":"evt_test_001"}'</pre>
+        {% endif %}
+    </section>
+
+    <section class="space-y-4">
+        <h2 class="text-xl font-bold text-white">{{ t('integrations.common.faq_title', provider=pname) }}</h2>
+        <div class="space-y-3">
+            {% for qk, ak in [('q1','a1'), ('q2','a2'), ('q3','a3')] %}
+            <details class="dh-card p-5 space-y-2" open>
+                <summary class="font-semibold text-white cursor-pointer">{{ t('integrations.' ~ p ~ '.' ~ qk) }}</summary>
+                <p class="text-sm text-slate-300 leading-relaxed pt-1">{{ t('integrations.' ~ p ~ '.' ~ ak) }}</p>
+            </details>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="border-t border-white/10 pt-5 flex flex-wrap items-center justify-between gap-3 font-mono text-xs">
+        <div class="flex flex-wrap items-center gap-3">
+            <span class="text-slate-400">{{ t('integrations.common.related_title') }}:</span>
+            {% for sibling in ['stripe', 'shopify', 'github', 'twilio'] %}
+                {% if sibling != p %}
+                <a href="{{ locale_url('/integrations/' ~ sibling) }}" class="text-cyan-300 hover:text-white underline">{{ t('integrations.' ~ sibling ~ '.name') }}</a>
+                {% endif %}
+            {% endfor %}
+        </div>
+        <a href="{{ locale_url('/guide') }}#section-3" class="text-cyan-300 hover:text-white underline">{{ t('nav.developer_guide') }} →</a>
+    </section>
+</div>
+{% endblock %}

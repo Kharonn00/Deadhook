@@ -121,10 +121,10 @@
 
 {# Load compiled client translations and shared helpers in strict execution order. #}
 {# Page-specific scripts stay in the calling template and must come after this. #}
-{% macro i18n_scripts() %}
-<script src="{{ i18n_bundle_url }}"></script>
-<script src="{{ static_url('js/app-i18n.js') }}"></script>
-<script src="{{ static_url('js/app-core.js') }}"></script>
+{% macro i18n_scripts(public_only=False) %}
+<script defer src="{{ i18n_bundle_url }}"></script>
+<script defer src="{{ static_url('js/app-i18n.js') }}"></script>
+<script defer src="{{ static_url('js/public-core.js' if public_only else 'js/app-core.js') }}"></script>
 {% endmacro %}
 
 {# Shared auth card shell: badge, heading, subtitle, and the two alert slots. #}

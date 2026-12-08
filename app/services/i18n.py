@@ -60,9 +60,41 @@ NON_DEFAULT_LOCALE_SET: frozenset[str] = frozenset(NON_DEFAULT_LOCALES)
 
 # Tier 1 routes are public and indexable, so their locale comes from the path.
 TIER1_PUBLIC_PATHS: frozenset[str] = frozenset(
-    {"/", "/landing", "/privacy", "/terms", "/register", "/signup"}
+    {
+        "/",
+        "/landing",
+        "/privacy",
+        "/terms",
+        "/register",
+        "/signup",
+        "/guide",
+        "/tools",
+        "/tools/hmac-verifier",
+        "/tools/backoff-calculator",
+        "/tools/payload-transform",
+        "/integrations",
+        "/integrations/stripe",
+        "/integrations/shopify",
+        "/integrations/github",
+        "/integrations/twilio",
+    }
 )
-CANONICAL_TIER1_PATHS: tuple[str, ...] = ("/", "/privacy", "/terms", "/register")
+CANONICAL_TIER1_PATHS: tuple[str, ...] = (
+    "/",
+    "/guide",
+    "/tools",
+    "/tools/hmac-verifier",
+    "/tools/backoff-calculator",
+    "/tools/payload-transform",
+    "/integrations",
+    "/integrations/stripe",
+    "/integrations/shopify",
+    "/integrations/github",
+    "/integrations/twilio",
+    "/privacy",
+    "/terms",
+    "/register",
+)
 _TIER1_CANONICAL_ALIASES: Mapping[str, str] = MappingProxyType(
     {
         "/landing": "/",
@@ -70,11 +102,12 @@ _TIER1_CANONICAL_ALIASES: Mapping[str, str] = MappingProxyType(
     }
 )
 
-CLIENT_BUNDLE_NAMES: tuple[str, ...] = ("public", "landing", "app")
+CLIENT_BUNDLE_NAMES: tuple[str, ...] = ("public", "landing", "tools", "app")
 _CLIENT_BUNDLE_NAMESPACES: Mapping[str, tuple[str, ...]] = MappingProxyType(
     {
         "public": ("client_public",),
         "landing": ("client_public", "client_landing"),
+        "tools": ("client_public", "client_tools"),
         "app": ("client_public", "client_app"),
     }
 )
@@ -749,13 +782,18 @@ def locale_url(path: str, locale: str) -> str:
     return urlunsplit(("", "", target_path, parsed.query, parsed.fragment))
 
 
+def canonical_path_for(path: str) -> str:
+    """Return the bare canonical path for any Tier 1 route or alias."""
+    bare = _strip_locale_prefix(path or "/")
+    if bare != "/" and bare.endswith("/"):
+        bare = bare.rstrip("/")
+    return _TIER1_CANONICAL_ALIASES.get(bare, bare)
+
+
 def canonical_url_for(base_url: str, canonical_path: str, locale: str) -> str:
     """Build the absolute canonical URL for a Tier 1 public page and locale."""
     base = base_url.rstrip("/")
-    bare = _strip_locale_prefix(canonical_path or "/")
-    if bare != "/" and bare.endswith("/"):
-        bare = bare.rstrip("/")
-    canon_bare = _TIER1_CANONICAL_ALIASES.get(bare, bare)
+    canon_bare = canonical_path_for(canonical_path)
     localized_path = locale_url(canon_bare, locale)
     return f"{base}{localized_path}"
 

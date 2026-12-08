@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, Literal, Optional
@@ -35,6 +36,7 @@ from app.services.i18n import (
     SUPPORTED_LOCALE_SET,
     build_hreflang_alternates,
     build_i18n_client_config,
+    canonical_path_for,
     canonical_url_for,
     client_bundle_url,
     format_bytes as i18n_format_bytes,
@@ -71,18 +73,6 @@ class LocalePreferenceRequest(BaseModel):
     locale: Literal["en", "es", "fr", "nl"]
 
 
-def _csp_context(request: Request) -> dict:
-    """Return the per-request CSP nonce for Jinja2 templates.
-
-    Args:
-        request: Incoming FastAPI request object.
-
-    Returns:
-        dict: Template context dictionary with `csp_nonce`.
-    """
-    return {"csp_nonce": getattr(request.state, "csp_nonce", "")}
-
-
 def _i18n_context(request: Request) -> dict[str, Any]:
     """Build per-request i18n helpers, SEO metadata, and client bundle context.
 
@@ -92,18 +82,25 @@ def _i18n_context(request: Request) -> dict[str, Any]:
     """
     locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
     is_tier1 = bool(getattr(request.state, "is_tier1", False))
+    omit_canonical = bool(getattr(request.state, "omit_canonical", False))
     bundle_name = str(getattr(request.state, "i18n_bundle", "public"))
     base = settings.BASE_URL.rstrip("/")
     req_path = request.url.path or "/"
 
-    if is_tier1:
+    if omit_canonical:
+        canonical_url = ""
+        hreflang_alternates = []
+        og_locale_alternates = []
+        locale_switch_urls = {}
+    elif is_tier1:
         canonical_url = canonical_url_for(base, req_path, locale)
         hreflang_alternates = build_hreflang_alternates(base, req_path)
         og_locale_alternates = [
             OG_LOCALES[loc] for loc in SUPPORTED_LOCALES if loc != locale
         ]
+        canon_path = canonical_path_for(req_path)
         locale_switch_urls = {
-            loc: i18n_locale_url(req_path, loc) for loc in SUPPORTED_LOCALES
+            loc: i18n_locale_url(canon_path, loc) for loc in SUPPORTED_LOCALES
         }
     else:
         canonical_url = f"{base}{req_path}"
@@ -248,7 +245,7 @@ def _persist_query_lang_cookie(request: Request, response: Response) -> None:
 BASE_DIR = Path(__file__).resolve().parent.parent
 templates = Jinja2Templates(
     directory=str(BASE_DIR / "templates"),
-    context_processors=[_csp_context, _i18n_context],
+    context_processors=[_i18n_context],
 )
 templates.env.globals["base_url"] = settings.BASE_URL.rstrip("/")
 templates.env.globals["app_version"] = getattr(settings, "APP_VERSION", "1.0.0")
@@ -338,19 +335,25 @@ LEGAL_EFFECTIVE_DATE = date(2026, 11, 28)
 
 
 def render_404_page(request: Request) -> HTMLResponse:
-    """Render the localized branded 404 page.
-
-    Args:
-        request: Incoming HTTP request (supplies locale + CSP nonce context).
-
-    Returns:
-        HTMLResponse: The 404 template with a 404 status code.
-    """
+    """Render the localized branded 404 page without canonical or indexation signals."""
+    req_path = request.url.path or "/"
+    loc = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    for candidate in NON_DEFAULT_LOCALES:
+        if req_path == f"/{candidate}" or req_path.startswith(f"/{candidate}/"):
+            loc = candidate
+            break
+    request.state.locale = loc
+    request.state.is_tier1 = False
+    request.state.omit_canonical = True
     return templates.TemplateResponse(
         request=request,
         name="404.html",
-        context=_common_context(getattr(request.state, "locale", DEFAULT_LOCALE)),
+        context=_common_context(loc),
         status_code=404,
+        headers={
+            "X-Robots-Tag": "noindex, nofollow",
+            "Cache-Control": "no-store",
+        },
     )
 
 
@@ -393,13 +396,44 @@ _FAVICON_ICO_EXISTS = _FAVICON_ICO_PATH.exists()
 
 @router.get("/robots.txt", response_class=PlainTextResponse)
 async def robots_txt(request: Request):
-    """Return `robots.txt` directives for search engine crawlers."""
+    """Return `robots.txt` directives for search engine and AI crawlers."""
     base = settings.BASE_URL.rstrip("/")
     body = (
         "User-agent: *\n"
         "Disallow: /api/\n"
         "Disallow: /wh/\n"
         "Disallow: /metrics\n"
+        "Disallow: /auth/oauth/\n"
+        "Disallow: /healthz\n"
+        "Disallow: /readyz\n"
+        "Disallow: /docs\n"
+        "Disallow: /redoc\n"
+        "Disallow: /openapi.json\n"
+        "\n"
+        "User-agent: OAI-SearchBot\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: GPTBot\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: PerplexityBot\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: Claude-SearchBot\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: ClaudeBot\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: Google-Extended\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: Applebot-Extended\n"
+        "Allow: /\n"
+        "\n"
+        "User-agent: Bytespider\n"
+        "Disallow: /\n"
+        "\n"
         f"Sitemap: {base}/sitemap.xml\n"
     )
     etag = f'"{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}"'
@@ -411,6 +445,150 @@ async def robots_txt(request: Request):
     return PlainTextResponse(
         content=body,
         headers={"ETag": etag, "Cache-Control": "public, max-age=3600"},
+    )
+
+
+def _cached_text_response(
+    request: Request,
+    body: str,
+    *,
+    media_type: str = "text/plain; charset=utf-8",
+    max_age: int = 3600,
+) -> Response:
+    """Return a cacheable text/JSON discovery response with ETag revalidation."""
+    etag = f'"{hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]}"'
+    cache_headers = {"ETag": etag, "Cache-Control": f"public, max-age={max_age}"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=cache_headers)
+    return Response(content=body, media_type=media_type, headers=cache_headers)
+
+
+@router.get("/llms.txt", response_class=PlainTextResponse)
+async def llms_txt(request: Request):
+    """Return a curated Markdown discovery index for AI systems (llms.txt)."""
+    base = settings.BASE_URL.rstrip("/")
+    body = f"""# DeadHook
+
+> Asynchronous webhook buffer, HMAC-verifying proxy, and dead-letter queue (DLQ) for Stripe, Shopify, GitHub, Twilio, and custom HTTP webhooks.
+
+DeadHook sits between third-party webhook emitters and your application servers. It buffers raw payload bytes before acknowledging with `202 Accepted`, verifies provider HMAC signatures, encrypts payloads and secrets at rest with AES-256-GCM, retries transient `5xx`/`429`/timeout failures with exponential backoff and full jitter, isolates permanent `4xx` or exhausted events in a replayable DLQ, and provides a WebSocket CLI tunnel (`deadhook listen` / `deadhook tail`) for local development.
+
+## Core Pages & Documentation
+- [Home & Live Simulator]({base}/): Product overview, live ingress/503/DLQ simulator, pricing, and technical FAQ.
+- [Developer Guide]({base}/guide): Complete reference for webhook ingestion, 19 endpoint settings, provider HMAC presets, CLI tunneling, JSON transformations, and error classification.
+- [Full Technical Reference (llms-full.txt)]({base}/llms-full.txt): Single-file technical specification for LLM ingestion.
+
+## Free Interactive Webhook Tools (Client-Side)
+- [Webhook Tools Hub]({base}/tools): Browser-based utilities running 100% locally via Web Crypto API.
+- [Multi-Provider HMAC Signature Verifier]({base}/tools/hmac-verifier): Verify and generate Stripe, Shopify, GitHub, Twilio, and DeadHook signatures locally.
+- [Exponential Backoff & Jitter Calculator]({base}/tools/backoff-calculator): Model retry schedules, 24h ceiling, and circuit-breaker thresholds.
+- [JSON Payload Transform Playground]({base}/tools/payload-transform): Test declarative `extract_root`, `rename`, `remove`, `set`, and `mask` rules.
+
+## Provider Integration Guides
+- [Provider Integrations Hub]({base}/integrations): Overview of built-in webhook presets and signature verification.
+- [Stripe Webhooks]({base}/integrations/stripe): `Stripe-Signature` (`t=...,v1=`), 300s replay window, raw-byte preservation, and DLQ replay.
+- [Shopify Webhooks]({base}/integrations/shopify): `X-Shopify-Hmac-Sha256`, 5-second timeout protection, and `X-Shopify-Topic` filtering.
+- [GitHub Webhooks]({base}/integrations/github): `X-Hub-Signature-256`, `X-GitHub-Event` routing, and multi-target fan-out.
+- [Twilio Webhooks]({base}/integrations/twilio): `X-Twilio-Signature` HMAC-SHA1 over URL + sorted form parameters.
+
+## Source & Policies
+- [GitHub Repository (AGPL-3.0-only)](https://github.com/Kharonn00/Deadhook): Open-source codebase and self-hosting instructions.
+- [Privacy Policy]({base}/privacy): Encryption at rest, retention windows, and tenant isolation.
+- [Terms of Service]({base}/terms): Quotas, acceptable use, and billing terms.
+- [Security Policy]({base}/.well-known/security.txt): Vulnerability disclosure contact.
+"""
+    return _cached_text_response(request, body, media_type="text/plain; charset=utf-8")
+
+
+@router.get("/llms-full.txt", response_class=PlainTextResponse)
+async def llms_full_txt(request: Request):
+    """Return a concise single-file technical reference for AI systems."""
+    base = settings.BASE_URL.rstrip("/")
+    body = f"""# DeadHook — Technical Reference
+
+Canonical URL: {base}/
+Source Code: https://github.com/Kharonn00/Deadhook (AGPL-3.0-only)
+Locales: en ({base}/), es ({base}/es), fr ({base}/fr), nl ({base}/nl)
+
+## 1. Architecture & Guarantees
+- **Ingest Endpoint**: `POST/PUT/PATCH/DELETE /wh/{{token_or_slug}}` buffers the exact raw HTTP body as `LargeBinary` (no JSON re-serialization drift), validates optional provider HMAC signatures, persists the event, and responds `HTTP 202 Accepted`.
+- **At-Rest Encryption**: Payloads, headers, signing secrets, provider secrets, custom headers, egress proxy URLs, and mTLS private keys are encrypted with AES-256-GCM (`DHG1` envelope).
+- **Outbound Signing**: Deliveries include `X-DeadHook-Signature: t=<unix>,v1=<hmac_sha256_hex>` signed over `t=<timestamp>.<raw_payload>`.
+- **Retry & Backoff Formula**: `delay = min(t_max, t_base * 2^(attempt - 1)) ± jitter`.
+  - `2xx`: Delivered.
+  - `5xx`, `429`, network/timeout: Retried up to `max_retries` (or 24h `MAX_EVENT_RETRY_AGE_SEC` ceiling for automatic retries).
+  - Non-transient `4xx` & exhausted retries: Routed to Dead-Letter Queue (`dead_letter`) + Discord/Slack alerts.
+- **Circuit Breaker**: `CLOSED` -> `OPEN` (5 consecutive failures) -> `HALF_OPEN` (30s cooldown, 1 probe) -> `CLOSED` (2 successes), with flap escalation up to 1,800s.
+- **Security**: DNS IP pinning + SSRF CIDR blocking (private/metadata ranges), TLS 1.2+, optional mTLS client certificates, optional encrypted egress proxy, per-domain rate/concurrency caps, and query/header redaction on read.
+
+## 2. Supported Provider Presets
+| Provider | Signature Header | Algorithm | Event Type Extraction |
+|---|---|---|---|
+| Stripe | `Stripe-Signature` (`t=...,v1=...`) | HMAC-SHA256 (`"{{t}}.{{raw_body}}"`, 300s tolerance) | JSON `type` |
+| Shopify | `X-Shopify-Hmac-Sha256` | Base64 HMAC-SHA256 (`raw_body`) | `X-Shopify-Topic` |
+| GitHub | `X-Hub-Signature-256` (`sha256=...`) | Hex HMAC-SHA256 (`raw_body`) | `X-GitHub-Event` |
+| Twilio | `X-Twilio-Signature` | Base64 HMAC-SHA1 (`url + sorted_form_params`) | `SmsStatus` / `CallStatus` |
+
+## 3. CLI Local Tunneling
+- `deadhook listen -e <slug> -f http://localhost:3000/webhook -k <api_key>` — Streams live webhooks over an authenticated WebSocket tunnel to localhost without exposing public ports.
+- `deadhook tail -e <slug> -k <api_key>` — Streams live event metadata and statuses to stdout.
+
+## 4. Declarative Payload Transformations (Pro)
+- Operations: `extract_root`, `rename`, `remove`, `set`, `mask` (supports dot notation and `items[0]` array indexing, max depth 12, max index 100). Original `raw_payload` remains immutable for replay.
+
+## 5. Plans & Quotas
+- **Free ($0/month)**: {settings.INGEST_DAILY_QUOTA_FREE} webhooks/day, {settings.RETENTION_FREE_DELIVERED_DAYS * 24}h delivered / {settings.RETENTION_FREE_DEAD_LETTER_DAYS}d DLQ retention, 3 active endpoints (10 total), 1 active fan-out target (3 total), HMAC verification, CLI tunnel.
+- **Pro ($19/month)**: {settings.INGEST_DAILY_QUOTA_PRO} webhooks/day, {settings.RETENTION_DEFAULT_DELIVERED_DAYS}d delivered / {settings.RETENTION_DEFAULT_DEAD_LETTER_DAYS}d DLQ retention, unlimited endpoints, up to 10 active fan-out targets, declarative JSON transforms, optional cold-storage archival.
+"""
+    return _cached_text_response(request, body, media_type="text/plain; charset=utf-8")
+
+
+@router.get("/.well-known/security.txt", response_class=PlainTextResponse)
+async def security_txt(request: Request):
+    """Return RFC 9116 security contact metadata."""
+    base = settings.BASE_URL.rstrip("/")
+    contact_email = (settings.SUPPORT_EMAIL or "").strip() or "support@deadhook.dev"
+    body = (
+        f"Contact: mailto:{contact_email}\n"
+        "Contact: https://github.com/Kharonn00/Deadhook/security/advisories/new\n"
+        "Expires: 2027-12-08T00:00:00.000Z\n"
+        "Preferred-Languages: en, es, fr, nl\n"
+        f"Canonical: {base}/.well-known/security.txt\n"
+    )
+    return _cached_text_response(
+        request, body, media_type="text/plain; charset=utf-8", max_age=86400
+    )
+
+
+@router.get("/site.webmanifest")
+async def site_webmanifest(request: Request):
+    """Return the Web App Manifest for DeadHook."""
+    manifest = {
+        "name": settings.APP_NAME or "DeadHook",
+        "short_name": settings.APP_NAME or "DeadHook",
+        "start_url": "/",
+        "display": "standalone",
+        "background_color": "#090A0F",
+        "theme_color": "#090A0F",
+        "icons": [
+            {
+                "src": f"/static/icon-192.png?v={_static_version('icon-192.png')}",
+                "sizes": "192x192",
+                "type": "image/png",
+            },
+            {
+                "src": f"/static/icon-512.png?v={_static_version('icon-512.png')}",
+                "sizes": "512x512",
+                "type": "image/png",
+            },
+        ],
+    }
+    body = json.dumps(manifest, separators=(",", ":"))
+    return _cached_text_response(
+        request,
+        body,
+        media_type="application/manifest+json",
+        max_age=86400,
     )
 
 
@@ -583,6 +761,18 @@ async def landing_or_dashboard(
                 "user": None,
             },
         )
+        etag = f'"en-{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(
+                status_code=304,
+                headers={
+                    "ETag": etag,
+                    "Cache-Control": "private, max-age=300",
+                    "Vary": "Cookie",
+                },
+            )
+        resp.headers["ETag"] = etag
+        resp.headers["Cache-Control"] = "private, max-age=300"
         resp.headers["Vary"] = "Cookie"
         return resp
 
@@ -816,13 +1006,20 @@ def _render_register(
 
 
 @router.get("/register", response_class=HTMLResponse)
-@router.get("/signup", response_class=HTMLResponse)
 async def register_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
     """Return the English registration page or redirect signed-in users."""
     return _render_register(request, user, DEFAULT_LOCALE)
+
+
+@router.get("/signup")
+async def signup_redirect(request: Request):
+    """Permanently redirect legacy /signup alias to /register."""
+    qs = request.url.query
+    target = f"/register?{qs}" if qs else "/register"
+    return RedirectResponse(url=target, status_code=301)
 
 
 @router.get("/auth/2fa", response_class=HTMLResponse)
@@ -1207,29 +1404,158 @@ async def terms_of_service(
     return _render_legal_page(request, user, "terms.html", DEFAULT_LOCALE)
 
 
+def _render_guide_page(
+    request: Request,
+    user: Optional[User],
+    locale: str,
+    *,
+    path_locked: bool = False,
+) -> Response:
+    """Render the developer guide publicly (Tier 1) or inside the auth shell."""
+    if user is None:
+        loc = validate_locale(locale)
+        request.state.locale = loc
+        request.state.is_tier1 = True
+        request.state.i18n_bundle = "public"
+        resp = templates.TemplateResponse(
+            request=request,
+            name="guide.html",
+            context={
+                **_common_context(loc),
+                "user": None,
+                "nav_active": "guide",
+            },
+        )
+        resp.headers["Vary"] = "Cookie"
+        etag = f'"{loc}-{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+        if request.headers.get("if-none-match") == etag:
+            return Response(
+                status_code=304,
+                headers={
+                    "ETag": etag,
+                    "Cache-Control": "private, no-cache",
+                    "Vary": "Cookie",
+                },
+            )
+        resp.headers["ETag"] = etag
+        resp.headers["Cache-Control"] = "private, no-cache"
+        return resp
+
+    loc = (
+        validate_locale(locale)
+        if path_locked
+        else resolve_request_locale(request, path_locale=None, allow_query_lang=False)
+    )
+    request.state.locale = loc
+    request.state.is_tier1 = False
+    request.state.i18n_bundle = "app"
+    resp = _mark_no_store(
+        templates.TemplateResponse(
+            request=request,
+            name="guide.html",
+            context={
+                **_common_context(loc),
+                "user": user,
+                "nav_active": "guide",
+            },
+        )
+    )
+    resp.headers["Vary"] = "Cookie"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return resp
+
+
 @router.get("/guide", response_class=HTMLResponse)
 async def guide_page(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
 ):
-    """Return the interactive developer guide page or redirect to login."""
-    if user is None:
-        return RedirectResponse(url="/login?next=/guide")
+    """Return the interactive developer guide page for visitors and users."""
+    return _render_guide_page(request, user, DEFAULT_LOCALE, path_locked=False)
 
-    locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
-    request.state.is_tier1 = False
-    request.state.i18n_bundle = "app"
 
-    return _mark_no_store(
-        templates.TemplateResponse(
-            request=request,
-            name="guide.html",
-            context={
-                **_common_context(locale),
-                "user": user,
-                "nav_active": "guide",
-            },
-        )
+_INTEGRATION_PROVIDERS: tuple[str, ...] = ("stripe", "shopify", "github", "twilio")
+
+
+def _render_cached_tier1_page(
+    request: Request,
+    template_name: str,
+    locale: str,
+    *,
+    bundle: str = "public",
+    extra_ctx: Optional[dict[str, Any]] = None,
+) -> Response:
+    """Render a cookie-independent Tier 1 public page with public caching."""
+    loc = validate_locale(locale)
+    request.state.locale = loc
+    request.state.is_tier1 = True
+    request.state.i18n_bundle = bundle
+    ctx = {
+        **_common_context(loc),
+        "user": None,
+    }
+    if extra_ctx:
+        ctx.update(extra_ctx)
+    resp = templates.TemplateResponse(
+        request=request,
+        name=template_name,
+        context=ctx,
+    )
+    etag = f'"{loc}-{hashlib.sha256(resp.body).hexdigest()[:16]}"'
+    cache_headers = {"ETag": etag, "Cache-Control": "public, max-age=300"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=cache_headers)
+    resp.headers.update(cache_headers)
+    return resp
+
+
+@router.get("/tools", response_class=HTMLResponse)
+async def tools_hub_page(request: Request):
+    """Return the English free webhook tools hub."""
+    return _render_cached_tier1_page(request, "tools_hub.html", DEFAULT_LOCALE)
+
+
+@router.get("/tools/hmac-verifier", response_class=HTMLResponse)
+async def tool_hmac_page(request: Request):
+    """Return the English multi-provider HMAC signature verifier tool."""
+    return _render_cached_tier1_page(
+        request, "tool_hmac.html", DEFAULT_LOCALE, bundle="tools"
+    )
+
+
+@router.get("/tools/backoff-calculator", response_class=HTMLResponse)
+async def tool_backoff_page(request: Request):
+    """Return the English exponential backoff and jitter calculator tool."""
+    return _render_cached_tier1_page(
+        request, "tool_backoff.html", DEFAULT_LOCALE, bundle="tools"
+    )
+
+
+@router.get("/tools/payload-transform", response_class=HTMLResponse)
+async def tool_transform_page(request: Request):
+    """Return the English JSON payload transform playground tool."""
+    return _render_cached_tier1_page(
+        request, "tool_transform.html", DEFAULT_LOCALE, bundle="tools"
+    )
+
+
+@router.get("/integrations", response_class=HTMLResponse)
+async def integrations_hub_page(request: Request):
+    """Return the English webhook provider integrations hub."""
+    return _render_cached_tier1_page(request, "integrations_hub.html", DEFAULT_LOCALE)
+
+
+@router.get("/integrations/{provider}", response_class=HTMLResponse)
+async def integration_provider_page(request: Request, provider: str):
+    """Return the English provider-specific webhook integration guide."""
+    slug = provider.strip().lower()
+    if slug not in _INTEGRATION_PROVIDERS:
+        raise HTTPException(status_code=404, detail="Not found")
+    return _render_cached_tier1_page(
+        request,
+        "integration_provider.html",
+        DEFAULT_LOCALE,
+        extra_ctx={"provider_slug": slug},
     )
 
 
@@ -1264,13 +1590,66 @@ def _make_localized_tier1_handlers(lang: str):
     ) -> Response:
         return _render_register(request, user, lang)
 
-    return (
-        _trailing_slash_redirect,
-        _localized_landing,
-        _localized_privacy,
-        _localized_terms,
-        _localized_register,
-    )
+    async def _localized_signup_redirect(request: Request) -> RedirectResponse:
+        qs = request.url.query
+        target = f"/{lang}/register?{qs}" if qs else f"/{lang}/register"
+        return RedirectResponse(url=target, status_code=301)
+
+    async def _localized_guide(
+        request: Request,
+        user: Optional[User] = Depends(get_optional_user),
+    ) -> Response:
+        return _render_guide_page(request, user, lang, path_locked=True)
+
+    async def _localized_tools_hub(request: Request) -> Response:
+        return _render_cached_tier1_page(request, "tools_hub.html", lang)
+
+    async def _localized_tool_hmac(request: Request) -> Response:
+        return _render_cached_tier1_page(
+            request, "tool_hmac.html", lang, bundle="tools"
+        )
+
+    async def _localized_tool_backoff(request: Request) -> Response:
+        return _render_cached_tier1_page(
+            request, "tool_backoff.html", lang, bundle="tools"
+        )
+
+    async def _localized_tool_transform(request: Request) -> Response:
+        return _render_cached_tier1_page(
+            request, "tool_transform.html", lang, bundle="tools"
+        )
+
+    async def _localized_integrations_hub(request: Request) -> Response:
+        return _render_cached_tier1_page(request, "integrations_hub.html", lang)
+
+    def _make_localized_provider(slug: str):
+        async def _localized_provider(request: Request) -> Response:
+            return _render_cached_tier1_page(
+                request,
+                "integration_provider.html",
+                lang,
+                extra_ctx={"provider_slug": slug},
+            )
+
+        return _localized_provider
+
+    return {
+        "trailing_slash_redirect": _trailing_slash_redirect,
+        "localized_landing": _localized_landing,
+        "localized_privacy": _localized_privacy,
+        "localized_terms": _localized_terms,
+        "localized_register": _localized_register,
+        "localized_signup_redirect": _localized_signup_redirect,
+        "localized_guide": _localized_guide,
+        "localized_tools_hub": _localized_tools_hub,
+        "localized_tool_hmac": _localized_tool_hmac,
+        "localized_tool_backoff": _localized_tool_backoff,
+        "localized_tool_transform": _localized_tool_transform,
+        "localized_integrations_hub": _localized_integrations_hub,
+        "provider_handlers": {
+            slug: _make_localized_provider(slug) for slug in _INTEGRATION_PROVIDERS
+        },
+    }
 
 
 def _register_localized_tier1_routes() -> None:
@@ -1280,62 +1659,105 @@ def _register_localized_tier1_routes() -> None:
     404 and cannot shadow machine routes.
     """
     for lang in NON_DEFAULT_LOCALES:
-        (
-            trailing_slash_redirect,
-            localized_landing,
-            localized_privacy,
-            localized_terms,
-            localized_register,
-        ) = _make_localized_tier1_handlers(lang)
+        h = _make_localized_tier1_handlers(lang)
 
         router.add_api_route(
             f"/{lang}/",
-            trailing_slash_redirect,
+            h["trailing_slash_redirect"],
             methods=["GET"],
             name=f"localized_root_slash_{lang}",
         )
         router.add_api_route(
             f"/{lang}",
-            localized_landing,
+            h["localized_landing"],
             methods=["GET"],
             response_class=HTMLResponse,
             name=f"localized_root_{lang}",
         )
         router.add_api_route(
             f"/{lang}/landing",
-            localized_landing,
+            h["localized_landing"],
             methods=["GET"],
             response_class=HTMLResponse,
             name=f"localized_landing_{lang}",
         )
         router.add_api_route(
             f"/{lang}/privacy",
-            localized_privacy,
+            h["localized_privacy"],
             methods=["GET"],
             response_class=HTMLResponse,
             name=f"localized_privacy_{lang}",
         )
         router.add_api_route(
             f"/{lang}/terms",
-            localized_terms,
+            h["localized_terms"],
             methods=["GET"],
             response_class=HTMLResponse,
             name=f"localized_terms_{lang}",
         )
         router.add_api_route(
             f"/{lang}/register",
-            localized_register,
+            h["localized_register"],
             methods=["GET"],
             response_class=HTMLResponse,
             name=f"localized_register_{lang}",
         )
         router.add_api_route(
             f"/{lang}/signup",
-            localized_register,
+            h["localized_signup_redirect"],
             methods=["GET"],
-            response_class=HTMLResponse,
             name=f"localized_signup_{lang}",
         )
+        router.add_api_route(
+            f"/{lang}/guide",
+            h["localized_guide"],
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_guide_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/tools",
+            h["localized_tools_hub"],
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_tools_hub_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/tools/hmac-verifier",
+            h["localized_tool_hmac"],
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_tool_hmac_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/tools/backoff-calculator",
+            h["localized_tool_backoff"],
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_tool_backoff_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/tools/payload-transform",
+            h["localized_tool_transform"],
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_tool_transform_{lang}",
+        )
+        router.add_api_route(
+            f"/{lang}/integrations",
+            h["localized_integrations_hub"],
+            methods=["GET"],
+            response_class=HTMLResponse,
+            name=f"localized_integrations_hub_{lang}",
+        )
+        for slug, handler in h["provider_handlers"].items():
+            router.add_api_route(
+                f"/{lang}/integrations/{slug}",
+                handler,
+                methods=["GET"],
+                response_class=HTMLResponse,
+                name=f"localized_integration_{slug}_{lang}",
+            )
 
 
 _register_localized_tier1_routes()

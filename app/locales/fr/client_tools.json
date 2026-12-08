@@ -1,0 +1,14 @@
+{
+  "client_tools.hmac.valid": "VALIDE // SIGNATURE CONFORME",
+  "client_tools.hmac.valid_expired": "HMAC VALIDE // HORODATAGE >300s",
+  "client_tools.hmac.invalid": "INVALIDE // ÉCHEC SIGNATURE",
+  "client_tools.hmac.generated": "GÉNÉRÉE // PRÊTE À L'ENVOI",
+  "client_tools.hmac.missing_secret": "Saisissez un secret pour calculer le HMAC.",
+  "client_tools.hmac.missing_header": "Saisissez un en-tête de signature à vérifier.",
+  "client_tools.backoff.within_24h": "Sous le plafond 24h",
+  "client_tools.backoff.exceeds_24h": "Dépasse 24h (DLQ auto)",
+  "client_tools.backoff.cb_trip": "Déclenche coupe-circuit",
+  "client_tools.transform.ok": "Transformé ({count} règles appliquées)",
+  "client_tools.transform.err_json": "JSON invalide : {msg}",
+  "client_tools.transform.err_rules": "Les règles doivent être un tableau JSON d'objets."
+}

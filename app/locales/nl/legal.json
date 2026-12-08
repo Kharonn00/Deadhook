@@ -2,16 +2,14 @@
   "legal.disclaimer.badge": "VERTALINGSMEDEDELING",
   "legal.disclaimer.text": "Deze Nederlandse vertaling wordt uitsluitend voor het gemak verstrekt. Bij eventuele verschillen of tegenstrijdigheden prevaleert de officiële Engelse versie.",
   "legal.disclaimer.cta": "Engelse versie bekijken",
-
   "legal.common.effective_date": "Ingangsdatum: {date}",
   "legal.common.return_dashboard": "Terug naar dashboard",
   "legal.common.return_brand": "Terug naar {app_name}",
   "legal.common.return_home": "Terug naar startpagina",
   "legal.common.privacy_policy": "Privacybeleid",
   "legal.common.terms_of_service": "Servicevoorwaarden",
-
-  "legal.privacy.meta_title": "Privacybeleid & gegevensverwerking — {app_name}",
-  "legal.privacy.meta_description": "Lees hoe {app_name} webhook-payloads in rust versleutelt met AES-256-GCM, strikte bewaartermijnen handhaaft en gegevensisolatie per klant garandeert.",
+  "legal.privacy.meta_title": "Privacybeleid & AES-256-GCM-versleuteling — {app_name}",
+  "legal.privacy.meta_description": "Lees hoe {app_name} webhook-payloads versleutelt met AES-256-GCM, strikte bewaartermijnen handhaaft en gegevensisolatie per account garandeert.",
   "legal.privacy.kicker": "[GOVERNANCE // GEGEVENS- & CRYPTOGRAFIEDOSSIER]",
   "legal.privacy.heading": "Privacybeleid & gegevensverwerking",
   "legal.privacy.subtitle": "Transparantie & governance van webhook-gegevens",
@@ -19,7 +17,6 @@
   "legal.privacy.badge_tls": "TLS 1.2 / 1.3",
   "legal.privacy.badge_ssrf": "SSRF-PINNING",
   "legal.privacy.badge_perms": "0700/0600",
-
   "legal.privacy.s1_frame_title": "[01 // ROL ALS VERWERKER]",
   "legal.privacy.s1_frame_status": "TIJDELIJKE DOORGIFTE",
   "legal.privacy.s1_heading": "1. Webhook-buffering & rol als verwerker",
@@ -37,7 +34,6 @@
   "legal.privacy.s1_cat_telemetry_before_email": "Waargenomen paden en gegevenstypen van JSON- en formuliervelden (nooit veldwaarden), IP-buckets voor snelheidslimieten en gestructureerde beveiligingsaudit-events (",
   "legal.privacy.s1_cat_telemetry_between": ",",
   "legal.privacy.s1_cat_telemetry_after_ip": ").",
-
   "legal.privacy.s2_frame_title": "[02 // CRYPTOGRAFISCHE INVARIANTEN]",
   "legal.privacy.s2_frame_status": "ZERO-TRUST-GRENS",
   "legal.privacy.s2_heading": "2. Cryptografische beveiliging & versleuteling in rust",
@@ -54,7 +50,6 @@
   "legal.privacy.s2_tls_body": "Inkomend HTTPS-verkeer eindigt bij onze productie-edgeproxy (Railway). Uitgaande webhook-afleveringen in productie vereisen HTTPS (of een geauthenticeerde CLI WebSocket-tunnel) met TLS 1.2 of hoger en onderhandelen TLS 1.3 zodra het doel dit ondersteunt. Onversleutelde HTTP-doelen zijn alleen toegestaan in lokale ontwikkel- en testomgevingen.",
   "legal.privacy.s2_ssrf_label": "SSRF-bescherming:",
   "legal.privacy.s2_ssrf_body": "Doel-URL's die voor aflevering zijn geconfigureerd, worden strikt gevalideerd met DNS IP-pinning om privé-, loopback-, link-local- en cloudmetadata-IP-bereiken te blokkeren.",
-
   "legal.privacy.s3_frame_title": "[03 // BEWAARTERMIJN & KOUDE ARCHIVERING]",
   "legal.privacy.s3_frame_status": "BEGRENSDE TTL",
   "legal.privacy.s3_heading": "3. Gegevensbewaring & geautomatiseerde archivering",
@@ -74,7 +69,6 @@
   "legal.privacy.s3_subproc_before_alert": "De kernactiviteiten maken gebruik van Railway (applicatiehosting en beheerde PostgreSQL), Resend (transactionele e-mails voor accountauthenticatie), Stripe (abonnementsfacturatie) en optionele OAuth-aanmelding via GitHub of Google indien gekozen door de gebruiker. Indien geconfigureerd door de operator, sturen DLQ-/SLA-/schemameldingen metadata naar",
   "legal.privacy.s3_subproc_between": "(zoals Discord of Slack) en worden traces geëxporteerd naar",
   "legal.privacy.s3_subproc_after_otel": ".",
-
   "legal.privacy.s4_frame_title": "[04 // OPERATORCONTROLES]",
   "legal.privacy.s4_frame_status": "KLANTISOLATIE",
   "legal.privacy.s4_heading": "4. Klantrechten & verwijderingscontroles",
@@ -89,7 +83,6 @@
   "legal.privacy.s4_acct_link_text": "Beveiliging & 2FA",
   "legal.privacy.s4_acct_between": "of via",
   "legal.privacy.s4_acct_after_api": "annuleert elk actief Stripe-abonnement, verbreekt actieve tunnels en dashboard-WebSockets, trekt API-sleutels in en verwijdert permanent alle endpoints, events, afleverlogs, OAuth-koppelingen en schemarecords.",
-
   "legal.privacy.cookies_heading": "Cookies & browseropslag",
   "legal.privacy.cookies_intro": "{app_name} gebruikt strikt noodzakelijke beveiligings- en voorkeurscookies plus tijdelijke browseropslag. Wij gebruiken geen advertentie- of trackingcookies van derden.",
   "legal.privacy.cookie_in_prod": "in productie",
@@ -99,7 +92,6 @@
   "legal.privacy.cookie_locale_desc": "Slaat uw gekozen interfacetaal (en, es, fr of nl) gedurende 1 jaar op.",
   "legal.privacy.storage_flash_prefix": "sleutel",
   "legal.privacy.storage_flash_desc": "Eenmalige UI-meldingstekst die direct na het herladen van de pagina wordt gewist.",
-
   "legal.privacy.s5_frame_title": "[05 // BEVEILIGINGSCONTACT]",
   "legal.privacy.s5_frame_status": "GEVERIFIEERDE ROUTE",
   "legal.privacy.s5_heading": "5. Vragen & beveiligingscontact",
@@ -107,26 +99,22 @@
   "legal.privacy.s5_with_email_between": "of onze",
   "legal.privacy.s5_without_email_before": "Voor vragen over gegevensverwerking, beveiligingsmaatregelen of AVG-/GDPR- of CCPA-verzoeken van betrokkenen kunt u contact opnemen met de dienstoperator of onze",
   "legal.privacy.s5_after_link": "raadplegen.",
-
-  "legal.terms.meta_title": "Servicevoorwaarden — {app_name}",
-  "legal.terms.meta_description": "Servicevoorwaarden voor {app_name} met regels voor accounttoegang, aanvaardbaar gebruik, dagelijkse webhook-quota, facturatie en gegevensbewaring.",
+  "legal.terms.meta_title": "Servicevoorwaarden & webhook-quota — {app_name}",
+  "legal.terms.meta_description": "Servicevoorwaarden van {app_name} met regels voor accounttoegang, aanvaardbaar gebruik, dagelijkse webhook-quota, facturatie en gegevensbewaring.",
   "legal.terms.kicker": "[GOVERNANCE // SERVICEVOORWAARDEN]",
   "legal.terms.heading": "Servicevoorwaarden",
   "legal.terms.subtitle": "{app_name} Dienstverleningsovereenkomst",
   "legal.terms.badge_proxy": "WEBHOOK-PROXY",
   "legal.terms.badge_retention": "BEGRENSDE BEWARING",
-
   "legal.terms.s1_frame_title": "[01 // REIKWIJDTE VAN DE DIENST]",
   "legal.terms.s1_frame_status": "OVEREENKOMST",
   "legal.terms.s1_heading": "1. Reikwijdte van de dienst",
   "legal.terms.s1_before_link": "{app_name} biedt een asynchrone webhook-buffer, verificatieproxy en Dead-Letter Queue (DLQ). Door een account aan te maken of verkeer via een endpoint-URL te versturen, gaat u akkoord met deze Servicevoorwaarden en ons",
   "legal.terms.s1_after_link": ".",
-
   "legal.terms.s2_frame_title": "[02 // ACCOUNTS & INLOGGEGEVENS]",
   "legal.terms.s2_frame_status": "BEVEILIGING",
   "legal.terms.s2_heading": "2. Accounts en API-sleutels",
   "legal.terms.s2_body": "U dient nauwkeurige accountgegevens te verstrekken en uw wachtwoorden, API-sleutels en ondertekeningsgeheimen van endpoints geheim te houden. U bent verantwoordelijk voor al het webhook-verkeer en alle API-verzoeken die met uw inloggegevens worden verzonden.",
-
   "legal.terms.s3_frame_title": "[03 // AANVAARDBAAR GEBRUIK]",
   "legal.terms.s3_frame_status": "VEILIGHEID",
   "legal.terms.s3_heading": "3. Aanvaardbaar gebruik",
@@ -135,7 +123,6 @@
   "legal.terms.s3_b2": "SSRF-netwerkbeperkingen te omzeilen of interne cloudmetadatadiensten te benaderen.",
   "legal.terms.s3_b3": "Onrechtmatige, beledigende of malware-bevattende payloads door te geven.",
   "legal.terms.s3_footer": "Wij kunnen endpoints of accounts opschorten die de stabiliteit van de dienst schaden of deze regels overtreden.",
-
   "legal.terms.s4_frame_title": "[04 // ABONNEMENTEN, QUOTA & FACTURATIE]",
   "legal.terms.s4_frame_status": "ABONNEMENTEN",
   "legal.terms.s4_heading": "4. Abonnementslimieten en facturatie",
@@ -147,12 +134,10 @@
   "legal.terms.s4_quota_body": "Verzoeken boven uw dagelijkse abonnementslimiet retourneren HTTP 429 tot de volgende UTC-dag.",
   "legal.terms.s4_billing_label": "Facturatie & annulering:",
   "legal.terms.s4_billing_body": "Stripe verwerkt Pro-abonnementen. U kunt uw abonnement op elk moment annuleren of beheren via het Stripe-klantenportaal; betaalde toegang blijft actief tot het einde van de lopende facturatieperiode.",
-
   "legal.terms.s5_frame_title": "[05 // GEGEVENSBEWARING]",
   "legal.terms.s5_frame_status": "LEVENSCYCLUS",
   "legal.terms.s5_heading": "5. Gegevensbewaring en verwijdering",
   "legal.terms.s5_body": "Gebufferde webhook-records verlopen automatisch na {free_delivered} ({free_delivered_hours}) voor afgeleverde/gefilterde events en {free_dlq} voor DLQ- en handmatig opgeloste events op gratis accounts, of {pro_delivered} afgeleverd/gefilterd en {pro_dlq} voor DLQ en handmatig opgelost op Pro-accounts. Maandelijkse PostgreSQL-eventpartities ouder dan {partition_months} (~{partition_days}) worden tijdens onderhoud ook verwijderd zodra er geen wachtende of herkansende events in die partitie overblijven.",
-
   "legal.terms.s6_frame_title": "[06 // AANSPRAKELIJKHEID & CONTACT]",
   "legal.terms.s6_frame_status": "GEVERIFIEERDE ROUTE",
   "legal.terms.s6_heading": "6. Uitsluitingen en contact",

@@ -64,5 +64,7 @@
   "client_public.verify_email.submit_default": "Verify Email Address",
   "client_public.core.verify_gate_resend": "Resend verification email",
   "client_public.core.verify_gate_sending": "Verification email sent.",
-  "client_public.core.verify_gate_resend_failed": "Could not resend the verification email."
+  "client_public.core.verify_gate_resend_failed": "Could not resend the verification email.",
+  "client_public.guide.toc_show": "[show]",
+  "client_public.guide.toc_hide": "[hide]"
 }
