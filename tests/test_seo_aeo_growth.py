@@ -12,9 +12,12 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
+from unittest.mock import patch
+
 import pytest
 
 from app.config import settings
+from app.main import _canonical_www_redirect_url
 from app.services.i18n import CANONICAL_TIER1_PATHS, SUPPORTED_LOCALES, canonical_url_for
 from app.services.provider import verify_provider_signature
 from app.services.signature import generate_deadhook_signature
@@ -215,3 +218,80 @@ def test_transform_playground_backend_rules_sanity():
     assert modified is True and err is None
     out = json.loads(out_bytes.decode())
     assert out == {"charge_id": "ch_1", "email": "************.com", "source": "stripe_webhook"}
+
+
+def test_canonical_www_redirect_url_cases():
+    """Verify _canonical_www_redirect_url normalizes paths, queries, and safety edges."""
+    assert (
+        _canonical_www_redirect_url("https://deadhook.dev", "www.deadhook.dev", "/", b"")
+        == "https://deadhook.dev/"
+    )
+    assert (
+        _canonical_www_redirect_url(
+            "https://deadhook.dev",
+            "WWW.DEADHOOK.DEV:443",
+            "/tools/hmac-verifier",
+            b"provider=stripe",
+        )
+        == "https://deadhook.dev/tools/hmac-verifier?provider=stripe"
+    )
+    assert (
+        _canonical_www_redirect_url(
+            "https://deadhook.dev", "www.deadhook.dev", "/es/guide/", b""
+        )
+        == "https://deadhook.dev/es/guide"
+    )
+    # Non-www apex, localhost, IP literals, and already-www BASE_URL never redirect.
+    assert _canonical_www_redirect_url("https://deadhook.dev", "deadhook.dev", "/", b"") is None
+    assert _canonical_www_redirect_url("http://localhost:8000", "www.localhost", "/", b"") is None
+    assert _canonical_www_redirect_url("http://127.0.0.1:8000", "www.127.0.0.1", "/", b"") is None
+    assert _canonical_www_redirect_url("https://www.deadhook.dev", "www.deadhook.dev", "/", b"") is None
+    # Reject scheme/backslash/double-slash open-redirect tricks.
+    assert (
+        _canonical_www_redirect_url("https://deadhook.dev", "www.deadhook.dev", "//evil.com", b"")
+        == "https://deadhook.dev/"
+    )
+    assert (
+        _canonical_www_redirect_url("https://deadhook.dev", "www.deadhook.dev", "/\\evil.com", b"")
+        == "https://deadhook.dev/"
+    )
+
+
+@pytest.mark.asyncio
+async def test_www_redirect_middleware_end_to_end(client):
+    """Verify WwwRedirectMiddleware issues 301s to apex while exempting probes and POST."""
+    with (
+        patch.object(settings, "BASE_URL", "https://deadhook.dev"),
+        patch.object(settings, "ALLOWED_HOSTS", ["deadhook.dev", "www.deadhook.dev"]),
+    ):
+        r_root = await client.get("/", headers={"Host": "www.deadhook.dev"}, follow_redirects=False)
+        assert r_root.status_code == 301
+        assert r_root.headers["location"] == "https://deadhook.dev/"
+
+        r_qs = await client.get(
+            "/es/guide/?foo=bar",
+            headers={"Host": "www.deadhook.dev"},
+            follow_redirects=False,
+        )
+        assert r_qs.status_code == 301
+        assert r_qs.headers["location"] == "https://deadhook.dev/es/guide?foo=bar"
+
+        r_head = await client.head(
+            "/tools/hmac-verifier",
+            headers={"Host": "www.deadhook.dev"},
+            follow_redirects=False,
+        )
+        assert r_head.status_code == 301
+        assert r_head.headers["location"] == "https://deadhook.dev/tools/hmac-verifier"
+
+        r_apex = await client.get("/", headers={"Host": "deadhook.dev"}, follow_redirects=False)
+        assert r_apex.status_code == 200
+
+        r_hz = await client.get("/healthz", headers={"Host": "www.deadhook.dev"}, follow_redirects=False)
+        assert r_hz.status_code == 200
+
+        r_rz = await client.get("/readyz", headers={"Host": "www.deadhook.dev"}, follow_redirects=False)
+        assert r_rz.status_code == 200
+
+        r_post = await client.post("/wh/nonexistent", headers={"Host": "www.deadhook.dev"}, follow_redirects=False)
+        assert r_post.status_code != 301
