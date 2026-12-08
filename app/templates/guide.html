@@ -9,9 +9,39 @@
    Do not rename an id or break the default English catalog text.
    ===================================================================== #}
 
-{% block robots %}noindex,nofollow{% endblock %}
+{% block robots %}{{ 'noindex,nofollow' if user else 'index,follow' }}{% endblock %}
 {% block title %}{{ t('guide.page.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 {% block meta_description %}{{ t('guide.page.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
+{% block head_extra %}
+{% if not user %}
+<script type="application/ld+json">
+{{ {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "@id": canonical_url ~ "#article",
+      "headline": t('guide.page.heading', app_name=app_name or 'DeadHook'),
+      "description": t('guide.page.meta_description', app_name=app_name or 'DeadHook'),
+      "url": canonical_url,
+      "inLanguage": locale,
+      "dateModified": "2026-11-21",
+      "author": {"@id": base_url ~ "/#organization"},
+      "publisher": {"@id": base_url ~ "/#organization"},
+      "isPartOf": {"@id": base_url ~ "/#website"}
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": app_name or "DeadHook", "item": base_url ~ locale_url('/')},
+        {"@type": "ListItem", "position": 2, "name": t('nav.developer_guide'), "item": canonical_url}
+      ]
+    }
+  ]
+} | tojson }}
+</script>
+{% endif %}
+{% endblock %}
 
 {% block content %}
 <div class="w-full space-y-6">
@@ -732,10 +762,25 @@
             </section>
         </div>
     </div>
+
+    {% if not user %}
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <div class="dh-hud-frame-body p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="space-y-1">
+                <span class="dh-badge dh-badge--cyan">{{ t('nav.start_free') }}</span>
+                <p class="text-sm text-slate-300">{{ t('guide.page.subtitle') }}</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 shrink-0">
+                <a href="{{ locale_url('/tools') }}" class="dh-btn-ghost dh-touch text-xs">{{ t('nav.tools') }}</a>
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>
+            </div>
+        </div>
+    </section>
+    {% endif %}
 </div>
 {% endblock %}
 
 {% block page_scripts %}
 {# Page logic loads after i18n and core scripts at the end of base.html. #}
-<script src="{{ static_url('js/page-guide.js') }}"></script>
+<script defer src="{{ static_url('js/page-guide.js') }}"></script>
 {% endblock %}

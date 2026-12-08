@@ -48,7 +48,7 @@
     <section class="dh-hud-frame dh-crosshairs"
              style="--dh-card-accent: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }}; --dh-reticle: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }};">
         <header class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">{{ t('event_detail.overview.frame_title') }}</span>
+            <h2 class="dh-hud-frame-title">{{ t('event_detail.overview.frame_title') }}</h2>
             <span class="dh-hud-frame-status">{{ event.http_method }} // {{ event.content_type or t('event_detail.overview.unknown_media') }}</span>
         </header>
         <div class="dh-hud-frame-body flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -123,7 +123,7 @@
     {% if event.child_events %}
     <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
         <header class="dh-hud-frame-head">
-            <span class="dh-hud-frame-title">{{ t('event_detail.fanout.frame_title') }}</span>
+            <h2 class="dh-hud-frame-title">{{ t('event_detail.fanout.frame_title') }}</h2>
             <span class="dh-hud-frame-status">{{ tn('event_detail.fanout.targets_count', event.child_events | length, count=format_number(event.child_events | length)) }}</span>
         </header>
         <div class="dh-hud-frame-body">
@@ -160,7 +160,7 @@
     <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
         <header class="dh-hud-frame-head flex-wrap">
             <div class="flex items-center gap-2.5 flex-wrap">
-                <span class="dh-hud-frame-title">{{ t('event_detail.payload.frame_title') }}</span>
+                <h2 class="dh-hud-frame-title">{{ t('event_detail.payload.frame_title') }}</h2>
                 <span class="dh-badge dh-badge--cyan dh-badge--wrap">{{ t('event_detail.payload.hmac_preserved_badge') }}</span>
                 <span id="payload-byte-badge" class="dh-badge dh-badge--muted tabular-nums">{{ tn('event_detail.payload.chars_count', payload_char_len, count=format_number(payload_char_len)) }}</span>
             </div>
@@ -196,7 +196,7 @@
     <section class="dh-hud-frame dh-crosshairs">
         <header class="dh-hud-frame-head flex-wrap">
             <div class="flex items-center gap-2.5 flex-wrap">
-                <span class="dh-hud-frame-title">{{ t('event_detail.headers.frame_title') }}</span>
+                <h2 class="dh-hud-frame-title">{{ t('event_detail.headers.frame_title') }}</h2>
                 <span class="dh-badge dh-badge--muted tabular-nums">{{ tn('event_detail.headers.headers_count', event.headers | length, count=format_number(event.headers | length)) }}</span>
             </div>
             <button id="toggle-all-secrets" type="button" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">
@@ -266,7 +266,7 @@
 
     <section class="dh-hud-frame dh-crosshairs">
         <header class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">{{ t('event_detail.attempts.frame_title') }}</span>
+            <h2 class="dh-hud-frame-title">{{ t('event_detail.attempts.frame_title') }}</h2>
             <span class="dh-hud-frame-status tabular-nums">{{ tn('event_detail.attempts.attempts_count', event.attempts | length, count=format_number(event.attempts | length)) }}</span>
         </header>
         <div class="dh-hud-frame-body">
@@ -373,5 +373,5 @@
 
 {% block page_scripts %}
 {# Page logic loads after i18n and core scripts at the end of base.html. #}
-<script src="{{ static_url('js/page-event-detail.js') }}"></script>
+<script defer src="{{ static_url('js/page-event-detail.js') }}"></script>
 {% endblock %}

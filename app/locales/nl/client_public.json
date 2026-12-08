@@ -64,5 +64,7 @@
   "client_public.verify_email.submit_default": "E-mailadres verifiëren",
   "client_public.core.verify_gate_resend": "Verificatie-e-mail opnieuw versturen",
   "client_public.core.verify_gate_sending": "Verificatie-e-mail verzonden.",
-  "client_public.core.verify_gate_resend_failed": "Kon de verificatie-e-mail niet opnieuw versturen."
+  "client_public.core.verify_gate_resend_failed": "Kon de verificatie-e-mail niet opnieuw versturen.",
+  "client_public.guide.toc_show": "[tonen]",
+  "client_public.guide.toc_hide": "[verbergen]"
 }

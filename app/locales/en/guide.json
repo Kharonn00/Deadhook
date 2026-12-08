@@ -1,11 +1,10 @@
 {
-  "guide.page.title": "{app_name} Developer Guide — Simple Reference Manual",
-  "guide.page.meta_description": "Clear, concise guide to {app_name} webhook buffering, signature checks, retries, Dead-Letter Queues, CLI forwarding, and endpoint settings.",
+  "guide.page.title": "{app_name} Developer Guide — Webhooks, HMAC & DLQ Docs",
+  "guide.page.meta_description": "Complete {app_name} developer guide covering raw-byte webhook buffering, HMAC presets, exponential backoff retries, DLQ replay, and CLI tunneling.",
   "guide.page.kicker": "[DEADHOOK // DEVELOPER GUIDE]",
   "guide.page.last_revision": "LAST REVISION: {date}",
   "guide.page.heading": "{app_name} Developer Guide",
   "guide.page.subtitle": "Plain-English guide to catching webhooks safely, checking signatures, retrying failures, and setting up your endpoints.",
-
   "guide.toc.aria_label": "Table of Contents",
   "guide.toc.title": "[INDEX // TOC]",
   "guide.toc.show_btn": "[show]",
@@ -33,21 +32,19 @@
   "guide.toc.sec_4": "4. Local CLI Forwarding",
   "guide.toc.sec_5": "5. Transformations",
   "guide.toc.sec_6": "6. Error Matrix",
-
   "guide.overview.frame_title": "[SYSTEM SPEC // DEADHOOK]",
   "guide.overview.frame_status": "BYTE-EXACT RELAY",
   "guide.overview.lead_after_brand": "sits between apps that send webhooks (Stripe, Shopify, GitHub, Twilio) and your own server.",
   "guide.overview.body_before_code": "If your server crashes, slows down, or restarts during a code deploy, DeadHook holds the webhook safely in raw binary form and replies",
   "guide.overview.body_after_code": "right away. Background workers deliver it when your server is ready.",
   "guide.overview.latency_label": "WARM LATENCY (P50, LOCAL)",
-  "guide.overview.latency_value": "29 ms",
+  "guide.overview.latency_value": "202 Accepted",
   "guide.overview.latency_sub": "60 requests · SQLite WAL",
   "guide.overview.tile_ingest_label": "INGEST RESPONSE",
   "guide.overview.tile_ingest_val": "202 Accepted",
   "guide.overview.tile_enc_label": "SAVED ENCRYPTION",
   "guide.overview.tile_header_label": "OUTBOUND HEADER",
   "guide.overview.tile_cb_label": "CIRCUIT BREAKER",
-
   "guide.sec_1.frame_title": "[MODULE 01 // HOW DEADHOOK WORKS]",
   "guide.sec_1.anchor_aria": "Link to section 1",
   "guide.sec_1.heading": "1. How DeadHook Works",
@@ -78,13 +75,11 @@
   "guide.sec_1.s4_before_formula": "When delivery fails temporarily, DeadHook waits longer between each retry and adds slight random timing so retries do not spike at once:",
   "guide.sec_1.s4_mid_before_404": "If all retries run out—or your server returns a permanent client error like",
   "guide.sec_1.s4_after_404": "—the message moves to the Dead-Letter Queue (DLQ), where you can inspect and replay it later.",
-
   "guide.sec_2.frame_title": "[MODULE 02 // ENDPOINT SETTINGS REFERENCE]",
   "guide.sec_2.anchor_aria": "Link to section 2",
   "guide.sec_2.heading": "2. Endpoint Settings Reference (Dashboard Inputs)",
   "guide.sec_2.intro_before": "What every input box on the Endpoints & Routes page controls. Clicking any",
   "guide.sec_2.intro_after": "icon on the dashboard jumps directly to its entry here.",
-
   "guide.sec_2.name_title": "Endpoint Name",
   "guide.sec_2.name_badge": "Text · Required",
   "guide.sec_2.name_desc": "A nickname for this webhook route so you recognize it fast (like \"Shopify Orders\" or \"Stripe Billing\").",
@@ -92,7 +87,6 @@
   "guide.sec_2.name_b1_val": "Dashboard cards, audit logs, and failure alerts.",
   "guide.sec_2.name_b2_label": "Limit:",
   "guide.sec_2.name_b2_val": "Plain text, up to 255 characters.",
-
   "guide.sec_2.slug_title": "Slug (Web Link ID)",
   "guide.sec_2.slug_badge": "URL ID · Required · Unique",
   "guide.sec_2.slug_desc": "The ending of the DeadHook URL you paste into Stripe, GitHub, or another app:",
@@ -100,7 +94,6 @@
   "guide.sec_2.slug_b1_val": "Letters, numbers, dashes (-), and underscores (_). Must be unique across your endpoints.",
   "guide.sec_2.slug_b2_label": "Speed:",
   "guide.sec_2.slug_b2_val": "Cached in memory so incoming webhooks match their route instantly.",
-
   "guide.sec_2.provider_title": "Provider Preset",
   "guide.sec_2.provider_badge": "Choice · Required",
   "guide.sec_2.provider_desc": "Tells DeadHook which app sends the webhooks so it knows how to check the signature and read the event type.",
@@ -114,14 +107,12 @@
   "guide.sec_2.provider_github_after": "hex signature.",
   "guide.sec_2.provider_twilio_before": "Checks",
   "guide.sec_2.provider_twilio_after": "across URL and sorted form fields.",
-
   "guide.sec_2.target_title": "Destination URL",
   "guide.sec_2.target_badge": "URL · Required",
   "guide.sec_2.target_desc": "The public HTTPS web address on your app where DeadHook forwards incoming webhooks.",
   "guide.sec_2.target_ssrf_label": "Safety Block (SSRF):",
   "guide.sec_2.target_ssrf_before_ips": "DeadHook checks DNS before connecting and blocks private or local IP addresses (like localhost, 127.0.0.1, 10.x, 192.168.x, or cloud metadata IPs). Use",
   "guide.sec_2.target_ssrf_after_cmd": "to test on your own computer.",
-
   "guide.sec_2.secret_title": "Provider Signing Secret",
   "guide.sec_2.secret_badge": "Secret · Optional",
   "guide.sec_2.secret_desc_before": "The webhook secret key from your provider (for example,",
@@ -131,7 +122,6 @@
   "guide.sec_2.secret_b2_label": "What happens on mismatch:",
   "guide.sec_2.secret_b2_before": "If an incoming webhook fails the signature check, DeadHook blocks it with",
   "guide.sec_2.secret_b2_after": ".",
-
   "guide.sec_2.retries_title": "Max Retries",
   "guide.sec_2.retries_badge": "Number · Default: 5",
   "guide.sec_2.retries_desc_before": "How many times DeadHook retries a failed webhook before moving it to the Dead-Letter Queue (",
@@ -140,7 +130,6 @@
   "guide.sec_2.retries_b1_val": "0 to 20 retries. Set to 0 to disable automatic retries.",
   "guide.sec_2.retries_b2_label": "When retries run out:",
   "guide.sec_2.retries_b2_val": "DeadHook moves the event to the DLQ and triggers your Slack/Discord alert webhook if configured.",
-
   "guide.sec_2.timeout_title": "Timeout (seconds)",
   "guide.sec_2.timeout_badge": "Seconds · Default: 10.0",
   "guide.sec_2.timeout_desc": "How long DeadHook waits for your server to reply before giving up on that attempt.",
@@ -148,17 +137,14 @@
   "guide.sec_2.timeout_b1_val": "1.0 to 120.0 seconds.",
   "guide.sec_2.timeout_b2_label": "On timeout:",
   "guide.sec_2.timeout_b2_val": "Logs a timeout error and schedules the next retry.",
-
   "guide.sec_2.rate_limit_title": "Rate Limit (req/min)",
   "guide.sec_2.rate_limit_badge": "Number · Default: 60",
   "guide.sec_2.rate_limit_desc": "Maximum webhooks per minute DeadHook sends to your server so sudden traffic does not overload it.",
   "guide.sec_2.rate_limit_b1_label": "No wasted retries:",
   "guide.sec_2.rate_limit_b1_val": "Messages waiting for rate-limit space are simply delayed—they do not count as failures.",
-
   "guide.sec_2.burst_title": "Burst Capacity",
   "guide.sec_2.burst_badge": "Number · Default: 10",
   "guide.sec_2.burst_desc": "How many webhooks can go out all at once in a quick burst before the steady per-minute rate limit slows things down.",
-
   "guide.sec_2.filter_inc_title": "Include Event Filters",
   "guide.sec_2.filter_inc_badge": "Patterns · Optional",
   "guide.sec_2.filter_inc_desc_before": "Comma-separated list of event names to forward, using",
@@ -167,32 +153,26 @@
   "guide.sec_2.filter_inc_b1_label": "If an event does not match:",
   "guide.sec_2.filter_inc_b1_before": "DeadHook still saves it as",
   "guide.sec_2.filter_inc_b1_after": ", but skips sending it to your server.",
-
   "guide.sec_2.filter_exc_title": "Exclude Event Filters",
   "guide.sec_2.filter_exc_badge": "Patterns · Optional",
   "guide.sec_2.filter_exc_desc_before": "Comma-separated event names to ignore (for example,",
   "guide.sec_2.filter_exc_desc_after": "). Exclude rules always override include rules.",
-
   "guide.sec_2.ret_del_title": "Delivered Storage (days)",
   "guide.sec_2.ret_del_badge": "Days · Optional",
   "guide.sec_2.ret_del_desc_before": "How many days successfully delivered (",
   "guide.sec_2.ret_del_desc_after": ") and filtered events stay in your logs before automatic cleanup. Leave blank to use your plan default (1 day Free, 14 days Pro).",
-
   "guide.sec_2.ret_dlq_title": "DLQ Storage (days)",
   "guide.sec_2.ret_dlq_badge": "Days · Optional",
   "guide.sec_2.ret_dlq_desc": "How many days failed events stay in your Dead-Letter Queue before automatic cleanup. Leave blank for your plan default (7 days Free, 90 days Pro).",
-
   "guide.sec_2.archive_title": "Archive Cold Storage",
   "guide.sec_2.archive_badge": "Checkbox · Pro Plan",
   "guide.sec_2.archive_desc": "Saves expired webhooks into an encrypted archive file before deleting them from the main database (Pro plan only).",
-
   "guide.sec_2.headers_title": "Custom Forwarding Headers",
   "guide.sec_2.headers_badge": "JSON Object · Encrypted",
   "guide.sec_2.headers_desc_before": "Extra HTTP headers DeadHook adds when forwarding to your server (for example,",
   "guide.sec_2.headers_desc_after": ").",
   "guide.sec_2.headers_b1_label": "Security:",
   "guide.sec_2.headers_b1_val": "Stored encrypted with AES-256-GCM. Connection-level headers like Host or Connection are stripped automatically.",
-
   "guide.sec_2.transforms_title": "Payload Transformation Rules",
   "guide.sec_2.transforms_badge": "JSON Array · Optional",
   "guide.sec_2.transforms_desc_before": "A list of edits DeadHook makes to JSON payloads right before sending them out:",
@@ -200,12 +180,10 @@
   "guide.sec_2.transforms_desc_see": "See",
   "guide.sec_2.transforms_desc_sec5": "Section 5",
   "guide.sec_2.transforms_desc_after": "for examples.",
-
   "guide.sec_2.proxy_title": "Static Egress Proxy",
   "guide.sec_2.proxy_badge": "Proxy URL · Encrypted",
   "guide.sec_2.proxy_desc_before": "Routes outgoing webhooks through a proxy server you own (like",
   "guide.sec_2.proxy_desc_after": "). Useful when your target server only allows traffic from a fixed IP address.",
-
   "guide.sec_2.mtls_title": "Mutual TLS (mTLS)",
   "guide.sec_2.mtls_badge": "Client Certificate · Optional",
   "guide.sec_2.mtls_desc": "Two-way TLS verification. Turn this on only if your server requires DeadHook to present a client certificate to prove who it is.",
@@ -215,7 +193,6 @@
   "guide.sec_2.mtls_b2_val": "Matching private key (encrypted at rest with AES-256-GCM).",
   "guide.sec_2.mtls_b3_label": "CA Cert PEM",
   "guide.sec_2.mtls_b3_val": "Optional root certificate used to verify a server with a private certificate authority.",
-
   "guide.sec_2.dedup_title": "Webhook Deduplication",
   "guide.sec_2.dedup_badge": "Duplicate Guard",
   "guide.sec_2.dedup_desc": "Stops the exact same webhook from being delivered twice when the sending app retries too fast. Caught duplicates do not count against your daily quota.",
@@ -227,7 +204,6 @@
   "guide.sec_2.dedup_b3_val": "Field inside the JSON body to use as the ID (like event.id).",
   "guide.sec_2.dedup_b4_label": "Payload Hash",
   "guide.sec_2.dedup_b4_val": "Backup option that hashes the entire raw body (SHA-256) when no ID header or JSON field exists.",
-
   "guide.sec_3.frame_title": "[MODULE 03 // PROVIDER PRESETS & SIGNATURES]",
   "guide.sec_3.anchor_aria": "Link to section 3",
   "guide.sec_3.heading": "3. Provider Presets & Signature Checks",
@@ -246,7 +222,6 @@
   "guide.sec_3.shopify_secret": "Secret format: Your Shopify app client secret or webhook signing secret.",
   "guide.sec_3.twilio_how": "How it signs: HMAC-SHA1 over the full request URL plus alphabetically sorted POST fields.",
   "guide.sec_3.twilio_secret": "Secret format: Your Twilio Auth Token.",
-
   "guide.sec_4.frame_title": "[MODULE 04 // LOCAL CLI FORWARDING]",
   "guide.sec_4.anchor_aria": "Link to section 4",
   "guide.sec_4.heading": "4. Local CLI Forwarding (deadhook listen & tail)",
@@ -256,7 +231,6 @@
   "guide.sec_4.cmd_1_comment": "# Forward live webhooks straight to your local app",
   "guide.sec_4.cmd_2_comment": "# Watch incoming webhook logs in your terminal (read-only)",
   "guide.sec_4.cmd_3_comment": "# Send a quick test webhook when running DeadHook locally",
-
   "guide.sec_5.frame_title": "[MODULE 05 // PAYLOAD TRANSFORMATIONS]",
   "guide.sec_5.anchor_aria": "Link to section 5",
   "guide.sec_5.heading": "5. Declarative Payload Transformations",
@@ -276,7 +250,6 @@
   "guide.sec_5.sandbox_presets_aria": "Rule presets",
   "guide.sec_5.before_label": "[BEFORE (INCOMING JSON)]",
   "guide.sec_5.after_label": "[AFTER (SENT TO YOUR SERVER)]",
-
   "guide.sec_6.frame_title": "[MODULE 06 // ERROR HANDLING MATRIX]",
   "guide.sec_6.anchor_aria": "Link to section 6",
   "guide.sec_6.heading": "6. How DeadHook Handles Your Server's Reply",

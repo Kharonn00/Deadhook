@@ -1,0 +1,14 @@
+{
+  "client_tools.hmac.valid": "VALID // SIGNATURE MATCH",
+  "client_tools.hmac.valid_expired": "CRYPTO MATCH // TIMESTAMP >300s",
+  "client_tools.hmac.invalid": "INVALID // SIGNATURE MISMATCH",
+  "client_tools.hmac.generated": "GENERATED // READY TO SEND",
+  "client_tools.hmac.missing_secret": "Enter a signing secret to compute the HMAC.",
+  "client_tools.hmac.missing_header": "Enter a signature header value to verify.",
+  "client_tools.backoff.within_24h": "Within 24h ceiling",
+  "client_tools.backoff.exceeds_24h": "Exceeds 24h ceiling (auto-DLQ)",
+  "client_tools.backoff.cb_trip": "Trips Circuit Breaker",
+  "client_tools.transform.ok": "Transformed ({count} rules applied)",
+  "client_tools.transform.err_json": "Invalid JSON: {msg}",
+  "client_tools.transform.err_rules": "Rules must be a JSON array of rule objects."
+}

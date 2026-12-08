@@ -5,7 +5,6 @@ from functools import lru_cache
 import logging
 import mimetypes
 import os
-import secrets
 import time
 from contextlib import asynccontextmanager
 from http.cookies import SimpleCookie
@@ -14,7 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -317,15 +316,37 @@ _LOCALE_SKIP_EXACT = frozenset(
         "/favicon.ico",
         "/robots.txt",
         "/sitemap.xml",
+        "/llms.txt",
+        "/llms-full.txt",
+        "/.well-known/security.txt",
+        "/site.webmanifest",
         "/docs",
         "/redoc",
         "/openapi.json",
     }
 )
-_TIER1_SUBPATHS = frozenset({"/landing", "/privacy", "/terms", "/register", "/signup"})
+_TIER1_SUBPATHS = frozenset(p for p in TIER1_PUBLIC_PATHS if p != "/")
 _QUERY_LANG_PATHS = frozenset(
     {"/login", "/auth/verify-email", "/auth/reset-password", "/auth/forgot-password", "/auth/otp", "/auth/2fa"}
 )
+
+
+def _is_tier1_trailing_slash_path(path: str) -> str | None:
+    """Return the slash-stripped canonical target for Tier 1 trailing-slash paths."""
+    if not path or path == "/" or not path.endswith("/"):
+        return None
+    stripped = path.rstrip("/") or "/"
+    if stripped in TIER1_PUBLIC_PATHS:
+        return stripped
+    for loc in NON_DEFAULT_LOCALES:
+        prefix = f"/{loc}"
+        if stripped == prefix:
+            return prefix
+        if stripped.startswith(f"{prefix}/"):
+            rest = stripped[len(prefix) :]
+            if rest in _TIER1_SUBPATHS:
+                return stripped
+    return None
 
 
 def _match_tier1_path_locale(path: str) -> str | None:
@@ -484,6 +505,25 @@ class HostHeaderValidationMiddleware:
         await self.app(scope, receive, send)
 
 
+class TrailingSlashRedirectMiddleware:
+    """Issue permanent 301 redirects for trailing slashes on Tier 1 public paths."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send):
+        if scope["type"] == "http" and scope.get("method") in ("GET", "HEAD"):
+            target = _is_tier1_trailing_slash_path(scope.get("path", ""))
+            if target is not None:
+                qs = scope.get("query_string", b"").decode("latin-1")
+                loc = f"{target}?{qs}" if qs else target
+                response = RedirectResponse(url=loc, status_code=301)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+app.add_middleware(TrailingSlashRedirectMiddleware)
 app.add_middleware(HostHeaderValidationMiddleware)
 
 
@@ -506,13 +546,21 @@ def _ws_connect_sources() -> str:
 
 
 _NON_HTML_PREFIXES = ("/wh/", "/api/", "/static/", "/i18n/")
-_NON_HTML_EXACT = ("/metrics", "/favicon.ico", "/robots.txt", "/sitemap.xml")
+_NON_HTML_EXACT = (
+    "/metrics",
+    "/favicon.ico",
+    "/robots.txt",
+    "/sitemap.xml",
+    "/llms.txt",
+    "/llms-full.txt",
+    "/.well-known/security.txt",
+    "/site.webmanifest",
+)
 _PROBE_PATHS = ("/healthz", "/readyz")
 _NO_STORE_HTML_PREFIXES = (
     "/dashboard",
     "/endpoints-ui",
     "/events/",
-    "/guide",
     "/auth/",
     "/login",
 )
@@ -539,11 +587,6 @@ class SecurityHeadersMiddleware:
         is_no_store_route = path.startswith(_NO_STORE_HTML_PREFIXES)
         is_api_route = path.startswith(("/api/", "/auth/")) and not path.startswith("/api/ws/")
 
-        csp_nonce = ""
-        if not is_non_html:
-            csp_nonce = secrets.token_urlsafe(16)
-            scope.setdefault("state", {})["csp_nonce"] = csp_nonce
-
         async def send_with_headers(message):
             if message.get("type") == "http.response.start":
                 headers = MutableHeaders(scope=message)
@@ -558,6 +601,8 @@ class SecurityHeadersMiddleware:
                     headers.setdefault("Pragma", "no-cache")
                 elif is_docs:
                     headers["X-Robots-Tag"] = "noindex, nofollow"
+                elif is_probe:
+                    headers["X-Robots-Tag"] = "noindex"
 
                 if is_api_route:
                     headers.setdefault("Cache-Control", "no-store")
@@ -727,7 +772,7 @@ class VersionedStaticFiles(StaticFiles):
         if response.status_code >= 400:
             return response
         if path.replace("\\", "/").startswith("fonts/"):
-            response.headers["Cache-Control"] = "public, max-age=2592000"
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         elif any(
             part.startswith(b"v=")
             for part in scope.get("query_string", b"").split(b"&")

@@ -1,8 +1,7 @@
 {
   "meta.default_title": "DeadHook — Proxy de rejeu de webhooks et file de lettres mortes (DLQ)",
   "meta.default_description": "DeadHook met en tampon les webhooks entrants, réessaie les livraisons échouées avec backoff exponentiel et jitter, et conserve une file de lettres mortes (DLQ) rejouable.",
-  "meta.og_image_alt": "DeadHook\u00a0: mettez en tampon, réessayez et rejouez vos webhooks",
-
+  "meta.og_image_alt": "DeadHook : mettez en tampon, réessayez et rejouez vos webhooks",
   "nav.skip_to_main": "Aller au contenu principal",
   "nav.brand_home_aria": "Accueil DeadHook",
   "nav.primary_aria": "Navigation principale",
@@ -19,36 +18,30 @@
   "nav.log_out": "Déconnexion",
   "nav.log_in": "Connexion",
   "nav.start_free": "Démarrer gratuitement",
-
   "nav.dock.stream": "Flux",
   "nav.dock.dlq": "DLQ",
   "nav.dock.routes": "Routes",
   "nav.dock.guide": "Guide",
-
   "banner.session_expired": "Session expirée — flux en direct mis en pause.",
   "banner.log_in_again": "Se reconnecter",
   "banner.email_unverified": "Adresse e-mail non encore vérifiée ({email}). Consultez votre boîte de réception pour le lien de vérification.",
   "banner.resend_verification": "Renvoyer l'e-mail de vérification",
-
   "footer.tagline_auth": "DEADHOOK // TAMPON WEBHOOK DE PRÉCISION & DLQ",
   "footer.tagline_public": "DEADHOOK // TAMPON WEBHOOK ASYNCHRONE & DLQ",
   "footer.landing": "Accueil",
   "footer.guide": "Guide",
   "footer.privacy": "Confidentialité",
   "footer.terms": "Conditions",
-
   "lang.switcher_aria": "Sélectionner la langue",
   "lang.menu_label": "Langue",
   "lang.current_suffix": "(actuelle)",
-
   "macros.provider.generic": "GÉNÉRIQUE",
   "macros.secret.masked": "•••••••••••••••• [MASQUÉ]",
   "macros.secret.reveal": "[AFFICHER]",
   "macros.secret.copy": "[COPIER]",
   "macros.secret.reveal_aria": "Afficher la valeur pour {key}",
   "macros.secret.copy_aria": "Copier la valeur pour {key}",
-  "macros.help_aria": "Aide\u00a0: {text}",
-
+  "macros.help_aria": "Aide : {text}",
   "status.pending": "En attente",
   "status.delivered": "Livré",
   "status.retrying": "Nouvelle tentative",
@@ -56,7 +49,6 @@
   "status.manually_resolved": "Résolu",
   "status.filtered": "Filtré",
   "status.duplicate_ignored": "Doublon ignoré",
-
   "units.days": {
     "one": "{count} jour",
     "other": "{count} jours"
@@ -68,5 +60,11 @@
   "units.months": {
     "one": "{count} mois",
     "other": "{count} mois"
-  }
+  },
+  "nav.tools": "Outils",
+  "nav.integrations": "Intégrations",
+  "footer.col_product": "Produit",
+  "footer.col_integrations": "Intégrations",
+  "footer.col_resources": "Open Source & Légal",
+  "footer.github": "GitHub"
 }

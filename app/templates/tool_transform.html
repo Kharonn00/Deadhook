@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+
+{% block title %}{{ t('tools.transform.meta_title') }}{% endblock %}
+{% block meta_description %}{{ t('tools.transform.meta_description') }}{% endblock %}
+{% block head_extra %}
+<script type="application/ld+json">
+{{ {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "@id": canonical_url ~ "#app",
+      "name": t('tools.transform.heading'),
+      "description": t('tools.transform.meta_description'),
+      "url": canonical_url,
+      "inLanguage": locale,
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Web",
+      "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+      "publisher": {"@id": base_url ~ "/#organization"}
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": app_name or "DeadHook", "item": base_url ~ locale_url('/')},
+        {"@type": "ListItem", "position": 2, "name": t('nav.tools'), "item": base_url ~ locale_url('/tools')},
+        {"@type": "ListItem", "position": 3, "name": t('tools.transform.heading'), "item": canonical_url}
+      ]
+    }
+  ]
+} | tojson }}
+</script>
+{% endblock %}
+
+{% block content %}
+<div class="w-full max-w-6xl mx-auto space-y-6">
+    <header class="border-b border-white/15 pb-5 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs uppercase tracking-[0.12em]">
+            <span class="text-violet-300">{{ t('tools.transform.kicker') }}</span>
+            <span class="dh-badge dh-badge--emerald">{{ t('tools.hub.privacy_badge') }}</span>
+        </div>
+        <h1 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('tools.transform.heading') }}</h1>
+        <p class="text-sm text-slate-300 dh-prose">{{ t('tools.transform.subtitle') }}</p>
+    </header>
+
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+        <div class="dh-hud-frame-body p-5 space-y-5">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-xs text-slate-400">{{ t('tools.transform.presets_label') }}</span>
+                <button type="button" data-tf-preset="stripe" class="dh-btn-primary dh-btn-micro dh-touch">Stripe Scrub</button>
+                <button type="button" data-tf-preset="shopify" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify Extract</button>
+                <button type="button" data-tf-preset="github" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub Slim</button>
+                <button type="button" data-tf-preset="pii" class="dh-btn-ghost dh-btn-micro dh-touch">PII Mask</button>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div>
+                    <label for="tf-input" class="dh-label">{{ t('tools.transform.input_label') }}</label>
+                    <textarea id="tf-input" rows="11" class="dh-input font-mono text-xs"></textarea>
+                </div>
+                <div>
+                    <label for="tf-rules" class="dh-label">{{ t('tools.transform.rules_label') }}</label>
+                    <textarea id="tf-rules" rows="11" class="dh-input font-mono text-xs"></textarea>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button" id="tf-run-btn" class="dh-btn-primary dh-touch text-xs">{{ t('tools.transform.run_btn') }}</button>
+                <span id="tf-status" class="dh-badge dh-badge--muted">READY</span>
+            </div>
+
+            <div class="dh-obsidian-card p-4 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.transform.output_label') }}</span>
+                    <button type="button" id="tf-copy-out" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
+                </div>
+                <pre id="tf-output" class="dh-code-well p-4 font-mono text-xs text-cyan-300 overflow-x-auto"></pre>
+            </div>
+        </div>
+    </section>
+
+    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 font-mono text-xs">
+        <div class="flex flex-wrap gap-3">
+            <a href="{{ locale_url('/tools/hmac-verifier') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.hmac.heading') }} →</a>
+            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.backoff.heading') }} →</a>
+        </div>
+        <a href="{{ locale_url('/register') }}?plan=pro" class="dh-btn-primary dh-touch text-xs">{{ t('tools.transform.cta_pro') }}</a>
+    </div>
+</div>
+{% endblock %}
+
+{% block page_scripts %}
+<script defer src="{{ static_url('js/page-tool-transform.js') }}"></script>
+{% endblock %}

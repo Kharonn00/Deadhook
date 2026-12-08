@@ -2,7 +2,7 @@
   "name": "deadhook-frontend",
   "private": true,
   "scripts": {
-    "build": "npm run build:css",
+    "build": "npm run build:css && node scripts/minify_css.mjs",
     "build:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --minify",
     "watch:css": "tailwindcss -c tailwind.config.js -i app/static/tailwind.src.css -o app/static/tailwind.css --watch"
   },

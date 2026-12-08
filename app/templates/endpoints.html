@@ -42,7 +42,7 @@
         <!-- Create New Endpoint Form -->
         <div class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <div class="dh-hud-frame-head flex-wrap">
-                <span class="dh-hud-frame-title">{{ t('endpoints.create.frame_title') }}</span>
+                <h2 class="dh-hud-frame-title">{{ t('endpoints.create.frame_title') }}</h2>
                 <span class="dh-hud-frame-status">{{ t('endpoints.create.allocated_status', count=format_number(endpoints|length), limit='∞' if user.plan == 'pro' else '3') }}</span>
             </div>
             <div class="dh-hud-frame-body">
@@ -326,7 +326,7 @@
         <!-- Existing Endpoints List -->
         <div class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden">
             <div class="dh-hud-frame-head flex-wrap">
-                <span class="dh-hud-frame-title">{{ t('endpoints.list.frame_title') }}</span>
+                <h2 class="dh-hud-frame-title">{{ t('endpoints.list.frame_title') }}</h2>
                 <span class="dh-hud-frame-status tabular-nums">{{ t('endpoints.list.total_status', count=format_number(endpoints|length)) }}</span>
             </div>
 
@@ -579,7 +579,7 @@
     <!-- Section 02: Developer API Keys -->
     <section id="api-keys" class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden scroll-mt-32">
         <div class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">{{ t('endpoints.keys.frame_title') }}</span>
+            <h2 class="dh-hud-frame-title">{{ t('endpoints.keys.frame_title') }}</h2>
             <button type="button" data-action="open-create-key" class="dh-btn-primary dh-btn-micro dh-touch">
                 {{ t('endpoints.keys.btn_generate') }}
             </button>
@@ -628,7 +628,7 @@
     <!-- Section 03: Retention Sweeper -->
     <section id="sec-retention" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
         <div class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">{{ t('endpoints.retention.frame_title') }}</span>
+            <h2 class="dh-hud-frame-title">{{ t('endpoints.retention.frame_title') }}</h2>
             <span class="dh-badge dh-badge--muted">{{ t('endpoints.retention.plan_badge', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}</span>
         </div>
         <div class="dh-hud-frame-body flex flex-col lg:flex-row lg:items-end justify-between gap-4 min-w-0">
@@ -664,7 +664,7 @@
     <!-- Section 04: Operator Security & 2FA -->
     <section id="sec-security" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
         <div class="dh-hud-frame-head flex-wrap">
-            <span class="dh-hud-frame-title">{{ t('endpoints.security.frame_title') }}</span>
+            <h2 class="dh-hud-frame-title">{{ t('endpoints.security.frame_title') }}</h2>
             <span id="twofa-status-badge" class="dh-badge {{ 'dh-badge--cyan' if user.is_totp_enabled else 'dh-badge--amber' }}">
                 {{ t('endpoints.security.badge_enabled') if user.is_totp_enabled else t('endpoints.security.badge_disabled') }}
             </span>
@@ -830,7 +830,7 @@
 <!-- Dialog for One-Time Outbound Signing Secret Reveal -->
 <dialog id="signing-secret-modal" closedby="closerequest" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="signing-secret-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.signing_secret_title') }}</span>
+        <h2 id="signing-secret-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.signing_secret_title') }}</h2>
         <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -853,7 +853,7 @@
 <!-- Dialog for Creating API Key -->
 <dialog id="key-modal" closedby="closerequest" aria-labelledby="key-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="key-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.api_key_title') }}</span>
+        <h2 id="key-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.api_key_title') }}</h2>
         <button type="button" data-action="close-create-key" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -901,7 +901,7 @@
    attempt logs. #}
 <dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="delete-ep-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.delete_ep_title') }}</span>
+        <h2 id="delete-ep-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.delete_ep_title') }}</h2>
         <button type="button" data-action="close-delete-ep" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -925,7 +925,7 @@
 <!-- Dialog for Permanent Account Deletion -->
 <dialog id="delete-account-modal" closedby="any" aria-labelledby="delete-account-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="delete-account-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.delete_account_title') }}</span>
+        <h2 id="delete-account-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.delete_account_title') }}</h2>
         <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -960,7 +960,7 @@
 <!-- Dialog for Adding Fan-Out Destination (with mTLS Validator) -->
 <dialog id="dest-modal" closedby="any" aria-labelledby="dest-modal-title" class="dh-dialog dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="dest-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.dest_title') }}</span>
+        <h2 id="dest-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.dest_title') }}</h2>
         <button type="button" data-action="close-add-dest" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -1036,7 +1036,7 @@
 <!-- Dialog for Payload Transformations -->
 <dialog id="transform-modal" closedby="any" aria-labelledby="transform-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="transform-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.transform_title') }}</span>
+        <h2 id="transform-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.transform_title') }}</h2>
         <button type="button" data-action="close-transform" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -1097,7 +1097,7 @@
 <!-- Dialog for Payload Schema Drift -->
 <dialog id="schema-modal" closedby="any" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
-        <span id="schema-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.schema_title_prefix') }} <span id="schema-modal-name">{{ t('endpoints.modals.schema_title_default') }}</span>]</span>
+        <h2 id="schema-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.schema_title_prefix') }} <span id="schema-modal-name">{{ t('endpoints.modals.schema_title_default') }}</span>]</h2>
         <button type="button" data-action="close-schema" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
@@ -1143,5 +1143,5 @@
 
 {% block page_scripts %}
 {# Page logic loads after i18n and core scripts at the end of base.html. #}
-<script src="{{ static_url('js/page-endpoints.js') }}"></script>
+<script defer src="{{ static_url('js/page-endpoints.js') }}"></script>
 {% endblock %}

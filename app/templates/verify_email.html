@@ -33,6 +33,6 @@
 {% block page_scripts %}
 {% if token %}
 {# Page logic loads after i18n and core scripts at the end of base.html. #}
-<script src="{{ static_url('js/page-verify-email.js') }}"></script>
+<script defer src="{{ static_url('js/page-verify-email.js') }}"></script>
 {% endif %}
 {% endblock %}

@@ -19,29 +19,25 @@
   "client_landing.sim.step4_delivered": "Entregado",
   "client_landing.sim.log_tag_200": "200 OK",
   "client_landing.sim.log_msg_replayed": "Bytes exactos intactos · Webhook de {provider} reenviado",
-
   "client_landing.stages.s0_tag": "[PASO 01 // ALMACENAR BYTES EXACTOS]",
   "client_landing.stages.s0_title": "Preserva la carga útil exacta byte a byte",
   "client_landing.stages.s0_desc": "DeadHook guarda el cuerpo sin procesar de la solicitud sin volver a serializar el JSON, por lo que las verificaciones de firma HMAC en tu servidor siempre coinciden.",
   "client_landing.stages.s0_badge": "202 ACCEPTED",
-
   "client_landing.stages.s1_tag": "[PASO 02 // GUARDIA DE HMAC Y TAMAÑO]",
   "client_landing.stages.s1_title": "Verifica las firmas HMAC del proveedor en el borde",
   "client_landing.stages.s1_desc": "Comprueba de inmediato las firmas de Stripe, Shopify, GitHub y Twilio, y rechaza cargas útiles malformadas o mayores de 1 MB antes de encolarlas.",
   "client_landing.stages.s1_badge": "HMAC VERIFICADO",
-
   "client_landing.stages.s2_tag": "[PASO 03 // CIFRAR EN REPOSO]",
   "client_landing.stages.s2_title": "Cifra cargas útiles y secretos con AES-256-GCM",
   "client_landing.stages.s2_desc": "Cifra cargas útiles sin procesar, encabezados y secretos de firma con AES-256-GCM antes de persistir en la base de datos para que los eventos sobrevivan a despliegues y caídas.",
   "client_landing.stages.s2_badge": "AES-256-GCM",
-
   "client_landing.stages.s3_tag": "[PASO 04 // REINTENTO EXPONENCIAL]",
   "client_landing.stages.s3_title": "Reintenta con retroceso exponencial y jitter completo",
   "client_landing.stages.s3_desc": "Cuando tu servidor de origen devuelve 5xx, 429 o agota el tiempo de espera, los workers en segundo plano reintentan con demoras crecientes y jitter para evitar avalanchas.",
   "client_landing.stages.s3_badge": "RETROCESO + JITTER",
-
   "client_landing.stages.s4_tag": "[PASO 05 // DLQ Y RECUPERACIÓN]",
   "client_landing.stages.s4_title": "Aísla fallos en la DLQ para reenviar con un clic",
   "client_landing.stages.s4_desc": "Los reintentos agotados y los errores 4xx pasan a la Cola de mensajes fallidos (DLQ). Inspecciona la respuesta, corrige el error y reenvía eventos individuales o en lote.",
-  "client_landing.stages.s4_badge": "DLQ LISTA"
+  "client_landing.stages.s4_badge": "DLQ LISTA",
+  "client_landing.sim.cta_after_replay": "Protege tus webhooks reales gratis →"
 }

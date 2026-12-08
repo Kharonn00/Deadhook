@@ -64,5 +64,7 @@
   "client_public.verify_email.submit_default": "Verificar correo electrónico",
   "client_public.core.verify_gate_resend": "Reenviar correo de verificación",
   "client_public.core.verify_gate_sending": "Correo de verificación enviado.",
-  "client_public.core.verify_gate_resend_failed": "No se pudo reenviar el correo de verificación."
+  "client_public.core.verify_gate_resend_failed": "No se pudo reenviar el correo de verificación.",
+  "client_public.guide.toc_show": "[mostrar]",
+  "client_public.guide.toc_hide": "[ocultar]"
 }

@@ -1,0 +1,14 @@
+{
+  "client_tools.hmac.valid": "VÁLIDA // FIRMA COINCIDE",
+  "client_tools.hmac.valid_expired": "HMAC VÁLIDO // TIMESTAMP >300s",
+  "client_tools.hmac.invalid": "INVÁLIDA // NO COINCIDE",
+  "client_tools.hmac.generated": "GENERADA // LISTA PARA ENVIAR",
+  "client_tools.hmac.missing_secret": "Introduce un secreto de firma para calcular el HMAC.",
+  "client_tools.hmac.missing_header": "Introduce una cabecera de firma para verificar.",
+  "client_tools.backoff.within_24h": "Dentro del límite de 24h",
+  "client_tools.backoff.exceeds_24h": "Supera 24h (pasa a DLQ)",
+  "client_tools.backoff.cb_trip": "Abre Circuit Breaker",
+  "client_tools.transform.ok": "Transformado ({count} reglas aplicadas)",
+  "client_tools.transform.err_json": "JSON inválido: {msg}",
+  "client_tools.transform.err_rules": "Las reglas deben ser un array JSON de objetos."
+}

@@ -3,6 +3,33 @@
 
 {% block title %}{{ t('legal.terms.meta_title', app_name=app_name or 'DeadHook') }}{% endblock %}
 {% block meta_description %}{{ t('legal.terms.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
+{% block head_extra %}
+<script type="application/ld+json">
+{{ {
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": canonical_url ~ "#webpage",
+      "url": canonical_url,
+      "name": t('legal.terms.meta_title', app_name=app_name or 'DeadHook'),
+      "description": t('legal.terms.meta_description', app_name=app_name or 'DeadHook'),
+      "inLanguage": locale,
+      "dateModified": legal_effective_date_iso,
+      "isPartOf": {"@id": base_url ~ "/#website"},
+      "publisher": {"@id": base_url ~ "/#organization"}
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": app_name or "DeadHook", "item": base_url ~ locale_url('/')},
+        {"@type": "ListItem", "position": 2, "name": t('legal.terms.heading'), "item": canonical_url}
+      ]
+    }
+  ]
+} | tojson }}
+</script>
+{% endblock %}
 
 {% block content %}
 <div class="w-full max-w-3xl mx-auto space-y-6">

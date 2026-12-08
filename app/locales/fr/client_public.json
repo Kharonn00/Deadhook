@@ -13,47 +13,39 @@
   "client_public.core.hide_password": "Masquer",
   "client_public.core.show_password_aria": "Afficher le mot de passe",
   "client_public.core.hide_password_aria": "Masquer le mot de passe",
-
   "client_public.confirm.default_title": "CONFIRMER L'ACTION",
-  "client_public.confirm.default_message": "Poursuivre cette opération\u00a0?",
+  "client_public.confirm.default_message": "Poursuivre cette opération ?",
   "client_public.confirm.default_confirm": "CONFIRMER",
   "client_public.confirm.default_cancel": "ANNULER",
   "client_public.confirm.tag_amber": "STASE // PORTAIL",
   "client_public.confirm.tag_crimson": "CRITIQUE // PORTAIL",
   "client_public.confirm.tag_cyan": "CONSOLE // PORTAIL",
   "client_public.confirm.tag_violet": "INGESTION // PORTAIL",
-
   "client_public.lang.switcher_aria": "Langue",
   "client_public.lang.switch_error": "Impossible de mettre à jour la préférence de langue.",
-
   "client_public.auth.verifying": "Vérification...",
   "client_public.auth.authenticated": "Authentifié",
   "client_public.auth.sending": "Envoi...",
   "client_public.auth.network_error": "Erreur réseau. Veuillez réessayer.",
-
   "client_public.login.submit_default": "Se connecter",
   "client_public.login.invalid_credentials": "E-mail ou mot de passe invalide.",
-
   "client_public.register.submit_default": "Créer un compte",
   "client_public.register.provisioning": "Provisionnement...",
   "client_public.register.account_ready": "Compte prêt",
   "client_public.register.failed": "L'inscription a échoué.",
-  "client_public.register.entropy_min": "Entropie\u00a0: saisissez au moins 8 caractères",
-  "client_public.register.entropy_hardened": "Entropie\u00a0: renforcée",
-  "client_public.register.entropy_nominal": "Entropie\u00a0: nominale",
-  "client_public.register.entropy_insufficient": "Entropie\u00a0: insuffisante",
-
+  "client_public.register.entropy_min": "Entropie : saisissez au moins 8 caractères",
+  "client_public.register.entropy_hardened": "Entropie : renforcée",
+  "client_public.register.entropy_nominal": "Entropie : nominale",
+  "client_public.register.entropy_insufficient": "Entropie : insuffisante",
   "client_public.forgot.submit_default": "Envoyer le lien",
   "client_public.forgot.link_sent": "Lien envoyé",
   "client_public.forgot.inbox_notice": "Consultez votre boîte de réception pour obtenir le lien de réinitialisation.",
   "client_public.forgot.send_failed": "Impossible d'envoyer le lien de réinitialisation.",
-
   "client_public.reset.submit_default": "Mettre à jour le mot de passe",
   "client_public.reset.passwords_mismatch": "Les mots de passe ne correspondent pas.",
   "client_public.reset.updating": "Mise à jour...",
   "client_public.reset.updated_success": "Mot de passe mis à jour avec succès.",
   "client_public.reset.reset_failed": "Impossible de réinitialiser le mot de passe.",
-
   "client_public.otp.pin_expired": "Délai du code PIN expiré. Rechargez la page pour demander un nouveau code.",
   "client_public.otp.inbox_notice": "Consultez votre boîte de réception pour le code PIN à 6 chiffres.",
   "client_public.otp.dispatch_failed": "Impossible d'envoyer le code PIN.",
@@ -61,18 +53,18 @@
   "client_public.otp.attempts_badge": "{remaining}/3 TENTATIVES",
   "client_public.otp.invalid_pin": "Code PIN invalide ou expiré.",
   "client_public.otp.verify_default": "Vérifier et se connecter",
-
   "client_public.two_factor.recovery_label": "Code PIN de récupération d'urgence",
   "client_public.two_factor.use_totp_btn": "Utiliser le TOTP à 6 chiffres",
   "client_public.two_factor.totp_label": "Code TOTP à 6 chiffres",
   "client_public.two_factor.use_recovery_btn": "Utiliser le PIN de récupération",
   "client_public.two_factor.invalid_code": "Code 2FA invalide.",
   "client_public.two_factor.verify_default": "Vérifier et continuer",
-
   "client_public.verify_email.verified_success": "Adresse e-mail vérifiée.",
   "client_public.verify_email.invalid_link": "Lien de vérification invalide ou expiré.",
   "client_public.verify_email.submit_default": "Vérifier l'adresse e-mail",
   "client_public.core.verify_gate_resend": "Renvoyer l'e-mail de vérification",
   "client_public.core.verify_gate_sending": "E-mail de vérification envoyé.",
-  "client_public.core.verify_gate_resend_failed": "Impossible de renvoyer l'e-mail de vérification."
+  "client_public.core.verify_gate_resend_failed": "Impossible de renvoyer l'e-mail de vérification.",
+  "client_public.guide.toc_show": "[afficher]",
+  "client_public.guide.toc_hide": "[masquer]"
 }

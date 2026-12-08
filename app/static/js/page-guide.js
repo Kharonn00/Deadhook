@@ -12,8 +12,8 @@
         const isHidden = list.classList.toggle('hidden');
         btn.setAttribute('aria-expanded', String(!isHidden));
         btn.textContent = isHidden
-            ? _guideT('client_app.guide.toc_show', null, '[show]')
-            : _guideT('client_app.guide.toc_hide', null, '[hide]');
+            ? _guideT('client_public.guide.toc_show', null, '[show]')
+            : _guideT('client_public.guide.toc_hide', null, '[hide]');
     }
 
     function filterProvider(provider) {

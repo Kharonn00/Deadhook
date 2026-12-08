@@ -19,29 +19,25 @@
   "client_landing.sim.step4_delivered": "Delivered",
   "client_landing.sim.log_tag_200": "200 OK",
   "client_landing.sim.log_msg_replayed": "Raw bytes intact · {provider} webhook replayed",
-
   "client_landing.stages.s0_tag": "[STEP 01 // BUFFER RAW BYTES]",
   "client_landing.stages.s0_title": "Preserves the exact byte-for-byte payload",
   "client_landing.stages.s0_desc": "DeadHook stores the raw request body without re-serializing JSON, so downstream HMAC signature checks on your server always match.",
   "client_landing.stages.s0_badge": "202 ACCEPTED",
-
   "client_landing.stages.s1_tag": "[STEP 02 // HMAC & SIZE GUARD]",
   "client_landing.stages.s1_title": "Verifies provider HMAC signatures at the edge",
   "client_landing.stages.s1_desc": "Checks Stripe, Shopify, GitHub, and Twilio signatures immediately, and rejects malformed or >1 MB payloads before queuing.",
   "client_landing.stages.s1_badge": "HMAC VERIFIED",
-
   "client_landing.stages.s2_tag": "[STEP 03 // ENCRYPT AT REST]",
   "client_landing.stages.s2_title": "Encrypts payloads and secrets with AES-256-GCM",
   "client_landing.stages.s2_desc": "Encrypts raw payloads, headers, and signing secrets with AES-256-GCM before database persistence so events survive deploys and outages.",
   "client_landing.stages.s2_badge": "AES-256-GCM",
-
   "client_landing.stages.s3_tag": "[STEP 04 // EXPONENTIAL RETRY]",
   "client_landing.stages.s3_title": "Retries with exponential backoff and full jitter",
   "client_landing.stages.s3_desc": "When your origin returns 5xx, 429, or times out, background workers retry with increasing delays and jitter to prevent thundering herds.",
   "client_landing.stages.s3_badge": "BACKOFF + JITTER",
-
   "client_landing.stages.s4_tag": "[STEP 05 // DLQ & RECOVERY]",
   "client_landing.stages.s4_title": "Isolates failures in the DLQ for one-click replay",
   "client_landing.stages.s4_desc": "Exhausted retries and 4xx errors move to the dead-letter queue (DLQ). Inspect the response, fix your bug, and replay single events or batches.",
-  "client_landing.stages.s4_badge": "DLQ READY"
+  "client_landing.stages.s4_badge": "DLQ READY",
+  "client_landing.sim.cta_after_replay": "Buffer your real webhooks free →"
 }

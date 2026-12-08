@@ -6,11 +6,12 @@
     {# It branches on the session user into an authenticated shell or a public shell. #}
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="view-transition" content="same-origin">
     <title>{% block title %}{{ t('meta.default_title') }}{% endblock %}</title>
     <meta name="description" content="{% block meta_description %}{{ t('meta.default_description') }}{% endblock %}">
     <meta name="robots" content="{% block robots %}index,follow{% endblock %}">
+    {% if canonical_url %}
     <link rel="canonical" href="{{ canonical_url }}">
+    {% endif %}
     {% if hreflang_alternates %}
     {% for alt_code, alt_href in hreflang_alternates %}
     <link rel="alternate" hreflang="{{ alt_code }}" href="{{ alt_href }}">
@@ -26,24 +27,29 @@
     {% endfor %}
     <meta property="og:title" content="{{ self.title() }}">
     <meta property="og:description" content="{{ self.meta_description() }}">
+    {% if canonical_url %}
     <meta property="og:url" content="{{ canonical_url }}">
+    {% endif %}
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{{ self.title() }}">
     <meta name="twitter:description" content="{{ self.meta_description() }}">
-    <meta property="og:image" content="{{ base_url }}/static/og-image.png">
+    <meta property="og:image" content="{{ base_url }}{{ static_url('og-image.png') }}">
+    <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="{{ t('meta.og_image_alt') }}">
-    <meta name="twitter:image" content="{{ base_url }}/static/og-image.png">
+    <meta name="twitter:image" content="{{ base_url }}{{ static_url('og-image.png') }}">
     <meta name="twitter:image:alt" content="{{ t('meta.og_image_alt') }}">
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-    <link rel="icon" href="/static/favicon-32.png" sizes="32x32" type="image/png">
-    <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+    <link rel="icon" href="{{ static_url('favicon.svg') }}" type="image/svg+xml">
+    <link rel="icon" href="{{ static_url('favicon-32.png') }}" sizes="32x32" type="image/png">
+    <link rel="icon" href="{{ static_url('favicon-48.png') }}" sizes="48x48" type="image/png">
+    <link rel="apple-touch-icon" href="{{ static_url('apple-touch-icon.png') }}">
+    <link rel="manifest" href="/site.webmanifest">
     <link rel="preload" href="/static/fonts/plus-jakarta-sans-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/fonts/jetbrains-mono-latin-var.woff2" as="font" type="font/woff2" crossorigin>
     {# static_url appends a version query. Browsers then fetch fresh assets after each deploy. #}
     <link rel="stylesheet" href="{{ static_url('tailwind.css') }}">
-    <link rel="stylesheet" href="{{ static_url('deadhook.css') }}">
+    <link rel="stylesheet" href="{{ static_url('deadhook.min.css') }}">
     {# Non-executable JSON config island exposes resolved locale metadata to client scripts. #}
     <script id="dh-i18n-config" type="application/json">{{ i18n_client_config | tojson }}</script>
     {% block head_extra %}{% endblock %}
@@ -230,6 +236,9 @@
             </a>
 
             <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-wrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
+                <a href="{{ locale_url('/tools') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.tools') }}</a>
+                <a href="{{ locale_url('/integrations') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.integrations') }}</a>
+                <a href="{{ locale_url('/guide') }}" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('footer.guide') }}</a>
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                 {% endif %}
@@ -250,8 +259,12 @@
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <span>{{ t('footer.tagline_public') }}</span>
             <div class="flex flex-wrap items-center justify-center gap-4">
+                <a href="{{ locale_url('/tools') }}" class="hover:text-cyan-300 transition">{{ t('nav.tools') }}</a>
+                <a href="{{ locale_url('/integrations') }}" class="hover:text-cyan-300 transition">{{ t('nav.integrations') }}</a>
+                <a href="{{ locale_url('/guide') }}" class="hover:text-cyan-300 transition">{{ t('footer.guide') }}</a>
                 <a href="{{ locale_url('/privacy') }}" class="hover:text-cyan-300 transition">{{ t('footer.privacy') }}</a>
                 <a href="{{ locale_url('/terms') }}" class="hover:text-cyan-300 transition">{{ t('footer.terms') }}</a>
+                <a href="https://github.com/Kharonn00/Deadhook" target="_blank" rel="noopener noreferrer" class="hover:text-cyan-300 transition">{{ t('footer.github') }} <span aria-hidden="true">↗</span></a>
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                 {% endif %}
@@ -263,12 +276,12 @@
 
     <div id="toast" role="status" aria-live="polite" class="dh-hud-toast translate-y-20 opacity-0 pointer-events-none"></div>
 
-    {{ i18n_scripts() }}
+    {{ i18n_scripts(public_only=not user) }}
     {% if user and not user.email_verified and email_configured %}
-    <script src="{{ static_url('js/app-hud-shared.js') }}"></script>
+    <script defer src="{{ static_url('js/app-hud-shared.js') }}"></script>
     {% endif %}
     {% if user %}
-    <script src="{{ static_url('js/app-dashboard.js') }}"></script>
+    <script defer src="{{ static_url('js/app-dashboard.js') }}"></script>
     {% endif %}
     {% block page_scripts %}{% endblock %}
 </body>
