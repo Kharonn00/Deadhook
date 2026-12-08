@@ -4,6 +4,8 @@
 
     const MAX_PATH_DEPTH = 12;
     const MAX_PATH_INDEX = 100;
+    const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+    const JSON_TOKEN_RE = /"(?:\\.|[^\\"])*":?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
     const PRESETS = {
         stripe: {
@@ -84,6 +86,7 @@
                 if (idx > MAX_PATH_INDEX) throw new Error(`Index ${idx} exceeds max ${MAX_PATH_INDEX}`);
                 parts.push(idx);
             } else {
+                if (FORBIDDEN_KEYS.has(tok)) throw new Error(`Forbidden key "${tok}" in path`);
                 parts.push(tok);
             }
             if (parts.length > MAX_PATH_DEPTH) throw new Error(`Path depth exceeds ${MAX_PATH_DEPTH}`);
@@ -158,6 +161,37 @@
         return false;
     }
 
+    function renderHighlightedJson(el, jsonText) {
+        const text = String(jsonText);
+        const frag = document.createDocumentFragment();
+        let lastIndex = 0;
+        JSON_TOKEN_RE.lastIndex = 0;
+        let match;
+        while ((match = JSON_TOKEN_RE.exec(text)) !== null) {
+            if (match.index > lastIndex) {
+                frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+            }
+            const token = match[0];
+            let cls = 'dh-json-number';
+            if (token.startsWith('"')) {
+                cls = token.endsWith(':') ? 'dh-json-key' : 'dh-json-string';
+            } else if (token === 'true' || token === 'false') {
+                cls = 'dh-json-bool';
+            } else if (token === 'null') {
+                cls = 'dh-json-null';
+            }
+            const span = document.createElement('span');
+            span.className = cls;
+            span.textContent = token;
+            frag.appendChild(span);
+            lastIndex = match.index + token.length;
+        }
+        if (lastIndex < text.length) {
+            frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+        }
+        el.replaceChildren(frag);
+    }
+
     function applyRules() {
         try {
             let data = JSON.parse(inputEl.value);
@@ -195,7 +229,7 @@
                 }
             }
             const formatted = JSON.stringify(data, null, 2);
-            outputEl.innerHTML = window.DeadHookHud?.highlightJson ? window.DeadHookHud.highlightJson(formatted) : formatted;
+            renderHighlightedJson(outputEl, formatted);
             statusEl.className = 'dh-badge dh-badge--emerald';
             statusEl.textContent = t('client_tools.transform.ok', { count: rules.length }, `Transformed (${rules.length} rules applied)`);
         } catch (err) {

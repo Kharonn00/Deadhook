@@ -199,6 +199,11 @@ def test_hmac_tool_algorithms_match_backend():
 
 def test_transform_playground_backend_rules_sanity():
     """Verify the transform presets used in page-tool-transform.js execute cleanly in backend."""
+    js_src = (REPO_ROOT / "app/static/js/page-tool-transform.js").read_text(encoding="utf-8")
+    assert "innerHTML" not in js_src
+    assert "outerHTML" not in js_src
+    assert "insertAdjacentHTML" not in js_src
+
     payload = json.dumps({"id": "evt_1", "data": {"object": {"id": "ch_1", "email": "alex@example.com"}}}).encode()
     rules = [
         {"action": "extract_root", "path": "data.object"},
