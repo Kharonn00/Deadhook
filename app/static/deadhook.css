@@ -464,7 +464,9 @@ img, video {
   color: var(--dh-text-secondary);
 }
 
-:where(.dh-input, .dh-select) {
+/* Match Tailwind Preflight's (0, 0, 1) element reset so padding/font defaults
+   take effect after tailwind.css, while staying below (0, 1, 0) utilities. */
+:is(input, select, textarea):where(.dh-input, .dh-select) {
   display: block;
   inline-size: 100%;
   max-inline-size: 100%;
@@ -482,7 +484,7 @@ img, video {
 }
 
 @media (max-width: 639.98px), (pointer: coarse) {
-  :where(.dh-input, .dh-select) {
+  :is(input, select, textarea):where(.dh-input, .dh-select) {
     font-size: 1rem;
   }
 }
