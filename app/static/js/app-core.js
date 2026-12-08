@@ -612,12 +612,12 @@ function escapeHtml(str) {
         dialog.setAttribute('closedby', 'any');
         dialog.setAttribute('aria-labelledby', 'dh-drawer-title');
         dialog.innerHTML = `
-            <div class="dh-hud-frame-head shrink-0">
-                <div class="min-w-0 flex items-center gap-2">
+            <div class="dh-hud-frame-head dh-hud-frame-head--nowrap shrink-0">
+                <div class="min-w-0 flex-1 flex items-center gap-2">
                     <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
                     <h2 id="dh-drawer-title" class="dh-hud-frame-title truncate">${escapeHtml(_coreT('client_app.drawer.title_default', null, 'EVENT INSPECTOR'))}</h2>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-1.5 shrink-0">
                     <a id="dh-drawer-full-link" href="#" class="dh-btn-ghost dh-btn-micro dh-touch">${escapeHtml(_coreT('client_app.drawer.full_view_link', null, 'Full View ↗'))}</a>
                     <button type="button" id="dh-drawer-close" class="dh-btn-ghost dh-btn-micro dh-touch" aria-label="${escapeHtml(_coreT('client_app.drawer.close_aria', null, 'Close inspector'))}">${escapeHtml(_coreT('client_app.drawer.close_btn', null, 'Close'))}</button>
                 </div>
@@ -696,8 +696,8 @@ function escapeHtml(str) {
                                     : `<code class="dh-kv-value" data-copy-value="${escapeHtml(v)}">${escapeHtml(v)}</code>`
                                 }
                                 <div class="dh-kv-actions">
-                                    ${sensitive ? `<button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-toggle aria-pressed="false" aria-label="${escapeHtml(_coreT('client_app.drawer.reveal_aria', { key: k }, `Reveal ${k}`))}">${escapeHtml(btnRevealLabel)}</button>` : ''}
-                                    <button type="button" class="dh-btn-ghost dh-btn-micro" data-secret-copy aria-label="${escapeHtml(_coreT('client_app.drawer.copy_aria', { key: k }, `Copy ${k}`))}">${escapeHtml(btnCopyLabel)}</button>
+                                    ${sensitive ? `<button type="button" class="dh-btn-ghost dh-btn-micro dh-touch" data-secret-toggle aria-pressed="false" aria-label="${escapeHtml(_coreT('client_app.drawer.reveal_aria', { key: k }, `Reveal ${k}`))}">${escapeHtml(btnRevealLabel)}</button>` : ''}
+                                    <button type="button" class="dh-btn-ghost dh-btn-micro dh-touch" data-secret-copy aria-label="${escapeHtml(_coreT('client_app.drawer.copy_aria', { key: k }, `Copy ${k}`))}">${escapeHtml(btnCopyLabel)}</button>
                                 </div>
                             </div>
                         </td>
@@ -745,8 +745,8 @@ function escapeHtml(str) {
                     <div class="dh-code-viewer-head">
                         <span>${escapeHtml(_coreT('client_app.drawer.raw_payload_heading', null, 'RAW PAYLOAD'))}</span>
                         <div class="flex items-center gap-1.5">
-                            <button type="button" id="dh-drawer-wrap-btn" class="dh-btn-ghost dh-btn-micro" aria-pressed="true">${escapeHtml(_coreT('client_app.drawer.btn_wrap_on', null, '[WRAP: ON]'))}</button>
-                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro" ${payloadTruncated ? 'data-copy-truncated="true"' : ''}>${escapeHtml(btnCopyLabel)}</button>
+                            <button type="button" id="dh-drawer-wrap-btn" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="true">${escapeHtml(_coreT('client_app.drawer.btn_wrap_on', null, '[WRAP: ON]'))}</button>
+                            <button type="button" id="dh-drawer-copy-payload" class="dh-btn-ghost dh-btn-micro dh-touch" ${payloadTruncated ? 'data-copy-truncated="true"' : ''}>${escapeHtml(btnCopyLabel)}</button>
                         </div>
                     </div>
                     ${payloadTruncated ? `<div class="dh-badge dh-badge--muted dh-alert-banner w-full py-1.5 font-mono text-xs">${escapeHtml(_coreT('client_app.drawer.truncated_notice', null, 'PAYLOAD TRUNCATED — OPEN THE EVENT PAGE FOR THE FULL PAYLOAD'))}</div>` : ''}

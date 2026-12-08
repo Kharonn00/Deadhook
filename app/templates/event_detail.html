@@ -54,7 +54,7 @@
         <div class="dh-hud-frame-body flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
             <div class="space-y-2.5 min-w-0">
                 <div class="flex items-center gap-2.5 flex-wrap">
-                    <h1 class="text-lg sm:text-xl font-bold font-mono text-white break-all">{{ event.id }}</h1>
+                    <h1 class="text-xl sm:text-2xl font-bold font-mono text-white break-all">{{ event.id }}</h1>
                     {% if event.status.value == 'delivered' %}
                         {{ telemetry_badge(t('event_detail.overview.badge_delivered'), 'cyan') }}
                     {% elif event.status.value == 'retrying' %}
@@ -127,7 +127,7 @@
             <span class="dh-hud-frame-status">{{ tn('event_detail.fanout.targets_count', event.child_events | length, count=format_number(event.child_events | length)) }}</span>
         </header>
         <div class="dh-hud-frame-body">
-            <div class="dh-fanout-rail grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            <div class="dh-fanout-rail dh-auto-grid">
                 {% for child in event.child_events %}
                 <a href="/events/{{ child.id }}" class="dh-fanout-node dh-obsidian-card p-3.5 block space-y-1.5" style="--dh-card-accent: {{ 'var(--dh-cyan)' if child.status.value == 'delivered' else ('var(--dh-crimson)' if child.status.value == 'dead_letter' else 'var(--dh-amber)') }};">
                     <div class="flex items-center justify-between gap-2">
@@ -184,7 +184,7 @@
                 </div>
                 <span id="payload-diff-note" class="text-slate-400"></span>
             </div>
-            <div id="payload-viewer-region" tabindex="0" role="region" aria-label="{{ t('event_detail.payload.viewer_aria') }}" class="dh-code-well">
+            <div id="payload-viewer-region" tabindex="0" role="region" aria-label="{{ t('event_detail.payload.viewer_aria') }}" class="dh-code-well--scroll">
                 <table id="payload-code-table" class="dh-code-table">
                     <tbody id="payload-lines-tbody"></tbody>
                 </table>
@@ -204,7 +204,7 @@
             </button>
         </header>
         <div class="p-0">
-            <div id="headers-kv-table" tabindex="0" role="region" aria-label="{{ t('event_detail.headers.table_aria') }}" class="dh-code-well overflow-x-auto max-h-96">
+            <div id="headers-kv-table" tabindex="0" role="region" aria-label="{{ t('event_detail.headers.table_aria') }}" class="dh-code-well--scroll max-h-96">
                 <table class="dh-kv-table w-full text-left font-mono text-xs">
                     <tbody>
                         {# Header masking:

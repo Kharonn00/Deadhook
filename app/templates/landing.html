@@ -65,28 +65,28 @@
     <!-- Top Navigation -->
     <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
             style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-        <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-4">
-            <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
+        <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-1.5 sm:gap-4">
+            <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
                 <span class="dh-brand-mark" aria-hidden="true">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
                         <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
                     </svg>
                 </span>
-                <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
+                <span class="font-mono text-xs sm:text-sm font-bold tracking-[0.1em] sm:tracking-[0.14em] text-white">DEADHOOK</span>
             </a>
 
-            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-wrap justify-end gap-1.5 sm:gap-4 font-mono text-xs">
-                <a href="#pipeline" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.how_it_works') }}</a>
-                <a href="#features" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.features') }}</a>
-                <a href="#pricing" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.pricing') }}</a>
+            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-nowrap sm:flex-wrap justify-end gap-1.5 sm:gap-4 font-mono text-xs">
+                <a href="#pipeline" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.how_it_works') }}</a>
+                <a href="#features" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.features') }}</a>
+                <a href="#pricing" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.pricing') }}</a>
                 {# docs_enabled hides the /docs link when OpenAPI docs are off. #}
                 {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
+                <a href="/docs" target="_blank" rel="noopener" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
                 {{ language_switcher(panel_align='right') }}
-                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition">{{ t('landing.nav.log_in') }}</a>
-                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs sm:text-xs">
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition">{{ t('landing.nav.log_in') }}</a>
+                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs leading-tight max-w-[9.5rem] sm:max-w-none">
                     {{ t('landing.nav.start_free') }}
                 </a>
             </nav>
@@ -95,7 +95,7 @@
 
     <main id="main" tabindex="-1" class="relative z-10 flex-1 focus:outline-none">
         <!-- Hero & Interactive Live Webhook Simulator -->
-        <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-16 lg:pt-16 lg:pb-24">
+        <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12 lg:pt-12 lg:pb-16">
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
                 <!-- Left: Value Proposition -->
                 <div class="lg:col-span-5 space-y-6">
@@ -211,7 +211,7 @@
                             <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-xs space-y-1 bg-[#090A0F]/60">
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400" id="sim-sig-key">Stripe-Signature</span>
-                                    <span class="text-slate-300 break-all" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• {{ t('landing.sim.hidden_tag') }}</span>
+                                    <span class="text-slate-300 break-words" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• <span class="whitespace-nowrap">{{ t('landing.sim.hidden_tag') }}</span></span>
                                 </div>
                                 <div class="flex flex-wrap justify-between gap-2">
                                     <span class="text-slate-400">X-DeadHook-Event-ID</span>
@@ -238,7 +238,7 @@
         </section>
 
         <!-- How It Works Section -->
-        <section id="pipeline" class="border-y border-white/[0.08] bg-[#0D1017]/60 py-14 sm:py-20">
+        <section id="pipeline" class="border-y border-white/[0.08] bg-[#0D1017]/60 py-12 sm:py-16">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="max-w-2xl space-y-2">
                     <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.pipeline.kicker') }}</div>
@@ -271,7 +271,7 @@
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step4_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step4_sub') }}</div>
                     </button>
-                    <button type="button" id="pipe-tab-4" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="4" style="--dh-delay: 240ms;" class="dh-card dh-reveal p-4 text-left">
+                    <button type="button" id="pipe-tab-4" role="tab" aria-selected="false" tabindex="-1" data-pipe-stage="4" style="--dh-delay: 240ms;" class="dh-card dh-reveal p-4 text-left sm:col-span-2 lg:col-span-1">
                         <div class="font-mono text-xs text-slate-400">{{ t('landing.pipeline.step5_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step5_title') }}</div>
                         <div class="text-xs text-slate-400 mt-1">{{ t('landing.pipeline.step5_sub') }}</div>
@@ -282,7 +282,7 @@
                     <div class="space-y-1.5">
                         <div id="pipe-detail-tag" class="font-mono text-xs text-cyan-300">{{ t('landing.pipeline.detail_tag') }}</div>
                         <h3 id="pipe-detail-title" class="text-lg font-bold text-white">{{ t('landing.pipeline.detail_title') }}</h3>
-                        <p id="pipe-detail-desc" class="text-sm text-slate-300 max-w-3xl">{{ t('landing.pipeline.detail_desc') }}</p>
+                        <p id="pipe-detail-desc" class="text-sm text-slate-300 dh-prose">{{ t('landing.pipeline.detail_desc') }}</p>
                     </div>
                     <span id="pipe-detail-badge" class="dh-badge dh-badge--cyan shrink-0">{{ t('landing.pipeline.detail_badge') }}</span>
                 </div>
@@ -290,7 +290,7 @@
         </section>
 
         <!-- Bento Feature & Trust Grid -->
-        <section id="features" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 sm:py-20 space-y-8">
+        <section id="features" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
             <div class="max-w-2xl space-y-2">
                 <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.features.kicker') }}</div>
                 <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.features.heading') }}</h2>
@@ -336,7 +336,7 @@
         </section>
 
         <!-- Transparent Pricing -->
-        <section id="pricing" class="border-t border-white/[0.08] bg-[#0D1017]/60 py-14 sm:py-20">
+        <section id="pricing" class="border-t border-white/[0.08] bg-[#0D1017]/60 py-12 sm:py-16">
             <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="text-center space-y-2">
                     <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.pricing.kicker') }}</div>
@@ -344,7 +344,7 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="dh-card dh-reveal p-6 sm:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
+                    <div class="dh-card dh-reveal p-5 lg:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
                         <div class="space-y-3">
                             <span class="dh-badge dh-badge--muted">{{ t('landing.pricing.free_badge') }}</span>
                             <div class="flex items-baseline gap-1">
@@ -352,7 +352,7 @@
                                 <span class="font-mono text-xs text-slate-400">{{ t('landing.pricing.per_month') }}</span>
                             </div>
                             <p class="text-sm text-slate-300">{{ t('landing.pricing.free_desc') }}</p>
-                            <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
+                            <ul class="space-y-2 pt-2 text-slate-300 font-mono text-xs">
                                 <li>• {{ t('landing.pricing.free_bullet_quota', quota=format_number(free_daily_quota | default(1000)), delivered_hours=(free_delivered_days | default(1)) * 24, dlq_days=free_dlq_days | default(7)) }}</li>
                                 <li>• {{ t('landing.pricing.free_bullet_limits') }}</li>
                                 <li>• {{ t('landing.pricing.free_bullet_security') }}</li>
@@ -361,7 +361,7 @@
                         <a href="{{ locale_url('/register') }}" class="dh-btn-ghost dh-touch w-full">{{ t('landing.pricing.free_cta') }}</a>
                     </div>
 
-                    <div class="dh-card dh-reveal p-6 sm:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
+                    <div class="dh-card dh-reveal p-5 lg:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
                         <div class="space-y-3">
                             <span class="dh-badge dh-badge--cyan">{{ t('landing.pricing.pro_badge') }}</span>
                             <div class="flex items-baseline gap-1">
@@ -369,7 +369,7 @@
                                 <span class="font-mono text-xs text-slate-400">{{ t('landing.pricing.per_month') }}</span>
                             </div>
                             <p class="text-sm text-slate-300">{{ t('landing.pricing.pro_desc') }}</p>
-                            <ul class="space-y-2 pt-2 text-sm text-slate-300 font-mono text-xs">
+                            <ul class="space-y-2 pt-2 text-slate-300 font-mono text-xs">
                                 <li>• {{ t('landing.pricing.pro_bullet_quota', quota=format_number(pro_daily_quota | default(50000)), delivered_days=pro_delivered_days | default(14), dlq_days=pro_dlq_days | default(90)) }}</li>
                                 <li>• {{ t('landing.pricing.pro_bullet_limits') }}</li>
                                 <li>• {{ t('landing.pricing.pro_bullet_security') }}</li>
@@ -394,8 +394,10 @@
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
                 {% if locale_switch_urls %}
-                <span class="text-slate-600" aria-hidden="true">|</span>
-                {{ language_switcher(panel_dir='up', panel_align='right') }}
+                <span class="inline-flex items-center gap-3">
+                    <span class="text-slate-600" aria-hidden="true">|</span>
+                    {{ language_switcher(panel_dir='up', panel_align='right') }}
+                </span>
                 {% endif %}
             </div>
         </div>

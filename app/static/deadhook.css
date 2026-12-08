@@ -62,12 +62,6 @@
   --dh-z-skip: 100;
 }
 
-@media (pointer: coarse) {
-  :root {
-    --dh-target-size: 44px;
-  }
-}
-
 /* Base Document & Form-Factor Adaptation */
 html {
   color-scheme: dark;
@@ -118,7 +112,8 @@ p, li {
 .dh-hud-frame h3,
 .dh-hud-frame p,
 .dh-help-tip {
-  hyphens: auto;
+  hyphens: manual;
+  overflow-wrap: break-word;
 }
 
 code,
@@ -139,6 +134,28 @@ img, video {
 /* Code wells use the deepest surface token; see --dh-abyss in :root. */
 .dh-code-well {
   background: var(--dh-abyss);
+}
+
+.dh-inline-code {
+  background: var(--dh-abyss);
+  border: 1px solid var(--dh-hairline);
+  border-radius: 4px;
+  padding: 0.1rem 0.35rem;
+}
+
+.dh-prose {
+  max-inline-size: 56ch;
+}
+
+.dh-prose-scope p,
+.dh-prose-scope li {
+  max-inline-size: 56ch;
+}
+
+.dh-auto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0.75rem;
 }
 
 /* Accessible Skip Link */
@@ -192,11 +209,6 @@ img, video {
   min-block-size: var(--dh-target-size);
 }
 
-.dh-touch {
-  min-block-size: 44px;
-  min-inline-size: 44px;
-}
-
 /* Core Surface Primitives */
 .dh-card,
 .dh-obsidian-card,
@@ -230,6 +242,10 @@ img, video {
   border-top-right-radius: inherit;
 }
 
+.dh-hud-frame-head--nowrap {
+  flex-wrap: nowrap;
+}
+
 .dh-hud-frame-title {
   font-family: var(--dh-font-mono);
   font-size: 0.75rem;
@@ -246,8 +262,17 @@ img, video {
   color: var(--dh-cyan);
 }
 
-.dh-hud-frame-body {
+:where(.dh-hud-frame-body) {
   padding: 1rem 1.25rem;
+}
+
+.dh-toc-body:has(> #toc-list.hidden) {
+  display: none;
+}
+@media (min-width: 1024px) {
+  .dh-toc-body:has(> #toc-list.hidden) {
+    display: block;
+  }
 }
 
 /* Brand & Live Indicators */
@@ -418,20 +443,13 @@ img, video {
   font-size: 0.75rem;
 }
 
+.dh-touch {
+  min-block-size: var(--dh-target-size);
+}
+
 :is(.dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson):disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-@media (pointer: coarse) {
-  .dh-btn-primary,
-  .dh-btn-ghost,
-  .dh-btn-amber,
-  .dh-btn-danger,
-  .dh-btn-crimson,
-  .dh-btn-micro {
-    min-block-size: 44px;
-  }
 }
 
 /* Forms & Accessible Validation (:user-invalid only) */
@@ -446,8 +464,7 @@ img, video {
   color: var(--dh-text-secondary);
 }
 
-.dh-input,
-.dh-select {
+:where(.dh-input, .dh-select) {
   display: block;
   inline-size: 100%;
   max-inline-size: 100%;
@@ -460,8 +477,14 @@ img, video {
   border: 1px solid var(--dh-control-border);
   border-radius: var(--dh-radius-sm);
   font-family: var(--dh-font-display);
-  font-size: max(1rem, 0.875rem);
+  font-size: 0.875rem;
   transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+@media (max-width: 639.98px), (pointer: coarse) {
+  :where(.dh-input, .dh-select) {
+    font-size: 1rem;
+  }
 }
 
 .dh-select {
@@ -646,7 +669,7 @@ img, video {
   background: rgba(255, 255, 255, 0.03);
 }
 
-@container (width < 640px) {
+@container (width < 880px) {
   .dh-table--responsive,
   .dh-table--responsive thead,
   .dh-table--responsive tbody,
@@ -887,14 +910,6 @@ dialog.dh-cmd-palette {
   border-radius: inherit;
   text-decoration: none;
   color: inherit;
-}
-
-@media (pointer: coarse) {
-  .dh-help-btn > a::after {
-    content: "";
-    position: absolute;
-    inset: -10px;
-  }
 }
 
 .dh-help-tip {
@@ -1145,21 +1160,30 @@ dialog.dh-cmd-palette {
 
 .dh-subnav {
   position: sticky;
-  top: calc(3.5rem + env(safe-area-inset-top, 0px));
+  top: calc(3.5rem + 1px + env(safe-area-inset-top, 0px));
   z-index: var(--dh-z-sticky);
   display: flex;
-  flex-wrap: wrap;
-  overflow-x: visible;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   gap: 0.5rem;
-  padding: 0.5rem;
+  padding: 0.375rem 0.5rem;
   background: rgba(13, 16, 23, 0.97);
   border: 1px solid var(--dh-hairline);
   border-radius: var(--dh-radius-md);
 }
 
+.dh-subnav::-webkit-scrollbar {
+  display: none;
+}
+
 @media (min-width: 1024px) {
   .dh-subnav {
     top: 0.75rem;
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding: 0.5rem;
   }
 }
 
@@ -1184,12 +1208,6 @@ dialog.dh-cmd-palette {
   color: var(--dh-cyan);
   border-color: rgba(34, 211, 238, 0.35);
   background: rgba(34, 211, 238, 0.08);
-}
-
-@media (pointer: coarse) {
-  .dh-subnav-link {
-    min-block-size: 44px;
-  }
 }
 
 .dh-collapse {
@@ -1250,12 +1268,6 @@ dialog.dh-cmd-palette {
   font-size: 0.75rem;
 }
 
-@media (pointer: coarse) {
-  .dh-input--compact {
-    min-block-size: 44px;
-  }
-}
-
 .dh-anchor {
   display: inline-flex;
   align-items: center;
@@ -1302,18 +1314,12 @@ dialog.dh-cmd-palette {
   cursor: not-allowed;
 }
 
-@media (pointer: coarse) {
-  .dh-mode-tab {
-    min-block-size: 44px;
-  }
-}
-
-.dh-code-well {
-  overflow-x: auto;
+.dh-code-well--scroll {
+  overflow: auto;
   max-height: 28rem;
   border: 1px solid var(--dh-hairline);
   border-radius: var(--dh-radius-sm);
-  background: #05070B;
+  background: var(--dh-abyss);
 }
 
 .dh-code-table {
@@ -1606,8 +1612,8 @@ dialog.dh-cmd-palette {
   }
 
   .dh-reveal {
-    opacity: 0;
-    transform: translateY(12px);
+    opacity: 0.92;
+    transform: translateY(10px);
     transition:
       opacity 260ms cubic-bezier(0.22, 1, 0.36, 1) var(--dh-delay, 0ms),
       transform 260ms cubic-bezier(0.22, 1, 0.36, 1) var(--dh-delay, 0ms);
@@ -1621,8 +1627,8 @@ dialog.dh-cmd-palette {
   @supports ((animation-timeline: view()) and (animation-range: entry)) {
     @keyframes dhTelemetryEnter {
       from {
-        opacity: 0;
-        transform: translateY(14px);
+        opacity: 0.92;
+        transform: translateY(10px);
       }
       to {
         opacity: 1;
@@ -1843,8 +1849,58 @@ dialog.dh-cmd-palette {
   font-weight: 600;
 }
 
-@media (pointer: coarse) {
-  .dh-lang-item {
+@media (max-width: 767.98px), (pointer: coarse) {
+  :root {
+    --dh-target-size: 44px;
+  }
+  .dh-touch,
+  .dh-btn-primary,
+  .dh-btn-ghost,
+  .dh-btn-amber,
+  .dh-btn-danger,
+  .dh-btn-crimson,
+  .dh-btn-micro,
+  .dh-subnav-link,
+  .dh-mode-tab,
+  .dh-cmd-item,
+  .dh-lang-item,
+  .dh-input--compact,
+  #dh-cmd-input {
+    min-block-size: 44px;
+  }
+  .dh-touch {
+    min-inline-size: 44px;
+  }
+  #toc-list a,
+  footer a,
+  #auth-frame a:not(.dh-btn-primary):not(.dh-btn-ghost) {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 44px;
+  }
+  footer a {
+    min-inline-size: 44px;
+    justify-content: center;
+  }
+  #toc-list a {
+    display: flex;
+  }
+  .dh-help-btn > a,
+  .dh-anchor {
+    position: relative;
+  }
+  .dh-help-btn > a::after,
+  .dh-anchor::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}
+
+@media (max-width: 1023.98px), (pointer: coarse) {
+  #toc-list a {
+    display: flex;
+    align-items: center;
     min-block-size: 44px;
   }
 }

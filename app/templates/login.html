@@ -5,7 +5,7 @@
 {% block title %}{{ t('auth.login.title', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
-<div class="max-w-5xl mx-auto py-4 sm:py-10">
+<div class="w-full max-w-md lg:max-w-5xl mx-auto my-auto">
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
         <!-- Auth Card -->
         <section id="auth-frame" class="lg:col-span-6 dh-card p-6 sm:p-8 flex flex-col justify-center space-y-6">
@@ -121,12 +121,12 @@
 
         <!-- Desktop Telemetry Preview -->
         <aside class="hidden lg:flex lg:col-span-6 dh-card flex-col justify-between overflow-hidden">
-            <div class="dh-hud-frame-head">
-                <div class="flex items-center gap-2">
+            <div class="dh-hud-frame-head dh-hud-frame-head--nowrap gap-2">
+                <div class="flex items-center gap-2 min-w-0">
                     <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
-                    <span class="dh-hud-frame-title">{{ t('auth.login.aside_head_title') }}</span>
+                    <span class="dh-hud-frame-title truncate">{{ t('auth.login.aside_head_title') }}</span>
                 </div>
-                <span class="dh-badge dh-badge--emerald">{{ t('auth.login.aside_status_badge') }}</span>
+                <span class="dh-badge dh-badge--emerald shrink-0">{{ t('auth.login.aside_status_badge') }}</span>
             </div>
 
             <div class="p-6 space-y-5 flex-1 flex flex-col justify-center">

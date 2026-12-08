@@ -35,8 +35,8 @@
     <!-- 4-Card KPI Strip -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-violet);">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-violet);">
+            <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-violet-300">{{ t('dashboard.kpi.ingested_label') }}</span>
                 <span class="dh-badge dh-badge--violet">{{ t('dashboard.kpi.ingested_badge') }}</span>
             </div>
@@ -45,8 +45,8 @@
         </button>
 
         <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-emerald);">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-emerald);">
+            <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-300">{{ t('dashboard.kpi.delivered_label') }}</span>
                 <span class="dh-badge dh-badge--emerald">{{ t('dashboard.kpi.delivered_badge') }}</span>
             </div>
@@ -55,8 +55,8 @@
         </button>
 
         <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-amber);">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-amber);">
+            <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">{{ t('dashboard.kpi.retrying_label') }}</span>
                 <span class="dh-badge dh-badge--amber">{{ t('dashboard.kpi.retrying_badge') }}</span>
             </div>
@@ -65,8 +65,8 @@
         </button>
 
         <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer" style="--kpi: var(--dh-crimson);">
-            <div class="flex flex-wrap items-center justify-between gap-2">
+                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-crimson);">
+            <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-rose-300">{{ t('dashboard.kpi.dlq_label') }}</span>
                 <span class="dh-badge dh-badge--crimson">{{ t('dashboard.kpi.dlq_badge') }}</span>
             </div>
@@ -175,10 +175,12 @@
                         {{ evt.endpoint.name if evt.endpoint else evt.endpoint_id }}
                     </td>
                     <td data-label="{{ t('dashboard.table.col_attempts') }}" class="font-mono text-xs text-slate-300 tabular-nums">
-                        {{ format_number(evt.attempts_count) }}
-                        {% if evt.last_status_code %}
-                        <span class="text-slate-400">({{ evt.last_status_code }})</span>
-                        {% endif %}
+                        <span class="inline-flex items-center gap-1">
+                            {{ format_number(evt.attempts_count) }}
+                            {% if evt.last_status_code %}
+                            <span class="text-slate-400">({{ evt.last_status_code }})</span>
+                            {% endif %}
+                        </span>
                     </td>
                     <td data-label="{{ t('dashboard.table.col_ingested') }}" class="font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap">
                         <time datetime="{{ evt.created_at.isoformat() }}" data-dh-time data-dh-time-mode="datetime">{{ evt.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</time>
