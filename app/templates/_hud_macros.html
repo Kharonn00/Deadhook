@@ -131,7 +131,7 @@
 {# The page passes pre-translated strings and renders its body through caller(). #}
 {# Page scripts target #error-alert and #info-alert by id; keep both ids stable. #}
 {% macro auth_card(badge, heading, subtitle, info_tone='cyan', show_info_alert=True) %}
-<div class="max-w-md mx-auto py-8 sm:py-12">
+<div class="w-full max-w-md mx-auto my-auto">
     <section id="auth-frame" class="dh-card p-6 sm:p-8 space-y-6">
         <div class="space-y-2">
             <span class="dh-badge dh-badge--cyan">{{ badge }}</span>

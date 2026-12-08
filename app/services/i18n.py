@@ -386,7 +386,7 @@ def get_namespace_catalog(locale: str, namespace: str) -> Mapping[str, str]:
     return _NAMESPACES.get(loc, {}).get(namespace, MappingProxyType({}))
 
 
-def t(locale: str, key: str, **params: Any) -> str:
+def t(locale: str, key: str, /, **params: Any) -> str:
     """Resolve a translation key with English and raw-key fallback.
 
     Format failures log a warning and return the fallback string without
@@ -449,6 +449,7 @@ def tn(
     locale: str,
     key: str,
     n: Union[int, float],
+    /,
     count: Optional[str] = None,
     **params: Any,
 ) -> str:

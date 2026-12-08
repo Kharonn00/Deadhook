@@ -134,7 +134,7 @@
         <!-- Mobile Top Bar (Authenticated) -->
         <header class="lg:hidden sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
                 style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-            <div class="flex items-center justify-between min-h-[3.5rem] py-1 gap-2">
+            <div class="flex items-center justify-between h-14 gap-2">
                 <a href="/dashboard" class="inline-flex items-center gap-2 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
                     <span class="dh-brand-mark" aria-hidden="true">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -240,7 +240,7 @@
         </div>
     </header>
 
-    <main id="main" tabindex="-1" class="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 focus:outline-none">
+    <main id="main" tabindex="-1" class="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-col focus:outline-none">
         {# The public shell renders the content block by default. A page can override public_content instead. #}
         {% block public_content %}{{ self.content() }}{% endblock %}
     </main>

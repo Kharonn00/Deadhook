@@ -111,12 +111,12 @@ def _i18n_context(request: Request) -> dict[str, Any]:
         og_locale_alternates = []
         locale_switch_urls = {}
 
-    def _t(key: str, **params: Any) -> str:
-        return i18n_t(locale, key, **params)
+    def _t(_key: str, **params: Any) -> str:
+        return i18n_t(locale, _key, **params)
 
-    def _tn(key: str, n: Any, count: Optional[str] = None, **params: Any) -> str:
+    def _tn(_key: str, n: Any, count: Optional[str] = None, **params: Any) -> str:
         """Select the plural with the raw count and render an optional display value."""
-        return i18n_tn(locale, key, n, count, **params)
+        return i18n_tn(locale, _key, n, count, **params)
 
     def _locale_url(path: str, target_locale: Optional[str] = None) -> str:
         return i18n_locale_url(path, target_locale or locale)
@@ -961,7 +961,7 @@ async def event_detail_page(
             selectinload(WebhookEvent.endpoint),
             selectinload(WebhookEvent.attempts),
             selectinload(WebhookEvent.destination),
-            selectinload(WebhookEvent.child_events),
+            selectinload(WebhookEvent.child_events).selectinload(WebhookEvent.destination),
         )
     )
     res = await db.execute(stmt)

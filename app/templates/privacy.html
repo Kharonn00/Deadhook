@@ -5,7 +5,7 @@
 {% block meta_description %}{{ t('legal.privacy.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
-<div class="max-w-4xl mx-auto py-8 space-y-6">
+<div class="w-full max-w-3xl mx-auto space-y-6">
     {# Non-English legal pages display a notice pointing to the canonical English version. #}
     {% if locale != 'en' %}
     <div role="note" class="dh-card p-4 border-amber-400/35 bg-amber-500/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs font-mono text-amber-200">
@@ -33,7 +33,7 @@
         </div>
     </header>
 
-    <div class="space-y-6 text-slate-300 text-sm leading-relaxed">
+    <div class="space-y-6 text-slate-300 text-sm leading-relaxed dh-prose-scope">
         <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
                 <span class="dh-hud-frame-title">{{ t('legal.privacy.s1_frame_title') }}</span>

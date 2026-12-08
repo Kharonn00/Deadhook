@@ -14,17 +14,17 @@
 {% block meta_description %}{{ t('guide.page.meta_description', app_name=app_name or 'DeadHook') }}{% endblock %}
 
 {% block content %}
-<div class="max-w-7xl mx-auto py-4 space-y-8">
+<div class="w-full space-y-6">
     <!-- Guide Header -->
     <header class="border-b border-white/15 pb-5 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs tracking-[0.12em] uppercase text-slate-400">
             <span class="text-cyan-300">{{ t('guide.page.kicker') }}</span>
             <span>{{ t('guide.page.last_revision', date='2026-11-21') }}</span>
         </div>
-        <h1 class="text-3xl sm:text-4xl font-bold text-white tracking-tight">
+        <h1 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">
             {{ t('guide.page.heading', app_name=app_name or 'DeadHook') }}
         </h1>
-        <p class="text-xs text-slate-400 font-mono">
+        <p class="text-xs text-slate-400 font-mono dh-prose">
             {{ t('guide.page.subtitle') }}
         </p>
     </header>
@@ -39,8 +39,8 @@
                     <span class="dh-hud-frame-title">{{ t('guide.toc.title') }}</span>
                     <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-xs text-cyan-300 hover:text-white tracking-[0.1em] uppercase">{{ t('guide.toc.show_btn') }}</button>
                 </header>
-                <div class="dh-hud-frame-body p-3">
-                    <ol id="toc-list" class="hidden lg:block space-y-1.5 font-mono text-xs text-slate-300">
+                <div class="dh-hud-frame-body p-3 dh-toc-body">
+                    <ol id="toc-list" class="hidden lg:block space-y-1.5 font-mono text-xs text-slate-300 max-h-[60dvh] lg:max-h-none overflow-y-auto">
                         <li>
                             <a href="#section-1" data-toc-link="section-1" class="block py-1 px-2 border-l-2 border-transparent hover:text-cyan-300 transition">{{ t('guide.sec_1.heading') }}</a>
                             <ol class="pl-3 mt-1 space-y-0.5 text-xs text-slate-400">
@@ -84,7 +84,7 @@
         </aside>
 
         <!-- Right Column: Quick Overview + Modules -->
-        <div class="lg:col-span-9 space-y-10 min-w-0">
+        <div class="lg:col-span-9 space-y-10 min-w-0 dh-prose-scope">
 
             <!-- Quick Overview Card -->
             <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
@@ -99,7 +99,7 @@
                                 <strong class="text-white font-semibold">DeadHook</strong> {{ t('guide.overview.lead_after_brand') }}
                             </p>
                             <p class="text-xs sm:text-sm text-slate-300">
-                                {{ t('guide.overview.body_before_code') }} <code class="font-mono text-xs dh-code-well border border-white/10 px-1.5 py-0.5 text-cyan-300">202 Accepted</code> {{ t('guide.overview.body_after_code') }}
+                                {{ t('guide.overview.body_before_code') }} <code class="font-mono text-xs dh-inline-code text-cyan-300">202 Accepted</code> {{ t('guide.overview.body_after_code') }}
                             </p>
                         </div>
                         <div class="border border-cyan-400/30 dh-code-well p-4 flex flex-col justify-center text-center">
@@ -109,7 +109,7 @@
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-white/10 font-mono text-xs">
+                    <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 pt-2 border-t border-white/10 font-mono text-xs">
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
                             <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_ingest_label') }}</span>
                             <span class="text-cyan-300 font-semibold">{{ t('guide.overview.tile_ingest_val') }}</span>
@@ -120,7 +120,7 @@
                         </div>
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
                             <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_header_label') }}</span>
-                            <span class="text-violet-300 font-semibold break-all">X-DeadHook-Signature</span>
+                            <span class="text-violet-300 font-semibold break-words">X-DeadHook-Signature</span>
                         </div>
                         <div class="dh-code-well border border-white/10 p-3 min-w-0">
                             <span class="block text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('guide.overview.tile_cb_label') }}</span>
@@ -152,7 +152,7 @@
                     <div class="space-y-2 pt-2">
                         <h3 id="section-1-1" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s1_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
-                            {{ t('guide.sec_1.s1_intro_before') }} <code class="font-mono text-xs dh-code-well border border-white/10 px-1.5 py-0.5 text-cyan-300">/wh/{slug}</code>{{ t('guide.sec_1.s1_intro_after') }}
+                            {{ t('guide.sec_1.s1_intro_before') }} <code class="font-mono text-xs dh-inline-code text-cyan-300">/wh/{slug}</code>{{ t('guide.sec_1.s1_intro_after') }}
                         </p>
                         <ol class="list-decimal pl-5 space-y-1.5 text-xs sm:text-sm text-slate-300">
                             <li>{{ t('guide.sec_1.s1_step_1') }}</li>
@@ -179,9 +179,9 @@
                             {{ t('guide.sec_1.s3_intro') }}
                         </p>
                         <ul class="space-y-2 text-xs sm:text-sm text-slate-300">
-                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--cyan">CLOSED</span><span>{{ t('guide.sec_1.s3_closed_desc') }}</span></li>
-                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--crimson">OPEN</span><span>{{ t('guide.sec_1.s3_open_desc') }}</span></li>
-                            <li class="flex flex-wrap items-center gap-2"><span class="dh-badge dh-badge--amber">HALF_OPEN</span><span>{{ t('guide.sec_1.s3_half_open_before') }} <span class="font-mono text-cyan-300">CLOSED</span>{{ t('guide.sec_1.s3_half_open_after') }}</span></li>
+                            <li class="grid grid-cols-1 sm:grid-cols-[7.25rem_1fr] items-baseline gap-1.5 sm:gap-3"><span class="dh-badge dh-badge--cyan justify-self-start">CLOSED</span><span>{{ t('guide.sec_1.s3_closed_desc') }}</span></li>
+                            <li class="grid grid-cols-1 sm:grid-cols-[7.25rem_1fr] items-baseline gap-1.5 sm:gap-3"><span class="dh-badge dh-badge--crimson justify-self-start">OPEN</span><span>{{ t('guide.sec_1.s3_open_desc') }}</span></li>
+                            <li class="grid grid-cols-1 sm:grid-cols-[7.25rem_1fr] items-baseline gap-1.5 sm:gap-3"><span class="dh-badge dh-badge--amber justify-self-start">HALF_OPEN</span><span>{{ t('guide.sec_1.s3_half_open_before') }} <span class="font-mono text-cyan-300">CLOSED</span>{{ t('guide.sec_1.s3_half_open_after') }}</span></li>
                         </ul>
                     </div>
 
@@ -189,7 +189,7 @@
                         <h3 id="section-1-4" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s4_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
                             {{ t('guide.sec_1.s4_before_formula') }}
-                            <code class="font-mono text-xs text-cyan-300 dh-code-well border border-white/10 px-1.5 py-0.5">t = min(t_max, t_base * 2^(attempt-1)) ± jitter</code>.
+                            <code class="font-mono text-xs text-cyan-300 dh-inline-code">t = min(t_max, t_base * 2^(attempt-1)) ± jitter</code>.
                             {{ t('guide.sec_1.s4_mid_before_404') }} <code class="font-mono text-xs text-rose-400">404</code>{{ t('guide.sec_1.s4_after_404') }}
                         </p>
                     </div>
@@ -238,7 +238,7 @@
                             </div>
                             <p class="text-xs sm:text-sm text-slate-300">
                                 {{ t('guide.sec_2.slug_desc') }}
-                                <code class="font-mono text-xs text-cyan-300 dh-code-well border border-white/10 px-2 py-0.5 inline-block mt-1">https://your-domain.com/wh/{slug}</code>
+                                <code class="font-mono text-xs text-cyan-300 dh-inline-code inline-block mt-1">https://your-domain.com/wh/{slug}</code>
                             </p>
                             <ul class="text-xs text-slate-400 space-y-1 pt-1">
                                 <li><strong class="text-slate-200">{{ t('guide.sec_2.slug_b1_label') }}</strong> {{ t('guide.sec_2.slug_b1_val') }}</li>
@@ -257,7 +257,7 @@
                             </div>
                             <p class="text-xs sm:text-sm text-slate-300">{{ t('guide.sec_2.provider_desc') }}</p>
                             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300 pt-1">
-                                <div class="p-2.5 dh-code-well border border-white/10"><strong class="text-cyan-300">{{ t('guide.sec_2.provider_generic_label') }}</strong> {{ t('guide.sec_2.provider_generic_val') }}</div>
+                                <div class="p-2.5 dh-code-well border border-white/10 sm:col-span-2"><strong class="text-cyan-300">{{ t('guide.sec_2.provider_generic_label') }}</strong> {{ t('guide.sec_2.provider_generic_val') }}</div>
                                 <div class="p-2.5 dh-code-well border border-white/10"><strong class="text-violet-300">Stripe:</strong> {{ t('guide.sec_2.provider_stripe_before') }} <code class="text-slate-200">Stripe-Signature</code> {{ t('guide.sec_2.provider_stripe_after') }}</div>
                                 <div class="p-2.5 dh-code-well border border-white/10"><strong class="text-teal-300">Shopify:</strong> {{ t('guide.sec_2.provider_shopify_before') }} <code class="text-slate-200">X-Shopify-Hmac-Sha256</code> {{ t('guide.sec_2.provider_shopify_after') }}</div>
                                 <div class="p-2.5 dh-code-well border border-white/10"><strong class="text-slate-200">GitHub:</strong> {{ t('guide.sec_2.provider_github_before') }} <code class="text-slate-200">X-Hub-Signature-256</code> {{ t('guide.sec_2.provider_github_after') }}</div>
@@ -593,24 +593,24 @@
                     <div class="space-y-3">
                         <div class="dh-code-well border border-white/10 p-4 font-mono text-xs space-y-2">
                             <div class="text-slate-400">{{ t('guide.sec_4.cmd_1_comment') }}</div>
-                            <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
-                                <span class="break-all">deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</span>
+                            <div class="text-cyan-300 flex items-center justify-between gap-3">
+                                <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-0.5">deadhook listen -e &lt;slug&gt; -f http://localhost:3000/api/webhooks -k &lt;api_key&gt;</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
                         <div class="dh-code-well border border-white/10 p-4 font-mono text-xs space-y-2">
                             <div class="text-slate-400">{{ t('guide.sec_4.cmd_2_comment') }}</div>
-                            <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
-                                <span class="break-all">deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</span>
+                            <div class="text-cyan-300 flex items-center justify-between gap-3">
+                                <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-0.5">deadhook tail -e &lt;slug&gt; -k &lt;api_key&gt;</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
 
                         <div class="dh-code-well border border-white/10 p-4 font-mono text-xs space-y-2">
                             <div class="text-slate-400">{{ t('guide.sec_4.cmd_3_comment') }}</div>
-                            <div class="text-cyan-300 flex flex-wrap items-center justify-between gap-2">
-                                <span class="break-all">curl -X POST http://localhost:8000/wh/&lt;slug&gt; -H "Content-Type: application/json" -d '{"event":"ping"}'</span>
+                            <div class="text-cyan-300 flex items-center justify-between gap-3">
+                                <code class="min-w-0 flex-1 overflow-x-auto whitespace-nowrap py-0.5">curl -X POST http://localhost:8000/wh/&lt;slug&gt; -H "Content-Type: application/json" -d '{"event":"ping"}'</code>
                                 <button type="button" data-copy-prev="true" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('guide.sec_3.btn_copy') }}</button>
                             </div>
                         </div>
