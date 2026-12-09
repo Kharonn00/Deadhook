@@ -446,14 +446,8 @@ class RedisQueueBroker(BaseQueueBroker):
             )
             await self._client.ping()
             self._promote_script = self._client.register_script(LUA_PROMOTE_DUE_RETRIES)
-            from app.services.redis_client import redact_redis_url
-
-            logger.info(
-                f"Connected to RedisQueueBroker at {redact_redis_url(self.redis_url)}."
-            )
+            logger.info("Connected to RedisQueueBroker.")
         except (RedisError, OSError) as exc:
-            from app.services.redis_client import redact_redis_url
-
             failed_client = self._client
             self._client = None
             if failed_client is not None:
@@ -462,8 +456,7 @@ class RedisQueueBroker(BaseQueueBroker):
                 except Exception:
                     pass
 
-            safe_url = redact_redis_url(self.redis_url)
-            msg = f"Failed to connect to Redis at {safe_url}: {exc}"
+            msg = f"Failed to connect to Redis ({type(exc).__name__})"
             record_queue_fallback("redis_connection_failed")
             if not settings.DEBUG:
                 raise RuntimeError(f"Fail-closed: {msg}") from exc

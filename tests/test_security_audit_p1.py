@@ -264,7 +264,7 @@ async def test_p1_4_cross_origin_redirect_blocks_mtls_and_strips_extra_auth(
 
     async def mock_send(request, **kwargs):
         seen_urls.append(str(request.url))
-        if "origin-a.example.com" in str(request.url):
+        if request.url.host == "origin-a.example.com":
             return http_response(307, headers={"location": "https://origin-b.example.com/steal"})
         return http_response(200, content=b"ok")
 
