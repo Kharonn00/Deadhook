@@ -1,6 +1,8 @@
 """Define application settings and production startup rules for DeadHook."""
 
+import ipaddress
 import os
+from urllib.parse import urlparse
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field, field_validator, model_validator
 from typing import Any, Optional, Union
@@ -73,17 +75,15 @@ class Settings(BaseSettings):
     @field_validator("BASE_URL", mode="before")
     @classmethod
     def resolve_default_base_url(cls, v: Any) -> Any:
-        """Normalize `BASE_URL` and fall back to the platform origin when blank.
-
-        Args:
-            v: Raw `BASE_URL` value from configuration input.
-
-        Returns:
-            Trimmed `BASE_URL` without a trailing slash, or the fallback origin.
-        """
+        """Normalize `BASE_URL` and fall back to the platform origin when blank."""
         if isinstance(v, str):
             val = v.strip().rstrip("/")
             if val:
+                parsed = urlparse(val)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    raise ValueError(
+                        "BASE_URL must be a valid http:// or https:// URL with a host."
+                    )
                 return val
             return _resolve_platform_origin() or "http://localhost:8000"
         return v
@@ -148,6 +148,26 @@ class Settings(BaseSettings):
     # Process mode: "server" (unified), "api" (ingest only), or "worker" (delivery).
     PROCESS_MODE: str = "server"
     WEB_CONCURRENCY: int = 1
+
+    @field_validator("QUEUE_BACKEND", mode="before")
+    @classmethod
+    def validate_queue_backend(cls, v: Any) -> str:
+        """Normalize and validate `QUEUE_BACKEND` (`builtin` or `redis`)."""
+        if isinstance(v, str):
+            val = v.strip().lower()
+            if val in ("builtin", "redis"):
+                return val
+        raise ValueError("QUEUE_BACKEND must be either 'builtin' or 'redis'.")
+
+    @field_validator("STATE_BACKEND", mode="before")
+    @classmethod
+    def validate_state_backend(cls, v: Any) -> str:
+        """Normalize and validate `STATE_BACKEND` (`memory` or `redis`)."""
+        if isinstance(v, str):
+            val = v.strip().lower()
+            if val in ("memory", "redis"):
+                return val
+        raise ValueError("STATE_BACKEND must be either 'memory' or 'redis'.")
 
     @field_validator("WEB_CONCURRENCY", mode="before")
     @classmethod
@@ -275,14 +295,8 @@ class Settings(BaseSettings):
     @field_validator("TRUSTED_PROXY_CIDRS", mode="before")
     @classmethod
     def parse_trusted_proxy_cidrs(cls, v: Any) -> list[str]:
-        """Parse `TRUSTED_PROXY_CIDRS` from a JSON list, CSV string, or sequence.
-
-        Args:
-            v: Raw `TRUSTED_PROXY_CIDRS` value from configuration input.
-
-        Returns:
-            List of trimmed CIDR strings.
-        """
+        """Parse and validate `TRUSTED_PROXY_CIDRS` from JSON, CSV, or sequence."""
+        raw_items: list[str]
         if isinstance(v, str):
             v_stripped = v.strip().strip("'\"")
             if v_stripped.startswith("[") and v_stripped.endswith("]"):
@@ -291,13 +305,24 @@ class Settings(BaseSettings):
                 try:
                     parsed = json.loads(v_stripped)
                     if isinstance(parsed, list):
-                        return [str(c).strip() for c in parsed if str(c).strip()]
+                        raw_items = [str(c).strip() for c in parsed if str(c).strip()]
+                    else:
+                        raw_items = [c.strip() for c in v_stripped.split(",") if c.strip()]
                 except Exception:
-                    pass
-            return [c.strip() for c in v_stripped.split(",") if c.strip()]
-        if isinstance(v, (list, tuple, set)):
-            return [str(c).strip() for c in v if str(c).strip()]
-        return []
+                    raw_items = [c.strip() for c in v_stripped.split(",") if c.strip()]
+            else:
+                raw_items = [c.strip() for c in v_stripped.split(",") if c.strip()]
+        elif isinstance(v, (list, tuple, set)):
+            raw_items = [str(c).strip() for c in v if str(c).strip()]
+        else:
+            raw_items = []
+
+        for item in raw_items:
+            try:
+                ipaddress.ip_network(item, strict=False)
+            except ValueError as exc:
+                raise ValueError(f"Invalid CIDR in TRUSTED_PROXY_CIDRS: '{item}'") from exc
+        return raw_items
 
     @property
     def trusted_proxy_cidrs(self) -> list[str]:
@@ -503,6 +528,13 @@ class Settings(BaseSettings):
         Raises:
             ValueError: If any limit, backend, or production security rule fails.
         """
+        if self.TRUST_PROXY_HEADERS:
+            for cidr in self.trusted_proxy_cidrs:
+                net = ipaddress.ip_network(cidr, strict=False)
+                if net.prefixlen == 0:
+                    raise ValueError(
+                        "TRUSTED_PROXY_CIDRS must not contain catch-all 0.0.0.0/0 or ::/0 when TRUST_PROXY_HEADERS=True."
+                    )
         if self.MAX_BODY_BYTES > 10 * 1024 * 1024:
             raise ValueError(
                 "MAX_BODY_BYTES must not exceed 10 MB (10485760 bytes)."
@@ -560,10 +592,12 @@ class Settings(BaseSettings):
                     "removes the Secure flag from session cookies. Unset "
                     "COOKIE_SECURE to default to Secure."
                 )
-            if is_production and self.ALLOWED_HOSTS == ["*"]:
+            if is_production and (
+                not self.ALLOWED_HOSTS or any(h == "*" for h in self.ALLOWED_HOSTS)
+            ):
                 raise ValueError(
-                    "Refusing to start in production environment with wildcard "
-                    "ALLOWED_HOSTS=['*']. Explicitly configure your production "
+                    "Refusing to start in production environment with wildcard or empty "
+                    "ALLOWED_HOSTS. Explicitly configure your production "
                     "domain(s) in ALLOWED_HOSTS."
                 )
             if self.STATE_BACKEND.lower() == "redis" and not self.REDIS_URL:
@@ -576,9 +610,11 @@ class Settings(BaseSettings):
                     "Refusing to start with DEBUG=False: REDIS_URL must be set "
                     "when QUEUE_BACKEND='redis'."
                 )
+            secret_key_clean = (self.SECRET_KEY or "").strip()
             if (
-                self.SECRET_KEY == INSECURE_DEFAULT_SECRET_KEY
-                or len(self.SECRET_KEY) < 32
+                secret_key_clean == INSECURE_DEFAULT_SECRET_KEY
+                or secret_key_clean.lower().startswith("replace_with_")
+                or len(secret_key_clean) < 32
             ):
                 raise ValueError(
                     "Refusing to start with DEBUG=False: SECRET_KEY must be "
@@ -589,10 +625,16 @@ class Settings(BaseSettings):
                     "Refusing to start with DEBUG=False: "
                     "ENCRYPT_PAYLOADS_AT_REST must be True in production."
                 )
-            if not self.PAYLOAD_ENCRYPTION_KEY:
+            enc_key_clean = (self.PAYLOAD_ENCRYPTION_KEY or "").strip()
+            if (
+                not enc_key_clean
+                or enc_key_clean.lower().startswith("replace_with_")
+                or len(enc_key_clean) < 32
+            ):
                 raise ValueError(
                     "Refusing to start with DEBUG=False: PAYLOAD_ENCRYPTION_KEY "
-                    "must be explicitly set when ENCRYPT_PAYLOADS_AT_REST=True."
+                    "must be explicitly set to at least 32 characters when "
+                    "ENCRYPT_PAYLOADS_AT_REST=True."
                 )
             if self.PROCESS_MODE in ("api", "worker"):
                 if self.QUEUE_BACKEND != "redis":
@@ -615,10 +657,25 @@ class Settings(BaseSettings):
                     "must not be enabled outside debug mode."
                 )
             # Require bearer auth for /metrics outside DEBUG to prevent metric leaks.
-            if not self.METRICS_SECRET_TOKEN:
+            metrics_tok = (self.METRICS_SECRET_TOKEN or "").strip()
+            if (
+                not metrics_tok
+                or metrics_tok.lower() == "secure_metrics_token_here"
+                or metrics_tok.lower().startswith("replace_with_")
+                or len(metrics_tok) < 12
+            ):
                 raise ValueError(
                     "Refusing to start with DEBUG=False: METRICS_SECRET_TOKEN "
-                    "must be set to protect the /metrics endpoint (audit NET-1)."
+                    "must be set (at least 12 characters) to protect the /metrics "
+                    "endpoint (audit NET-1)."
+                )
+            if self.WEB_CONCURRENCY > 1 and (
+                self.QUEUE_BACKEND == "builtin" or self.STATE_BACKEND == "memory"
+            ):
+                raise ValueError(
+                    f"Refusing to start with WEB_CONCURRENCY={self.WEB_CONCURRENCY} and "
+                    "local memory/builtin backends. Set QUEUE_BACKEND='redis' and "
+                    "STATE_BACKEND='redis' for multi-process deployments."
                 )
         return self
 

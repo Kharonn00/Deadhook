@@ -76,6 +76,7 @@ class TunnelManager:
         client_id = f"tun_{uuid.uuid4().hex[:12]}"
         client = TunnelClient(client_id, websocket, mode, user_id=user_id)
 
+        replaced_forwarders: list[TunnelClient] = []
         async with self._lock:
             # The lock makes the per-user count and the registration atomic.
             if user_id:
@@ -93,7 +94,7 @@ class TunnelManager:
             if endpoint_id not in self._clients:
                 self._clients[endpoint_id] = {}
 
-            # If registering a forwarder, disconnect previous forwarders cleanly
+            # If registering a forwarder, collect previous forwarders to close outside the lock
             if mode == "forward":
                 old_forwarder_ids = [
                     cid for cid, c in self._clients[endpoint_id].items()
@@ -101,15 +102,59 @@ class TunnelManager:
                 ]
                 for old_cid in old_forwarder_ids:
                     old_c = self._clients[endpoint_id].pop(old_cid)
-                    try:
-                        await old_c.websocket.close(code=1000, reason="Replaced by new tunnel session")
-                    except Exception:
-                        pass
+                    replaced_forwarders.append(old_c)
+                if replaced_forwarders:
+                    replaced_ids = {c.client_id for c in replaced_forwarders}
+                    abandoned = [
+                        del_id for del_id, cid in self._delivery_clients.items()
+                        if cid in replaced_ids
+                    ]
+                    for del_id in abandoned:
+                        fut = self._pending_deliveries.pop(del_id, None)
+                        self._delivery_clients.pop(del_id, None)
+                        if fut and not fut.done():
+                            fut.set_exception(ConnectionResetError("Replaced by new tunnel session"))
 
             self._clients[endpoint_id][client_id] = client
 
+        for old_c in replaced_forwarders:
+            try:
+                await old_c.websocket.close(code=1000, reason="Replaced by new tunnel session")
+            except Exception:
+                pass
+
         logger.info(f"Tunnel client {client_id} registered for endpoint {endpoint_id} (mode={mode})")
         return client_id
+
+    async def send_frame(self, endpoint_id: str, client_id: str, frame: dict) -> None:
+        """Send a JSON frame to a registered tunnel client under its send lock."""
+        async with self._lock:
+            client = self._clients.get(endpoint_id, {}).get(client_id)
+        if client is None:
+            raise ConnectionResetError("Tunnel client not registered")
+        async with client.send_lock:
+            await client.websocket.send_text(json.dumps(frame))
+
+    async def stop(self) -> None:
+        """Close all active tunnel sockets and fail pending deliveries on shutdown."""
+        async with self._lock:
+            all_clients = [
+                c
+                for ep_clients in self._clients.values()
+                for c in ep_clients.values()
+            ]
+            self._clients.clear()
+            for del_id, fut in list(self._pending_deliveries.items()):
+                if not fut.done():
+                    fut.set_exception(ConnectionResetError("Server shutting down"))
+            self._pending_deliveries.clear()
+            self._delivery_clients.clear()
+
+        for client in all_clients:
+            try:
+                await client.websocket.close(code=1001, reason="Server shutting down")
+            except Exception:
+                pass
 
     async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
         """Close and unregister all active tunnel sockets for a user.
@@ -227,8 +272,12 @@ class TunnelManager:
         }
 
         try:
-            async with client.send_lock:
-                await client.websocket.send_text(json.dumps(frame))
+            try:
+                async with client.send_lock:
+                    await client.websocket.send_text(json.dumps(frame))
+            except Exception:
+                await self.unregister_client(endpoint_id, client.client_id)
+                raise
             # The future resolves when the CLI sends a delivery_result frame.
             # The timeout bounds the wait, because the target may not answer.
             result = await asyncio.wait_for(future, timeout=timeout_sec)

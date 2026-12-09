@@ -38,13 +38,13 @@ COPY --from=css-builder /build/app/static/deadhook.min.css ./app/static/deadhook
 
 # Editable install keeps app/ in /app so Alembic finds /app/alembic.ini.
 # Keep /app owned by root (world-readable) and grant appuser ownership only on runtime-writable dirs.
-RUN pip install --no-cache-dir --no-deps -e . \
-    && mkdir -p /app/archives \
-    && chown -R appuser:appgroup /app/archives
+RUN pip install --no-cache-dir --no-deps --no-build-isolation -e . \
+    && mkdir -p /app/archives /app/logs \
+    && chown -R appuser:appgroup /app/archives /app/logs
 
 USER appuser
 
 EXPOSE 8000
 
 # Dispatch to worker mode when PROCESS_MODE=worker, else serve HTTP on $PORT.
-CMD ["sh", "-c", "mode=$(printf '%s' \"${PROCESS_MODE:-server}\" | tr '[:upper:]' '[:lower:]'); if [ \"$mode\" = \"worker\" ]; then exec deadhook worker; else exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\"; fi"]
+CMD ["sh", "-c", "mode=$(printf '%s' \"${PROCESS_MODE:-server}\" | tr '[:upper:]' '[:lower:]'); if [ \"$mode\" = \"worker\" ]; then exec deadhook worker; else exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --ws-max-size 65536; fi"]

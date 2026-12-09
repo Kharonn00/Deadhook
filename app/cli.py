@@ -133,21 +133,33 @@ async def forward_webhook(
     error_msg: Optional[str] = None
 
     try:
-        response = await client.request(
+        async with client.stream(
             method=http_method,
             url=forward_to,
             headers=headers,
             params=query_params,
             content=raw_payload,
             timeout=timeout_sec,
-        )
-        elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
-        status_code = response.status_code
-        resp_body = response.text[:4096] if response.text else None
-        print(
-            f"           {CLR_BOLD}-> Local Target:{CLR_RESET} "
-            f"{format_status(status_code)} in {elapsed_ms:.1f}ms"
-        )
+        ) as response:
+            status_code = response.status_code
+            chunks: list[bytes] = []
+            read_bytes = 0
+            async for chunk in response.aiter_bytes():
+                if read_bytes >= 4096:
+                    break
+                remaining = 4096 - read_bytes
+                part = chunk[:remaining]
+                chunks.append(part)
+                read_bytes += len(part)
+                if read_bytes >= 4096:
+                    break
+            elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
+            resp_bytes = b"".join(chunks)
+            resp_body = resp_bytes.decode("utf-8", errors="replace") if resp_bytes else None
+            print(
+                f"           {CLR_BOLD}-> Local Target:{CLR_RESET} "
+                f"{format_status(status_code)} in {elapsed_ms:.1f}ms"
+            )
     except httpx.TimeoutException:
         elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
         error_msg = f"Local forward target timed out after {timeout_sec}s"
@@ -272,7 +284,13 @@ async def run_tunnel(
                                                 timeout_sec=timeout_sec,
                                             )
                                             async with _ws_send_lock:
-                                                await ws.send(json.dumps(result_frame))
+                                                try:
+                                                    await ws.send(json.dumps(result_frame))
+                                                except Exception as send_exc:
+                                                    print(
+                                                        f"{CLR_YELLOW}Failed to send delivery result "
+                                                        f"(tunnel closed: {send_exc}){CLR_RESET}"
+                                                    )
 
                                     task = asyncio.create_task(_handle_forward(frame))
                                     _in_flight.add(task)
@@ -297,9 +315,22 @@ async def run_tunnel(
                         if _in_flight:
                             await asyncio.gather(*_in_flight, return_exceptions=True)
 
+            except websockets.exceptions.InvalidStatus as err:
+                status_code = getattr(getattr(err, "response", None), "status_code", None)
+                if status_code in (401, 403, 404, 4003, 4004):
+                    print(
+                        f"\n{CLR_RED}Authentication or Permission Error "
+                        f"(HTTP {status_code}){CLR_RESET}"
+                    )
+                    print("Check your DeadHook API key and endpoint slug.")
+                    return
+                print(
+                    f"{CLR_YELLOW}Connection rejected (HTTP {status_code}). "
+                    f"Retrying in {reconnect_delay:.1f}s...{CLR_RESET}"
+                )
             except websockets.exceptions.InvalidStatusCode as err:
-                # Exit immediately when the server rejects credentials or access.
-                if err.status_code == 4003 or err.status_code == 4004:
+                # Legacy websockets<14 fallback
+                if err.status_code in (401, 403, 404, 4003, 4004):
                     print(
                         f"\n{CLR_RED}Authentication or Permission Error "
                         f"(HTTP {err.status_code}){CLR_RESET}"
@@ -359,20 +390,20 @@ async def ping_server(server_url: str) -> bool:
     print(f"Pinging DeadHook server at {CLR_CYAN}{url}{CLR_RESET}...")
     start = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(url)
-            latency_ms = (time.perf_counter() - start) * 1000
-            if resp.status_code == 200:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+            async with client.stream("GET", url) as resp:
+                latency_ms = (time.perf_counter() - start) * 1000
+                if resp.status_code == 200:
+                    print(
+                        f"{CLR_GREEN}DeadHook server online{CLR_RESET} "
+                        f"(HTTP {resp.status_code}, {latency_ms:.1f}ms)"
+                    )
+                    return True
                 print(
-                    f"{CLR_GREEN}DeadHook server online{CLR_RESET} "
-                    f"(HTTP {resp.status_code}, {latency_ms:.1f}ms)"
+                    f"{CLR_YELLOW}DeadHook server returned "
+                    f"HTTP {resp.status_code}{CLR_RESET} ({latency_ms:.1f}ms)"
                 )
-                return True
-            print(
-                f"{CLR_YELLOW}DeadHook server returned "
-                f"HTTP {resp.status_code}{CLR_RESET} ({latency_ms:.1f}ms)"
-            )
-            return False
+                return False
     except Exception as exc:
         print(f"{CLR_RED}DeadHook server unreachable: {exc}{CLR_RESET}")
         return False
@@ -626,10 +657,9 @@ def main(args: Optional[list[str]] = None):
     if parsed_args.command in ("server", "api"):
         import uvicorn
 
-        # Export both process-mode variables before Uvicorn imports app.main.
+        # Export process-mode variable before Uvicorn imports app.main.
         process_mode = "server" if parsed_args.command == "server" else "api"
         os.environ["PROCESS_MODE"] = process_mode
-        os.environ["DEADHOOK_PROCESS_MODE"] = process_mode
 
         title = (
             "DeadHook unified server (API + Worker)"
@@ -644,16 +674,17 @@ def main(args: Optional[list[str]] = None):
             "host": parsed_args.host,
             "port": parsed_args.port,
             "reload": parsed_args.reload,
+            "ws_max_size": 65536,
         }
         # Omit workers when reload is enabled because Uvicorn rejects both together.
         if parsed_args.workers and parsed_args.workers > 1 and not parsed_args.reload:
+            os.environ["WEB_CONCURRENCY"] = str(parsed_args.workers)
             uvicorn_kwargs["workers"] = parsed_args.workers
         uvicorn.run("app.main:app", **uvicorn_kwargs)
         return
 
     if parsed_args.command == "worker":
         os.environ["PROCESS_MODE"] = "worker"
-        os.environ["DEADHOOK_PROCESS_MODE"] = "worker"
         from app.services.worker import run_worker_daemon
 
         print(

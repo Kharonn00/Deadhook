@@ -78,9 +78,18 @@ class DashboardBroadcaster:
                 for conns in self._connections.values()
                 for client in conns.values()
             ] + list(self._anon_connections.values())
+            self._connections.clear()
+            self._anon_connections.clear()
         for client in clients:
             if not client.task.done():
                 client.task.cancel()
+        if clients:
+            await asyncio.gather(*(c.task for c in clients), return_exceptions=True)
+        for client in clients:
+            try:
+                await client.websocket.close(code=1001, reason="Server shutting down")
+            except Exception:
+                pass
 
     async def _listen_redis(self) -> None:
         """Listen for broadcast frames published by other processes (e.g. workers)."""
@@ -122,7 +131,7 @@ class DashboardBroadcaster:
                 await asyncio.sleep(2.0)
             finally:
                 try:
-                    await pubsub.close()
+                    await pubsub.aclose()
                 except Exception:
                     pass
 
@@ -234,6 +243,23 @@ class DashboardBroadcaster:
                 await client.publish("deadhook:broadcast:events", envelope)
         except Exception as exc:
             logger.debug(f"Failed to publish broadcast event to Redis: {exc}")
+
+    async def send_to_client(
+        self,
+        user_id: Optional[str],
+        client_id: str,
+        event_data: dict,
+    ) -> bool:
+        """Enqueue a frame onto one registered client's drain queue."""
+        async with self._lock:
+            if user_id and user_id in self._connections:
+                client = self._connections[user_id].get(client_id)
+            else:
+                client = self._anon_connections.get(client_id)
+        if client is None:
+            return False
+        self._enqueue(client, json.dumps(event_data))
+        return True
 
     def _enqueue(self, client: _Client, raw_text: str) -> None:
         """Adds one frame to a client queue. Drops the oldest frame when full."""

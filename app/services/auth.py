@@ -124,7 +124,9 @@ def is_allowed_host(host: Optional[str]) -> bool:
     if not host_clean:
         return False
 
-    allowed = getattr(settings, "ALLOWED_HOSTS", ["*"]) or ["*"]
+    allowed = getattr(settings, "ALLOWED_HOSTS", None)
+    if allowed is None:
+        allowed = ["*"]
     if isinstance(allowed, str):
         allowed_tuple = tuple(item.strip() for item in allowed.split(",") if item.strip())
     else:
@@ -635,6 +637,19 @@ async def get_current_user(
     return user
 
 
+async def require_cookie_session(
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> User:
+    """Require an interactive cookie session, rejecting API-key callers with 403."""
+    if getattr(request.state, "session_user_id", None) != user.id:
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.auth.auth_required",
+        )
+    return user
+
+
 # --- Two-Factor Authentication (RFC 6238 TOTP) and Recovery Codes ---
 
 
@@ -1047,8 +1062,29 @@ async def verify_email_otp(
             await session.commit()
             return False, None, uniform_error
 
-        if not user.email_verified:
+        was_unverified = not user.email_verified
+        if was_unverified:
+            from app.models import ApiKey, OAuthAccount
+            from sqlalchemy import delete
+
+            user.hashed_password = None
+            user.is_totp_enabled = False
+            user.totp_secret_encrypted = None
+            user.backup_codes_encrypted = None
+            user.totp_secret_pending_encrypted = None
+            user.backup_codes_pending_encrypted = None
+            user.totp_last_used_step = None
+            user.session_version = (user.session_version or 1) + 1
             user.email_verified = True
+            await session.execute(
+                update(ApiKey)
+                .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
+                .values(is_active=False)
+            )
+            await session.execute(
+                delete(OAuthAccount).where(OAuthAccount.user_id == user.id)
+            )
+            setattr(user, "_reclaimed_from_unverified", True)
 
         await session.commit()
         return True, user, "Success"

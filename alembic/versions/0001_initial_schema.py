@@ -159,9 +159,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
     op.drop_table("delivery_attempts")
     op.drop_table("webhook_events")
     op.drop_table("endpoint_destinations")
     op.drop_table("endpoints")
     op.drop_table("api_keys")
     op.drop_table("users")
+    if bind.dialect.name == "postgresql":
+        op.execute("DROP TYPE IF EXISTS eventstatus;")

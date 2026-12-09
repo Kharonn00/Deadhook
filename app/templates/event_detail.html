@@ -212,7 +212,7 @@
                            Headers with auth, cookie, bearer, or hmac in the name
                            stay forced to a masked row. The reveal-all
                            button toggles every row at once. #}
-                        {% for k, v in event.headers.items() %}
+                        {% for k, v in (redacted_headers if redacted_headers is defined else event.headers).items() %}
                         {% set k_norm = (k | string | trim | lower | replace('-', '_')) %}
                         {% set extra_mask = ('cookie' in k_norm) or ('auth' in k_norm) or ('bearer' in k_norm) or ('hmac' in k_norm) %}
                         {{ masked_kv_row(k, v, force_mask=extra_mask, copyable=True) }}

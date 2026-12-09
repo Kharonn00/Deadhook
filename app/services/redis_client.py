@@ -10,6 +10,7 @@ Provides a centralized Redis connection pool for distributed services:
 import logging
 import time
 from typing import Optional
+from urllib.parse import urlparse, urlunparse
 
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
@@ -19,6 +20,25 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 _redis_client: Optional[aioredis.Redis] = None
+
+
+def redact_redis_url(url: Optional[str]) -> str:
+    """Return a Redis URL with username/password credentials masked."""
+    if not url:
+        return ""
+    try:
+        parsed = urlparse(url)
+        if parsed.username is None and parsed.password is None:
+            return url
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        netloc = f"***@{host}"
+        if parsed.port:
+            netloc = f"{netloc}:{parsed.port}"
+        return urlunparse(parsed._replace(netloc=netloc))
+    except Exception:
+        return "redis://***"
 
 
 async def init_redis_client() -> None:
@@ -53,10 +73,12 @@ async def init_redis_client() -> None:
             health_check_interval=30,
         )
         await _redis_client.ping()
-        logger.info(f"Connected to shared Redis state plane at {settings.REDIS_URL}.")
+        safe_url = redact_redis_url(settings.REDIS_URL)
+        logger.info(f"Connected to shared Redis state plane at {safe_url}.")
     except (RedisError, OSError) as exc:
         _redis_client = None
-        msg = f"Failed to connect to Redis at {settings.REDIS_URL}: {exc}"
+        safe_url = redact_redis_url(settings.REDIS_URL)
+        msg = f"Failed to connect to Redis at {safe_url}: {exc}"
         # Fail closed in production. A silent fallback to process-local
         # memory would split limiter and dedup state across workers.
         if not settings.DEBUG:

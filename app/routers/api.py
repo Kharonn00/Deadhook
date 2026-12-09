@@ -52,6 +52,7 @@ from app.services.dispatcher import dispatch_event
 from app.services.circuit_breaker import circuit_breaker, CircuitState
 from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager, validate_mtls_credentials
+from app.services.redaction import is_sensitive_key
 from app.services.auth import get_current_user
 from app.services.client_ip import get_client_ip
 from app.services.archival import execute_retention_sweep
@@ -124,7 +125,7 @@ def _format_destination(
     if mask_secret and d_headers:
         display_d_headers = {}
         for k, v in d_headers.items():
-            if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
+            if is_sensitive_key(k):
                 display_d_headers[k] = (
                     f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
                 )
@@ -153,32 +154,50 @@ def _format_destination(
 
 
 def _mask_proxy_url(proxy_url: Optional[str]) -> Optional[str]:
-    """Mask proxy URL password before returning the URL in an API response.
-
-    Keep the scheme, username, host, port, and path visible so operators can
-    identify the proxy account. Return URLs without credentials unchanged.
-
-    Args:
-        proxy_url: Decrypted proxy URL string or None.
-
-    Returns:
-        Masked proxy URL string, or None when no proxy URL is set.
-    """
+    """Mask proxy URL credentials before returning the URL in an API response."""
     if not proxy_url:
         return proxy_url
     try:
         parsed = urlparse(proxy_url)
-        if not parsed.password:
+        if parsed.username is None and parsed.password is None:
             return proxy_url
-        masked_netloc = parsed.hostname or ""
-        if parsed.username:
-            masked_netloc = f"{parsed.username}:****@{masked_netloc}"
+        host = parsed.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        if parsed.username and parsed.password:
+            masked_auth = f"{parsed.username}:****@"
+        elif parsed.username:
+            masked_auth = "****@"
+        else:
+            masked_auth = ":****@"
+        masked_netloc = f"{masked_auth}{host}"
         if parsed.port:
             masked_netloc = f"{masked_netloc}:{parsed.port}"
         return urlunparse(parsed._replace(netloc=masked_netloc))
     except ValueError:
         # Mask the full string on malformed URLs so no credentials leak.
         return "********"
+
+
+def _validate_effective_mtls(
+    mtls_enabled: bool,
+    cert_pem: Optional[str],
+    key_pem: Optional[str],
+    ca_pem: Optional[str],
+) -> None:
+    """Validate mTLS PEM credentials when mTLS is enabled for a target."""
+    if not mtls_enabled:
+        return
+    valid, err = validate_mtls_credentials(
+        cert_pem=cert_pem or "",
+        key_pem=key_pem or "",
+        ca_pem=ca_pem,
+    )
+    if not valid:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=err or "Invalid mTLS credentials.",
+        )
 
 
 def _format_endpoint(
@@ -211,7 +230,7 @@ def _format_endpoint(
     if mask_secret and headers:
         display_headers = {}
         for k, v in headers.items():
-            if any(s in k.lower() for s in ["auth", "key", "token", "secret"]):
+            if is_sensitive_key(k):
                 display_headers[k] = (
                     f"{v[:4]}...{v[-4:]}" if len(v) > 8 else "********"
                 )
@@ -251,7 +270,10 @@ def _format_endpoint(
             from app.services.crypto import decrypt_value
 
             egress_proxy_display = _mask_proxy_url(
-                decrypt_value(endpoint.egress_proxy_url_encrypted),
+                decrypt_value(
+                    endpoint.egress_proxy_url_encrypted,
+                    purpose="egress_proxy_url",
+                ),
             )
         except Exception as exc:
             logger.critical(
@@ -557,6 +579,13 @@ async def create_endpoint(
             error_code="errors.api.pro_transforms_required",
         )
 
+    _validate_effective_mtls(
+        bool(payload.mtls_enabled),
+        payload.mtls_certificate_pem,
+        payload.mtls_private_key,
+        payload.mtls_ca_cert_pem,
+    )
+
     endpoint = Endpoint(
         user_id=user.id,
         name=payload.name,
@@ -735,7 +764,7 @@ async def get_endpoint_latest_payload(
     from app.services.crypto import decrypt_payload, PayloadIntegrityError
 
     try:
-        raw_bytes = decrypt_payload(row.raw_payload)
+        raw_bytes = decrypt_payload(row.raw_payload, purpose="webhook_payload")
     except PayloadIntegrityError:
         raw_bytes = b""
     max_bytes = 262144
@@ -819,6 +848,28 @@ async def update_endpoint(
         HTTPException: If the endpoint is missing, URL fails, or limits apply.
     """
     _require_verified_email(user)
+    locale = _request_locale(request)
+    update_data = payload.model_dump(exclude_unset=True)
+
+    if "target_url" in update_data and update_data["target_url"]:
+        try:
+            await resolve_and_validate_target_url(update_data["target_url"])
+        except ValueError as exc:
+            raise LocalizedHTTPException(
+                status_code=400,
+                error_code="errors.api.invalid_target_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
+            )
+
+    if update_data.get("egress_proxy_url"):
+        try:
+            await resolve_and_validate_proxy(update_data["egress_proxy_url"])
+        except ValueError as exc:
+            raise LocalizedHTTPException(
+                status_code=400,
+                error_code="errors.api.invalid_egress_proxy_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
+            )
 
     stmt = (
         select(Endpoint)
@@ -838,9 +889,7 @@ async def update_endpoint(
 
     old_slug = endpoint.slug
     old_secret = endpoint.secret_token
-    locale = _request_locale(request)
 
-    update_data = payload.model_dump(exclude_unset=True)
     secret_fields_changed = [
         field
         for field in (
@@ -852,28 +901,6 @@ async def update_endpoint(
         )
         if field in update_data
     ]
-
-    if "target_url" in update_data and update_data["target_url"]:
-        try:
-            await resolve_and_validate_target_url(update_data["target_url"])
-        except ValueError as exc:
-            raise LocalizedHTTPException(
-                status_code=400,
-                error_code="errors.api.invalid_target_url",
-                error_params={"reason": _translate_value_error(exc, locale)},
-            )
-
-    # Validate the egress proxy DNS before any `FOR UPDATE` lock runs so the
-    # DNS I/O never happens while holding a locked user row.
-    if update_data.get("egress_proxy_url"):
-        try:
-            await resolve_and_validate_proxy(update_data["egress_proxy_url"])
-        except ValueError as exc:
-            raise LocalizedHTTPException(
-                status_code=400,
-                error_code="errors.api.invalid_egress_proxy_url",
-                error_params={"reason": _translate_value_error(exc, locale)},
-            )
 
     # Lock the User row with FOR UPDATE before counting active endpoints on
     # reactivation so concurrent requests cannot exceed the free-plan limit.
@@ -925,6 +952,13 @@ async def update_endpoint(
 
     for field, value in update_data.items():
         setattr(endpoint, field, value)
+
+    _validate_effective_mtls(
+        bool(endpoint.mtls_enabled),
+        endpoint.mtls_certificate_pem,
+        endpoint.mtls_private_key,
+        endpoint.mtls_ca_cert_pem,
+    )
 
     await db.commit()
     await db.refresh(endpoint, ["destinations"])
@@ -1669,6 +1703,16 @@ async def create_destination(
     _require_verified_email(user)
     locale = _request_locale(request)
 
+    # Verify target URL via async DNS resolution before opening a DB transaction.
+    try:
+        await resolve_and_validate_target_url(payload.target_url)
+    except ValueError as exc:
+        raise LocalizedHTTPException(
+            status_code=400,
+            error_code="errors.api.invalid_destination_target_url",
+            error_params={"reason": _translate_value_error(exc, locale)},
+        )
+
     stmt = select(Endpoint).where(
         or_(Endpoint.id == endpoint_id, Endpoint.slug == endpoint_id),
         Endpoint.user_id == user.id,
@@ -1679,16 +1723,6 @@ async def create_destination(
         raise LocalizedHTTPException(
             status_code=404,
             error_code="errors.api.endpoint_not_found",
-        )
-
-    # Verify target URL via async DNS resolution to prevent SSRF.
-    try:
-        await resolve_and_validate_target_url(payload.target_url)
-    except ValueError as exc:
-        raise LocalizedHTTPException(
-            status_code=400,
-            error_code="errors.api.invalid_destination_target_url",
-            error_params={"reason": _translate_value_error(exc, locale)},
         )
 
     # Lock the User row with FOR UPDATE so concurrent requests cannot exceed
@@ -1732,6 +1766,13 @@ async def create_destination(
             status_code=status.HTTP_403_FORBIDDEN,
             error_code="errors.api.pro_transforms_required",
         )
+
+    _validate_effective_mtls(
+        bool(payload.mtls_enabled),
+        payload.mtls_certificate_pem,
+        payload.mtls_private_key,
+        payload.mtls_ca_cert_pem,
+    )
 
     dest = EndpointDestination(
         endpoint_id=endpoint.id,
@@ -1812,6 +1853,16 @@ async def update_destination(
     _require_verified_email(user)
     locale = _request_locale(request)
 
+    if payload.target_url is not None:
+        try:
+            await resolve_and_validate_target_url(payload.target_url)
+        except ValueError as exc:
+            raise LocalizedHTTPException(
+                status_code=400,
+                error_code="errors.api.invalid_destination_target_url",
+                error_params={"reason": _translate_value_error(exc, locale)},
+            )
+
     stmt = (
         select(EndpointDestination)
         .join(Endpoint, EndpointDestination.endpoint_id == Endpoint.id)
@@ -1831,14 +1882,6 @@ async def update_destination(
         )
 
     if payload.target_url is not None:
-        try:
-            await resolve_and_validate_target_url(payload.target_url)
-        except ValueError as exc:
-            raise LocalizedHTTPException(
-                status_code=400,
-                error_code="errors.api.invalid_destination_target_url",
-                error_params={"reason": _translate_value_error(exc, locale)},
-            )
         dest.target_url = payload.target_url
 
     if payload.name is not None:
@@ -1886,6 +1929,13 @@ async def update_destination(
         dest.mtls_private_key = payload.mtls_private_key
     if payload.mtls_ca_cert_pem is not None:
         dest.mtls_ca_cert_pem = payload.mtls_ca_cert_pem
+
+    _validate_effective_mtls(
+        bool(dest.mtls_enabled),
+        dest.mtls_certificate_pem,
+        dest.mtls_private_key,
+        dest.mtls_ca_cert_pem,
+    )
 
     dest.updated_at = utcnow()
     await db.commit()

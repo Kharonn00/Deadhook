@@ -379,6 +379,8 @@ class CircuitBreaker:
                     cooldown = float(res[1])
                     is_probe = bool(res[2])
                     return allowed, cooldown, is_probe
+                if not settings.DEBUG:
+                    return False, 5.0, False
             except Exception as e:
                 logger.error("Redis error in circuit_breaker.acquire_permit for %s: %s", key, e)
                 if not settings.DEBUG:
@@ -395,8 +397,11 @@ class CircuitBreaker:
 
             entry = self._entries.get(key)
             if entry is None:
+                self._evict_if_full()
                 entry = _CircuitEntry(now)
                 self._entries[key] = entry
+            else:
+                self._entries.move_to_end(key)
 
             entry.last_activity = now
 
@@ -614,8 +619,11 @@ class CircuitBreaker:
             now = time.monotonic()
             entry = self._entries.get(key)
             if entry is None:
+                self._evict_if_full()
                 entry = _CircuitEntry(now)
                 self._entries[key] = entry
+            else:
+                self._entries.move_to_end(key)
             entry.state = CircuitState.CLOSED
             entry.failure_count = 0
             entry.success_count = 0
@@ -714,22 +722,22 @@ class CircuitBreaker:
                     "is_flapping": False,
                 }
 
+            state_str = entry.state.value
+            success_count = entry.success_count
             remaining = 0.0
             if entry.state == CircuitState.OPEN:
                 if now >= entry.cooldown_until:
-                    entry.state = CircuitState.HALF_OPEN
-                    entry.success_count = 0
-                    entry.probe_in_flight = False
-                    entry.probe_started_at = 0.0
+                    state_str = CircuitState.HALF_OPEN.value
+                    success_count = 0
                 else:
                     remaining = round(entry.cooldown_until - now, 1)
 
             return {
                 "key": key,
-                "state": entry.state.value,
+                "state": state_str,
                 "failure_count": entry.failure_count,
                 "failure_threshold": settings.CIRCUIT_FAILURE_THRESHOLD,
-                "success_count": entry.success_count,
+                "success_count": success_count,
                 "success_threshold": settings.CIRCUIT_HALF_OPEN_SUCCESS_THRESHOLD,
                 "cooldown_remaining_sec": max(0.0, remaining),
                 "is_active": True,

@@ -8,6 +8,7 @@ parameter name must not leak because someone forgot to add it to a list.
 """
 
 from typing import Any, Mapping
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 REDACTED = "[redacted]"
 
@@ -70,3 +71,20 @@ def redact_headers(headers: Mapping[str, Any] | None) -> dict[str, Any]:
         str(key): (REDACTED if is_sensitive_key(str(key)) else value)
         for key, value in headers.items()
     }
+
+
+def redact_url_query(url: str | None) -> str:
+    """Return a URL with sensitive query parameter values masked."""
+    if not url:
+        return ""
+    try:
+        parsed = urlsplit(url)
+        if not parsed.query:
+            return url
+        pairs = parse_qsl(parsed.query, keep_blank_values=True)
+        redacted_pairs = [
+            (k, REDACTED if is_sensitive_key(k) else v) for k, v in pairs
+        ]
+        return urlunsplit(parsed._replace(query=urlencode(redacted_pairs)))
+    except Exception:
+        return url

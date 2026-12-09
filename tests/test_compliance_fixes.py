@@ -362,7 +362,10 @@ async def test_drop_expired_partitions_skips_inflight_rows():
     inflight_present_res = MagicMock()
     inflight_present_res.scalar_one_or_none.return_value = 1
 
-    session.execute = AsyncMock(side_effect=[table_list_res, inflight_present_res])
+    ok_res = MagicMock()
+    session.execute = AsyncMock(
+        side_effect=[table_list_res, ok_res, inflight_present_res, ok_res]
+    )
     dropped = await drop_expired_partitions(session, retention_months=4)
     assert dropped == []
     assert session.commit.await_count == 0
@@ -370,9 +373,16 @@ async def test_drop_expired_partitions_skips_inflight_rows():
     # When no in-flight rows exist, the partition is detached and dropped.
     inflight_empty_res = MagicMock()
     inflight_empty_res.scalar_one_or_none.return_value = None
-    ok_res = MagicMock()
     session.execute = AsyncMock(
-        side_effect=[table_list_res, inflight_empty_res, ok_res, ok_res, ok_res]
+        side_effect=[
+            table_list_res,
+            ok_res,
+            inflight_empty_res,
+            ok_res,
+            ok_res,
+            ok_res,
+            ok_res,
+        ]
     )
     dropped_ok = await drop_expired_partitions(session, retention_months=4)
     assert dropped_ok == ["webhook_events_y2020m01"]

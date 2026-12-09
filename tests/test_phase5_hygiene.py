@@ -136,8 +136,9 @@ async def test_list_api_keys_pagination(auth_client):
 
 # --- 5. CLI Workers and Insecure TLS Flags ---
 
-def test_cli_server_workers_flag():
+def test_cli_server_workers_flag(monkeypatch):
     """Verify deadhook server with --workers passes workers count to uvicorn."""
+    monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
     with patch("uvicorn.run") as mock_uvicorn:
         main(["server", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"])
         mock_uvicorn.assert_called_once_with(
@@ -145,6 +146,7 @@ def test_cli_server_workers_flag():
             host="0.0.0.0",
             port=8000,
             reload=False,
+            ws_max_size=65536,
             workers=4,
         )
 

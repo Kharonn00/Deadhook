@@ -85,29 +85,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    inspector = sa.inspect(bind)
-
-    if inspector.has_table("webhook_events"):
-        existing_indexes = {idx["name"] for idx in inspector.get_indexes("webhook_events")}
-        with op.batch_alter_table("webhook_events") as batch_op:
-            if "ix_webhook_events_parent_event_id" in existing_indexes:
-                batch_op.drop_index("ix_webhook_events_parent_event_id")
-            if "ix_webhook_events_destination_id" in existing_indexes:
-                batch_op.drop_index("ix_webhook_events_destination_id")
-            batch_op.drop_column("parent_event_id")
-            batch_op.drop_column("destination_name")
-            batch_op.drop_column("destination_id")
-
-    if inspector.has_table("endpoints"):
-        with op.batch_alter_table("endpoints") as batch_op:
-            batch_op.drop_column("provider_secret_encrypted")
-            batch_op.drop_column("transformation_rules")
-            batch_op.drop_column("custom_headers_encrypted")
-            batch_op.drop_column("archive_cold_storage")
-            batch_op.drop_column("retention_days_dead_letter")
-            batch_op.drop_column("retention_days_delivered")
-
-    if inspector.has_table("users"):
-        with op.batch_alter_table("users") as batch_op:
-            batch_op.drop_column("session_version")
+    # 0007 only repaired missing drift from 0001 on legacy databases; dropping
+    # core 0001 columns here would corrupt schemas on downgrade.
+    pass

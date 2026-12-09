@@ -74,7 +74,36 @@ async def run_async_migrations() -> None:
     )
 
     async with connectable.connect() as connection:
-        await connection.run_sync(do_run_migrations)
+        is_pg = connection.dialect.name == "postgresql"
+        if is_pg:
+            from sqlalchemy import text
+            from app.database import _INIT_DB_ADVISORY_LOCK_KEY
+
+            await connection.execute(
+                text("SELECT pg_advisory_lock(:key)"),
+                {"key": _INIT_DB_ADVISORY_LOCK_KEY},
+            )
+            await connection.commit()
+        try:
+            await connection.run_sync(do_run_migrations)
+            await connection.commit()
+        except Exception:
+            await connection.rollback()
+            raise
+        finally:
+            if is_pg:
+                from sqlalchemy import text
+                from app.database import _INIT_DB_ADVISORY_LOCK_KEY
+
+                try:
+                    await connection.rollback()
+                    await connection.execute(
+                        text("SELECT pg_advisory_unlock(:key)"),
+                        {"key": _INIT_DB_ADVISORY_LOCK_KEY},
+                    )
+                    await connection.commit()
+                except Exception:
+                    await connection.invalidate()
 
     await connectable.dispose()
 

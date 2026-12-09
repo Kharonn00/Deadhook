@@ -38,7 +38,7 @@ router = APIRouter(tags=["Ingest Gateway"])
 
 
 def _sanitize_forwarded_component(raw_value: Optional[str]) -> Optional[str]:
-    """Return the first header value when free of delimiters and whitespace.
+    """Return the first header value when free of delimiters, userinfo, and control chars.
 
     Args:
         raw_value: Raw forwarded header string.
@@ -51,8 +51,8 @@ def _sanitize_forwarded_component(raw_value: Optional[str]) -> Optional[str]:
     first = raw_value.split(",")[0].strip()
     if not first:
         return None
-    if any(ch in first for ch in ("/", "?", "#")) or any(
-        ch.isspace() for ch in first
+    if any(ch in first for ch in ("/", "?", "#", "@")) or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in first
     ):
         return None
     return first
@@ -75,12 +75,13 @@ def _build_effective_url(request: Request) -> str:
     if not (settings.TRUST_PROXY_HEADERS and _is_trusted_proxy(peer)):
         return effective_url
 
-    fwd_proto = _sanitize_forwarded_component(
-        request.headers.get("x-forwarded-proto"),
-    )
-    fwd_host = _sanitize_forwarded_component(
-        request.headers.get("x-forwarded-host"),
-    )
+    proto_vals = request.headers.getlist("x-forwarded-proto")
+    host_vals = request.headers.getlist("x-forwarded-host")
+    fwd_proto = _sanitize_forwarded_component(proto_vals[-1] if proto_vals else None)
+    if fwd_proto is not None:
+        fwd_proto_lower = fwd_proto.lower()
+        fwd_proto = fwd_proto_lower if fwd_proto_lower in ("http", "https") else None
+    fwd_host = _sanitize_forwarded_component(host_vals[-1] if host_vals else None)
     if fwd_proto or fwd_host:
         scheme = fwd_proto or request.url.scheme
         host = fwd_host or request.url.netloc
@@ -135,6 +136,13 @@ CACHE_TTL_SEC: float = 30.0
 _ENDPOINT_CACHE_MAX_ENTRIES: int = 10_000
 
 
+def _is_multi_process_redis_mode() -> bool:
+    return (
+        settings.STATE_BACKEND == "redis"
+        and (settings.WEB_CONCURRENCY > 1 or settings.PROCESS_MODE == "api")
+    )
+
+
 def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
     """Read a cached endpoint if present and not expired.
 
@@ -144,6 +152,8 @@ def get_cached_endpoint(token_or_slug: str) -> Optional[CachedEndpoint]:
     Returns:
         Cached endpoint record, or None when absent or expired.
     """
+    if _is_multi_process_redis_mode():
+        return None
     now = time.monotonic()
     entry = _ENDPOINT_CACHE.get(token_or_slug)
     if entry:
@@ -764,39 +774,15 @@ async def ingest_webhook(
                     },
                 )
 
-    # Encrypt payload after deduplication so duplicate stubs skip encryption.
-    encrypted_payload = encrypt_payload(raw_payload)
-    event = WebhookEvent(
-        id=event_id,
-        endpoint_id=endpoint.id,
-        destination_id=None,
-        destination_name=None,
-        parent_event_id=None,
-        http_method=request.method,
-        headers=stored_headers,
-        raw_payload=encrypted_payload,
-        content_type=content_type,
-        query_params=stored_query_params,
-        source_ip=source_ip,
-        status=EventStatus.PENDING,
-        idempotency_key=idempotency_key,
-        is_duplicate=False,
-        event_type=extracted_event_type,
-    )
-    db.add(event)
-
-    # Create atomic fan-out child events for up to 10 active destinations.
-    child_ids: list[str] = []
-    child_events: list[WebhookEvent] = []
-    for dest in endpoint.destinations[:10]:
-        cid = generate_id("evt")
-        child_ids.append(cid)
-        child_evt = WebhookEvent(
-            id=cid,
+    # Encrypt payload and persist root + child events; release quota/dedup on any failure.
+    try:
+        encrypted_payload = encrypt_payload(raw_payload, purpose="webhook_payload")
+        event = WebhookEvent(
+            id=event_id,
             endpoint_id=endpoint.id,
-            destination_id=dest.id,
-            destination_name=dest.name,
-            parent_event_id=event_id,
+            destination_id=None,
+            destination_name=None,
+            parent_event_id=None,
             http_method=request.method,
             headers=stored_headers,
             raw_payload=encrypted_payload,
@@ -808,13 +794,37 @@ async def ingest_webhook(
             is_duplicate=False,
             event_type=extracted_event_type,
         )
-        child_events.append(child_evt)
-        db.add(child_evt)
+        db.add(event)
 
-    try:
+        # Create atomic fan-out child events for up to 10 active destinations.
+        child_ids: list[str] = []
+        child_events: list[WebhookEvent] = []
+        for dest in endpoint.destinations[:10]:
+            cid = generate_id("evt")
+            child_ids.append(cid)
+            child_evt = WebhookEvent(
+                id=cid,
+                endpoint_id=endpoint.id,
+                destination_id=dest.id,
+                destination_name=dest.name,
+                parent_event_id=event_id,
+                http_method=request.method,
+                headers=stored_headers,
+                raw_payload=encrypted_payload,
+                content_type=content_type,
+                query_params=stored_query_params,
+                source_ip=source_ip,
+                status=EventStatus.PENDING,
+                idempotency_key=idempotency_key,
+                is_duplicate=False,
+                event_type=extracted_event_type,
+            )
+            child_events.append(child_evt)
+            db.add(child_evt)
+
         await db.commit()
     except Exception:
-        # Release reserved quota and idempotency units on storage failure.
+        # Release reserved quota and idempotency units on storage/encryption failure.
         if quota_result.consumed:
             await daily_quota.release(
                 user_id=endpoint.user_id,

@@ -129,7 +129,7 @@ def test_dockerfile_multi_stage_and_runtime_invariants():
     assert "npm run build" in dockerfile
     assert "COPY --from=css-builder /build/app/static/tailwind.css ./app/static/tailwind.css" in dockerfile
     assert "COPY requirements.txt ./" in dockerfile
-    assert "pip install --no-cache-dir --no-deps -e ." in dockerfile
+    assert "pip install --no-cache-dir --no-deps --no-build-isolation -e ." in dockerfile
     assert "USER appuser" in dockerfile
 
     cmd_lines = [line for line in dockerfile.splitlines() if line.startswith("CMD ")]

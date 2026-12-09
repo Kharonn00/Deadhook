@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -18,6 +19,14 @@ from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
 
 logger = logging.getLogger(__name__)
+
+_MAX_TUNNEL_WS_BYTES = 65536
+_MAX_DASHBOARD_WS_BYTES = 4096
+
+
+def _exceeds_ws_limit(raw_text: str, limit_bytes: int) -> bool:
+    return len(raw_text.encode("utf-8", errors="ignore")) > limit_bytes
+
 
 router = APIRouter(tags=["Tunnel"])
 
@@ -254,7 +263,7 @@ async def websocket_tunnel_endpoint(
         )
         return
 
-    # Send the initial handshake confirmation frame.
+    # Send the initial handshake confirmation frame and read frames until disconnect.
     connected_frame = {
         "type": "connected",
         "client_id": client_id,
@@ -263,12 +272,29 @@ async def websocket_tunnel_endpoint(
         "mode": mode,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    await websocket.send_text(json.dumps(connected_frame))
-
-    # Read incoming frames until the client disconnects.
     try:
+        await tunnel_manager.send_frame(endpoint_id, client_id, connected_frame)
+        msg_window_start = time.monotonic()
+        msg_count = 0
         while True:
             raw_text = await websocket.receive_text()
+            if _exceeds_ws_limit(raw_text, _MAX_TUNNEL_WS_BYTES):
+                await websocket.close(
+                    code=status.WS_1009_MESSAGE_TOO_BIG,
+                    reason="WebSocket frame exceeds maximum size limit.",
+                )
+                break
+            now = time.monotonic()
+            if now - msg_window_start >= 1.0:
+                msg_window_start = now
+                msg_count = 0
+            msg_count += 1
+            if msg_count > 120:
+                await websocket.close(
+                    code=status.WS_1008_POLICY_VIOLATION,
+                    reason="WebSocket message rate limit exceeded.",
+                )
+                break
             try:
                 data = json.loads(raw_text)
             except Exception:
@@ -322,18 +348,36 @@ async def websocket_dashboard_events(websocket: WebSocket):
         )
         return
 
-    # Send the initial stream handshake confirmation frame.
+    # Send the initial stream handshake confirmation frame and read pings.
     connected_frame = {
         "type": "stream_connected",
         "client_id": client_id,
         "user_id": user_id,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-    await websocket.send_text(json.dumps(connected_frame))
-
     try:
+        await broadcaster.send_to_client(user_id, client_id, connected_frame)
+        msg_window_start = time.monotonic()
+        msg_count = 0
         while True:
             raw_text = await websocket.receive_text()
+            if _exceeds_ws_limit(raw_text, _MAX_DASHBOARD_WS_BYTES):
+                await websocket.close(
+                    code=status.WS_1009_MESSAGE_TOO_BIG,
+                    reason="WebSocket frame exceeds maximum size limit.",
+                )
+                break
+            now = time.monotonic()
+            if now - msg_window_start >= 1.0:
+                msg_window_start = now
+                msg_count = 0
+            msg_count += 1
+            if msg_count > 60:
+                await websocket.close(
+                    code=status.WS_1008_POLICY_VIOLATION,
+                    reason="WebSocket message rate limit exceeded.",
+                )
+                break
             try:
                 data = json.loads(raw_text)
                 if data.get("type") == "ping":
@@ -341,7 +385,7 @@ async def websocket_dashboard_events(websocket: WebSocket):
                         "type": "pong",
                         "timestamp": datetime.now(timezone.utc).isoformat(),
                     }
-                    await websocket.send_text(json.dumps(pong))
+                    await broadcaster.send_to_client(user_id, client_id, pong)
             except Exception:
                 continue
     except WebSocketDisconnect:

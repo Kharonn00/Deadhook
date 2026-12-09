@@ -152,12 +152,17 @@ async def lifespan(app: FastAPI):
         logger.info("Shutting down DeadHook background retry worker...")
         await retry_worker.stop()
 
-    await broadcaster.stop()
     await broker.stop()
+    await broadcaster.stop()
+    from app.services.tunnel import tunnel_manager
+    await tunnel_manager.stop()
     await close_redis_client()
-    # Wait for active latency SLA alert requests to finish before process exit.
+    # Wait for active latency SLA alert requests and OTLP spans before HTTP pool close.
     await latency_sla.flush()
+    from app.services.tracing import otlp_exporter
+    await otlp_exporter.stop()
     await close_shared_http_clients()
+    await db_module.engine.dispose()
     shutdown_scrypt_executor()
     logger.info("DeadHook stopped.")
 

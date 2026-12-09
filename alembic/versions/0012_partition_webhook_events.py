@@ -159,7 +159,7 @@ def upgrade() -> None:
             # only logs that error, so the month would stay unpartitioned.
             months = bind.execute(
                 sa.text(
-                    "SELECT DISTINCT date_trunc('month', created_at) AS m "
+                    "SELECT DISTINCT date_trunc('month', created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS m "
                     "FROM webhook_events_legacy ORDER BY m"
                 )
             ).fetchall()
@@ -215,6 +215,19 @@ def upgrade() -> None:
                 ["id", "created_at"],
                 ondelete="CASCADE",
             )
+        else:
+            existing_fks = {
+                fk.get("name") for fk in inspector.get_foreign_keys("delivery_attempts")
+            }
+            if "fk_delivery_attempts_event" not in existing_fks:
+                op.create_foreign_key(
+                    "fk_delivery_attempts_event",
+                    "delivery_attempts",
+                    "webhook_events",
+                    ["event_id", "event_created_at"],
+                    ["id", "created_at"],
+                    ondelete="CASCADE",
+                )
 
 
 def downgrade() -> None:

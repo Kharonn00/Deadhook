@@ -84,19 +84,52 @@ def verify_twilio_signature(
     if not sig_header:
         return False
 
-    content_type = (_get_header(headers, "content-type") or "").lower()
-    # Twilio signs alphabetically sorted form parameters. The content type
-    # decides the parse; a JSON body has no parameters, so it skips the sort.
-    params = []
+    from urllib.parse import parse_qs, parse_qsl, urlsplit
 
+    content_type = (_get_header(headers, "content-type") or "").lower()
+    is_form = "application/x-www-form-urlencoded" in content_type or (
+        not content_type
+        and bool(payload)
+        and not payload.strip().startswith((b"{", b"["))
+        and b"=" in payload
+    )
+
+    # Twilio signs alphabetically sorted form parameters. For non-form / JSON
+    # payloads, Twilio signs the URL including `?bodySHA256=<hex_sha256>` and
+    # the verifier MUST authenticate the raw payload against `bodySHA256`.
+    params = []
     if payload:
-        is_form = "application/x-www-form-urlencoded" in content_type
-        if is_form or (not payload.strip().startswith((b"{", b"[")) and b"=" in payload):
+        if is_form:
             try:
-                from urllib.parse import parse_qsl
-                params = parse_qsl(payload.decode("utf-8", errors="replace"), keep_blank_values=True)
+                params = parse_qsl(
+                    payload.decode("utf-8", errors="replace"),
+                    keep_blank_values=True,
+                )
             except Exception:
                 params = []
+        else:
+            query_vals = parse_qs(urlsplit(url).query, keep_blank_values=True).get(
+                "bodySHA256"
+            )
+            if not query_vals or len(query_vals) != 1 or not query_vals[0].strip():
+                return False
+            expected_body_sha = hashlib.sha256(payload).hexdigest()
+            if not hmac.compare_digest(
+                expected_body_sha, query_vals[0].strip().lower()
+            ):
+                return False
+    else:
+        query_vals = parse_qs(urlsplit(url).query, keep_blank_values=True).get(
+            "bodySHA256"
+        )
+        if query_vals:
+            if len(query_vals) != 1 or not query_vals[0].strip():
+                return False
+            expected_body_sha = hashlib.sha256(b"").hexdigest()
+            if not hmac.compare_digest(
+                expected_body_sha, query_vals[0].strip().lower()
+            ):
+                return False
 
     # Sort parameters alphabetically by key name
     sorted_params = sorted(params, key=lambda kv: kv[0])
@@ -217,7 +250,8 @@ def extract_event_type(
     if norm_provider == PROVIDER_STRIPE:
         try:
             data = json.loads(payload.decode("utf-8"))
-            return data.get("type")
+            val = data.get("type") if isinstance(data, dict) else None
+            return val if isinstance(val, str) and val else "stripe.event"
         except Exception:
             return "stripe.event"
 
@@ -227,7 +261,8 @@ def extract_event_type(
             return topic
         try:
             data = json.loads(payload.decode("utf-8"))
-            return data.get("topic")
+            val = data.get("topic") if isinstance(data, dict) else None
+            return val if isinstance(val, str) and val else "shopify.event"
         except Exception:
             return "shopify.event"
 
@@ -237,7 +272,9 @@ def extract_event_type(
             action = None
             try:
                 data = json.loads(payload.decode("utf-8"))
-                action = data.get("action")
+                raw_action = data.get("action") if isinstance(data, dict) else None
+                if isinstance(raw_action, str) and raw_action:
+                    action = raw_action
             except Exception:
                 pass
             return f"{event}.{action}" if action else event

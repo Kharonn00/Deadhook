@@ -19,7 +19,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, Tuple, Union, List
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 import httpx
 import ssl
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,8 +32,12 @@ from app.services.alert import send_dead_letter_alert
 from app.services.limiter import limiter
 from app.services.egress import egress_guard
 from app.services.crypto import decrypt_payload, decrypt_value, PayloadIntegrityError
-from app.services.redaction import redact_headers
-from app.services.ssrf import resolve_and_validate, resolve_and_validate_proxy
+from app.services.redaction import is_sensitive_key, redact_headers, redact_url_query
+from app.services.ssrf import (
+    install_ssrf_network_backend,
+    resolve_and_validate,
+    resolve_and_validate_proxy,
+)
 from app.services.filter import evaluate_event_filter
 from app.services.queue import get_queue_broker
 from app.services.tunnel import tunnel_manager
@@ -72,9 +76,12 @@ DISALLOWED_FORWARD_HEADERS = {
     "cookie",
     "set-cookie",
     "te",
+    "trailer",
     "trailers",
     "transfer-encoding",
     "upgrade",
+    "x-api-key",
+    "x-amz-security-token",
     "x-forwarded-for",
     "x-forwarded-host",
     "x-forwarded-proto",
@@ -272,9 +279,21 @@ def prepare_forward_headers(
     def _set_header(k: str, v: str) -> None:
         headers_by_lower[k.lower()] = (k, v)
 
+    connection_nominated: set[str] = set()
+    for key, value in original_headers.items():
+        if key.lower() == "connection" and isinstance(value, str):
+            for token in value.split(","):
+                t_clean = token.strip().lower()
+                if t_clean:
+                    connection_nominated.add(t_clean)
+
     for key, value in original_headers.items():
         k_lower = key.lower()
-        if k_lower not in DISALLOWED_FORWARD_HEADERS and not k_lower.startswith("x-deadhook-"):
+        if (
+            k_lower not in DISALLOWED_FORWARD_HEADERS
+            and k_lower not in connection_nominated
+            and not k_lower.startswith("x-deadhook-")
+        ):
             _set_header(key, str(value))
 
     # Attach DeadHook tracing headers
@@ -300,6 +319,7 @@ def prepare_forward_headers(
             "transfer-encoding",
             "upgrade",
             "te",
+            "trailer",
             "trailers",
         }
         for k, v in custom_headers.items():
@@ -362,6 +382,19 @@ async def _load_dispatch_snapshot(
         logger.warning(f"Destination {event.destination.name} is inactive. Skipping dispatch for {event_id}")
         return _EarlyOutcome(False, "Destination inactive")
 
+    if event.parent_event_id is not None and event.destination is None:
+        fail_closed_res = await _fail_closed_dead_letter(
+            session=session,
+            event=event,
+            endpoint=endpoint,
+            started_at=utcnow(),
+            perf_start=time.perf_counter(),
+            error_msg="Fan-out destination was deleted; delivery aborted.",
+            reason="destination_deleted",
+            effective_manual_replay=effective_manual_replay,
+        )
+        return _EarlyOutcome(*fail_closed_res)
+
     if not effective_manual_replay and event.status in (
         EventStatus.DELIVERED,
         EventStatus.DEAD_LETTER,
@@ -375,7 +408,7 @@ async def _load_dispatch_snapshot(
 
     # Fail closed on payload integrity verification failure
     try:
-        decrypted_content = decrypt_payload(event.raw_payload)
+        decrypted_content = decrypt_payload(event.raw_payload, purpose="webhook_payload")
     except PayloadIntegrityError as pie:
         perf_end = time.perf_counter()
         finished_at = utcnow()
@@ -425,7 +458,10 @@ async def _load_dispatch_snapshot(
     proxy_url: Optional[str] = None
     if endpoint.egress_proxy_url_encrypted:
         try:
-            proxy_url = decrypt_value(endpoint.egress_proxy_url_encrypted)
+            proxy_url = decrypt_value(
+                endpoint.egress_proxy_url_encrypted,
+                purpose="egress_proxy_url",
+            )
         except Exception as pie:
             perf_end = time.perf_counter()
             finished_at = utcnow()
@@ -472,7 +508,7 @@ async def _load_dispatch_snapshot(
             return _EarlyOutcome(False, integrity_err)
 
     # Event Filtering Gate: Drop unwanted events before rate limiting and delivery attempts
-    if not is_manual_replay:
+    if not effective_manual_replay:
         # Pass the event type persisted at ingest so the filter skips payload
         # re-parsing. `None` (legacy rows) keeps on-demand extraction with the
         # endpoint provider, preserving the previous semantics exactly.
@@ -594,213 +630,234 @@ async def _load_dispatch_snapshot(
     # compensating decrement; the net effect is identical.)
     throttling_enabled = getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True)
     acquired_domains: list[str] = []
-    if not (has_forwarder or is_tunnel_target):
-        guard_domain = target_domain if throttling_enabled else ""
-        if guard_domain:
-            slot_acquired = await egress_guard.acquire(guard_domain)
-            if not slot_acquired:
-                if is_probe:
-                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
-                event.status = EventStatus.RETRYING
-                event.next_retry_at = utcnow() + timedelta(seconds=1.5)
-                event.last_error = f"Destination domain '{target_domain}' concurrent connection cap reached. Rescheduled in 1.5s."
-                await session.commit()
-                logger.info(
-                    f"Destination domain '{target_domain}' concurrency cap reached. Rescheduled event {event_id} in 1.5s."
-                )
-                return _EarlyOutcome(
-                    False, f"Domain concurrency cap reached for '{target_domain}'"
-                )
-            acquired_domains.append(guard_domain)
+    transferred_to_io = False
+    probe_released = False
+    try:
+        if not (has_forwarder or is_tunnel_target):
+            guard_domain = target_domain if throttling_enabled else ""
+            if guard_domain:
+                slot_acquired = await egress_guard.acquire(guard_domain)
+                if not slot_acquired:
+                    if is_probe:
+                        await circuit_breaker.release_probe_if_in_flight(circuit_key)
+                        probe_released = True
+                    event.status = EventStatus.RETRYING
+                    event.next_retry_at = utcnow() + timedelta(seconds=1.5)
+                    event.last_error = f"Destination domain '{target_domain}' concurrent connection cap reached. Rescheduled in 1.5s."
+                    await session.commit()
+                    logger.info(
+                        f"Destination domain '{target_domain}' concurrency cap reached. Rescheduled event {event_id} in 1.5s."
+                    )
+                    return _EarlyOutcome(
+                        False, f"Domain concurrency cap reached for '{target_domain}'"
+                    )
+                acquired_domains.append(guard_domain)
 
-    event.attempts_count += 1
-    attempt_num = event.attempts_count
-    # Increment before the transform step: a fail-closed transform failure
-    # records this attempt number. The egress concurrency guard decrements
-    # the counter again when it refuses a connection slot.
+        event.attempts_count += 1
+        attempt_num = event.attempts_count
+        # Increment before the transform step: a fail-closed transform failure
+        # records this attempt number. The egress concurrency guard decrements
+        # the counter again when it refuses a connection slot.
 
-    # Resolve payload transformation rules (destination rules take priority if present)
-    active_rules = None
-    if event.destination and event.destination.parsed_transformation_rules:
-        active_rules = event.destination.parsed_transformation_rules
-    elif endpoint.parsed_transformation_rules:
-        active_rules = endpoint.parsed_transformation_rules
+        # Resolve payload transformation rules (destination rules take priority if present)
+        active_rules = None
+        if event.destination and event.destination.parsed_transformation_rules:
+            active_rules = event.destination.parsed_transformation_rules
+        elif endpoint.parsed_transformation_rules:
+            active_rules = endpoint.parsed_transformation_rules
 
-    # Apply transformations if configured without altering raw payload stored in DB
-    dispatch_payload = decrypted_content
-    was_transformed = False
-    if active_rules:
-        from app.services.transform import apply_transformations
-        has_sensitive_rules = any(
-            isinstance(r, dict) and str(r.get("action", "")).lower().strip() in ("remove", "delete", "mask")
-            for r in active_rules
+        # Apply transformations if configured without altering raw payload stored in DB
+        dispatch_payload = decrypted_content
+        was_transformed = False
+        if active_rules:
+            from app.services.transform import apply_transformations
+            has_sensitive_rules = any(
+                isinstance(r, dict) and str(r.get("action", "")).lower().strip() in ("remove", "delete", "mask")
+                for r in active_rules
+            )
+            try:
+                dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
+            except Exception as exc:
+                dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
+            if transform_err:
+                if has_sensitive_rules:
+                    if is_probe:
+                        await circuit_breaker.release_probe_if_in_flight(circuit_key)
+                        probe_released = True
+                    fail_closed_res = await _fail_closed_dead_letter(
+                        session=session,
+                        event=event,
+                        endpoint=endpoint,
+                        started_at=started_at,
+                        perf_start=perf_start,
+                        error_msg=f"Transformation failed (fail-closed for remove/mask rule): {transform_err}",
+                        reason="transform_error",
+                        effective_manual_replay=effective_manual_replay,
+                        attempt_number=attempt_num,
+                    )
+                    return _EarlyOutcome(*fail_closed_res)
+                logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
+
+        timeout = endpoint.timeout_sec or settings.DEFAULT_TIMEOUT_SEC
+
+        # OpenTelemetry distributed trace context propagation (Track 28)
+        inbound_trace_ctx, _ = extract_or_generate_trace_context(event.headers or {})
+        delivery_trace_ctx = create_child_trace_context(inbound_trace_ctx)
+
+        delivery_span = Span(
+            name="webhook.deliver",
+            trace_id=delivery_trace_ctx.trace_id,
+            span_id=delivery_trace_ctx.span_id,
+            parent_span_id=delivery_trace_ctx.parent_id,
+            kind=3,  # CLIENT
         )
+        delivery_span.set_attribute("deadhook.event_id", event.id)
+        delivery_span.set_attribute("deadhook.endpoint_id", endpoint.id)
+        delivery_span.set_attribute("deadhook.attempt", attempt_num)
+        delivery_span.set_attribute("http.url", redact_url_query(target_url))
+
+        forward_headers = prepare_forward_headers(
+            event.headers or {},
+            event.id,
+            attempt_num,
+            effective_manual_replay,
+            custom_headers=merged_custom_headers,
+            trace_context=delivery_trace_ctx,
+        )
+        if was_transformed:
+            # A transformed body no longer matches the provider Content-Type from
+            # ingest, so the dispatcher sets the JSON type explicitly.
+            forward_headers = {
+                k: v for k, v in forward_headers.items() if k.lower() != "content-type"
+            }
+            forward_headers["X-DeadHook-Transformed"] = "true"
+            forward_headers["Content-Type"] = "application/json"
+
+        # Cryptographic Outbound Signing: sign the final dispatch payload with the
+        # dedicated signing secret only. The ingest token travels in the URL, so it
+        # must never be a signing key.
+        signing_secret = endpoint.signing_secret
+        if signing_secret is None and endpoint.signing_secret_configured:
+            if is_probe:
+                await circuit_breaker.release_probe_if_in_flight(circuit_key)
+                probe_released = True
+            fail_closed_res = await _fail_closed_dead_letter(
+                session=session,
+                event=event,
+                endpoint=endpoint,
+                started_at=started_at,
+                perf_start=perf_start,
+                error_msg="Endpoint signing secret could not be decrypted",
+                reason="signing_secret_decrypt_error",
+                effective_manual_replay=effective_manual_replay,
+                attempt_number=attempt_num,
+            )
+            return _EarlyOutcome(*fail_closed_res)
+        if signing_secret:
+            from app.services.signature import generate_deadhook_signature
+            forward_headers["X-DeadHook-Signature"] = generate_deadhook_signature(
+                dispatch_payload,
+                signing_secret,
+            )
+        else:
+            logger.warning(
+                "Endpoint '%s' has no signing secret. Outbound delivery is unsigned.",
+                endpoint.id,
+            )
+
+        attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
+
+        # Mutual TLS (mTLS) Resolution (Track 19) - fail closed if enabled but the
+        # context is unavailable or invalid.
+        ssl_ctx = None
+        mtls_required = False
+        mtls_error_detail: Optional[str] = None
         try:
-            dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
-        except Exception as exc:
-            dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
-        if transform_err:
-            if has_sensitive_rules:
-                if is_probe:
-                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
-                fail_closed_res = await _fail_closed_dead_letter(
-                    session=session,
-                    event=event,
-                    endpoint=endpoint,
-                    started_at=started_at,
-                    perf_start=perf_start,
-                    error_msg=f"Transformation failed (fail-closed for remove/mask rule): {transform_err}",
-                    reason="transform_error",
-                    effective_manual_replay=effective_manual_replay,
-                    attempt_number=attempt_num,
+            if event.destination and event.destination.mtls_enabled:
+                mtls_required = True
+                dest = event.destination
+                ssl_ctx = await mtls_manager.get_ssl_context_for_target(
+                    target_key=f"dst_{dest.id}",
+                    cert_pem=dest.mtls_certificate_pem,
+                    encrypted_key=dest.mtls_private_key_encrypted,
+                    ca_pem=dest.mtls_ca_cert_pem,
+                    decrypt_fn=lambda: dest.mtls_private_key,
                 )
-                return _EarlyOutcome(*fail_closed_res)
-            logger.warning(f"Transformation notice for event {event.id}: {transform_err}")
+            elif endpoint.mtls_enabled:
+                mtls_required = True
+                ssl_ctx = await mtls_manager.get_ssl_context_for_target(
+                    target_key=f"ep_{endpoint.id}",
+                    cert_pem=endpoint.mtls_certificate_pem,
+                    encrypted_key=endpoint.mtls_private_key_encrypted,
+                    ca_pem=endpoint.mtls_ca_cert_pem,
+                    decrypt_fn=lambda: endpoint.mtls_private_key,
+                )
+        except Exception as mtls_exc:
+            mtls_error_detail = f"mTLS configuration invalid: {mtls_exc}"
+            ssl_ctx = None
 
-    timeout = endpoint.timeout_sec or settings.DEFAULT_TIMEOUT_SEC
+        if mtls_required and ssl_ctx is None:
+            if is_probe:
+                await circuit_breaker.release_probe_if_in_flight(circuit_key)
+                probe_released = True
+            fail_closed_res = await _fail_closed_dead_letter(
+                session=session,
+                event=event,
+                endpoint=endpoint,
+                started_at=started_at,
+                perf_start=perf_start,
+                error_msg=mtls_error_detail or "mTLS is enabled but client certificate or private key is missing or could not be decrypted",
+                reason="mtls_config_error",
+                effective_manual_replay=effective_manual_replay,
+                attempt_number=attempt_num,
+            )
+            return _EarlyOutcome(*fail_closed_res)
 
-    # OpenTelemetry distributed trace context propagation (Track 28)
-    inbound_trace_ctx, _ = extract_or_generate_trace_context(event.headers or {})
-    delivery_trace_ctx = create_child_trace_context(inbound_trace_ctx)
-
-    delivery_span = Span(
-        name="webhook.deliver",
-        trace_id=delivery_trace_ctx.trace_id,
-        span_id=delivery_trace_ctx.span_id,
-        parent_span_id=delivery_trace_ctx.parent_id,
-        kind=3,  # CLIENT
-    )
-    delivery_span.set_attribute("deadhook.event_id", event.id)
-    delivery_span.set_attribute("deadhook.endpoint_id", endpoint.id)
-    delivery_span.set_attribute("deadhook.attempt", attempt_num)
-    delivery_span.set_attribute("http.url", target_url)
-
-    forward_headers = prepare_forward_headers(
-        event.headers or {},
-        event.id,
-        attempt_num,
-        effective_manual_replay,
-        custom_headers=merged_custom_headers,
-        trace_context=delivery_trace_ctx,
-    )
-    if was_transformed:
-        # A transformed body no longer matches the provider Content-Type from
-        # ingest, so the dispatcher sets the JSON type explicitly.
-        forward_headers = {
-            k: v for k, v in forward_headers.items() if k.lower() != "content-type"
-        }
-        forward_headers["X-DeadHook-Transformed"] = "true"
-        forward_headers["Content-Type"] = "application/json"
-
-    # Cryptographic Outbound Signing: sign the final dispatch payload with the
-    # dedicated signing secret only. The ingest token travels in the URL, so it
-    # must never be a signing key.
-    signing_secret = endpoint.signing_secret
-    if signing_secret is None and endpoint.signing_secret_configured:
-        if is_probe:
-            await circuit_breaker.release_probe_if_in_flight(circuit_key)
-        fail_closed_res = await _fail_closed_dead_letter(
-            session=session,
-            event=event,
-            endpoint=endpoint,
+        snapshot = _DispatchSnapshot(
+            event_id=event.id,
+            created_at=event.created_at,
+            endpoint_id=endpoint.id,
+            endpoint_name=endpoint.name,
+            endpoint_slug=endpoint.slug,
+            endpoint_user_id=endpoint.user_id,
+            endpoint_max_retries=endpoint.max_retries,
+            destination_id=event.destination_id,
+            destination_name=event.destination_name,
+            target_url=target_url,
+            timeout_sec=timeout,
+            circuit_key=circuit_key,
+            is_probe=is_probe,
+            has_forwarder=has_forwarder,
+            is_tunnel_target=is_tunnel_target,
+            throttling_enabled=throttling_enabled,
+            target_domain=target_domain,
+            effective_manual_replay=effective_manual_replay,
+            attempt_num=attempt_num,
             started_at=started_at,
             perf_start=perf_start,
-            error_msg="Endpoint signing secret could not be decrypted",
-            reason="signing_secret_decrypt_error",
-            effective_manual_replay=effective_manual_replay,
-            attempt_number=attempt_num,
+            http_method=event.http_method,
+            stored_headers=event.headers or {},
+            query_params=event.query_params or {},
+            dispatch_payload=dispatch_payload,
+            forward_headers=forward_headers,
+            merged_custom_headers=merged_custom_headers,
+            proxy_url=proxy_url,
+            ssl_ctx=ssl_ctx,
+            delivery_span=delivery_span,
+            attempt_target_url=attempt_target_url,
+            acquired_domains=acquired_domains,
         )
-        return _EarlyOutcome(*fail_closed_res)
-    if signing_secret:
-        from app.services.signature import generate_deadhook_signature
-        forward_headers["X-DeadHook-Signature"] = generate_deadhook_signature(
-            dispatch_payload,
-            signing_secret,
-        )
-    else:
-        logger.warning(
-            "Endpoint '%s' has no signing secret. Outbound delivery is unsigned.",
-            endpoint.id,
-        )
-
-    attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
-
-    # Mutual TLS (mTLS) Resolution (Track 19) - fail closed if enabled but the
-    # context is unavailable. Resolved in phase 1 because key decryption is
-    # CPU work on loaded columns; no database access happens here.
-    ssl_ctx = None
-    mtls_required = False
-    if event.destination and event.destination.mtls_enabled:
-        mtls_required = True
-        dest = event.destination
-        ssl_ctx = await mtls_manager.get_ssl_context_for_target(
-            target_key=f"dst_{dest.id}",
-            cert_pem=dest.mtls_certificate_pem,
-            encrypted_key=dest.mtls_private_key_encrypted,
-            ca_pem=dest.mtls_ca_cert_pem,
-            decrypt_fn=lambda: dest.mtls_private_key,
-        )
-    elif endpoint.mtls_enabled:
-        mtls_required = True
-        ssl_ctx = await mtls_manager.get_ssl_context_for_target(
-            target_key=f"ep_{endpoint.id}",
-            cert_pem=endpoint.mtls_certificate_pem,
-            encrypted_key=endpoint.mtls_private_key_encrypted,
-            ca_pem=endpoint.mtls_ca_cert_pem,
-            decrypt_fn=lambda: endpoint.mtls_private_key,
-        )
-
-    if mtls_required and ssl_ctx is None:
-        if is_probe:
-            await circuit_breaker.release_probe_if_in_flight(circuit_key)
-        fail_closed_res = await _fail_closed_dead_letter(
-            session=session,
-            event=event,
-            endpoint=endpoint,
-            started_at=started_at,
-            perf_start=perf_start,
-            error_msg="mTLS is enabled but client certificate or private key is missing or could not be decrypted",
-            reason="mtls_config_error",
-            effective_manual_replay=effective_manual_replay,
-            attempt_number=attempt_num,
-        )
-        return _EarlyOutcome(*fail_closed_res)
-
-    snapshot = _DispatchSnapshot(
-        event_id=event.id,
-        created_at=event.created_at,
-        endpoint_id=endpoint.id,
-        endpoint_name=endpoint.name,
-        endpoint_slug=endpoint.slug,
-        endpoint_user_id=endpoint.user_id,
-        endpoint_max_retries=endpoint.max_retries,
-        destination_id=event.destination_id,
-        destination_name=event.destination_name,
-        target_url=target_url,
-        timeout_sec=timeout,
-        circuit_key=circuit_key,
-        is_probe=is_probe,
-        has_forwarder=has_forwarder,
-        is_tunnel_target=is_tunnel_target,
-        throttling_enabled=throttling_enabled,
-        target_domain=target_domain,
-        effective_manual_replay=effective_manual_replay,
-        attempt_num=attempt_num,
-        started_at=started_at,
-        perf_start=perf_start,
-        http_method=event.http_method,
-        stored_headers=event.headers or {},
-        query_params=event.query_params or {},
-        dispatch_payload=dispatch_payload,
-        forward_headers=forward_headers,
-        merged_custom_headers=merged_custom_headers,
-        proxy_url=proxy_url,
-        ssl_ctx=ssl_ctx,
-        delivery_span=delivery_span,
-        attempt_target_url=attempt_target_url,
-        acquired_domains=acquired_domains,
-    )
-    return snapshot
+        transferred_to_io = True
+        return snapshot
+    finally:
+        if not transferred_to_io:
+            for dom in acquired_domains:
+                egress_guard.release(dom)
+            if is_probe and not probe_released:
+                try:
+                    await circuit_breaker.release_probe_if_in_flight(circuit_key)
+                except Exception:
+                    pass
 
 
 async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult:
@@ -884,6 +941,8 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
     else:
         try:
             current_target = target_url
+            current_method = snapshot.http_method
+            current_payload = snapshot.dispatch_payload
             max_hops = settings.MAX_REDIRECT_HOPS
 
             client_verify = snapshot.ssl_ctx if snapshot.ssl_ctx is not None else get_default_ssl_context()
@@ -895,70 +954,104 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                 "follow_redirects": False,
                 "verify": client_verify,
             }
-            if proxy_url:
-                pinned_proxy_url = await resolve_and_validate_proxy(proxy_url)
-                client_kwargs["proxy"] = pinned_proxy_url
-
             try:
+                if proxy_url:
+                    pinned_proxy_url = await resolve_and_validate_proxy(proxy_url)
+                    client_kwargs["proxy"] = pinned_proxy_url
+
                 async with httpx.AsyncClient(**client_kwargs) as client:
+                    install_ssrf_network_backend(client)
                     for hop in range(max_hops + 1):
-                        if (attempt_deadline - time.monotonic()) <= 0:
+                        remaining_budget = attempt_deadline - time.monotonic()
+                        if remaining_budget <= 0:
                             error_msg = f"Dispatch timed out across redirect chain ({max_hops} hops)"
                             break
-                        resolved = await resolve_and_validate(current_target)
-                        hop_headers = forward_headers
-                        hop_extensions: Dict[str, Any] = {}
-                        if proxy_url:
-                            # For http:// targets under an egress proxy, use the pinned IP URL with Host header.
-                            # Residual risk: https:// targets over proxy keep hostname for CONNECT/TLS SNI.
-                            if resolved.pinned and urlsplit(current_target).scheme.lower() == "http":
-                                connect_url = resolved.connect_url
-                                hop_headers = {**forward_headers, "host": resolved.host_header}
-                            else:
-                                connect_url = current_target
-                        else:
-                            connect_url = resolved.connect_url
-                            if resolved.pinned:
-                                # Connect to the validated IP address.
-                                # Host and TLS SNI keep the logical hostname.
-                                hop_headers = {**forward_headers, "host": resolved.host_header}
-                                if resolved.sni_hostname:
-                                    hop_extensions = {"sni_hostname": resolved.sni_hostname}
+                        hop_timeout = min(timeout, remaining_budget)
 
-                        # One send path for production and for tests: a prepared
-                        # request with a bounded streaming read. Tests patch
-                        # httpx.AsyncClient.send and return a real httpx.Response.
-                        req_obj = client.build_request(
-                            method=snapshot.http_method,
-                            url=connect_url,
-                            headers=hop_headers,
-                            params=snapshot.query_params or {} if hop == 0 else {},
-                            content=snapshot.dispatch_payload,
-                            extensions=hop_extensions,
+                        async def _execute_hop():
+                            resolved = await resolve_and_validate(current_target)
+                            hop_headers = forward_headers
+                            hop_extensions: Dict[str, Any] = {}
+                            if proxy_url:
+                                if resolved.pinned and urlsplit(current_target).scheme.lower() == "http":
+                                    connect_url = resolved.connect_url
+                                    hop_headers = {**forward_headers, "host": resolved.host_header}
+                                else:
+                                    connect_url = current_target
+                            else:
+                                connect_url = resolved.connect_url
+                                if resolved.pinned:
+                                    hop_headers = {**forward_headers, "host": resolved.host_header}
+                                    if resolved.sni_hostname:
+                                        hop_extensions = {"sni_hostname": resolved.sni_hostname}
+
+                            if hop == 0 and snapshot.query_params:
+                                parsed_connect = urlsplit(connect_url)
+                                target_pairs = parse_qsl(parsed_connect.query, keep_blank_values=True)
+                                target_keys = {k for k, _ in target_pairs}
+                                merged_pairs = [
+                                    (str(k), str(v))
+                                    for k, v in snapshot.query_params.items()
+                                    if str(k) not in target_keys
+                                ] + target_pairs
+                                connect_url = urlunsplit(
+                                    parsed_connect._replace(query=urlencode(merged_pairs))
+                                )
+
+                            req_obj = client.build_request(
+                                method=current_method,
+                                url=connect_url,
+                                headers=hop_headers,
+                                params=None,
+                                content=current_payload,
+                                extensions=hop_extensions,
+                            )
+                            response = await client.send(req_obj, stream=True)
+                            try:
+                                sc = response.status_code
+                                rh = dict(response.headers)
+                                body_chunks = bytearray()
+                                async for chunk in response.aiter_bytes():
+                                    body_chunks.extend(chunk)
+                                    if len(body_chunks) >= 4096:
+                                        break
+                                snippet = (
+                                    body_chunks[:4096].decode("utf-8", errors="replace")
+                                    if body_chunks
+                                    else None
+                                )
+                                return sc, rh, snippet, response.reason_phrase
+                            finally:
+                                await response.aclose()
+
+                        status_code, resp_headers, resp_body_snippet, reason_phrase = (
+                            await asyncio.wait_for(_execute_hop(), timeout=hop_timeout)
                         )
-                        response = await client.send(req_obj, stream=True)
-                        try:
-                            status_code = response.status_code
-                            resp_headers = dict(response.headers)
-                            body_chunks = bytearray()
-                            # Keep only a bounded response body snippet. An
-                            # unbounded read could exhaust worker memory on a
-                            # large target response.
-                            async for chunk in response.aiter_bytes():
-                                body_chunks.extend(chunk)
-                                if len(body_chunks) >= 4096:
-                                    break
-                            resp_body_snippet = body_chunks[:4096].decode("utf-8", errors="replace") if body_chunks else None
-                        finally:
-                            await response.aclose()
 
                         # Validate redirects explicitly with per-hop SSRF check
-                        if 300 <= status_code < 400 and "location" in response.headers:
+                        location = next(
+                            (v for k, v in (resp_headers or {}).items() if k.lower() == "location"),
+                            None,
+                        )
+                        if (
+                            status_code in (301, 302, 303, 307, 308)
+                            and location is not None
+                        ):
                             if hop >= max_hops:
                                 error_msg = f"Exceeded maximum redirect limit ({max_hops} hops)"
                                 break
-                            location = response.headers["location"]
                             next_target = urljoin(current_target, location)
+
+                            # Credential & mTLS Leakage Guardrail
+                            orig_origin = _origin_tuple(current_target)
+                            next_origin = _origin_tuple(next_target)
+                            is_downgrade = orig_origin[0] == "https" and next_origin[0] == "http"
+                            if orig_origin != next_origin and snapshot.ssl_ctx is not None:
+                                error_msg = (
+                                    "Target security validation error: Cross-origin redirect "
+                                    "blocked for mTLS-enabled target"
+                                )
+                                break
 
                             # Enforce domain rate limit and concurrency guard on redirect target domain
                             next_domain = (urlsplit(next_target).hostname or "").lower()
@@ -978,11 +1071,6 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                                         break
                                     acquired_domains.append(next_domain)
 
-                            # Credential Leakage Guardrail: Strip auth and signature headers on
-                            # cross-origin redirects or any https->http downgrade.
-                            orig_origin = _origin_tuple(current_target)
-                            next_origin = _origin_tuple(next_target)
-                            is_downgrade = orig_origin[0] == "https" and next_origin[0] == "http"
                             if orig_origin != next_origin or is_downgrade:
                                 sensitive_keys = set(_SENSITIVE_REDIRECT_HEADERS)
                                 if merged_custom_headers:
@@ -990,6 +1078,16 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                                 forward_headers = {
                                     k: v for k, v in forward_headers.items()
                                     if k.lower() not in sensitive_keys
+                                    and not is_sensitive_key(k)
+                                    and k.lower() != "x-deadhook-signature"
+                                }
+
+                            if status_code == 303:
+                                current_method = "GET"
+                                current_payload = b""
+                                forward_headers = {
+                                    k: v for k, v in forward_headers.items()
+                                    if k.lower() not in ("content-type", "content-length")
                                 }
 
                             current_target = next_target
@@ -998,7 +1096,7 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                         if 200 <= status_code < 300:
                             is_success = True
                         else:
-                            error_msg = f"HTTP {status_code}: {response.reason_phrase}"
+                            error_msg = f"HTTP {status_code}: {reason_phrase}"
                         break
 
                     perf_end = time.perf_counter()
@@ -1014,7 +1112,7 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
             latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
             error_msg = f"Target security validation error: {str(val_err)}"
             logger.warning(f"SSRF guard blocked delivery for event {snapshot.event_id}: {val_err}")
-        except httpx.TimeoutException:
+        except (httpx.TimeoutException, asyncio.TimeoutError, TimeoutError):
             perf_end = time.perf_counter()
             finished_at = utcnow()
             latency_ms = round((perf_end - snapshot.perf_start) * 1000, 2)
@@ -1080,45 +1178,29 @@ async def _persist_dispatch_outcome(
     is_success = io.is_success
     latency_ms = io.latency_ms
 
+    stmt = select(WebhookEvent).where(
+        WebhookEvent.id == snapshot.event_id,
+        WebhookEvent.created_at == snapshot.created_at,
+    )
     if enforce_fence:
-        fence_row = (
-            await session.execute(
-                select(WebhookEvent.id, WebhookEvent.created_at, WebhookEvent.status)
-                .where(
-                    WebhookEvent.id == snapshot.event_id,
-                    WebhookEvent.created_at == snapshot.created_at,
-                )
-            )
-        ).first()
-        if fence_row is None:
-            logger.warning(
-                "Event %s was deleted during dispatch; dropping delivery outcome.",
-                snapshot.event_id,
-            )
-            return False, "Event deleted during dispatch"
-        if fence_row[2] not in (EventStatus.PENDING, EventStatus.RETRYING):
-            logger.info(
-                "Event %s left the dispatchable state during dispatch (%s); "
-                "dropping delivery outcome.",
-                snapshot.event_id,
-                fence_row[2],
-            )
-            return False, "Event state changed during dispatch"
+        stmt = stmt.with_for_update()
 
-    event = (
-        await session.execute(
-            select(WebhookEvent).where(
-                WebhookEvent.id == snapshot.event_id,
-                WebhookEvent.created_at == snapshot.created_at,
-            )
-        )
-    ).scalar_one_or_none()
+    event = (await session.execute(stmt)).scalar_one_or_none()
     if event is None:
         logger.warning(
             "Event %s was deleted during dispatch; dropping delivery outcome.",
             snapshot.event_id,
         )
         return False, "Event deleted during dispatch"
+
+    if enforce_fence and event.status not in (EventStatus.PENDING, EventStatus.RETRYING):
+        logger.info(
+            "Event %s left the dispatchable state during dispatch (%s); "
+            "dropping delivery outcome.",
+            snapshot.event_id,
+            event.status,
+        )
+        return False, "Event state changed during dispatch"
 
     # Record delivery attempt
     attempt = DeliveryAttempt(
@@ -1178,7 +1260,9 @@ async def _persist_dispatch_outcome(
     if is_success:
         event.status = EventStatus.DELIVERED
         event.next_retry_at = None
-        logger.info(f"Event {snapshot.event_id} successfully delivered to {target_url} ({latency_ms}ms)")
+        logger.info(
+            f"Event {snapshot.event_id} successfully delivered to {redact_url_query(target_url)} ({latency_ms}ms)"
+        )
     else:
         # Determine if failure is retryable
         # 4xx client errors (except 429 Too Many Requests) are permanent rejections by downstream
@@ -1329,8 +1413,23 @@ async def dispatch_event(
     loaded = await _load_dispatch_snapshot(session, event_id, is_manual_replay, force_probe)
     if isinstance(loaded, _EarlyOutcome):
         return loaded.success, loaded.error_message
-    io_result = await _execute_dispatch_io(loaded)
-    return await _persist_dispatch_outcome(session, loaded, io_result, enforce_fence=False)
+    io_started = False
+    probe_resolved = False
+    try:
+        io_started = True
+        io_result = await _execute_dispatch_io(loaded)
+        res = await _persist_dispatch_outcome(session, loaded, io_result, enforce_fence=False)
+        probe_resolved = True
+        return res
+    finally:
+        if not io_started:
+            for dom in loaded.acquired_domains:
+                egress_guard.release(dom)
+        if loaded.is_probe and not probe_resolved and not (loaded.has_forwarder or loaded.is_tunnel_target):
+            try:
+                await circuit_breaker.release_probe_if_in_flight(loaded.circuit_key)
+            except Exception:
+                pass
 
 
 async def dispatch_event_detached(
@@ -1358,9 +1457,26 @@ async def dispatch_event_detached(
     if isinstance(loaded, _EarlyOutcome):
         return loaded.success, loaded.error_message
 
-    io_result = await _execute_dispatch_io(loaded)
+    io_started = False
+    probe_resolved = False
+    try:
+        io_started = True
+        io_result = await _execute_dispatch_io(loaded)
 
-    async with AsyncSessionLocal() as persist_session:
-        return await _persist_dispatch_outcome(
-            persist_session, loaded, io_result, enforce_fence=True
-        )
+        async with AsyncSessionLocal() as persist_session:
+            success, err = await _persist_dispatch_outcome(
+                persist_session, loaded, io_result, enforce_fence=True
+            )
+        # Only mark probe_resolved when Phase 3 did not abort on a fence check
+        if err not in ("Event deleted during dispatch", "Event state changed during dispatch"):
+            probe_resolved = True
+        return success, err
+    finally:
+        if not io_started:
+            for dom in loaded.acquired_domains:
+                egress_guard.release(dom)
+        if loaded.is_probe and not probe_resolved and not (loaded.has_forwarder or loaded.is_tunnel_target):
+            try:
+                await circuit_breaker.release_probe_if_in_flight(loaded.circuit_key)
+            except Exception:
+                pass

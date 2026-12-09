@@ -13,7 +13,7 @@ from urllib.parse import quote, quote_plus
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -71,6 +71,7 @@ from app.services.auth import (
     generate_api_key,
     get_current_user,
     get_optional_user,
+    require_cookie_session,
     hash_password,
     hash_password_async,
     verify_password,
@@ -131,6 +132,43 @@ def _request_locale(
     if allow_query_lang:
         return resolve_request_locale(request, allow_query_lang=True)
     return getattr(request.state, "locale", None) or resolve_request_locale(request)
+
+
+def _email_verification_required_for_user(user: User) -> bool:
+    """Return True when email verification is active and the user is unverified."""
+    return bool(
+        (settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured())
+        and not user.email_verified
+    )
+
+
+async def _reclaim_unverified_account(
+    db: AsyncSession,
+    user: User,
+    *,
+    clear_password: bool,
+    preserve_2fa: bool = False,
+) -> None:
+    """Purge squatter credentials before transferring an unverified account."""
+    if clear_password:
+        user.hashed_password = None
+    if not preserve_2fa:
+        user.is_totp_enabled = False
+        user.totp_secret_encrypted = None
+        user.backup_codes_encrypted = None
+        user.totp_last_used_step = None
+    user.totp_secret_pending_encrypted = None
+    user.backup_codes_pending_encrypted = None
+    user.session_version = (user.session_version or 1) + 1
+    user.email_verified = True
+    await db.execute(
+        update(ApiKey)
+        .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
+        .values(is_active=False)
+    )
+    await db.execute(
+        delete(OAuthAccount).where(OAuthAccount.user_id == user.id)
+    )
 
 
 def _enforce_csrf(request: Request) -> None:
@@ -345,6 +383,8 @@ async def register(
         wait_key="errors.auth.rate_limit_try_again",
     )
 
+    hashed_pw = await hash_password_async(payload.password)
+
     existing = await db.execute(
         select(User).where(User.email == payload.email.lower().strip())
     )
@@ -356,7 +396,7 @@ async def register(
 
     user = User(
         email=payload.email.lower().strip(),
-        hashed_password=await hash_password_async(payload.password),
+        hashed_password=hashed_pw,
         full_name=payload.full_name,
         plan="free",
         subscription_status="active",
@@ -437,6 +477,9 @@ async def login(
         )
     )
     user = result.scalar_one_or_none()
+    if user is not None:
+        db.expunge(user)
+    await db.rollback()
 
     # Verify against a dummy hash when the user is absent to equalize timing.
     if user:
@@ -614,14 +657,27 @@ async def verify_2fa_challenge(
         failures_ok, _ = await auth_limiter.acquire(
             f"2fa_fail:{user_id}",
             rate_per_minute=1,
-            burst=5,
+            burst=4,
         )
         if not failures_ok:
-            response.delete_cookie(key="deadhook_2fa_pending")
-            raise LocalizedHTTPException(
+            user.session_version = (user.session_version or 1) + 1
+            await db.commit()
+            locale = _request_locale(request)
+            lock_resp = JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                error_code="errors.auth.rate_limit_2fa_locked",
+                content={
+                    "detail": t(locale, "errors.auth.rate_limit_2fa_locked"),
+                    "error_code": "errors.auth.rate_limit_2fa_locked",
+                    "error_params": {},
+                },
             )
+            lock_resp.delete_cookie(
+                key="deadhook_2fa_pending",
+                httponly=True,
+                samesite="lax",
+                secure=settings.cookie_secure,
+            )
+            return lock_resp
         raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             error_code="errors.auth.invalid_2fa_code",
@@ -899,6 +955,8 @@ async def confirm_password_reset(
         locale=locale,
     )
 
+    new_hashed_pw = await hash_password_async(payload.new_password)
+
     user = await consume_email_action_token(
         db,
         token=payload.token,
@@ -910,9 +968,13 @@ async def confirm_password_reset(
             error_code="errors.auth.invalid_password_reset_link",
         )
 
-    user.hashed_password = await hash_password_async(payload.new_password)
-    user.email_verified = True
-    user.session_version = (user.session_version or 1) + 1
+    if not user.email_verified:
+        await _reclaim_unverified_account(
+            db, user, clear_password=False, preserve_2fa=True
+        )
+    else:
+        user.session_version = (user.session_version or 1) + 1
+    user.hashed_password = new_hashed_pw
     await db.commit()
     await invalidate_email_otps(db, email=user.email, purpose="login")
     await invalidate_email_otps(db, email=user.email, purpose="verify_email")
@@ -937,7 +999,7 @@ async def confirm_password_reset(
 async def setup_two_factor(
     request: Request,
     response: Response = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> TwoFactorSetupResponse:
     """Create and store a pending TOTP secret and recovery codes for 2FA setup.
@@ -1003,7 +1065,7 @@ async def enable_two_factor(
     payload: TwoFactorEnableRequest,
     request: Request = None,
     response: Response = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Verify the TOTP code and enable 2FA on the user account.
@@ -1110,7 +1172,7 @@ async def disable_two_factor(
     payload: TwoFactorDisableRequest,
     request: Request,
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Disable 2FA after verifying the password and a TOTP or backup code.
@@ -1316,6 +1378,11 @@ async def verify_email_otp_login(
             error_code="errors.auth.invalid_otp_code",
         )
 
+    if getattr(user, "_reclaimed_from_unverified", False):
+        await invalidate_email_otps(db, email=user.email, purpose="verify_email")
+        await invalidate_email_otps(db, email=user.email, purpose="password_reset")
+        await _disconnect_user_sockets(user.id)
+
     if user.is_totp_enabled:
         pending_token = create_2fa_pending_token(
             user.id,
@@ -1383,7 +1450,7 @@ async def logout(
 async def revoke_other_sessions(
     request: Request,
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Revoke all active sessions and WebSockets and rotate the current cookie."""
@@ -1435,7 +1502,7 @@ async def delete_account(
     payload: AccountDeleteRequest,
     request: Request,
     response: Response,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Permanently delete the authenticated user account and all owned data.
@@ -1679,7 +1746,7 @@ async def create_new_api_key(
     payload: ApiKeyCreate,
     request: Request = None,
     response: Response = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> ApiKeyCreatedResponse:
     """Create a new API key and return the raw secret once.
@@ -1694,6 +1761,12 @@ async def create_new_api_key(
     Returns:
         Created API key metadata including the one-time raw secret.
     """
+    if _email_verification_required_for_user(user):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.api.verify_email_required",
+        )
+
     secret_key, key_hash, key_prefix = generate_api_key()
 
     api_key = ApiKey(
@@ -1735,7 +1808,7 @@ async def create_new_api_key(
 async def revoke_api_key(
     key_id: str,
     request: Request = None,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Deactivate an API key and close active user WebSockets.
@@ -1804,6 +1877,12 @@ async def oauth_redirect(
     Raises:
         LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
     """
+    if _email_verification_required_for_user(user):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.api.verify_email_required",
+        )
+
     p = provider.lower().strip()
     valid_lang = validate_locale(lang) if is_supported_locale(lang) else None
     locale = valid_lang or _request_locale(request)
@@ -1868,7 +1947,7 @@ async def oauth_redirect(
 async def oauth_link_redirect(
     provider: str,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
 ) -> RedirectResponse:
     """Redirect an authenticated user to link an OAuth provider.
 
@@ -1883,6 +1962,12 @@ async def oauth_link_redirect(
     Raises:
         LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
     """
+    if _email_verification_required_for_user(user):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.api.verify_email_required",
+        )
+
     p = provider.lower().strip()
     locale = _request_locale(request)
     if p not in ("github", "google"):
@@ -1928,7 +2013,7 @@ async def oauth_link_redirect(
 async def oauth_unlink_provider(
     provider: str,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Unlink an OAuth provider from the authenticated user account.
@@ -1947,6 +2032,12 @@ async def oauth_unlink_provider(
     """
     _enforce_csrf(request)
     locale = _request_locale(request)
+    if _email_verification_required_for_user(user):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.api.verify_email_required",
+        )
+
     p = provider.lower().strip()
     if p not in ("github", "google"):
         raise LocalizedHTTPException(
@@ -2086,6 +2177,12 @@ async def _handle_oauth_link_callback(
         return _redirect(
             "error="
             + quote(t(locale, "errors.auth.oauth_link_sign_in_required"))
+        )
+
+    if _email_verification_required_for_user(current_user):
+        return _redirect(
+            "error="
+            + quote(t(locale, "errors.api.verify_email_required"))
         )
 
     existing_res = await db.execute(
@@ -2264,28 +2361,12 @@ async def oauth_callback(
         existing_user = u_res.scalar_one_or_none()
 
         if existing_user:
-            if existing_user.hashed_password and not existing_user.email_verified:
+            if not existing_user.email_verified:
                 # Reclaim an unverified local squatter account when a verified
                 # OAuth provider proves email ownership. Keep endpoints intact
-                # while clearing the password, 2FA state, and API keys.
-                existing_user.hashed_password = None
-                existing_user.is_totp_enabled = False
-                existing_user.totp_secret_encrypted = None
-                existing_user.backup_codes_encrypted = None
-                existing_user.totp_secret_pending_encrypted = None
-                existing_user.backup_codes_pending_encrypted = None
-                existing_user.totp_last_used_step = None
-                existing_user.session_version = (
-                    existing_user.session_version or 1
-                ) + 1
-                existing_user.email_verified = True
-                await db.execute(
-                    update(ApiKey)
-                    .where(
-                        ApiKey.user_id == existing_user.id,
-                        ApiKey.is_active.is_(True),
-                    )
-                    .values(is_active=False)
+                # while clearing the password, 2FA state, OAuth links, and API keys.
+                await _reclaim_unverified_account(
+                    db, existing_user, clear_password=True
                 )
                 reclaimed_unverified_user_id = existing_user.id
                 user = existing_user
@@ -2296,7 +2377,6 @@ async def oauth_callback(
                     "errors.auth.oauth_email_exists_password"
                 )
             else:
-                existing_user.email_verified = True
                 user = existing_user
         else:
             user = User(

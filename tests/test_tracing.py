@@ -120,18 +120,23 @@ def test_span_otlp_serialization():
 @pytest.mark.asyncio
 async def test_otlp_exporter_batch_export(monkeypatch):
     """Verify OTLPExporter batches spans and sends them asynchronously."""
+    from contextlib import asynccontextmanager
+
     sent_payloads = []
 
     class DummyResponse:
         status_code = 200
-        text = "OK"
 
-    async def fake_post(self, url, headers=None, json=None):
+        async def aiter_bytes(self):
+            yield b"OK"
+
+    @asynccontextmanager
+    async def fake_stream(self, method, url, headers=None, json=None):
         sent_payloads.append(json)
-        return DummyResponse()
+        yield DummyResponse()
 
     import httpx
-    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(httpx.AsyncClient, "stream", fake_stream)
 
     exporter = OTLPExporter(
         endpoint="http://localhost:4318/v1/traces",
