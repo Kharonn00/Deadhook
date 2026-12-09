@@ -21,12 +21,19 @@ logger = logging.getLogger(__name__)
 class _Bucket:
     # __slots__ keeps each bucket small. The dict can hold one bucket per
     # endpoint, IP address, or user.
-    __slots__ = ("tokens", "last_refill", "burst")
+    __slots__ = ("tokens", "last_refill", "burst", "refill_rate")
 
-    def __init__(self, tokens: float, last_refill: float, burst: float = 10.0):
+    def __init__(
+        self,
+        tokens: float,
+        last_refill: float,
+        burst: float = 10.0,
+        refill_rate: float = 1.0,
+    ):
         self.tokens: float = tokens
         self.last_refill: float = last_refill
         self.burst: float = burst
+        self.refill_rate: float = refill_rate
 
 
 # Atomic Lua script for token bucket rate limiting in Redis
@@ -99,7 +106,9 @@ class TokenBucketLimiter:
             return True
         for k in list(self._buckets.keys()):
             b = self._buckets[k]
-            if b.tokens >= max(0.0, b.burst - 1.0):
+            elapsed = max(0.0, now - b.last_refill)
+            effective_tokens = min(b.burst, b.tokens + elapsed * b.refill_rate)
+            if effective_tokens >= max(0.0, b.burst - 1.0):
                 self._buckets.pop(k, None)
                 if len(self._buckets) < self._max_entries:
                     return True
@@ -147,6 +156,8 @@ class TokenBucketLimiter:
                     allowed = bool(res[0])
                     retry_after = float(res[1])
                     return allowed, retry_after
+                if not settings.DEBUG:
+                    return False, 1.0
             except Exception as e:
                 logger.error("Redis error in limiter.acquire for %s: %s", endpoint_id, e)
                 if not settings.DEBUG:
@@ -170,7 +181,12 @@ class TokenBucketLimiter:
                 if len(self._buckets) >= self._max_entries and not self._evict_for_capacity(now):
                     # Fail closed if every tracked bucket is actively throttled.
                     return False, 1.0
-                bucket = _Bucket(tokens=float(safe_burst), last_refill=now, burst=float(safe_burst))
+                bucket = _Bucket(
+                    tokens=float(safe_burst),
+                    last_refill=now,
+                    burst=float(safe_burst),
+                    refill_rate=refill_rate,
+                )
                 self._buckets[endpoint_id] = bucket
             else:
                 self._buckets.move_to_end(endpoint_id)
@@ -178,6 +194,7 @@ class TokenBucketLimiter:
                 bucket.tokens = min(float(safe_burst), bucket.tokens + (elapsed * refill_rate))
                 bucket.last_refill = now
                 bucket.burst = float(safe_burst)
+                bucket.refill_rate = refill_rate
 
             if bucket.tokens >= 1.0:
                 bucket.tokens -= 1.0

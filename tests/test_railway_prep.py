@@ -1,6 +1,7 @@
 """Tests for Railway deployment readiness and Render compatibility."""
 
 import json
+import re
 from pathlib import Path
 import tomllib
 
@@ -123,13 +124,14 @@ def test_dockerfile_multi_stage_and_runtime_invariants():
     """Dockerfile defines the CSS build stage and secure runtime invariants."""
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
 
-    assert "FROM node:22-slim AS css-builder" in dockerfile
-    assert "FROM python:3.12-slim AS runtime" in dockerfile
+    assert re.search(r"FROM node:22-slim@sha256:[0-9a-f]{64} AS css-builder", dockerfile)
+    assert re.search(r"FROM python:3.12-slim@sha256:[0-9a-f]{64} AS runtime", dockerfile)
     assert "npm ci" in dockerfile
     assert "npm run build" in dockerfile
     assert "COPY --from=css-builder /build/app/static/tailwind.css ./app/static/tailwind.css" in dockerfile
-    assert "COPY requirements.txt ./" in dockerfile
-    assert "pip install --no-cache-dir --no-deps -e ." in dockerfile
+    assert "COPY requirements.txt requirements.lock ./" in dockerfile
+    assert "pip install --no-cache-dir --require-hashes -r requirements.lock" in dockerfile
+    assert "pip install --no-cache-dir --no-deps --no-build-isolation -e ." in dockerfile
     assert "USER appuser" in dockerfile
 
     cmd_lines = [line for line in dockerfile.splitlines() if line.startswith("CMD ")]

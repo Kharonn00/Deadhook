@@ -313,7 +313,6 @@ class DeduplicationStore:
                         _dedup_redis_key(endpoint_id, idempotency_key),
                         event_id,
                     )
-                    return
             except Exception as exc:
                 logger.warning(f"Redis deduplication release failed: {exc}")
 

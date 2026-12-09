@@ -125,6 +125,7 @@ async def init_db() -> None:
             if is_pg:
                 try:
                     # Release the advisory lock before returning the connection.
+                    await conn.rollback()
                     await conn.execute(
                         text("SELECT pg_advisory_unlock(:key)"),
                         {"key": _INIT_DB_ADVISORY_LOCK_KEY},
@@ -132,7 +133,8 @@ async def init_db() -> None:
                     await conn.commit()
                 except Exception:
                     logger.warning(
-                        "Failed to release PostgreSQL advisory lock in init_db.",
+                        "Failed to release PostgreSQL advisory lock in init_db; invalidating connection.",
                         exc_info=True,
                     )
+                    await conn.invalidate()
     logger.info("Database tables and Alembic migrations initialized successfully.")

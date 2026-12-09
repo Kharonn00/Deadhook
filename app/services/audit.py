@@ -175,8 +175,17 @@ def record_audit_event(
         try:
             log_path = Path(settings.AUDIT_LOG_FILE)
             log_path.parent.mkdir(parents=True, exist_ok=True)
-            with open(log_path, mode="a", encoding="utf-8") as f:
+            fd = os.open(
+                str(log_path),
+                os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                0o600,
+            )
+            with os.fdopen(fd, mode="a", encoding="utf-8") as f:
                 f.write(json_line + "\n")
+            try:
+                os.chmod(log_path, 0o600)
+            except OSError:
+                pass
         except Exception as exc:
             logger.error(f"Failed writing audit record to {settings.AUDIT_LOG_FILE}: {exc}")
 

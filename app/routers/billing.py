@@ -12,7 +12,7 @@ from app.config import settings
 from app.database import get_db
 from app.models import User
 from app.routers.ingest import invalidate_user_endpoint_cache
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_cookie_session
 from app.services.billing import (
     BillingNotConfiguredError,
     create_checkout_session,
@@ -62,7 +62,7 @@ def _billing_user_snapshot(user: User) -> SimpleNamespace:
 @router.post("/checkout")
 async def create_checkout(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a Stripe Checkout session for the Pro plan.
@@ -113,7 +113,7 @@ async def create_checkout(
 @router.post("/portal")
 async def create_portal(
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_cookie_session),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Create a Stripe Customer Portal session for the current user.

@@ -153,6 +153,25 @@ class BillingUserLike(Protocol):
     stripe_customer_id: Optional[str]
 
 
+def _extract_stripe_error_summary(response: httpx.Response) -> str:
+    """Return HTTP status + structured Stripe error type/code without raw response body."""
+    err_type = ""
+    err_code = ""
+    try:
+        err_obj = response.json().get("error")
+        if isinstance(err_obj, dict):
+            err_type = str(err_obj.get("type") or "")
+            err_code = str(err_obj.get("code") or "")
+    except Exception:
+        pass
+    parts = [f"HTTP {response.status_code}"]
+    if err_type:
+        parts.append(f"type={err_type}")
+    if err_code:
+        parts.append(f"code={err_code}")
+    return " ".join(parts)
+
+
 async def create_checkout_session(
     user: BillingUserLike,
     success_url: str,
@@ -210,8 +229,9 @@ async def create_checkout_session(
         )
 
         if response.status_code != 200:
-            logger.error(f"Failed to create Stripe Checkout Session: {response.text}")
-            raise RuntimeError(f"Stripe Checkout error: {response.text}")
+            summary = _extract_stripe_error_summary(response)
+            logger.error("Failed to create Stripe Checkout Session: %s", summary)
+            raise RuntimeError(f"Stripe Checkout error: {summary}")
 
         session_data = response.json()
         return session_data["url"]
@@ -264,8 +284,9 @@ async def create_customer_portal_session(
         )
 
         if response.status_code != 200:
-            logger.error(f"Failed to create Stripe Portal Session: {response.text}")
-            raise RuntimeError(f"Stripe Portal error: {response.text}")
+            summary = _extract_stripe_error_summary(response)
+            logger.error("Failed to create Stripe Portal Session: %s", summary)
+            raise RuntimeError(f"Stripe Portal error: {summary}")
 
         portal_data = response.json()
         return portal_data["url"]
@@ -308,11 +329,11 @@ async def cancel_stripe_subscription(subscription_id: str) -> bool:
         )
         if response.status_code in (200, 404):
             return True
+        summary = _extract_stripe_error_summary(response)
         logger.error(
-            "Failed to cancel Stripe subscription %s: HTTP %s %s",
+            "Failed to cancel Stripe subscription %s: %s",
             subscription_id,
-            response.status_code,
-            response.text,
+            summary,
         )
         raise RuntimeError(
             f"Stripe subscription cancellation failed: HTTP {response.status_code}"

@@ -154,15 +154,24 @@ function scramble(el, targetText, durationMs = 260) {
 }
 
 function sanitizeNextPath(rawNext, fallback = '/dashboard') {
-    if (typeof rawNext !== 'string') return fallback;
+    if (typeof rawNext !== 'string' || !rawNext) return fallback;
     const candidate = rawNext.trim();
-    if (!candidate.startsWith('/') || candidate.startsWith('//')) return fallback;
-    if (candidate.includes('\\')) return fallback;
-    for (let i = 0; i < candidate.length; i++) {
-        const code = candidate.charCodeAt(i);
-        if (code < 0x20 || code === 0x7f) return fallback;
+    if (!candidate) return fallback;
+    if (/[\x00-\x1f\x7f\\]/.test(candidate)) return fallback;
+    try {
+        if (/[\x00-\x1f\x7f\\]/.test(decodeURIComponent(candidate))) return fallback;
+    } catch (_) {
+        return fallback;
     }
-    return candidate;
+    if (!candidate.startsWith('/') || candidate.startsWith('//')) return fallback;
+    try {
+        const parsed = new URL(candidate, window.location.origin);
+        if (parsed.origin !== window.location.origin) return fallback;
+        if (!parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) return fallback;
+        return parsed.pathname + parsed.search + parsed.hash;
+    } catch (_) {
+        return fallback;
+    }
 }
 
 function triggerShake(elementOrId) {

@@ -58,7 +58,7 @@ from app.services.oauth import is_oauth_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
 from app.services.latency_sla import latency_sla
-from app.services.redaction import redact_query_params
+from app.services.redaction import redact_headers, redact_query_params
 from app.routers.api import _format_endpoint, mask_ingest_url
 from app.config import settings
 
@@ -889,7 +889,7 @@ async def render_dashboard(request: Request, user: Optional[User], db: AsyncSess
         # to the suffix only; the literal `evt_` prefix contains `_`.
         probe = filter_q.lower()
         suffix = probe[4:] if probe.startswith("evt_") else ""
-        if suffix and not any(c in suffix for c in ("%", "_", "\\")):
+        if suffix and suffix.isascii() and suffix.isalnum():
             # Lexicographic upper bound: increment the last character. Any
             # string starting with `probe` sorts before this bound.
             range_end = probe[:-1] + chr(ord(probe[-1]) + 1)
@@ -1181,7 +1181,7 @@ async def event_detail_page(
         from app.services.crypto import decrypt_payload
 
         try:
-            raw_bytes = decrypt_payload(event.raw_payload)
+            raw_bytes = decrypt_payload(event.raw_payload, purpose="webhook_payload")
             mod_bytes, was_mod, _ = apply_transformations(raw_bytes, active_rules)
             if was_mod:
                 transformed_payload_text = mod_bytes.decode("utf-8")
@@ -1210,6 +1210,7 @@ async def event_detail_page(
                 "payload_char_len": payload_char_len,
                 "event_type": event.event_type,
                 "transformed_payload_text": transformed_payload_text,
+                "redacted_headers": redact_headers(event.headers),
                 "redacted_query_params": redact_query_params(event.query_params),
             },
         )

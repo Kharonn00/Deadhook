@@ -61,7 +61,7 @@ def get_metrics(
             detail="Metrics endpoint is disabled.",
         )
 
-    configured_token = settings.METRICS_SECRET_TOKEN
+    configured_token = (settings.METRICS_SECRET_TOKEN or "").strip()
     if configured_token:
         provided_token = None
         if authorization and authorization.lower().startswith("bearer "):

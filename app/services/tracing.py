@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
+from urllib.parse import urlparse
 
 import httpx
 
@@ -253,6 +254,20 @@ class Span:
         return span_dict
 
 
+def _validate_otlp_endpoint(raw: Optional[str]) -> Optional[str]:
+    """Return stripped OTLP endpoint if it uses HTTP(S) with a valid netloc."""
+    if not raw or not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        logger.warning("Ignoring invalid OTEL_EXPORTER_OTLP_ENDPOINT scheme or host.")
+        return None
+    return cleaned
+
+
 class OTLPExporter:
     """Export spans to an OTLP/HTTP JSON collector in a background task.
 
@@ -268,12 +283,15 @@ class OTLPExporter:
         batch_size: int = 50,
         flush_interval_sec: float = 2.0,
     ):
-        self.endpoint = endpoint or settings.OTEL_EXPORTER_OTLP_ENDPOINT
+        self.endpoint = _validate_otlp_endpoint(
+            endpoint if endpoint is not None else settings.OTEL_EXPORTER_OTLP_ENDPOINT
+        )
         self.service_name = service_name or settings.OTEL_SERVICE_NAME
         self.batch_size = batch_size
         self.flush_interval_sec = flush_interval_sec
         self._max_queue_size = max_queue_size
         self._queue: Optional[asyncio.Queue[Span]] = None
+        self._queue_loop_id: Optional[int] = None
         self._worker_task: Optional[asyncio.Task] = None
         self._headers: Dict[str, str] = {"Content-Type": "application/json"}
 
@@ -286,9 +304,38 @@ class OTLPExporter:
 
     def _ensure_queue(self) -> asyncio.Queue[Span]:
         """Create the queue on first use so it binds to the running event loop."""
-        if self._queue is None:
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = None
+        if self._queue is None or (loop_id is not None and self._queue_loop_id != loop_id):
             self._queue = asyncio.Queue(maxsize=self._max_queue_size)
+            self._queue_loop_id = loop_id
         return self._queue
+
+    async def stop(self, timeout: float = 3.0) -> None:
+        """Flush any queued spans and cancel the background exporter task."""
+        task = self._worker_task
+        self._worker_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(task, timeout=timeout)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                pass
+        if self._queue is not None and not self._queue.empty():
+            remaining: List[Span] = []
+            while not self._queue.empty() and len(remaining) < self.batch_size:
+                try:
+                    remaining.append(self._queue.get_nowait())
+                    self._queue.task_done()
+                except (asyncio.QueueEmpty, ValueError):
+                    break
+            if remaining:
+                try:
+                    await asyncio.wait_for(self._export_batch(remaining), timeout=timeout)
+                except Exception:
+                    pass
 
     def record_span(self, span: Span) -> None:
         """Queue a finished span without blocking.
@@ -354,7 +401,8 @@ class OTLPExporter:
 
         Export errors are logged and never raised. Tracing must not break delivery.
         """
-        if not self.endpoint:
+        validated_endpoint = _validate_otlp_endpoint(self.endpoint)
+        if not validated_endpoint:
             return
 
         payload = {
@@ -381,17 +429,34 @@ class OTLPExporter:
         try:
             from app.services.http_pool import get_saas_http_client
 
-            async with get_saas_http_client("tracing", timeout=5.0) as client:
-                res = await client.post(
-                    self.endpoint,
+            async with get_saas_http_client(
+                "tracing",
+                timeout=5.0,
+                follow_redirects=False,
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    validated_endpoint,
                     headers=self._headers,
                     json=payload,
-                )
-                if res.status_code >= 400:
-                    logger.warning(
-                        f"OTLP span export failed with HTTP {res.status_code}: "
-                        f"{res.text[:200]}"
-                    )
+                ) as res:
+                    if res.status_code >= 400:
+                        chunks: List[bytes] = []
+                        read_bytes = 0
+                        async for chunk in res.aiter_bytes():
+                            if read_bytes >= 4096:
+                                break
+                            remaining = 4096 - read_bytes
+                            part = chunk[:remaining]
+                            chunks.append(part)
+                            read_bytes += len(part)
+                            if read_bytes >= 4096:
+                                break
+                        err_preview = b"".join(chunks).decode("utf-8", errors="replace")[:200]
+                        logger.warning(
+                            f"OTLP span export failed with HTTP {res.status_code}: "
+                            f"{err_preview}"
+                        )
         except Exception as exc:
             logger.debug(f"OTLP span export exception: {exc}")
 

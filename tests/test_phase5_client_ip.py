@@ -52,10 +52,11 @@ def test_untrusted_peer_header_is_ignored(monkeypatch):
 
 
 def test_invalid_hop_is_skipped(monkeypatch):
+    """P3-1 fail-closed hardening: malformed XFF hops fall back to the socket peer."""
     monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True)
     monkeypatch.setattr(settings, "TRUSTED_PROXY_CIDRS", ["10.0.0.0/8"])
     request = _request("10.0.0.5", "198.51.100.9, not-an-ip")
-    assert get_client_ip(request) == "198.51.100.9"
+    assert get_client_ip(request) == "10.0.0.5"
 
 
 def test_missing_header_returns_peer(monkeypatch):

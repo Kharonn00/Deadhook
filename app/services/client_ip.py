@@ -21,7 +21,10 @@ from app.config import settings
 
 def _parse_ip(value: str) -> Optional[ipaddress._BaseAddress]:
     try:
-        return ipaddress.ip_address(value.strip())
+        addr = ipaddress.ip_address(value.strip())
+        if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+            return addr.ipv4_mapped
+        return addr
     except ValueError:
         return None
 
@@ -64,7 +67,7 @@ def get_client_ip(request: Request) -> str:
     for hop in reversed(hops):
         address = _parse_ip(hop)
         if address is None:
-            continue
+            return peer
         if not _is_trusted_proxy(str(address)):
             return str(address)
     # Every hop is a trusted proxy, so no entry names the client. The peer

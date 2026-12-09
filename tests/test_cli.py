@@ -93,8 +93,14 @@ def test_cli_tail_missing_api_key(monkeypatch, capsys):
 @pytest.mark.asyncio
 async def test_ping_server_success(capsys):
     """Verify ping_server returns True and logs latency when server responds 200."""
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
-        mock_get.return_value.status_code = 200
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    @asynccontextmanager
+    async def _fake_stream(self, method, url, **kwargs):
+        yield SimpleNamespace(status_code=200)
+
+    with patch("httpx.AsyncClient.stream", _fake_stream):
         result = await ping_server("http://localhost:8000")
         assert result is True
         captured = capsys.readouterr()
@@ -104,7 +110,7 @@ async def test_ping_server_success(capsys):
 @pytest.mark.asyncio
 async def test_ping_server_unreachable(capsys):
     """Verify ping_server returns False when server connection fails."""
-    with patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=Exception("Connection refused")):
+    with patch("httpx.AsyncClient.stream", side_effect=Exception("Connection refused")):
         result = await ping_server("http://localhost:8000")
         assert result is False
         captured = capsys.readouterr()
@@ -144,4 +150,5 @@ def test_cli_server_command_invokes_uvicorn():
             host="127.0.0.1",
             port=9000,
             reload=True,
+            ws_max_size=65536,
         )

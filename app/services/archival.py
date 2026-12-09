@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import os
 from pathlib import Path
 import time
 from typing import List, Optional, Dict, Any
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 import app.database as db_module
 from app.models import Endpoint, WebhookEvent, EventStatus, utcnow, PayloadSchemaField, PayloadSchemaDrift, EmailOtp
-from app.services.redaction import redact_headers, redact_query_params
+from app.services.redaction import redact_headers, redact_query_params, redact_url_query
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,12 @@ def _append_jsonl_records_sync(file_path: Path, lines: List[str]) -> None:
     except Exception:
         pass
 
-    with file_path.open("a", encoding="utf-8") as f:
+    fd = os.open(
+        str(file_path),
+        os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+        0o600,
+    )
+    with os.fdopen(fd, "a", encoding="utf-8") as f:
         for line in lines:
             f.write(line + "\n")
 
@@ -73,8 +79,13 @@ async def export_events_to_jsonl(
     """
     date_str = utcnow().strftime("%Y-%m-%d")
     clean_slug = endpoint_slug or "unknown"
+    if "/" in clean_slug or "\\" in clean_slug or ".." in clean_slug:
+        raise ValueError(f"Invalid archive slug '{clean_slug}'.")
     file_name = f"archive_{clean_slug}_{date_str}.jsonl"
-    target_path = Path(archive_dir_path) / file_name
+    base_dir = Path(archive_dir_path).resolve()
+    target_path = (base_dir / file_name).resolve()
+    if target_path.parent != base_dir or not target_path.is_relative_to(base_dir):
+        raise ValueError(f"Invalid archive target path for slug '{clean_slug}'.")
 
     lines = []
     for event in events:
@@ -98,7 +109,7 @@ async def export_events_to_jsonl(
                 {
                     "attempt_id": att.id,
                     "attempt_number": att.attempt_number,
-                    "target_url": att.target_url,
+                    "target_url": redact_url_query(att.target_url),
                     "started_at": att.started_at.isoformat() if att.started_at else None,
                     "finished_at": att.finished_at.isoformat() if att.finished_at else None,
                     "latency_ms": att.latency_ms,
@@ -133,7 +144,7 @@ def decode_archived_payload(payload_encrypted_hex: Optional[str]) -> bytes:
         resource_type="cold_storage_payload",
         details={"payload_size": len(raw_encrypted)},
     )
-    return decrypt_payload(raw_encrypted)
+    return decrypt_payload(raw_encrypted, purpose="webhook_payload")
 
 
 async def execute_retention_sweep(
@@ -281,7 +292,10 @@ async def execute_retention_sweep(
                 summary.total_scanned += len(rows)
                 target_ids = [row[0] for row in rows]
                 created_ats = [row[1] for row in rows if row[1] is not None]
-            delete_stmt = delete(WebhookEvent).where(WebhookEvent.id.in_(target_ids))
+            delete_stmt = delete(WebhookEvent).where(
+                WebhookEvent.id.in_(target_ids),
+                endpoint_filter,
+            )
             if created_ats:
                 delete_stmt = delete_stmt.where(
                     WebhookEvent.created_at >= min(created_ats),
@@ -366,6 +380,7 @@ class ArchivalSweeper:
     def __init__(self):
         self.is_running = False
         self._task: Optional[asyncio.Task] = None
+        self._stop_event: Optional[asyncio.Event] = None
 
     async def start(self) -> None:
         """Starts the archival sweeper background task."""
@@ -374,6 +389,7 @@ class ArchivalSweeper:
             return
 
         self.is_running = True
+        self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(self._run_loop())
         logger.info(
             f"ArchivalSweeper started (interval: {settings.RETENTION_SWEEPER_INTERVAL_SEC}s, "
@@ -383,10 +399,17 @@ class ArchivalSweeper:
     async def stop(self) -> None:
         """Stops the archival sweeper background task cleanly."""
         self.is_running = False
+        if self._stop_event is not None:
+            self._stop_event.set()
         if self._task is not None:
-            self._task.cancel()
             try:
-                await self._task
+                await asyncio.wait_for(self._task, timeout=5.0)
+            except asyncio.TimeoutError:
+                self._task.cancel()
+                try:
+                    await self._task
+                except asyncio.CancelledError:
+                    pass
             except asyncio.CancelledError:
                 pass
             self._task = None
@@ -431,7 +454,17 @@ class ArchivalSweeper:
                 logger.error(f"Error during ArchivalSweeper execution: {exc}", exc_info=True)
 
             try:
-                await asyncio.sleep(settings.RETENTION_SWEEPER_INTERVAL_SEC)
+                if self._stop_event is not None:
+                    await asyncio.wait_for(
+                        self._stop_event.wait(),
+                        timeout=settings.RETENTION_SWEEPER_INTERVAL_SEC,
+                    )
+                    if not self.is_running:
+                        break
+                else:
+                    await asyncio.sleep(settings.RETENTION_SWEEPER_INTERVAL_SEC)
+            except asyncio.TimeoutError:
+                pass
             except asyncio.CancelledError:
                 break
 

@@ -58,21 +58,27 @@ def generate_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:16]}"
 
 
-def _encrypt_utf8(value: str) -> bytes:
+def _encrypt_utf8(value: str, *, purpose: Optional[str] = None) -> bytes:
     """Encrypt a UTF-8 string for storage in a binary column.
 
     Args:
         value: Plaintext string to encrypt.
+        purpose: Domain-separation label for key derivation.
 
     Returns:
         Encrypted byte payload ready for database storage.
     """
     from app.services.crypto import encrypt_payload
 
-    return encrypt_payload(value.encode("utf-8"))
+    return encrypt_payload(value.encode("utf-8"), purpose=purpose)
 
 
-def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
+def _decrypt_utf8(
+    blob: Optional[bytes],
+    *,
+    what: str,
+    purpose: Optional[str] = None,
+) -> Optional[str]:
     """Decrypt and decode a stored UTF-8 value.
 
     This helper logs a critical error on `PayloadIntegrityError` and a warning
@@ -82,6 +88,7 @@ def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
     Args:
         blob: Encrypted bytes read from a binary column, or `None`.
         what: Context label included in error log entries.
+        purpose: Domain-separation label for key derivation.
 
     Returns:
         Decoded UTF-8 string, or `None` when empty or unreadable.
@@ -91,7 +98,7 @@ def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
     from app.services.crypto import PayloadIntegrityError, decrypt_payload
 
     try:
-        return decrypt_payload(blob).decode("utf-8")
+        return decrypt_payload(blob, purpose=purpose).decode("utf-8")
     except PayloadIntegrityError:
         logger.critical(
             f"{what} failed authentication. "
@@ -103,21 +110,27 @@ def _decrypt_utf8(blob: Optional[bytes], *, what: str) -> Optional[str]:
         return None
 
 
-def _encrypt_json(value: Any) -> bytes:
+def _encrypt_json(value: Any, *, purpose: Optional[str] = None) -> bytes:
     """Serialize a Python object to JSON and encrypt the bytes.
 
     Args:
         value: JSON-serializable object to store in a binary column.
+        purpose: Domain-separation label for key derivation.
 
     Returns:
         Encrypted UTF-8 JSON bytes.
     """
     from app.services.crypto import encrypt_payload
 
-    return encrypt_payload(json.dumps(value).encode("utf-8"))
+    return encrypt_payload(json.dumps(value).encode("utf-8"), purpose=purpose)
 
 
-def _decrypt_json(blob: Optional[bytes], *, what: str) -> Any:
+def _decrypt_json(
+    blob: Optional[bytes],
+    *,
+    what: str,
+    purpose: Optional[str] = None,
+) -> Any:
     """Decrypt and parse a stored JSON value.
 
     This helper logs a critical error on `PayloadIntegrityError` and a warning
@@ -126,6 +139,7 @@ def _decrypt_json(blob: Optional[bytes], *, what: str) -> Any:
     Args:
         blob: Encrypted JSON bytes read from a binary column, or `None`.
         what: Context label included in error log entries.
+        purpose: Domain-separation label for key derivation.
 
     Returns:
         Parsed JSON value, or `None` when empty or unreadable.
@@ -135,7 +149,7 @@ def _decrypt_json(blob: Optional[bytes], *, what: str) -> Any:
     from app.services.crypto import PayloadIntegrityError, decrypt_payload
 
     try:
-        return json.loads(decrypt_payload(blob).decode("utf-8"))
+        return json.loads(decrypt_payload(blob, purpose=purpose).decode("utf-8"))
     except PayloadIntegrityError:
         logger.critical(
             f"{what} failed authentication. "
@@ -173,6 +187,7 @@ class _OutboundTargetMixin:
         data = _decrypt_json(
             self.custom_headers_encrypted,
             what=f"Custom headers for {type(self).__name__} {self.id}",
+            purpose="custom_headers",
         )
         return data if data is not None else {}
 
@@ -191,6 +206,7 @@ class _OutboundTargetMixin:
         data = _decrypt_json(
             self.custom_headers_encrypted,
             what=f"Custom headers for {type(self).__name__} {self.id}",
+            purpose="custom_headers",
         )
         # Fail closed when configured headers cannot decrypt so callers do not
         # send requests without required authentication headers.
@@ -212,7 +228,7 @@ class _OutboundTargetMixin:
         if not headers:
             self.custom_headers_encrypted = None
             return
-        self.custom_headers_encrypted = _encrypt_json(headers)
+        self.custom_headers_encrypted = _encrypt_json(headers, purpose="custom_headers")
 
     @property
     def parsed_transformation_rules(self) -> Optional[List[Dict[str, Any]]]:
@@ -255,6 +271,7 @@ class _OutboundTargetMixin:
         return _decrypt_utf8(
             self.mtls_private_key_encrypted,
             what=f"mTLS private key for {type(self).__name__} {self.id}",
+            purpose="mtls_private_key",
         )
 
     @mtls_private_key.setter
@@ -267,7 +284,7 @@ class _OutboundTargetMixin:
         if not val or not val.strip():
             self.mtls_private_key_encrypted = None
             return
-        self.mtls_private_key_encrypted = _encrypt_utf8(val)
+        self.mtls_private_key_encrypted = _encrypt_utf8(val, purpose="mtls_private_key")
 
 
 class EventStatus(str, enum.Enum):
@@ -382,6 +399,7 @@ class User(Base):
         return _decrypt_utf8(
             self.totp_secret_encrypted,
             what=f"TOTP secret for user {self.id}",
+            purpose="totp_secret",
         )
 
     @totp_secret.setter
@@ -394,7 +412,7 @@ class User(Base):
         if not val:
             self.totp_secret_encrypted = None
             return
-        self.totp_secret_encrypted = _encrypt_utf8(val.strip())
+        self.totp_secret_encrypted = _encrypt_utf8(val.strip(), purpose="totp_secret")
 
     @property
     def backup_codes(self) -> List[str]:
@@ -407,6 +425,7 @@ class User(Base):
         codes = _decrypt_json(
             self.backup_codes_encrypted,
             what=f"Backup codes for user {self.id}",
+            purpose="backup_codes",
         )
         return codes if codes is not None else []
 
@@ -419,7 +438,7 @@ class User(Base):
         if not codes:
             self.backup_codes_encrypted = None
             return
-        self.backup_codes_encrypted = _encrypt_json(codes)
+        self.backup_codes_encrypted = _encrypt_json(codes, purpose="backup_codes")
 
     @property
     def totp_secret_pending(self) -> Optional[str]:
@@ -431,6 +450,7 @@ class User(Base):
         return _decrypt_utf8(
             self.totp_secret_pending_encrypted,
             what=f"Pending TOTP secret for user {self.id}",
+            purpose="totp_secret",
         )
 
     @totp_secret_pending.setter
@@ -443,7 +463,7 @@ class User(Base):
         if not val:
             self.totp_secret_pending_encrypted = None
             return
-        self.totp_secret_pending_encrypted = _encrypt_utf8(val.strip())
+        self.totp_secret_pending_encrypted = _encrypt_utf8(val.strip(), purpose="totp_secret")
 
     @property
     def pending_backup_codes(self) -> List[str]:
@@ -456,6 +476,7 @@ class User(Base):
         codes = _decrypt_json(
             self.backup_codes_pending_encrypted,
             what=f"Pending backup codes for user {self.id}",
+            purpose="backup_codes",
         )
         return codes if codes is not None else []
 
@@ -468,7 +489,7 @@ class User(Base):
         if not codes:
             self.backup_codes_pending_encrypted = None
             return
-        self.backup_codes_pending_encrypted = _encrypt_json(codes)
+        self.backup_codes_pending_encrypted = _encrypt_json(codes, purpose="backup_codes")
 
 
 class ApiKey(Base):
@@ -685,6 +706,7 @@ class Endpoint(_OutboundTargetMixin, Base):
             return _decrypt_utf8(
                 self.signing_secret_encrypted,
                 what=f"Signing secret for endpoint {self.id}",
+                purpose="signing_secret",
             )
         return self._signing_secret_legacy
 
@@ -695,7 +717,7 @@ class Endpoint(_OutboundTargetMixin, Base):
             self.signing_secret_encrypted = None
             self._signing_secret_legacy = None
             return
-        self.signing_secret_encrypted = _encrypt_utf8(val)
+        self.signing_secret_encrypted = _encrypt_utf8(val, purpose="signing_secret")
         self._signing_secret_legacy = None
 
     @property
@@ -722,6 +744,7 @@ class Endpoint(_OutboundTargetMixin, Base):
         return _decrypt_utf8(
             self.provider_secret_encrypted,
             what=f"Provider secret for endpoint {self.id}",
+            purpose="provider_secret",
         )
 
     @provider_secret.setter
@@ -736,7 +759,7 @@ class Endpoint(_OutboundTargetMixin, Base):
             return
         from app.services.crypto import encrypt_payload
 
-        self.provider_secret_encrypted = encrypt_payload(val.encode("utf-8"))
+        self.provider_secret_encrypted = encrypt_payload(val.encode("utf-8"), purpose="provider_secret")
 
     @property
     def egress_proxy_url(self) -> Optional[str]:
@@ -749,7 +772,7 @@ class Endpoint(_OutboundTargetMixin, Base):
             return None
         from app.services.crypto import decrypt_value
 
-        return decrypt_value(self.egress_proxy_url_encrypted)
+        return decrypt_value(self.egress_proxy_url_encrypted, purpose="egress_proxy_url")
 
     @egress_proxy_url.setter
     def egress_proxy_url(self, val: Optional[str]) -> None:
@@ -763,7 +786,7 @@ class Endpoint(_OutboundTargetMixin, Base):
             return
         from app.services.crypto import encrypt_value
 
-        self.egress_proxy_url_encrypted = encrypt_value(val.strip())
+        self.egress_proxy_url_encrypted = encrypt_value(val.strip(), purpose="egress_proxy_url")
 
 
 class EndpointDestination(_OutboundTargetMixin, Base):
@@ -981,7 +1004,7 @@ class WebhookEvent(Base):
         from app.services.crypto import decrypt_payload, PayloadIntegrityError
 
         try:
-            return decrypt_payload(self.raw_payload)
+            return decrypt_payload(self.raw_payload, purpose="webhook_payload")
         except PayloadIntegrityError:
             return b"<Integrity check failed: corrupted ciphertext>"
 
@@ -1055,7 +1078,7 @@ class WebhookEvent(Base):
         Args:
             val: Event type string, or `None` to clear the stored value.
         """
-        self._event_type = None if val is None else val[:128]
+        self._event_type = None if val is None else str(val)[:128]
 
     __table_args__ = (
         # Composite indexes replace the redundant single-column
@@ -1270,6 +1293,7 @@ class OAuthAccount(Base):
 
     __table_args__ = (
         Index("idx_provider_user_id", "provider", "provider_user_id", unique=True),
+        Index("idx_oauth_user_provider", "user_id", "provider", unique=True),
     )
 
 

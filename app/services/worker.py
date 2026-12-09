@@ -40,9 +40,14 @@ class _SchemaExtractFailed:
     """Sentinel type: the payload cannot be decrypted or parsed."""
 
 
+class _SchemaUnsupported:
+    """Sentinel type: payload is unsupported, empty, or oversized for schema drift."""
+
+
 # Sentinel returned by `_extract_schema_payload` on a decrypt or parse
 # failure. Distinct from None, which means the row is gone.
 _SCHEMA_EXTRACT_FAILED = _SchemaExtractFailed()
+_SCHEMA_UNSUPPORTED = _SchemaUnsupported()
 
 
 def lease_floor_sec() -> float:
@@ -123,13 +128,24 @@ class RetryWorker:
         self._task: Optional[asyncio.Task] = None
         self._queue_task: Optional[asyncio.Task] = None
         self._schema_task: Optional[asyncio.Task] = None
+        self._stop_event: Optional[asyncio.Event] = None
         # Dispatch tasks spawned by the non-blocking sweep; drained in stop().
         self._in_flight_tasks: set[asyncio.Task] = set()
         self._last_aging_run: float = 0.0
 
+    async def _sleep_or_stop(self, seconds: float) -> None:
+        if self._stop_event is None:
+            await asyncio.sleep(seconds)
+            return
+        try:
+            await asyncio.wait_for(self._stop_event.wait(), timeout=seconds)
+        except asyncio.TimeoutError:
+            pass
+
     async def start(self):
         """Starts the background retry worker loop and queue consumer."""
         self.is_running = True
+        self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(self._run_loop())
         broker = get_queue_broker()
         if broker.backend_name == "redis":
@@ -138,9 +154,11 @@ class RetryWorker:
             self._schema_task = asyncio.create_task(self._run_schema_loop())
         logger.info(f"DeadHook RetryWorker started (Queue backend: {broker.backend_name}).")
 
-    async def stop(self):
-        """Stops the background retry worker and consumer cleanly."""
+    async def stop(self, drain_timeout: float = 15.0):
+        """Stops the background retry worker and drains in-flight tasks cleanly."""
         self.is_running = False
+        if self._stop_event is not None:
+            self._stop_event.set()
         tasks = [
             t for t in (self._task, self._queue_task, self._schema_task) if t is not None
         ]
@@ -154,10 +172,20 @@ class RetryWorker:
         self._task = None
         self._queue_task = None
         self._schema_task = None
-        # Drain in-flight dispatch tasks so a stopped worker leaves no
-        # half-delivered event behind.
+        # Drain in-flight dispatch tasks with a bounded timeout so shutdown
+        # cannot hang past platform SIGTERM grace periods.
         if self._in_flight_tasks:
-            await asyncio.gather(*list(self._in_flight_tasks), return_exceptions=True)
+            pending = list(self._in_flight_tasks)
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*pending, return_exceptions=True),
+                    timeout=drain_timeout,
+                )
+            except asyncio.TimeoutError:
+                for task in list(self._in_flight_tasks):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*list(self._in_flight_tasks), return_exceptions=True)
             self._in_flight_tasks.clear()
         logger.info("DeadHook RetryWorker stopped.")
 
@@ -182,7 +210,7 @@ class RetryWorker:
             except Exception as e:
                 logger.error(f"Unexpected error in RetryWorker loop: {e}", exc_info=True)
 
-            await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
+            await self._sleep_or_stop(settings.WORKER_POLL_INTERVAL_SEC)
 
     async def _run_schema_loop(self):
         """Runs payload schema analysis on a fixed interval."""
@@ -196,7 +224,7 @@ class RetryWorker:
                     f"Unexpected error in schema drift loop: {exc}", exc_info=True
                 )
 
-            await asyncio.sleep(settings.SCHEMA_DRIFT_INTERVAL_SEC)
+            await self._sleep_or_stop(settings.SCHEMA_DRIFT_INTERVAL_SEC)
 
     async def _process_schema_batch(self) -> None:
         """Analyzes one bounded batch of root events that have no schema mark."""
@@ -223,7 +251,7 @@ class RetryWorker:
 
     async def _extract_schema_payload(
         self, event_id: str, created_at
-    ) -> Optional[Union[dict[str, set[str]], _SchemaExtractFailed]]:
+    ) -> Optional[Union[dict[str, set[str]], _SchemaExtractFailed, _SchemaUnsupported]]:
         """Phase 1 of schema analysis: read and parse the payload lock-free.
 
         Reads the three needed columns in a short read-only session, then
@@ -270,7 +298,7 @@ class RetryWorker:
 
         raw_payload, content_type, _endpoint_id = row
         try:
-            decrypted = decrypt_payload(raw_payload)
+            decrypted = decrypt_payload(raw_payload, purpose="webhook_payload")
             extracted = extract_payload_schema(
                 decrypted,
                 content_type,
@@ -279,10 +307,9 @@ class RetryWorker:
                 max_payload_bytes=settings.SCHEMA_DRIFT_MAX_PAYLOAD_BYTES,
             )
             if extracted is None:
-                # Unsupported payload type is a legitimate zero-drift
-                # result. Return an empty mapping so phase 2 claims the
-                # event instead of rescanning it on every sweep.
-                return {}
+                # Unsupported/empty/oversized payload: claim schema_analyzed_at
+                # in phase 2 without running drift missing-streak updates.
+                return _SCHEMA_UNSUPPORTED
             return extracted
         except PayloadIntegrityError:
             return _SCHEMA_EXTRACT_FAILED
@@ -361,6 +388,10 @@ class RetryWorker:
 
                     endpoint_id = endpoint.id
                     endpoint_name = endpoint.name
+
+                    if isinstance(extracted, _SchemaUnsupported):
+                        record_payload_schema_analysis("skipped")
+                        return
 
                     if isinstance(extracted, _SchemaExtractFailed):
                         # Poison pill: the payload cannot be decrypted or
@@ -442,48 +473,51 @@ class RetryWorker:
 
     async def _run_queue_consumer_loop(self):
         """Dedicated consumer task pulling events from Redis dispatch queue."""
+        from app.services.dispatcher import dispatch_event_detached
+        from app.services.queue import get_shared_dispatch_semaphore
+
         broker = get_queue_broker()
+        concurrency = max(1, settings.BUILTIN_MAX_DISPATCH_CONCURRENCY)
+        sem = get_shared_dispatch_semaphore()
+
+        async def _dispatch_queued_event(eid: str):
+            async with sem:
+                if not self.is_running:
+                    return
+                if not await self._claim_lease(eid, allow_missing=True):
+                    return
+                try:
+                    await dispatch_event_detached(eid, is_manual_replay=False)
+                except Exception as exc:
+                    logger.error(
+                        f"Error executing queue dispatch for event {eid}: {exc}",
+                        exc_info=True,
+                    )
+
         while self.is_running:
             try:
-                # 1. Promote due retries from Redis sorted set to dispatch queue
                 await broker.sweep_due_retries(batch_size=settings.WORKER_BATCH_SIZE)
 
-                # 2. Dequeue events from Redis dispatch queue
-                event_ids = await broker.dequeue_dispatches(batch_size=settings.WORKER_BATCH_SIZE)
+                available = max(0, concurrency - len(self._in_flight_tasks))
+                if available <= 0:
+                    await self._sleep_or_stop(0.05)
+                    continue
+
+                event_ids = await broker.dequeue_dispatches(
+                    batch_size=min(settings.WORKER_BATCH_SIZE, available)
+                )
                 if event_ids:
-                    from app.services.dispatcher import dispatch_event_detached
-                    from app.services.queue import get_shared_dispatch_semaphore
-
-                    sem = get_shared_dispatch_semaphore()
-
-                    async def _dispatch_queued_event(eid: str):
-                        async with sem:
-                            if not self.is_running:
-                                return
-                            # The replay route marks the event due instead of
-                            # writing a lease. Claim the due lease here; the
-                            # sweeper may race for the same row, and only one
-                            # claim wins.
-                            if not await self._claim_lease(
-                                eid, allow_missing=True
-                            ):
-                                return
-                            try:
-                                await dispatch_event_detached(eid, is_manual_replay=False)
-                            except Exception as exc:
-                                logger.error(
-                                    f"Error executing queue dispatch for event {eid}: {exc}",
-                                    exc_info=True,
-                                )
-
-                    await asyncio.gather(*[_dispatch_queued_event(eid) for eid in event_ids])
+                    for eid in event_ids:
+                        task = asyncio.create_task(_dispatch_queued_event(eid))
+                        self._in_flight_tasks.add(task)
+                        task.add_done_callback(self._in_flight_tasks.discard)
                 else:
-                    await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
+                    await self._sleep_or_stop(settings.WORKER_POLL_INTERVAL_SEC)
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"Unexpected error in queue consumer loop: {e}", exc_info=True)
-                await asyncio.sleep(settings.WORKER_POLL_INTERVAL_SEC)
+                await self._sleep_or_stop(settings.WORKER_POLL_INTERVAL_SEC)
 
     async def _fetch_and_claim_due_retries(
         self, batch_size: int, run_aging: bool = True
@@ -520,8 +554,16 @@ class RetryWorker:
                 age_cutoff = now - timedelta(seconds=settings.MAX_EVENT_RETRY_AGE_SEC)
                 aging_clause = and_(
                     WebhookEvent.status.in_([EventStatus.PENDING, EventStatus.RETRYING]),
-                    WebhookEvent.manual_replay_count == 0,
-                    WebhookEvent.created_at <= age_cutoff,
+                    or_(
+                        and_(
+                            WebhookEvent.manual_replay_count == 0,
+                            WebhookEvent.created_at <= age_cutoff,
+                        ),
+                        and_(
+                            WebhookEvent.manual_replay_count > 0,
+                            WebhookEvent.updated_at <= age_cutoff,
+                        ),
+                    ),
                     or_(
                         WebhookEvent.next_retry_at.is_(None),
                         WebhookEvent.next_retry_at <= now,
@@ -802,7 +844,12 @@ async def run_worker_daemon(
         await broker.stop()
         await close_redis_client()
         await latency_sla.flush()
+        from app.services.tracing import otlp_exporter
+        await otlp_exporter.stop()
         from app.services.http_pool import close_shared_http_clients
 
         await close_shared_http_clients()
+        import app.database as db_module
+
+        await db_module.engine.dispose()
         logger.info("DeadHook worker daemon stopped cleanly.")

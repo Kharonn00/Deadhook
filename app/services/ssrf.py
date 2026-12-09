@@ -82,6 +82,9 @@ BLOCKED_NETWORKS = [
     ipaddress.ip_network("::1/128"),
     ipaddress.ip_network("fc00::/7"),
     ipaddress.ip_network("fe80::/10"),
+    ipaddress.ip_network("fec0::/10"),
+    ipaddress.ip_network("192.88.99.0/24"),
+    ipaddress.ip_network("2001:20::/28"),
 ]
 
 
@@ -100,6 +103,7 @@ def is_private_ip(ip_str: str) -> bool:
             or ip.is_multicast
             or ip.is_reserved
             or ip.is_unspecified
+            or getattr(ip, "is_site_local", False)
         ):
             return True
         return any(ip in net for net in BLOCKED_NETWORKS)
@@ -157,7 +161,7 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     parsed = urlparse(url)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise SSRFValidationError(
             "Target URL must not contain embedded user credentials.",
             "errors.api.ssrf_target_userinfo",
@@ -216,7 +220,7 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
     parsed = urlparse(url_clean)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise SSRFValidationError(
             "Target URL must not contain embedded user credentials.",
             "errors.api.ssrf_target_userinfo",
@@ -263,7 +267,7 @@ def _parse_target(url: str, allow_private: bool = False):
     parsed = urlparse(url)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise SSRFValidationError(
             "Target URL must not contain embedded user credentials.",
             "errors.api.ssrf_target_userinfo",
@@ -405,6 +409,7 @@ async def _resolve_public_ip(hostname: str, port: int) -> str:
     is_owner = owner_task is None or owner_task.done()
     if is_owner:
         owner_task = asyncio.create_task(_do_resolve_public_ip(hostname, port, cache_key))
+        owner_task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
         _in_flight_dns[flight_key] = owner_task
     try:
         return await asyncio.shield(owner_task)
@@ -620,3 +625,133 @@ async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> s
             user_info += f":{parsed.password}"
         netloc = f"{user_info}@{netloc}"
     return urlunparse((parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment))
+
+
+class _SSRFSafeNetworkBackend:
+    """Wrap httpcore's AnyIOBackend to validate fresh DNS & pin IP at TCP connect time.
+
+    Prevents DNS-rebinding TOCTOU when connecting to unpinned HTTPS proxies or
+    hostnames without breaking TLS hostname verification (SNI/cert matching).
+    """
+
+    def __init__(self, inner=None, *, allow_private: bool = False) -> None:
+        if inner is None:
+            from httpcore._backends.anyio import AnyIOBackend
+
+            inner = AnyIOBackend()
+        self._inner = inner
+        self._allow_private = allow_private
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: Optional[float] = None,
+        local_address: Optional[str] = None,
+        socket_options=None,
+    ):
+        target_host = host
+        if not self._allow_private and not settings.ALLOW_PRIVATE_TARGETS:
+            stripped_host = host.strip("[]")
+            try:
+                ipaddress.ip_address(stripped_host)
+                is_literal = True
+            except ValueError:
+                is_literal = False
+
+            if is_literal:
+                if is_private_ip(stripped_host):
+                    raise SSRFValidationError(
+                        f"Target URL resolves to restricted private or cloud metadata IP address: {stripped_host}",
+                        "errors.api.ssrf_private_ip",
+                        ip=stripped_host,
+                    )
+                target_host = stripped_host
+            else:
+                loop = asyncio.get_running_loop()
+                try:
+                    addr_info = await asyncio.wait_for(
+                        loop.getaddrinfo(
+                            host,
+                            port,
+                            type=socket.SOCK_STREAM,
+                            proto=socket.IPPROTO_TCP,
+                        ),
+                        timeout=5.0,
+                    )
+                except asyncio.TimeoutError as exc:
+                    raise SSRFValidationError(
+                        f"DNS resolution timed out for '{host}'",
+                        "errors.api.ssrf_dns_timeout",
+                        hostname=host,
+                    ) from exc
+                except socket.gaierror as exc:
+                    raise SSRFValidationError(
+                        f"Cannot resolve target hostname '{host}': {exc}",
+                        "errors.api.ssrf_dns_unresolvable",
+                        hostname=host,
+                        error=str(exc),
+                    ) from exc
+
+                resolved_ips = [str(entry[4][0]) for entry in addr_info]
+                if not resolved_ips:
+                    raise SSRFValidationError(
+                        f"Cannot resolve target hostname '{host}': no addresses returned",
+                        "errors.api.ssrf_dns_no_addresses",
+                        hostname=host,
+                    )
+                for ip_str in resolved_ips:
+                    if is_private_ip(ip_str):
+                        raise SSRFValidationError(
+                            f"Target URL resolves to restricted private or cloud metadata IP address: {ip_str}",
+                            "errors.api.ssrf_private_ip",
+                            ip=ip_str,
+                        )
+                target_host = next(
+                    (ip for ip in resolved_ips if ":" not in ip),
+                    resolved_ips[0],
+                )
+
+        return await self._inner.connect_tcp(
+            target_host,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: Optional[float] = None,
+        socket_options=None,
+    ):
+        return await self._inner.connect_unix_socket(
+            path,
+            timeout=timeout,
+            socket_options=socket_options,
+        )
+
+    async def sleep(self, seconds: float) -> None:
+        await self._inner.sleep(seconds)
+
+
+def install_ssrf_network_backend(client, *, allow_private: bool = False) -> None:
+    """Attach `_SSRFSafeNetworkBackend` to an httpx.AsyncClient's transport and proxy mounts."""
+    transports = []
+    primary = getattr(client, "_transport", None)
+    if primary is not None:
+        transports.append(primary)
+    mounts = getattr(client, "_mounts", None)
+    if isinstance(mounts, dict):
+        transports.extend(mounts.values())
+
+    for transport in transports:
+        pool = getattr(transport, "_pool", None)
+        if pool is not None and hasattr(pool, "_network_backend"):
+            inner = getattr(pool, "_network_backend", None)
+            if not isinstance(inner, _SSRFSafeNetworkBackend):
+                pool._network_backend = _SSRFSafeNetworkBackend(
+                    inner=inner,
+                    allow_private=allow_private,
+                )

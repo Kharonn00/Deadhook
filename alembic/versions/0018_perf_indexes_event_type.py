@@ -158,12 +158,17 @@ def downgrade() -> None:
     if "ix_webhook_events_status" not in _existing_indexes(bind, "webhook_events"):
         op.create_index("ix_webhook_events_status", "webhook_events", ["status"])
 
-    # Restore the non-partial worker poll index on PostgreSQL.
+    # Restore the non-partial worker poll and schema_pending indexes on PostgreSQL.
     if is_pg:
         op.execute("DROP INDEX IF EXISTS idx_worker_poll;")
         op.execute(
             "CREATE INDEX idx_worker_poll ON webhook_events "
             "(status, next_retry_at);"
+        )
+        op.execute("DROP INDEX IF EXISTS idx_schema_pending;")
+        op.execute(
+            "CREATE INDEX idx_schema_pending ON webhook_events "
+            "(schema_analyzed_at, created_at);"
         )
 
     if "idx_delivery_attempts_event_success" in _existing_indexes(bind, "delivery_attempts"):

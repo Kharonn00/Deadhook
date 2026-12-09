@@ -11,7 +11,7 @@ from pydantic_core import PydanticCustomError
 from typing import Annotated, Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone
 from app.models import EventStatus
-from app.services.redaction import redact_query_params
+from app.services.redaction import redact_headers, redact_query_params
 from app.services.transform import TransformValidationError, parse_path
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -58,7 +58,8 @@ def _validate_non_blank_text(v: Optional[str]) -> Optional[str]:
 EmailStr = Annotated[str, AfterValidator(_validate_email)]
 
 
-_HEADER_CONTROL_CHARS_REGEX = re.compile(r"[\r\n\x00-\x1f]")
+_HEADER_CONTROL_CHARS_REGEX = re.compile(r"[\r\n\x00-\x1f\x7f]")
+_HEADER_TOKEN_NAME_REGEX = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 
 def _validate_custom_headers(
@@ -90,6 +91,7 @@ def _validate_custom_headers(
         "transfer-encoding",
         "upgrade",
         "te",
+        "trailer",
         "trailers",
         "proxy-authorization",
         "proxy-authenticate",
@@ -108,10 +110,10 @@ def _validate_custom_headers(
                 "Custom header key cannot be empty",
             )
         # Reject CR, LF, and control characters to prevent HTTP header injection.
-        if _HEADER_CONTROL_CHARS_REGEX.search(k_clean):
+        if _HEADER_CONTROL_CHARS_REGEX.search(k_clean) or not _HEADER_TOKEN_NAME_REGEX.match(k_clean):
             raise PydanticCustomError(
                 "dh_header_key_control_chars",
-                "Custom header key '{key}' contains invalid control characters",
+                "Custom header key '{key}' contains invalid characters",
                 {"key": k_clean},
             )
         if _HEADER_CONTROL_CHARS_REGEX.search(value):
@@ -882,6 +884,11 @@ class EventDetailResponse(EventResponse):
     payload_truncated: bool = False
     payload_total_bytes: Optional[int] = None
     attempts: List[DeliveryAttemptResponse] = []
+
+    @field_serializer("headers")
+    def serialize_headers(self, value: Dict[str, Any]) -> Dict[str, Any]:
+        """Mask credential-bearing headers in API responses."""
+        return redact_headers(value)
 
     @field_serializer("query_params")
     def serialize_query_params(self, value: Dict[str, Any]) -> Dict[str, Any]:

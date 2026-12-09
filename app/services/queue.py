@@ -446,17 +446,34 @@ class RedisQueueBroker(BaseQueueBroker):
             )
             await self._client.ping()
             self._promote_script = self._client.register_script(LUA_PROMOTE_DUE_RETRIES)
-            logger.info(f"Connected to RedisQueueBroker at {self.redis_url}.")
+            logger.info("Connected to RedisQueueBroker.")
         except (RedisError, OSError) as exc:
-            logger.warning(
-                f"Failed to connect to Redis at {self.redis_url}: {exc}. "
-                "Enabling automatic in-memory fallback mode."
-            )
+            failed_client = self._client
             self._client = None
+            if failed_client is not None:
+                try:
+                    await failed_client.aclose()
+                except Exception:
+                    pass
+
+            msg = f"Failed to connect to Redis ({type(exc).__name__})"
             record_queue_fallback("redis_connection_failed")
+            if not settings.DEBUG:
+                raise RuntimeError(f"Fail-closed: {msg}") from exc
+            logger.warning(f"{msg}. Enabling automatic in-memory fallback mode.")
 
     async def stop(self) -> None:
-        """Closes the Redis connection pool."""
+        """Drain/cancel fallback tasks and close the Redis connection pool."""
+        if self._fallback_spawner._tasks:
+            try:
+                await asyncio.wait_for(self._fallback_spawner.wait_idle(), timeout=5.0)
+            except asyncio.TimeoutError:
+                for task in list(self._fallback_spawner._tasks):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(
+                    *list(self._fallback_spawner._tasks), return_exceptions=True
+                )
         if self._client:
             try:
                 await self._client.aclose()

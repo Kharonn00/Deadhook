@@ -395,7 +395,7 @@ letter-spacing: 0.06em;
 text-transform: uppercase;
 color: var(--dh-text-secondary);
 }
-:where(.dh-input, .dh-select) {
+:is(input, select, textarea):where(.dh-input, .dh-select) {
 display: block;
 inline-size: 100%;
 max-inline-size: 100%;
@@ -411,7 +411,7 @@ font-size: 0.875rem;
 transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 @media (max-width: 639.98px), (pointer: coarse) {
-:where(.dh-input, .dh-select) {
+:is(input, select, textarea):where(.dh-input, .dh-select) {
 font-size: 1rem;
 }
 }

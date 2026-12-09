@@ -112,6 +112,12 @@ async def ensure_monthly_partitions(
                 await session.commit()
         except Exception:
             logger.warning("Failed to release PostgreSQL partition advisory lock.", exc_info=True)
+            try:
+                await session.rollback()
+                conn = await session.connection()
+                await conn.invalidate()
+            except Exception:
+                pass
 
     return ensured
 
@@ -144,51 +150,62 @@ async def drop_expired_partitions(
     rows = result.fetchall()
 
     dropped: List[str] = []
-    for (tbl_name,) in rows:
-        match = PARTITION_NAME_PATTERN.match(tbl_name)
-        if not match:
-            continue
-
-        year = int(match.group(1))
-        month = int(match.group(2))
-        start_dt, end_dt = get_month_bounds(year, month)
-
-        if end_dt < cutoff_dt:
-            inflight_res = await session.execute(
-                text(
-                    f"SELECT 1 FROM {tbl_name} "
-                    "WHERE status IN ('pending', 'retrying') LIMIT 1;"
-                )
-            )
-            if inflight_res.scalar_one_or_none() is not None:
-                logger.warning(
-                    f"Skipping drop of expired partition {tbl_name}: "
-                    "active pending or retrying events remain."
-                )
+    await session.execute(text(f"SELECT pg_advisory_lock({_PARTITION_ADVISORY_LOCK_KEY})"))
+    try:
+        for (tbl_name,) in rows:
+            match = PARTITION_NAME_PATTERN.match(tbl_name)
+            if not match:
                 continue
 
-            logger.info(f"Partition {tbl_name} is older than retention cutoff ({cutoff_dt.isoformat()}). Purging.")
-            try:
-                # Delete only attempts in this month. The range keeps the
-                # delete pruned to one partition. Detach the partition
-                # before DROP so the parent table stays consistent.
-                await session.execute(
+            year = int(match.group(1))
+            month = int(match.group(2))
+            start_dt, end_dt = get_month_bounds(year, month)
+
+            if end_dt < cutoff_dt:
+                inflight_res = await session.execute(
                     text(
-                        "DELETE FROM delivery_attempts "
-                        "WHERE event_created_at >= :start_dt AND event_created_at < :end_dt"
-                    ),
-                    {"start_dt": start_dt, "end_dt": end_dt},
+                        f"SELECT 1 FROM {tbl_name} "
+                        "WHERE status IN ('pending', 'retrying') LIMIT 1;"
+                    )
                 )
-                await session.execute(
-                    text(f"ALTER TABLE webhook_events DETACH PARTITION {tbl_name};")
-                )
-                await session.execute(text(f"DROP TABLE IF EXISTS {tbl_name};"))
-                await session.commit()
-                dropped.append(tbl_name)
-                logger.info(f"Successfully dropped expired partition: {tbl_name}")
-            except Exception as exc:
-                await session.rollback()
-                logger.error(f"Error dropping expired partition {tbl_name}: {exc}", exc_info=True)
+                if inflight_res.scalar_one_or_none() is not None:
+                    logger.warning(
+                        f"Skipping drop of expired partition {tbl_name}: "
+                        "active pending or retrying events remain."
+                    )
+                    continue
+
+                logger.info(f"Partition {tbl_name} is older than retention cutoff ({cutoff_dt.isoformat()}). Purging.")
+                try:
+                    await session.execute(
+                        text(
+                            "DELETE FROM delivery_attempts "
+                            "WHERE event_created_at >= :start_dt AND event_created_at < :end_dt"
+                        ),
+                        {"start_dt": start_dt, "end_dt": end_dt},
+                    )
+                    await session.execute(
+                        text(f"ALTER TABLE webhook_events DETACH PARTITION {tbl_name};")
+                    )
+                    await session.execute(text(f"DROP TABLE IF EXISTS {tbl_name};"))
+                    await session.commit()
+                    dropped.append(tbl_name)
+                    logger.info(f"Successfully dropped expired partition: {tbl_name}")
+                except Exception as exc:
+                    await session.rollback()
+                    logger.error(f"Error dropping expired partition {tbl_name}: {exc}", exc_info=True)
+    finally:
+        try:
+            await session.rollback()
+            await session.execute(text(f"SELECT pg_advisory_unlock({_PARTITION_ADVISORY_LOCK_KEY})"))
+            await session.rollback()
+        except Exception:
+            logger.warning("Failed to release PostgreSQL partition advisory lock.", exc_info=True)
+            try:
+                conn = await session.connection()
+                await conn.invalidate()
+            except Exception:
+                pass
 
     return dropped
 
