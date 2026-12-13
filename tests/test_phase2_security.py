@@ -26,14 +26,14 @@ async def test_auth_rate_limiting_registration_and_login(client):
     for i in range(5):
         res = await client.post(
             "/auth/register",
-            json={"email": f"burst_{i}@example.com", "password": "Password123!"},
+            json={"email": f"burst_{i}@example.com", "password": "Password123!", "terms_accepted": True},
         )
         assert res.status_code == 201
 
     # 6th registration attempt should exceed burst capacity
     burst_res = await client.post(
         "/auth/register",
-        json={"email": "burst_overflow@example.com", "password": "Password123!"},
+        json={"email": "burst_overflow@example.com", "password": "Password123!", "terms_accepted": True},
     )
     assert burst_res.status_code == 429
     assert "Too many registration attempts" in burst_res.json()["detail"]
@@ -150,7 +150,7 @@ async def test_server_side_session_revocation_on_logout(client):
     # Register user and extract session cookie
     reg_res = await client.post(
         "/auth/register",
-        json={"email": "logout_test@example.com", "password": "Password123!"},
+        json={"email": "logout_test@example.com", "password": "Password123!", "terms_accepted": True},
     )
     assert reg_res.status_code == 201
     cookie_val = reg_res.cookies.get("deadhook_session")
@@ -376,7 +376,7 @@ async def test_logout_emits_pending_2fa_cookie_deletion(client):
     await auth_limiter.clear()
     reg_res = await client.post(
         "/auth/register",
-        json={"email": "logout_2fa_cookie@example.com", "password": "Password123!"},
+        json={"email": "logout_2fa_cookie@example.com", "password": "Password123!", "terms_accepted": True},
     )
     assert reg_res.status_code == 201
     cookie_val = reg_res.cookies.get("deadhook_session")

@@ -29,6 +29,7 @@
   "errors.auth.rate_limit_sessions_revoke": "Demasiadas solicitudes de revocación de sesiones.",
   "errors.auth.verification_email_failed": "No se pudo enviar el correo de verificación en este momento. Inténtalo de nuevo más tarde.",
   "errors.auth.email_already_exists": "Ya existe una cuenta con esta dirección de correo electrónico.",
+  "errors.auth.terms_required": "Debes aceptar los Términos del servicio y la Política de privacidad para crear una cuenta.",
   "errors.auth.invalid_credentials": "Correo electrónico o contraseña inválidos.",
   "errors.auth.email_not_configured": "El envío de correos electrónicos no está configurado.",
   "errors.auth.password_reset_not_configured": "El envío de correos de restablecimiento de contraseña no está configurado.",

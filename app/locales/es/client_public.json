@@ -33,6 +33,7 @@
   "client_public.register.provisioning": "Aprovisionando...",
   "client_public.register.account_ready": "Cuenta lista",
   "client_public.register.failed": "Error en el registro.",
+  "client_public.register.terms_required": "Debes aceptar los Términos del servicio y la Política de privacidad para crear una cuenta.",
   "client_public.register.entropy_min": "Entropía: ingresa al menos 8 caracteres",
   "client_public.register.entropy_hardened": "Entropía: robusta",
   "client_public.register.entropy_nominal": "Entropía: nominal",

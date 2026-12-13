@@ -1,5 +1,6 @@
 """Define application settings and production startup rules for DeadHook."""
 
+from datetime import date
 import ipaddress
 import os
 from urllib.parse import urlparse
@@ -10,6 +11,7 @@ from typing import Any, Optional, Union
 INSECURE_DEFAULT_SECRET_KEY = (
     "deadhook_insecure_default_secret_key_change_in_production"
 )
+LEGAL_EFFECTIVE_DATE = date(2026, 12, 13)
 
 
 def _resolve_platform_origin() -> str:
@@ -488,8 +490,11 @@ class Settings(BaseSettings):
     AUDIT_LOG_ENABLED: bool = True
     AUDIT_LOG_FILE: Optional[str] = None
 
-    # Public support contact address.
+    # Public support and legal contact addresses (email-only operator profile).
     SUPPORT_EMAIL: Optional[str] = None
+    LEGAL_EMAIL: Optional[str] = None
+    PRIVACY_EMAIL: Optional[str] = None
+    OPERATOR_JURISDICTION: str = "United States"
 
     # Transactional email settings for the Resend HTTPS API.
     EMAIL_PROVIDER: str = "none"  # Allowed values: "none" or "resend".

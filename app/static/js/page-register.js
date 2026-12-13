@@ -9,6 +9,7 @@
         const fullNameInput = document.getElementById('full_name');
         const emailInput = document.getElementById('email');
         const passwordInput = document.getElementById('password');
+        const termsInput = document.getElementById('terms_accepted');
         const entropyStatus = document.getElementById('entropy-status');
         const entropySegs = Array.from(document.querySelectorAll('[data-entropy-seg]'));
         const alertBox = document.getElementById('error-alert');
@@ -20,6 +21,7 @@
             fullNameInput.disabled = disabled;
             emailInput.disabled = disabled;
             passwordInput.disabled = disabled;
+            if (termsInput) termsInput.disabled = disabled;
             submitBtn.disabled = disabled;
         }
 
@@ -62,6 +64,17 @@
         form.addEventListener('submit', async (e) => {
             e.preventDefault();
             alertBox.classList.add('hidden');
+            if (termsInput && !termsInput.checked) {
+                alertBox.textContent = t(
+                    'client_public.register.terms_required',
+                    null,
+                    'You must agree to the Terms of Service and Privacy Policy to create an account.'
+                );
+                alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
+                termsInput.focus();
+                return;
+            }
             setControlsDisabled(true);
             submitTextEl.textContent = t('client_public.register.provisioning', null, 'Provisioning...');
 
@@ -73,6 +86,7 @@
                         full_name: fullNameInput.value.trim() || null,
                         email: emailInput.value.trim(),
                         password: passwordInput.value,
+                        terms_accepted: termsInput ? Boolean(termsInput.checked) : true,
                     })
                 });
                 if (res.ok) {

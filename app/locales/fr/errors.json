@@ -29,6 +29,7 @@
   "errors.auth.rate_limit_sessions_revoke": "Trop de demandes de révocation de sessions.",
   "errors.auth.verification_email_failed": "Impossible d'envoyer l'e-mail de vérification pour le moment. Veuillez réessayer plus tard.",
   "errors.auth.email_already_exists": "Un compte avec cette adresse e-mail existe déjà.",
+  "errors.auth.terms_required": "Vous devez accepter les Conditions d'utilisation et la Politique de confidentialité pour créer un compte.",
   "errors.auth.invalid_credentials": "E-mail ou mot de passe invalide.",
   "errors.auth.email_not_configured": "L'envoi d'e-mails n'est pas configuré.",
   "errors.auth.password_reset_not_configured": "L'envoi d'e-mails de réinitialisation de mot de passe n'est pas configuré.",

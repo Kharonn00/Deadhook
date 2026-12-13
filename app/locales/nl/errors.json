@@ -29,6 +29,7 @@
   "errors.auth.rate_limit_sessions_revoke": "Te veel verzoeken voor het intrekken van sessies.",
   "errors.auth.verification_email_failed": "Kan nu geen verificatie-e-mail verzenden. Probeer het later opnieuw.",
   "errors.auth.email_already_exists": "Er bestaat al een account met dit e-mailadres.",
+  "errors.auth.terms_required": "Je moet akkoord gaan met de Servicevoorwaarden en het Privacybeleid om een account aan te maken.",
   "errors.auth.invalid_credentials": "Ongeldig e-mailadres of wachtwoord.",
   "errors.auth.email_not_configured": "E-mailbezorging is niet geconfigureerd.",
   "errors.auth.password_reset_not_configured": "E-mailbezorging voor wachtwoordreset is niet geconfigureerd.",

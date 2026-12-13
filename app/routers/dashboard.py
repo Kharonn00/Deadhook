@@ -60,7 +60,7 @@ from app.services.circuit_breaker import circuit_breaker
 from app.services.latency_sla import latency_sla
 from app.services.redaction import redact_headers, redact_query_params
 from app.routers.api import _format_endpoint, mask_ingest_url
-from app.config import settings
+from app.config import LEGAL_EFFECTIVE_DATE, settings
 
 router = APIRouter(include_in_schema=False)
 
@@ -331,9 +331,6 @@ templates.env.globals["static_url"] = (
 )
 
 
-LEGAL_EFFECTIVE_DATE = date(2026, 11, 28)
-
-
 def render_404_page(request: Request) -> HTMLResponse:
     """Render the localized branded 404 page without canonical or indexation signals."""
     req_path = request.url.path or "/"
@@ -371,6 +368,9 @@ def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
         "base_url": settings.BASE_URL.rstrip("/"),
         "docs_enabled": bool(settings.DEBUG),
         "support_email": (settings.SUPPORT_EMAIL or "").strip() or None,
+        "legal_email": (settings.LEGAL_EMAIL or "").strip() or None,
+        "privacy_email": (settings.PRIVACY_EMAIL or "").strip() or None,
+        "operator_jurisdiction": (settings.OPERATOR_JURISDICTION or "United States").strip(),
         "email_configured": is_email_configured(),
         "legal_effective_date": i18n_format_date(
             LEGAL_EFFECTIVE_DATE, locale, "long"

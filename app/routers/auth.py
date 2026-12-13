@@ -18,7 +18,7 @@ from sqlalchemy import delete, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.config import settings
+from app.config import LEGAL_EFFECTIVE_DATE, settings
 from app.database import get_db
 from app.models import (
     ApiKey,
@@ -31,6 +31,7 @@ from app.models import (
     PayloadSchemaField,
     User,
     WebhookEvent,
+    utcnow,
 )
 from app.services.client_ip import get_client_ip
 from app.schemas import (
@@ -383,6 +384,12 @@ async def register(
         wait_key="errors.auth.rate_limit_try_again",
     )
 
+    if not payload.terms_accepted:
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="errors.auth.terms_required",
+        )
+
     hashed_pw = await hash_password_async(payload.password)
 
     existing = await db.execute(
@@ -401,6 +408,8 @@ async def register(
         plan="free",
         subscription_status="active",
         session_version=1,
+        terms_accepted_at=utcnow(),
+        terms_version=LEGAL_EFFECTIVE_DATE.isoformat(),
     )
     db.add(user)
     await db.commit()
@@ -2387,6 +2396,8 @@ async def oauth_callback(
                 plan="free",
                 subscription_status="active",
                 session_version=1,
+                terms_accepted_at=utcnow(),
+                terms_version=LEGAL_EFFECTIVE_DATE.isoformat(),
             )
             db.add(user)
             await db.flush()

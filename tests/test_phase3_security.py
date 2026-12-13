@@ -232,5 +232,6 @@ async def test_privacy_policy_page_renders(client):
     html = res.text
     assert "Privacy Policy &amp; Data Handling" in html or "Privacy Policy & Data Handling" in html
     assert "AES-256-GCM" in html
-    assert "Webhook Buffering &amp; Data Processor Role" in html or "Webhook Buffering & Data Processor Role" in html
+    assert "Controller vs. Processor Roles" in html
+    assert "Data Controller" in html and "Data Processor" in html
     assert "Data Retention &amp; Automated Archival" in html or "Data Retention & Automated Archival" in html

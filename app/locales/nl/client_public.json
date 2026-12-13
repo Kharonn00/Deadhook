@@ -33,6 +33,7 @@
   "client_public.register.provisioning": "Inrichten...",
   "client_public.register.account_ready": "Account gereed",
   "client_public.register.failed": "Registratie mislukt.",
+  "client_public.register.terms_required": "Je moet akkoord gaan met de Servicevoorwaarden en het Privacybeleid om een account aan te maken.",
   "client_public.register.entropy_min": "Entropie: voer minimaal 8 tekens in",
   "client_public.register.entropy_hardened": "Entropie: verhard",
   "client_public.register.entropy_nominal": "Entropie: nominaal",
