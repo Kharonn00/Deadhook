@@ -29,6 +29,7 @@
   "errors.auth.rate_limit_sessions_revoke": "Too many session revocation requests.",
   "errors.auth.verification_email_failed": "Unable to send verification email right now. Please try again later.",
   "errors.auth.email_already_exists": "An account with this email address already exists.",
+  "errors.auth.terms_required": "You must agree to the Terms of Service and Privacy Policy to create an account.",
   "errors.auth.invalid_credentials": "Invalid email or password.",
   "errors.auth.email_not_configured": "Email delivery is not configured.",
   "errors.auth.password_reset_not_configured": "Password reset email delivery is not configured.",

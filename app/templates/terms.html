@@ -67,8 +67,12 @@
             <div class="dh-hud-frame-body p-6 space-y-3">
                 <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s1_heading') }}</h2>
                 <p>
-                    {{ t('legal.terms.s1_before_link', app_name=app_name or 'DeadHook') }}
+                    {{ t('legal.terms.s1_before_link', app_name=app_name or 'DeadHook', jurisdiction=operator_jurisdiction | default('United States')) }}
                     <a href="{{ locale_url('/privacy') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('legal.terms.s1_after_link') }}
+                </p>
+                <p>
+                    <strong class="text-white">{{ t('legal.terms.s1_oss_label') }}</strong>
+                    {{ t('legal.terms.s1_oss_body', app_name=app_name or 'DeadHook') }}
                 </p>
             </div>
         </section>
@@ -96,6 +100,8 @@
                     <li>{{ t('legal.terms.s3_b1') }}</li>
                     <li>{{ t('legal.terms.s3_b2') }}</li>
                     <li>{{ t('legal.terms.s3_b3') }}</li>
+                    <li>{{ t('legal.terms.s3_b4') }}</li>
+                    <li>{{ t('legal.terms.s3_b5', app_name=app_name or 'DeadHook') }}</li>
                 </ul>
                 <p>{{ t('legal.terms.s3_footer') }}</p>
             </div>
@@ -126,6 +132,7 @@
                 <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s5_heading') }}</h2>
                 <p>
                     {{ t('legal.terms.s5_body',
+                         app_name=app_name or 'DeadHook',
                          free_delivered=tn('units.days', free_delivered_days | default(1)),
                          free_delivered_hours=tn('units.hours', (free_delivered_days | default(1)) * 24),
                          free_dlq=tn('units.days', free_dlq_days | default(7)),
@@ -144,10 +151,20 @@
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
                 <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s6_heading') }}</h2>
-                <p>{{ t('legal.terms.s6_body', app_name=app_name or 'DeadHook') }}</p>
+                <p>{{ t('legal.terms.s6_body', app_name=app_name or 'DeadHook', min_cap=format_currency(50)) }}</p>
+                <p>{{ t('legal.terms.s6_indemnity_body', app_name=app_name or 'DeadHook') }}</p>
+                <p>{{ t('legal.terms.s6_law_body', jurisdiction=operator_jurisdiction | default('United States')) }}</p>
                 {% if support_email %}
                 <p>
-                    {{ t('legal.terms.s6_with_email_before') }} <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>{{ t('legal.terms.s6_with_email_after') }}
+                    {{ t('legal.terms.s6_with_email_before') }}
+                    {% if legal_email and legal_email != support_email %}
+                    <a href="mailto:{{ legal_email }}" class="text-cyan-300 hover:text-white underline">{{ legal_email }}</a> /
+                    {% endif %}
+                    <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>{{ t('legal.terms.s6_with_email_after') }}
+                </p>
+                {% elif legal_email %}
+                <p>
+                    {{ t('legal.terms.s6_with_email_before') }} <a href="mailto:{{ legal_email }}" class="text-cyan-300 hover:text-white underline">{{ legal_email }}</a>{{ t('legal.terms.s6_with_email_after') }}
                 </p>
                 {% else %}
                 <p>{{ t('legal.terms.s6_without_email') }}</p>

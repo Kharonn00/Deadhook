@@ -208,6 +208,7 @@ async def test_signup_verification_and_endpoint_gate(monkeypatch):
                 "email": "newdev@example.com",
                 "password": "StrongPassword123!",
                 "full_name": "New Dev",
+                "terms_accepted": True,
             },
         )
         assert reg_res.status_code == 201

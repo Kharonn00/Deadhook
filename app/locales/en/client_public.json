@@ -33,6 +33,7 @@
   "client_public.register.provisioning": "Provisioning...",
   "client_public.register.account_ready": "Account Ready",
   "client_public.register.failed": "Registration failed.",
+  "client_public.register.terms_required": "You must agree to the Terms of Service and Privacy Policy to create an account.",
   "client_public.register.entropy_min": "Entropy: Enter at least 8 characters",
   "client_public.register.entropy_hardened": "Entropy: Hardened",
   "client_public.register.entropy_nominal": "Entropy: Nominal",

@@ -68,7 +68,7 @@
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
                 <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s1_heading') }}</h2>
-                <p>{{ t('legal.privacy.s1_p1', app_name=app_name or 'DeadHook') }}</p>
+                <p>{{ t('legal.privacy.s1_p1', app_name=app_name or 'DeadHook', jurisdiction=operator_jurisdiction | default('United States')) }}</p>
                 <p>{{ t('legal.privacy.s1_p2', app_name=app_name or 'DeadHook') }}</p>
                 <p><strong class="text-white">{{ t('legal.privacy.s1_categories_lead') }}</strong></p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
@@ -76,6 +76,7 @@
                     <li><strong class="text-white">{{ t('legal.privacy.s1_cat_oauth_label') }}</strong> {{ t('legal.privacy.s1_cat_oauth_body') }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s1_cat_payloads_label') }}</strong> {{ t('legal.privacy.s1_cat_payloads_before_ip') }}<code class="font-mono text-cyan-300">source_ip</code>{{ t('legal.privacy.s1_cat_payloads_after_ip', snippet_cap=format_bytes(4, 'KB', max_dec=0)) }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s1_cat_telemetry_label') }}</strong> {{ t('legal.privacy.s1_cat_telemetry_before_email') }}<code class="font-mono text-cyan-300">actor_email</code>{{ t('legal.privacy.s1_cat_telemetry_between') }} <code class="font-mono text-cyan-300">actor_ip</code>{{ t('legal.privacy.s1_cat_telemetry_after_ip') }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s1_query_warning_label') }}</strong> {{ t('legal.privacy.s1_query_warning_body', snippet_cap=format_bytes(4, 'KB', max_dec=0)) }}</li>
                 </ul>
             </div>
         </section>
@@ -160,11 +161,22 @@
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
                 <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s5_heading') }}</h2>
+                <p><strong class="text-white">{{ t('legal.privacy.s5_transfers_label') }}</strong> {{ t('legal.privacy.s5_transfers_body', app_name=app_name or 'DeadHook', jurisdiction=operator_jurisdiction | default('United States')) }}</p>
                 {% set after_terms = t('legal.privacy.s5_after_link') %}
                 {% if support_email %}
                 <p>
                     {{ t('legal.privacy.s5_with_email_before') }}
+                    {% if privacy_email and privacy_email != support_email %}
+                    <a href="mailto:{{ privacy_email }}" class="text-cyan-300 hover:text-white underline">{{ privacy_email }}</a> /
+                    {% endif %}
                     <a href="mailto:{{ support_email }}" class="text-cyan-300 hover:text-white underline">{{ support_email }}</a>
+                    {{ t('legal.privacy.s5_with_email_between') }}
+                    <a href="{{ locale_url('/terms') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>{% if after_terms and after_terms[0] not in '.,;:!?' %} {% endif %}{{ after_terms }}
+                </p>
+                {% elif privacy_email %}
+                <p>
+                    {{ t('legal.privacy.s5_with_email_before') }}
+                    <a href="mailto:{{ privacy_email }}" class="text-cyan-300 hover:text-white underline">{{ privacy_email }}</a>
                     {{ t('legal.privacy.s5_with_email_between') }}
                     <a href="{{ locale_url('/terms') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>{% if after_terms and after_terms[0] not in '.,;:!?' %} {% endif %}{{ after_terms }}
                 </p>

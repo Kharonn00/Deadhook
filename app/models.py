@@ -363,6 +363,11 @@ class User(Base):
         nullable=True,
     )
     totp_last_used_step: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    terms_accepted_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+    terms_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=utcnow,

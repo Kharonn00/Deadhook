@@ -80,6 +80,12 @@
                     <span class="font-mono text-xs text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
+                <p class="text-xs text-slate-400 leading-relaxed pt-1">
+                    {{ t('auth.register.oauth_terms_prefix') }}
+                    <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
+                    {{ t('auth.register.oauth_terms_between') }}
+                    <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.oauth_terms_suffix') }}
+                </p>
             </div>
 
             <div class="relative flex items-center justify-center">
@@ -145,6 +151,18 @@
                         </div>
                         <p id="entropy-status" class="font-mono text-xs tracking-[0.08em] uppercase text-slate-400">{{ t('auth.register.entropy_initial') }}</p>
                     </div>
+                </div>
+
+                <div>
+                    <label for="terms_accepted" class="dh-touch inline-flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer select-none leading-relaxed">
+                        <input type="checkbox" id="terms_accepted" name="terms_accepted" required class="dh-checkbox mt-0.5" />
+                        <span>
+                            {{ t('auth.register.terms_prefix') }}
+                            <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
+                            {{ t('auth.register.terms_between') }}
+                            <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.terms_suffix') }}
+                        </span>
+                    </label>
                 </div>
 
                 <button type="submit" id="submit-btn" class="dh-btn-primary dh-touch w-full">
