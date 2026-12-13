@@ -151,6 +151,7 @@
   "errors.api.mtls_invalid_credentials": "Invalid mTLS credentials: {error}",
   "errors.api.mtls_ca_load_failed": "Failed to load custom CA certificate: {error}",
   "errors.billing.not_configured": "Stripe billing is not configured on this server.",
+  "errors.billing.already_subscribed": "You already have an active Pro subscription. Manage it from the billing portal.",
   "errors.billing.portal_not_configured": "Stripe billing portal is not configured on this server.",
   "errors.billing.no_stripe_customer": "No Stripe customer record is linked to this account yet.",
   "errors.billing.checkout_init_failed": "Failed to initialize payment checkout session.",
@@ -257,5 +258,10 @@
   "errors.not_found.meta": "The page you are looking for does not exist.",
   "errors.not_found.heading": "404 — Page not found",
   "errors.not_found.body": "The route you followed does not exist on this site. Check the address or head back to the homepage.",
-  "errors.not_found.return_home": "Return to homepage"
+  "errors.not_found.return_home": "Return to homepage",
+  "errors.server_error.title": "Something went wrong — DeadHook",
+  "errors.server_error.meta": "An unexpected error occurred.",
+  "errors.server_error.heading": "500 — Server error",
+  "errors.server_error.body": "An unexpected error occurred while handling your request. The incident has been logged. Please try again in a moment.",
+  "errors.server_error.return_home": "Return to homepage"
 }

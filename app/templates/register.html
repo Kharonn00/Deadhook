@@ -82,9 +82,9 @@
                 {% endif %}
                 <p class="text-xs text-slate-400 leading-relaxed pt-1">
                     {{ t('auth.register.oauth_terms_prefix') }}
-                    <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
+                    <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="dh-legal-inline text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
                     {{ t('auth.register.oauth_terms_between') }}
-                    <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.oauth_terms_suffix') }}
+                    <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="dh-legal-inline text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.oauth_terms_suffix') }}
                 </p>
             </div>
 
@@ -158,9 +158,9 @@
                         <input type="checkbox" id="terms_accepted" name="terms_accepted" required class="dh-checkbox mt-0.5" />
                         <span>
                             {{ t('auth.register.terms_prefix') }}
-                            <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
+                            <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="dh-legal-inline text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
                             {{ t('auth.register.terms_between') }}
-                            <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.terms_suffix') }}
+                            <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="dh-legal-inline text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.terms_suffix') }}
                         </span>
                     </label>
                 </div>

@@ -97,7 +97,7 @@
   "landing.pricing.pro_desc": "Extended retention, up to 10 active fan-out targets, payload transforms, and egress proxy or mTLS support.",
   "landing.pricing.pro_bullet_quota": "{quota} webhooks/day · {delivered_days}d delivered · {dlq_days}d DLQ retention",
   "landing.pricing.pro_bullet_limits": "Unlimited endpoints · Up to 10 active fan-out targets + JSON transforms",
-  "landing.pricing.pro_bullet_security": "Cold-storage JSONL archival + egress proxy & mTLS support",
+  "landing.pricing.pro_bullet_security": "Encrypted JSONL export + egress proxy & mTLS support",
   "landing.pricing.pro_cta": "Start Pro Plan",
   "landing.footer.tagline": "DEADHOOK // WEBHOOK BUFFER, RETRY PROXY & DLQ",
   "landing.footer.log_in": "Log in",

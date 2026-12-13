@@ -38,7 +38,7 @@
   "guide.overview.body_before_code": "Si tu servidor se cae, se ralentiza o se reinicia durante un despliegue de código, DeadHook guarda el webhook de forma segura en formato binario sin procesar y responde",
   "guide.overview.body_after_code": "de inmediato. Los workers en segundo plano lo entregan cuando tu servidor está listo.",
   "guide.overview.latency_label": "LATENCIA EN CALIENTE (P50, LOCAL)",
-  "guide.overview.latency_value": "202 Accepted",
+  "guide.overview.latency_value": "~45ms",
   "guide.overview.latency_sub": "60 solicitudes · SQLite WAL",
   "guide.overview.tile_ingest_label": "RESPUESTA DE INGESTA",
   "guide.overview.tile_ingest_val": "202 Accepted",

@@ -54,6 +54,15 @@
                     <span class="font-mono text-xs text-slate-400">{{ t('auth.common.oauth_tag') }}</span>
                 </a>
                 {% endif %}
+                {# Consent notice: OAuth login auto-provisions an account that
+                   records terms acceptance, so the clickwrap copy must be
+                   visible before the provider hand-off. #}
+                <p class="text-xs text-slate-400 leading-relaxed pt-1">
+                    {{ t('auth.register.oauth_terms_prefix') }}
+                    <a href="{{ locale_url('/terms') }}" target="_blank" rel="noopener" class="dh-legal-inline text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>
+                    {{ t('auth.register.oauth_terms_between') }}
+                    <a href="{{ locale_url('/privacy') }}" target="_blank" rel="noopener" class="dh-legal-inline text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('auth.register.oauth_terms_suffix') }}
+                </p>
             </div>
 
             <div class="relative flex items-center justify-center">

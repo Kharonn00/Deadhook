@@ -172,13 +172,14 @@
                 frag.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
             }
             const token = match[0];
-            let cls = 'dh-json-number';
+            // Match the .dh-tok-* rules defined in deadhook.css.
+            let cls = 'dh-tok-num';
             if (token.startsWith('"')) {
-                cls = token.endsWith(':') ? 'dh-json-key' : 'dh-json-string';
+                cls = token.endsWith(':') ? 'dh-tok-key' : 'dh-tok-str';
             } else if (token === 'true' || token === 'false') {
-                cls = 'dh-json-bool';
+                cls = 'dh-tok-bool';
             } else if (token === 'null') {
-                cls = 'dh-json-null';
+                cls = 'dh-tok-null';
             }
             const span = document.createElement('span');
             span.className = cls;
@@ -233,6 +234,9 @@
             statusEl.className = 'dh-badge dh-badge--emerald';
             statusEl.textContent = t('client_tools.transform.ok', { count: rules.length }, `Transformed (${rules.length} rules applied)`);
         } catch (err) {
+            // Clear the stale output so a red status never sits next to an
+            // old valid transform result.
+            outputEl.replaceChildren();
             statusEl.className = 'dh-badge dh-badge--crimson';
             statusEl.textContent = t('client_tools.transform.err_json', { msg: err.message }, `Invalid JSON: ${err.message}`);
         }

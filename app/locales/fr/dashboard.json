@@ -1,5 +1,7 @@
 {
   "dashboard.header.kicker": "TÉLÉMÉTRIE // FLUX EN DIRECT",
+  "dashboard.billing.past_due_notice": "Le paiement de votre abonnement Pro a échoué. Mettez à jour votre moyen de paiement pour conserver les fonctions Pro.",
+  "dashboard.billing.manage_billing": "GÉRER LA FACTURATION",
   "dashboard.header.title": "Activité Webhook & DLQ",
   "dashboard.header.connecting": "Connexion au flux en direct...",
   "dashboard.header.just_now": "à l'instant",

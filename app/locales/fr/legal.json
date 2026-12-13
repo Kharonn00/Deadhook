@@ -141,7 +141,7 @@
   "legal.terms.s4_quota_label": "Application des quotas :",
   "legal.terms.s4_quota_body": "Les requêtes dépassant votre limite quotidienne renvoient HTTP 429 jusqu'au jour UTC suivant.",
   "legal.terms.s4_billing_label": "Facturation et résiliation :",
-  "legal.terms.s4_billing_body": "Stripe traite les abonnements Pro. Vous pouvez résilier ou gérer votre facturation à tout moment via le portail client Stripe, et l'accès payant se poursuit jusqu'à la fin de la période de facturation en cours.",
+  "legal.terms.s4_billing_body": "Les abonnements Pro sont renouvelés mensuellement et facturés par Stripe ; les taxes et la TVA applicables s'ajoutent au paiement, et les factures et reçus sont envoyés par e-mail via Stripe. Vous pouvez résilier ou gérer votre facturation à tout moment via le portail client Stripe, et l'accès payant se poursuit jusqu'à la fin de la période de facturation en cours ; les résiliations ne sont pas proratées et aucun remboursement partiel n'est émis. En cas de rétrogradation ou de résiliation, les limites de rétention sont immédiatement resserrées (événements livrés de 14 jours à 1 jour, événements en DLQ de 90 jours à 7 jours), de sorte que les événements expirés au-delà des nouvelles limites sont purgés et irrécupérables. La suppression de votre compte résilie immédiatement l'abonnement Stripe sans remboursement.",
   "legal.terms.s5_frame_title": "[05 // RÉTENTION DES DONNÉES]",
   "legal.terms.s5_frame_status": "CYCLE DE VIE",
   "legal.terms.s5_heading": "5. Rétention et suppression des données",

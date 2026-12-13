@@ -52,7 +52,8 @@
                 </div>
                 <div>
                     <label for="bo-base" class="dh-label">{{ t('tools.backoff.t_base') }}</label>
-                    <input id="bo-base" type="number" min="1" max="300" value="10" class="dh-input font-mono text-xs">
+                    {# Defaults mirror app/config.py: DEFAULT_BASE_RETRY_DELAY_SEC = 5.0 #}
+                    <input id="bo-base" type="number" min="1" max="300" value="5" class="dh-input font-mono text-xs">
                 </div>
                 <div>
                     <label for="bo-max" class="dh-label">{{ t('tools.backoff.t_max') }}</label>
@@ -60,7 +61,8 @@
                 </div>
                 <div>
                     <label for="bo-jitter" class="dh-label">{{ t('tools.backoff.jitter') }}</label>
-                    <input id="bo-jitter" type="number" min="0" max="1" step="0.05" value="0.5" class="dh-input font-mono text-xs">
+                    {# DEFAULT_RETRY_JITTER_RATIO = 0.25 (+/- 25%) #}
+                    <input id="bo-jitter" type="number" min="0" max="1" step="0.05" value="0.25" class="dh-input font-mono text-xs">
                 </div>
                 <div>
                     <label for="bo-cb" class="dh-label">{{ t('tools.backoff.cb_threshold') }}</label>
@@ -75,19 +77,21 @@
                 </div>
                 <div class="dh-obsidian-card p-4">
                     <div class="font-mono text-xs text-slate-400 uppercase">{{ t('tools.backoff.summary_ceiling') }}</div>
-                    <div id="bo-ceiling-status" class="text-xl font-bold text-emerald-300 font-mono mt-1">-</div>
+                    <div id="bo-ceiling-status" role="status" aria-live="polite" class="text-xl font-bold text-emerald-300 font-mono mt-1">-</div>
                 </div>
             </div>
 
+            <p id="bo-clamp-status" role="status" aria-live="polite" hidden class="font-mono text-xs text-amber-300"></p>
+
             <div class="overflow-x-auto">
-                <table class="dh-table w-full text-left font-mono text-xs">
+                <table class="dh-table dh-table--responsive w-full text-left font-mono text-xs">
                     <thead>
                         <tr class="border-b border-white/10 text-slate-400">
-                            <th class="p-3">{{ t('tools.backoff.col_attempt') }}</th>
-                            <th class="p-3">{{ t('tools.backoff.col_base') }}</th>
-                            <th class="p-3">{{ t('tools.backoff.col_window') }}</th>
-                            <th class="p-3">{{ t('tools.backoff.col_cumulative') }}</th>
-                            <th class="p-3">{{ t('tools.backoff.col_notes') }}</th>
+                            <th scope="col" class="p-3">{{ t('tools.backoff.col_attempt') }}</th>
+                            <th scope="col" class="p-3">{{ t('tools.backoff.col_base') }}</th>
+                            <th scope="col" class="p-3">{{ t('tools.backoff.col_window') }}</th>
+                            <th scope="col" class="p-3">{{ t('tools.backoff.col_cumulative') }}</th>
+                            <th scope="col" class="p-3">{{ t('tools.backoff.col_notes') }}</th>
                         </tr>
                     </thead>
                     <tbody id="bo-tbody" class="divide-y divide-white/[0.06] text-slate-200"></tbody>

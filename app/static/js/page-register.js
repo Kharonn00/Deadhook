@@ -92,6 +92,24 @@
                 if (res.ok) {
                     submitTextEl.textContent = t('client_public.register.account_ready', null, 'Account Ready');
 
+                    // P1-3: honor the ?plan=pro funnel from the landing/transform
+                    // CTAs. Registration already set the session cookie, so the
+                    // checkout call authenticates immediately.
+                    const planParam = new URLSearchParams(window.location.search).get('plan');
+                    if (planParam === 'pro') {
+                        try {
+                            const coRes = await fetch('/api/billing/checkout', { method: 'POST' });
+                            if (coRes.ok) {
+                                const co = await coRes.json().catch(() => ({}));
+                                if (co && co.checkout_url) {
+                                    submitTextEl.textContent = t('client_public.register.redirect_checkout', null, 'Redirecting to checkout...');
+                                    window.location.href = co.checkout_url;
+                                    return;
+                                }
+                            }
+                        } catch (_) { /* fall through to the dashboard */ }
+                    }
+
                     const rawNext = new URLSearchParams(window.location.search).get('next');
                     const safeNext = window.DeadHookHud?.sanitizeNextPath
                         ? window.DeadHookHud.sanitizeNextPath(rawNext, '/dashboard')

@@ -977,6 +977,38 @@ async def request_validation_exception_handler(
     return JSONResponse(status_code=422, content={"detail": translated})
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(
+    request: Request,
+    exc: Exception,
+) -> Response:
+    """Convert unhandled server exceptions into localized 500 responses.
+
+    Browsers send `Accept: text/html` and get the branded 500 template; API
+    clients and tests (no such header) receive a generic JSON body that never
+    leaks exception internals. Responses are never cacheable. The catch-all
+    handler runs outside `SecurityHeadersMiddleware`, so the HTML response
+    carries its own no-store headers from `render_500_page`.
+    """
+    logger.error(
+        "Unhandled server error on %s %s: %s",
+        request.method,
+        request.url.path,
+        exc,
+        exc_info=exc,
+    )
+    locale = getattr(request.state, "locale", DEFAULT_LOCALE)
+    if "text/html" in request.headers.get("accept", ""):
+        from app.routers.dashboard import render_500_page
+
+        return render_500_page(request)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": t(locale, "errors.server_error.body")},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.get("/healthz", tags=["System"])
 async def health_check():
     """Return process liveness metadata without querying external dependencies.

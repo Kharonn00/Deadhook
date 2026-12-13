@@ -141,7 +141,7 @@
   "legal.terms.s4_quota_label": "Quota Enforcement:",
   "legal.terms.s4_quota_body": "Requests above your daily plan limit return HTTP 429 until the next UTC day.",
   "legal.terms.s4_billing_label": "Billing & Cancellation:",
-  "legal.terms.s4_billing_body": "Stripe processes Pro subscriptions. You can cancel or manage billing anytime through the Stripe Customer Portal, and paid access continues until the end of the current billing period.",
+  "legal.terms.s4_billing_body": "Pro subscriptions renew monthly and are billed by Stripe; applicable taxes and VAT are added at checkout, and invoices and receipts are delivered by email through Stripe. You can cancel or manage billing anytime through the Stripe Customer Portal, and paid access continues until the end of the current billing period; cancellations are not pro-rated and no partial-period refunds are issued. Downgrading or canceling immediately tightens retention limits (delivered events from 14 days to 1 day, dead-letter events from 90 days to 7 days), so expired events beyond the new limits are purged and unrecoverable. Deleting your account cancels the Stripe subscription immediately without a refund.",
   "legal.terms.s5_frame_title": "[05 // DATA RETENTION]",
   "legal.terms.s5_frame_status": "LIFECYCLE",
   "legal.terms.s5_heading": "5. Data Retention and Deletion",

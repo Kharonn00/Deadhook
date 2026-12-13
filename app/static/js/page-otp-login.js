@@ -97,6 +97,9 @@
             verifyBtn.disabled = true;
             verifyTextEl.textContent = t('client_public.auth.verifying', null, 'Verifying...');
 
+            // A 429 must not burn an attempt. Honor Retry-After and re-enable
+            // the form when the wait window elapses.
+            let retryWaitSec = 0;
             try {
                 const res = await fetch('/auth/otp/verify', {
                     method: 'POST',
@@ -115,15 +118,35 @@
                     window.location.href = data.requires_2fa ? target2fa : safeNext;
                     return;
                 }
-                remainingAttempts = Math.max(0, remainingAttempts - 1);
-                attemptsBadge.textContent = t('client_public.otp.attempts_badge', { remaining: remainingAttempts }, `${remainingAttempts}/3 ATTEMPTS`);
-                alertBox.textContent = await readApiError(res, t('client_public.otp.invalid_pin', null, 'Invalid or expired PIN.'));
+                const waitHeader = parseInt(res.headers.get('retry-after'), 10);
+                if (res.status === 429) {
+                    retryWaitSec = Number.isFinite(waitHeader) ? Math.max(0, waitHeader) : 0;
+                    const waitMsg = retryWaitSec > 0
+                        ? t('client_public.otp.rate_limited_retry', { seconds: retryWaitSec }, `Too many attempts. Please wait ${retryWaitSec} seconds.`)
+                        : t('client_public.otp.rate_limited', null, 'Too many attempts. Please wait before trying again.');
+                    alertBox.textContent = await readApiError(res, waitMsg);
+                } else {
+                    remainingAttempts = Math.max(0, remainingAttempts - 1);
+                    attemptsBadge.textContent = t('client_public.otp.attempts_badge', { remaining: remainingAttempts }, `${remainingAttempts}/3 ATTEMPTS`);
+                    alertBox.textContent = await readApiError(res, t('client_public.otp.invalid_pin', null, 'Invalid or expired PIN.'));
+                }
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
             } catch (err) {
                 alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
+            }
+
+            if (retryWaitSec > 0) {
+                // Rate-limited: keep the form locked for the Retry-After window.
+                verifyBtn.disabled = true;
+                verifyTextEl.textContent = t('client_public.auth.waiting', null, 'Please wait...');
+                window.setTimeout(() => {
+                    verifyBtn.disabled = remainingAttempts === 0;
+                    verifyTextEl.textContent = t('client_public.otp.verify_default', null, 'Verify & Log In');
+                }, retryWaitSec * 1000);
+                return;
             }
 
             otpInput.disabled = false;

@@ -830,7 +830,7 @@ function escapeHtml(str) {
                 <input id="dh-cmd-input" type="search" autocomplete="off" spellcheck="false"
                        aria-label="${escapeHtml(_coreT('client_app.cmd.input_aria', null, 'Search commands'))}"
                        placeholder="${escapeHtml(_coreT('client_app.cmd.placeholder', null, 'Jump to route, DLQ triage, endpoints, or event ID...'))}"
-                       class="w-full bg-transparent text-sm text-white placeholder-slate-500 min-h-[36px]" />
+                       class="w-full bg-transparent text-sm text-white placeholder-slate-400 min-h-[36px]" />
                 <kbd class="font-mono text-xs px-1.5 py-0.5 border border-white/15 rounded text-slate-400">${escapeHtml(_coreT('client_app.cmd.esc_kbd', null, 'ESC'))}</kbd>
             </div>
             <div id="dh-cmd-list" role="listbox" aria-label="${escapeHtml(_coreT('client_app.cmd.list_aria', null, 'Matching commands'))}" class="max-h-72 overflow-y-auto p-2 space-y-1"></div>

@@ -7,6 +7,23 @@
         const t = typeof window.dhT === 'function' ? window.dhT : (_k, _v, f) => f;
         const i18n = window.DeadHookI18n;
 
+        // P1-3: Stripe checkout returns to /dashboard?billing=success|cancel.
+        // Show the outcome once and strip the param so filter links built from
+        // window.location.search stop carrying it around.
+        (function handleBillingReturn() {
+            const params = new URLSearchParams(window.location.search);
+            const billingState = params.get('billing');
+            if (!billingState) return;
+            params.delete('billing');
+            const cleaned = window.location.pathname + (params.toString() ? `?${params.toString()}` : '') + window.location.hash;
+            window.history.replaceState({}, '', cleaned);
+            if (billingState === 'success') {
+                showToast(t('client_app.index.billing_checkout_success', null, 'Payment received. Activating your Pro plan...'));
+            } else {
+                showToast(t('client_app.index.billing_checkout_cancel', null, 'Checkout canceled — no charge was made.'), 'error');
+            }
+        })();
+
         function buildDashboardFilterUrl(overrides = {}) {
             const params = new URLSearchParams(window.location.search);
             const statusInput = document.querySelector('#filter-form input[name="status"]');
@@ -72,8 +89,12 @@
         });
         document.getElementById('batch-replay-btn')?.addEventListener('click', () => window.openDlqDialog());
         document.getElementById('dlq-cancel-btn')?.addEventListener('click', () => dlqDialog?.close());
+        let dlqBatchInFlight = false;
         document.getElementById('dlq-batch-form')?.addEventListener('submit', async (e) => {
             e.preventDefault();
+            // Serialize double clicks: each submit queues another batch replay.
+            if (dlqBatchInFlight) return;
+            dlqBatchInFlight = true;
             const epId = document.getElementById('dlq-endpoint-select').value;
             const limit = Number(document.getElementById('dlq-limit').value) || 100;
             const payload = { status: 'dead_letter', limit };
@@ -96,6 +117,8 @@
                 }
             } catch (err) {
                 showToast(t('client_app.index.dlq_network_error', null, 'Network error executing batch replay'), 'error');
+            } finally {
+                dlqBatchInFlight = false;
             }
         });
 
@@ -132,6 +155,25 @@
                 } catch (_) { /* ignore */ }
             }, 1000);
         };
+
+        // P1-6c: render the daily ingest quota once on load. The WS polling
+        // keeps using summary_only=true; the quota line is a one-shot fetch.
+        (async function renderDailyQuota() {
+            try {
+                const res = await fetch('/api/stats');
+                if (!res.ok) return;
+                const s = await res.json();
+                if (!s.daily_ingest_limit) return;
+                const line = document.getElementById('quota-line');
+                if (!line) return;
+                const fmtNum = (v) => (i18n ? i18n.formatNumber(v) : String(v));
+                line.hidden = false;
+                line.textContent = t('client_app.index.quota_line', {
+                    used: fmtNum(s.daily_ingest_used),
+                    limit: fmtNum(s.daily_ingest_limit),
+                }, `Daily quota: ${s.daily_ingest_used} / ${s.daily_ingest_limit} ingests`);
+            } catch (_) { /* ignore */ }
+        })();
 
         function statusBadgeSpec(statusVal) {
             const st = String(statusVal || '').toLowerCase();
@@ -238,6 +280,13 @@
                         if (statusCell) {
                             const spec = statusBadgeSpec(statusVal);
                             statusCell.innerHTML = `<span class="dh-badge ${spec.cls}">${escapeHtml(spec.label)}</span>`;
+                        }
+                        // Keep the replay button's delivered flag in sync so a
+                        // WS transition to delivered still shows the confirm
+                        // modal instead of silently hitting a 409.
+                        const replayBtn = row.querySelector('[data-action="replay-event"]');
+                        if (replayBtn) {
+                            replayBtn.setAttribute('data-already-delivered', String(String(statusVal).toLowerCase() === 'delivered'));
                         }
                     }
                 });

@@ -151,6 +151,7 @@
   "errors.api.mtls_invalid_credentials": "Ongeldige mTLS-gegevens: {error}",
   "errors.api.mtls_ca_load_failed": "Laden van aangepast CA-certificaat mislukt: {error}",
   "errors.billing.not_configured": "Stripe-facturatie is niet geconfigureerd op deze server.",
+  "errors.billing.already_subscribed": "U heeft al een actief Pro-abonnement. Beheer het via het factuurportaal.",
   "errors.billing.portal_not_configured": "Het Stripe-facturatieportaal is niet geconfigureerd op deze server.",
   "errors.billing.no_stripe_customer": "Er is nog geen Stripe-klantrecord aan dit account gekoppeld.",
   "errors.billing.checkout_init_failed": "Kon afrekensessie niet initialiseren.",
@@ -257,5 +258,10 @@
   "errors.not_found.meta": "De pagina die u zoekt bestaat niet.",
   "errors.not_found.heading": "404 — Pagina niet gevonden",
   "errors.not_found.body": "De route die u volgde bestaat niet op deze site. Controleer het adres of ga terug naar de homepage.",
-  "errors.not_found.return_home": "Terug naar de homepage"
+  "errors.not_found.return_home": "Terug naar de homepage",
+  "errors.server_error.title": "Er ging iets mis — DeadHook",
+  "errors.server_error.meta": "Er is een onverwachte fout opgetreden.",
+  "errors.server_error.heading": "500 — Serverfout",
+  "errors.server_error.body": "Er is een onverwachte fout opgetreden bij het verwerken van je verzoek. Het incident is geregistreerd. Probeer het over een ogenblik opnieuw.",
+  "errors.server_error.return_home": "Terug naar de homepage"
 }

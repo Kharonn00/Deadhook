@@ -97,7 +97,7 @@
   "landing.pricing.pro_desc": "Retención extendida, hasta 10 destinos de distribución (fan-out) activos, transformaciones de carga útil y soporte de proxy de salida o mTLS.",
   "landing.pricing.pro_bullet_quota": "{quota} webhooks/día · {delivered_days}d entregados · {dlq_days}d retención DLQ",
   "landing.pricing.pro_bullet_limits": "Endpoints ilimitados · Hasta 10 destinos de distribución (fan-out) activos + transformaciones JSON",
-  "landing.pricing.pro_bullet_security": "Archivo JSONL en frío + proxy de salida y soporte mTLS",
+  "landing.pricing.pro_bullet_security": "Exportación JSONL cifrada + proxy de salida y soporte mTLS",
   "landing.pricing.pro_cta": "Comenzar Plan Pro",
   "landing.footer.tagline": "DEADHOOK // BÚFER DE WEBHOOKS, PROXY DE REINTENTOS Y DLQ",
   "landing.footer.log_in": "Iniciar sesión",

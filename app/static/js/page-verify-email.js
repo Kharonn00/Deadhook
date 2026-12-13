@@ -24,11 +24,25 @@
             submitBtn.disabled = true;
             submitTextEl.textContent = t('client_public.auth.verifying', null, 'Verifying...');
 
+            // Pre-validate the token length: the server schema requires at
+            // least 16 characters, and sending a short token returns a raw
+            // Pydantic 422 ("Token: String should have at least 16
+            // characters") instead of the friendly invalid-link copy.
+            const tokenValue = tokenInput.value.trim();
+            if (tokenValue.length < 16 || tokenValue.length > 256) {
+                alertBox.textContent = t('client_public.verify_email.invalid_link', null, 'Invalid or expired verification link.');
+                alertBox.classList.remove('hidden');
+                window.DeadHookHud?.triggerShake('auth-frame');
+                submitBtn.disabled = false;
+                submitTextEl.textContent = t('client_public.verify_email.submit_default', null, 'Verify Email Address');
+                return;
+            }
+
             try {
                 const res = await fetch('/auth/verify-email', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: tokenInput.value }),
+                    body: JSON.stringify({ token: tokenValue }),
                 });
                 if (res.ok) {
                     const data = await res.json().catch(() => ({}));

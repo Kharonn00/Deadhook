@@ -97,7 +97,7 @@
   "landing.pricing.pro_desc": "Langere bewaartermijn, tot 10 actieve fan-out-doelen, payloadtransformaties en ondersteuning voor uitgaande proxy of mTLS.",
   "landing.pricing.pro_bullet_quota": "{quota} webhooks/dag · {delivered_days}d afgeleverd · {dlq_days}d DLQ-bewaartermijn",
   "landing.pricing.pro_bullet_limits": "Onbeperkte endpoints · Tot 10 actieve fan-out-doelen + JSON-transformaties",
-  "landing.pricing.pro_bullet_security": "JSONL cold-storage archief + egress proxy & mTLS",
+  "landing.pricing.pro_bullet_security": "Versleutelde JSONL-export + egress proxy & mTLS",
   "landing.pricing.pro_cta": "Pro-abonnement starten",
   "landing.footer.tagline": "DEADHOOK // WEBHOOK-BUFFER, HERZENDINGSPROXY & DLQ",
   "landing.footer.log_in": "Inloggen",
