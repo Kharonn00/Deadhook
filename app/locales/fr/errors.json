@@ -151,6 +151,7 @@
   "errors.api.mtls_invalid_credentials": "Identifiants mTLS invalides\u00a0: {error}",
   "errors.api.mtls_ca_load_failed": "Échec du chargement du certificat CA personnalisé\u00a0: {error}",
   "errors.billing.not_configured": "La facturation Stripe n'est pas configurée sur ce serveur.",
+  "errors.billing.already_subscribed": "Vous avez déjà un abonnement Pro actif. Gérez-le depuis le portail de facturation.",
   "errors.billing.portal_not_configured": "Le portail de facturation Stripe n'est pas configuré sur ce serveur.",
   "errors.billing.no_stripe_customer": "Aucun dossier client Stripe n'est encore lié à ce compte.",
   "errors.billing.checkout_init_failed": "Échec de l'initialisation de la session de paiement.",
@@ -257,5 +258,10 @@
   "errors.not_found.meta": "La page que vous recherchez n'existe pas.",
   "errors.not_found.heading": "404 — Page introuvable",
   "errors.not_found.body": "Le chemin suivi n'existe pas sur ce site. Vérifiez l'adresse ou revenez à la page d'accueil.",
-  "errors.not_found.return_home": "Retour à la page d'accueil"
+  "errors.not_found.return_home": "Retour à la page d'accueil",
+  "errors.server_error.title": "Une erreur est survenue — DeadHook",
+  "errors.server_error.meta": "Une erreur inattendue s'est produite.",
+  "errors.server_error.heading": "500 — Erreur du serveur",
+  "errors.server_error.body": "Une erreur inattendue s'est produite lors du traitement de votre requête. L'incident a été enregistré. Veuillez réessayer dans un instant.",
+  "errors.server_error.return_home": "Retour à la page d'accueil"
 }

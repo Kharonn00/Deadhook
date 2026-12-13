@@ -151,6 +151,7 @@
   "errors.api.mtls_invalid_credentials": "Credenciales mTLS inválidas: {error}",
   "errors.api.mtls_ca_load_failed": "Error al cargar el certificado CA personalizado: {error}",
   "errors.billing.not_configured": "La facturación con Stripe no está configurada en este servidor.",
+  "errors.billing.already_subscribed": "Ya tienes una suscripción Pro activa. Gestiónala desde el portal de facturación.",
   "errors.billing.portal_not_configured": "El portal de facturación de Stripe no está configurado en este servidor.",
   "errors.billing.no_stripe_customer": "Aún no hay ningún registro de cliente de Stripe vinculado a esta cuenta.",
   "errors.billing.checkout_init_failed": "Error al iniciar la sesión de pago.",
@@ -257,5 +258,10 @@
   "errors.not_found.meta": "La página que buscas no existe.",
   "errors.not_found.heading": "404 — Página no encontrada",
   "errors.not_found.body": "La ruta que seguiste no existe en este sitio. Verifica la dirección o vuelve a la página de inicio.",
-  "errors.not_found.return_home": "Volver a la página de inicio"
+  "errors.not_found.return_home": "Volver a la página de inicio",
+  "errors.server_error.title": "Algo salió mal — DeadHook",
+  "errors.server_error.meta": "Ocurrió un error inesperado.",
+  "errors.server_error.heading": "500 — Error del servidor",
+  "errors.server_error.body": "Se produjo un error inesperado al procesar tu solicitud. El incidente ha sido registrado. Inténtalo de nuevo en unos momentos.",
+  "errors.server_error.return_home": "Volver a la página de inicio"
 }

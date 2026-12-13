@@ -534,6 +534,15 @@ img, video {
   outline: none;
 }
 
+/* High-contrast modes rely on outlines; keep a visible focus indicator. */
+@media (forced-colors: active) {
+  .dh-input:focus,
+  .dh-select:focus {
+    outline: 2px solid CanvasText;
+    outline-offset: 1px;
+  }
+}
+
 .dh-input:user-invalid,
 .dh-select:user-invalid {
   border-color: var(--dh-crimson);
@@ -1889,7 +1898,8 @@ dialog.dh-cmd-palette {
   .dh-cmd-item,
   .dh-lang-item,
   .dh-input--compact,
-  #dh-cmd-input {
+  #dh-cmd-input,
+  summary {
     min-block-size: 44px;
   }
   .dh-touch {
@@ -1897,10 +1907,21 @@ dialog.dh-cmd-palette {
   }
   #toc-list a,
   footer a,
-  #auth-frame a:not(.dh-btn-primary):not(.dh-btn-ghost) {
+  #auth-frame a:not(.dh-btn-primary):not(.dh-btn-ghost):not(.dh-legal-inline) {
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;
+  }
+  /* Inline legal links stay in the text flow; a 44px flex box inside a
+     sentence breaks the clickwrap paragraphs on touch screens. Their hit
+     area grows via the shared ::after technique below if needed. */
+  #auth-frame a.dh-legal-inline {
+    position: relative;
+  }
+  #auth-frame a.dh-legal-inline::after {
+    content: "";
+    position: absolute;
+    inset: -10px;
   }
   footer a {
     min-inline-size: 44px;

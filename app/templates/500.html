@@ -1,0 +1,16 @@
+{# 500 error page. Rendered by the unhandled-exception handler for HTML #}
+{# navigation (Accept: text/html); API clients keep the JSON error body. #}
+{% extends "base.html" %}
+
+{% block title %}{{ t('errors.server_error.title') }}{% endblock %}
+{% block meta_description %}{{ t('errors.server_error.meta') }}{% endblock %}
+{% block robots %}noindex,nofollow{% endblock %}
+
+{% block content %}
+<div class="w-full max-w-xl mx-auto my-auto text-center space-y-5">
+    <p class="font-mono text-xs tracking-widest text-rose-400">// 500</p>
+    <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-white">{{ t('errors.server_error.heading') }}</h1>
+    <p class="text-sm text-slate-400 dh-prose mx-auto">{{ t('errors.server_error.body') }}</p>
+    <a href="{{ locale_url('/') }}" class="dh-btn-primary dh-touch">{{ t('errors.server_error.return_home') }}</a>
+</div>
+{% endblock %}

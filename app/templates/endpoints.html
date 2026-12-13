@@ -25,7 +25,8 @@
             <p class="text-slate-400 text-sm mt-1">{{ t('endpoints.page.subtitle') }}</p>
         </div>
         <span class="dh-badge dh-badge--muted dh-badge--wrap tabular-nums">
-            {{ t('endpoints.page.quota_badge', count=format_number(endpoints|length), limit=t('endpoints.page.unlimited') if user.plan == 'pro' else '3', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}
+            {# The badge limit applies to ACTIVE endpoints on the Free plan; count active rows. #}
+            {{ t('endpoints.page.quota_badge', count=format_number(endpoints | selectattr("is_active") | list | length), limit=t('endpoints.page.unlimited') if user.plan == 'pro' else '3', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}
         </span>
     </div>
 
@@ -43,7 +44,7 @@
         <div class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <div class="dh-hud-frame-head flex-wrap">
                 <h2 class="dh-hud-frame-title">{{ t('endpoints.create.frame_title') }}</h2>
-                <span class="dh-hud-frame-status">{{ t('endpoints.create.allocated_status', count=format_number(endpoints|length), limit='∞' if user.plan == 'pro' else '3') }}</span>
+                <span class="dh-hud-frame-status">{{ t('endpoints.create.allocated_status', count=format_number(endpoints | selectattr("is_active") | list | length), limit='∞' if user.plan == 'pro' else '3') }}</span>
             </div>
             <div class="dh-hud-frame-body">
                 <form id="create-endpoint-form" class="space-y-4">
@@ -90,7 +91,7 @@
                                 {{ t('endpoints.create.provider_secret_label') }}
                                 {{ help_tip('input-ep-provider-secret', t('endpoints.help.ep_provider_secret')) }}
                             </label>
-                            <input type="password" id="ep-provider-secret" placeholder="{{ t('endpoints.create.provider_secret_placeholder') }}" class="dh-input">
+                            <input type="password" id="ep-provider-secret" autocomplete="new-password" placeholder="{{ t('endpoints.create.provider_secret_placeholder') }}" class="dh-input">
                         </div>
                     </div>
 
@@ -162,18 +163,19 @@
                                         {{ t('endpoints.create.retention_delivered_label') }}
                                         {{ help_tip('input-ep-retention-delivered', t('endpoints.help.ep_retention_delivered')) }}
                                     </label>
-                                    <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else 3650 }}" class="dh-input">
+                                    <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" class="dh-input">
                                 </div>
                                 <div>
                                     <label for="ep-retention-dead-letter" class="dh-label">
                                         {{ t('endpoints.create.retention_dlq_label') }}
                                         {{ help_tip('input-ep-retention-dead-letter', t('endpoints.help.ep_retention_dlq')) }}
                                     </label>
-                                    <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else 3650 }}" class="dh-input">
+                                    <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" class="dh-input">
                                 </div>
                                 <div class="sm:col-span-2">
                                     <label for="ep-archive-storage" class="dh-check-row">
-                                        <input type="checkbox" id="ep-archive-storage" checked class="dh-checkbox">
+                                        {# Default off: cold-storage JSONL is an operator-managed export, not a user-facing archive. #}
+                                        <input type="checkbox" id="ep-archive-storage" class="dh-checkbox">
                                         <span>{{ t('endpoints.create.archive_storage_label') }}</span>
                                         {{ help_tip('input-ep-archive-storage', t('endpoints.help.ep_archive_storage')) }}
                                     </label>
@@ -181,7 +183,7 @@
                             </div>
                             {% if user.plan == 'free' %}
                             <p class="font-mono text-xs text-amber-300">
-                                {{ t('endpoints.create.free_retention_note', delivered_days=free_delivered_days, dlq_days=free_dlq_days, max_days=format_number(3650)) }}
+                                {{ t('endpoints.create.free_retention_note', delivered_days=free_delivered_days, dlq_days=free_dlq_days, max_days=format_number(pro_delivered_days), max_dlq_days=format_number(pro_dlq_days)) }}
                             </p>
                             {% endif %}
                         </div>
@@ -264,7 +266,7 @@
                                 <button type="button" data-action="validate-mtls" data-cert-id="ep-mtls-cert" data-key-id="ep-mtls-key" data-ca-id="ep-mtls-ca" data-result-id="ep-mtls-validate-result" class="dh-btn-ghost dh-touch">
                                     {{ t('endpoints.create.validate_mtls_btn') }}
                                 </button>
-                                <div id="ep-mtls-validate-result" class="font-mono text-xs"></div>
+                                <div id="ep-mtls-validate-result" role="status" aria-live="polite" class="font-mono text-xs"></div>
                             </div>
                         </div>
                     </details>
@@ -394,7 +396,7 @@
                                 <span>{{ t('endpoints.list.meta_rate') }} <span class="text-slate-200">{{ t('endpoints.list.meta_rate_val', limit=format_number(ep.rate_limit_per_minute)) }}</span></span>
                                 <span>{{ t('endpoints.list.meta_burst') }} <span class="text-slate-200">{{ format_number(ep.rate_limit_burst) }}</span></span>
                                 <span>{{ t('endpoints.list.meta_retention') }} <span class="text-slate-200">{{ t('endpoints.list.meta_retention_val', delivered=eff_del, dlq=eff_dlq) }}</span></span>
-                                {% if ep.archive_cold_storage != False %}
+                                {% if ep.archive_cold_storage %}
                                 <span class="text-purple-300">{{ t('endpoints.list.meta_jsonl_archive') }}</span>
                                 {% endif %}
                             </div>
@@ -446,6 +448,14 @@
                                 data-ep-name="{{ ep.name }}"
                                 class="dh-btn-primary dh-btn-micro dh-touch">
                                 {{ t('endpoints.list.btn_add_target') }}
+                            </button>
+                            <button type="button"
+                                data-action="toggle-endpoint"
+                                data-ep-id="{{ ep.id }}"
+                                data-ep-name="{{ ep.name }}"
+                                data-next-active="{{ 'false' if ep.is_active else 'true' }}"
+                                class="dh-btn-{{ 'amber' if ep.is_active else 'primary' }} dh-btn-micro dh-touch">
+                                {{ t('endpoints.list.btn_pause') if ep.is_active else t('endpoints.list.btn_resume') }}
                             </button>
                             <button type="button"
                                 data-action="rotate-signing-secret"
@@ -589,7 +599,7 @@
         </div>
         <div id="api-keys-container" class="divide-y divide-white/10" data-ssr-hydrated="true">
             {% if api_keys %}
-                {% for key in api_keys %}
+                {% for key in api_keys if key.is_active %}
                 <div class="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                         <div class="flex items-center gap-2 flex-wrap">
@@ -637,7 +647,7 @@
                     {{ t('endpoints.retention.description') }}
                 </p>
                 <div class="flex flex-wrap gap-2">
-                    <span class="dh-badge dh-badge--cyan dh-badge--wrap">{{ t('endpoints.retention.free_cap_badge', delivered_days=free_delivered_days | default(1), dlq_days=free_dlq_days | default(7)) if user.plan == 'free' else t('endpoints.retention.pro_cap_badge', max_days=format_number(3650)) }}</span>
+                    <span class="dh-badge dh-badge--cyan dh-badge--wrap">{{ t('endpoints.retention.free_cap_badge', delivered_days=free_delivered_days | default(1), dlq_days=free_dlq_days | default(7)) if user.plan == 'free' else t('endpoints.retention.pro_cap_badge', delivered_days=format_number(pro_delivered_days), dlq_days=format_number(pro_dlq_days)) }}</span>
                     <span class="dh-badge dh-badge--violet">{{ t('endpoints.retention.jsonl_export_badge') }}</span>
                 </div>
             </div>
@@ -665,7 +675,7 @@
     <section id="sec-security" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
         <div class="dh-hud-frame-head flex-wrap">
             <h2 class="dh-hud-frame-title">{{ t('endpoints.security.frame_title') }}</h2>
-            <span id="twofa-status-badge" class="dh-badge {{ 'dh-badge--cyan' if user.is_totp_enabled else 'dh-badge--amber' }}">
+            <span id="twofa-status-badge" role="status" aria-live="polite" class="dh-badge {{ 'dh-badge--cyan' if user.is_totp_enabled else 'dh-badge--amber' }}">
                 {{ t('endpoints.security.badge_enabled') if user.is_totp_enabled else t('endpoints.security.badge_disabled') }}
             </span>
         </div>
@@ -871,6 +881,7 @@
                     <button type="button" data-action="close-create-key" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
                     <button type="button" data-action="submit-create-key" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.api_key_btn_generate') }}</button>
                 </div>
+                <p id="key-modal-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
             </div>
         </div>
 
@@ -946,7 +957,7 @@
         {% if user.is_totp_enabled %}
         <div>
             <label for="delete-account-totp" class="dh-label">{{ t('endpoints.security.totp_or_backup_label') }}</label>
-            <input type="text" id="delete-account-totp" autocomplete="off" placeholder="{{ t('endpoints.security.totp_or_backup_placeholder') }}" class="dh-input">
+            <input type="text" id="delete-account-totp" autocomplete="one-time-code" spellcheck="false" placeholder="{{ t('endpoints.security.totp_or_backup_placeholder') }}" class="dh-input">
         </div>
         {% endif %}
         <div class="flex flex-wrap justify-end gap-2 pt-2">
@@ -1020,7 +1031,7 @@
                         <button type="button" data-action="validate-mtls" data-cert-id="dest-mtls-cert" data-key-id="dest-mtls-key" data-ca-id="dest-mtls-ca" data-result-id="dest-mtls-validate-result" class="dh-btn-ghost dh-btn-micro dh-touch">
                             {{ t('endpoints.create.validate_mtls_btn') }}
                         </button>
-                        <div id="dest-mtls-validate-result" class="font-mono text-xs"></div>
+                        <div id="dest-mtls-validate-result" role="status" aria-live="polite" class="font-mono text-xs"></div>
                     </div>
                 </div>
             </details>
@@ -1029,6 +1040,7 @@
                 <button type="button" data-action="close-add-dest" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
                 <button type="submit" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.dest_btn_submit') }}</button>
             </div>
+            <p id="dest-modal-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
         </form>
     </div>
 </dialog>
@@ -1084,7 +1096,7 @@
                 </div>
             </div>
 
-            <div id="transform-test-status" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.transform_ready') }}</div>
+            <div id="transform-test-status" role="status" aria-live="polite" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.transform_ready') }}</div>
         </div>
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
@@ -1131,7 +1143,7 @@
             </div>
         </div>
 
-        <div id="schema-status" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.schema_loading') }}</div>
+        <div id="schema-status" role="status" aria-live="polite" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.schema_loading') }}</div>
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" data-action="reset-schema" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.schema_btn_reset') }}</button>

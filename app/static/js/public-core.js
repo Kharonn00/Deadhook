@@ -187,21 +187,23 @@ function highlightJson(jsonText) {
     return escaped.replace(
         /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+\-]?\d+)?)/g,
         (match) => {
-            let cls = 'dh-json-number';
-            if (/^"/.test(match)) cls = /:$/.test(match) ? 'dh-json-key' : 'dh-json-string';
-            else if (/true|false/.test(match)) cls = 'dh-json-bool';
-            else if (/null/.test(match)) cls = 'dh-json-null';
+            // Match the .dh-tok-* rules defined in deadhook.css.
+            let cls = 'dh-tok-num';
+            if (/^"/.test(match)) cls = /:$/.test(match) ? 'dh-tok-key' : 'dh-tok-str';
+            else if (/true|false/.test(match)) cls = 'dh-tok-bool';
+            else if (/null/.test(match)) cls = 'dh-tok-null';
             return `<span class="${cls}">${match}</span>`;
         }
     );
 }
 
 function bindPasswordToggles(root = document) {
-    root.querySelectorAll('[data-pw-toggle]').forEach((btn) => {
+    const scope = root && typeof root.querySelectorAll === 'function' ? root : document;
+    scope.querySelectorAll('[data-password-toggle]').forEach((btn) => {
         if (btn.dataset.bound === '1') return;
         btn.dataset.bound = '1';
         btn.addEventListener('click', () => {
-            const targetId = btn.getAttribute('data-pw-toggle');
+            const targetId = btn.getAttribute('data-password-toggle');
             const input = targetId ? document.getElementById(targetId) : null;
             if (!input) return;
             const show = input.type === 'password';

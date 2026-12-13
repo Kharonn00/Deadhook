@@ -1,5 +1,7 @@
 {
   "dashboard.header.kicker": "TELEMETRÍA // FLUJO EN VIVO",
+  "dashboard.billing.past_due_notice": "Falló el pago de tu suscripción Pro. Actualiza tu método de pago para conservar las funciones Pro.",
+  "dashboard.billing.manage_billing": "GESTIONAR FACTURACIÓN",
   "dashboard.header.title": "Actividad de webhooks y DLQ",
   "dashboard.header.connecting": "Conectando al flujo en vivo...",
   "dashboard.header.just_now": "ahora mismo",

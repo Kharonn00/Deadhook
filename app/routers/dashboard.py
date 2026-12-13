@@ -354,6 +354,30 @@ def render_404_page(request: Request) -> HTMLResponse:
     )
 
 
+def render_500_page(request: Request) -> HTMLResponse:
+    """Render the localized branded 500 page without canonical or indexation signals.
+
+    Callers outside the normal middleware stack must set their own
+    `Cache-Control: no-store`; this function always includes it.
+    """
+    loc = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    request.state.locale = loc
+    request.state.is_tier1 = False
+    request.state.omit_canonical = True
+    return templates.TemplateResponse(
+        request=request,
+        name="500.html",
+        context=_common_context(loc),
+        status_code=500,
+        headers={
+            "X-Robots-Tag": "noindex, nofollow",
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+        },
+    )
+
+
 def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
     """Return shared brand, retention, quota, and email flags for templates.
 
@@ -1314,7 +1338,7 @@ async def endpoints_page(
     # layout shift and zero startup XHRs.
     keys_res = await db.execute(
         select(ApiKey)
-        .where(ApiKey.user_id == user.id)
+        .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
         .order_by(ApiKey.created_at.desc())
     )
     api_keys = keys_res.scalars().all()

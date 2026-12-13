@@ -578,6 +578,7 @@ async def verify_2fa_challenge(
     pending_remember_me = bool(pending_payload.get("rem", False))
 
     client_ip = get_client_ip(request)
+    locale = _request_locale(request)
     for limiter_key in (f"2fa_chal:{user_id}", f"2fa_ip:{client_ip}"):
         allowed, retry_after = await auth_limiter.acquire(
             limiter_key,
@@ -586,9 +587,14 @@ async def verify_2fa_challenge(
         )
         if not allowed:
             wait_sec = int(retry_after) + 1
+            # The JSON detail carries the wait seconds so the client can show
+            # an exact countdown instead of a vague "try again later".
+            prefix = t(locale, "errors.auth.rate_limit_2fa")
             raise LocalizedHTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                error_code="errors.auth.rate_limit_2fa",
+                error_code="errors.auth.rate_limit_try_again",
+                error_params={"prefix": prefix, "count": wait_sec},
+                detail=tn(locale, "errors.auth.rate_limit_try_again", wait_sec, prefix=prefix),
                 headers={"Retry-After": str(wait_sec)},
             )
 
@@ -663,7 +669,7 @@ async def verify_2fa_challenge(
             status="failure",
             details={"reason": "invalid_code_or_pin"},
         )
-        failures_ok, _ = await auth_limiter.acquire(
+        failures_ok, failures_retry_after = await auth_limiter.acquire(
             f"2fa_fail:{user_id}",
             rate_per_minute=1,
             burst=4,
@@ -672,12 +678,18 @@ async def verify_2fa_challenge(
             user.session_version = (user.session_version or 1) + 1
             await db.commit()
             locale = _request_locale(request)
+            # Keep the lockout copy but expose Retry-After so the client can
+            # disable the form for the exact wait window.
             lock_resp = JSONResponse(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 content={
                     "detail": t(locale, "errors.auth.rate_limit_2fa_locked"),
                     "error_code": "errors.auth.rate_limit_2fa_locked",
                     "error_params": {},
+                },
+                headers={
+                    "Retry-After": str(max(1, int(failures_retry_after) + 1)),
+                    "Cache-Control": "no-store",
                 },
             )
             lock_resp.delete_cookie(
@@ -1209,9 +1221,12 @@ async def disable_two_factor(
         )
         if not allowed:
             wait_sec = int(retry_after) + 1
+            prefix = t(locale, "errors.auth.rate_limit_2fa_verify")
             raise LocalizedHTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                error_code="errors.auth.rate_limit_verify_later",
+                error_code="errors.auth.rate_limit_try_again",
+                error_params={"prefix": prefix, "count": wait_sec},
+                detail=tn(locale, "errors.auth.rate_limit_try_again", wait_sec, prefix=prefix),
                 headers={"Retry-After": str(wait_sec)},
             )
 
@@ -1886,12 +1901,6 @@ async def oauth_redirect(
     Raises:
         LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
     """
-    if _email_verification_required_for_user(user):
-        raise LocalizedHTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            error_code="errors.api.verify_email_required",
-        )
-
     p = provider.lower().strip()
     valid_lang = validate_locale(lang) if is_supported_locale(lang) else None
     locale = valid_lang or _request_locale(request)

@@ -141,7 +141,7 @@
   "legal.terms.s4_quota_label": "Aplicación de cuotas:",
   "legal.terms.s4_quota_body": "Las solicitudes que superen su límite diario del plan devuelven HTTP 429 hasta el siguiente día UTC.",
   "legal.terms.s4_billing_label": "Facturación y cancelación:",
-  "legal.terms.s4_billing_body": "Stripe procesa las suscripciones Pro. Puede cancelar o administrar su facturación en cualquier momento mediante el Portal del Cliente de Stripe, y el acceso de pago continúa hasta el final del período de facturación actual.",
+  "legal.terms.s4_billing_body": "Las suscripciones Pro se renuevan mensualmente y Stripe realiza el cobro; los impuestos e IVA aplicables se añaden al pagar, y las facturas y recibos se envían por correo a través de Stripe. Puede cancelar o administrar su facturación en cualquier momento mediante el Portal del Cliente de Stripe, y el acceso de pago continúa hasta el final del período de facturación actual; las cancelaciones no se prorratean y no se emiten reembolsos parciales. Al cambiar al plan gratuito o cancelar, los límites de retención se reducen de inmediato (eventos entregados de 14 días a 1 día, eventos en DLQ de 90 días a 7 días), por lo que los eventos vencidos fuera de los nuevos límites se purgan y no se pueden recuperar. Al eliminar su cuenta, la suscripción de Stripe se cancela de inmediato sin reembolso.",
   "legal.terms.s5_frame_title": "[05 // RETENCIÓN DE DATOS]",
   "legal.terms.s5_frame_status": "CICLO DE VIDA",
   "legal.terms.s5_heading": "5. Retención y eliminación de datos",

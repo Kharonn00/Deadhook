@@ -1,5 +1,7 @@
 {
   "dashboard.header.kicker": "TELEMETRY // LIVE STREAM",
+  "dashboard.billing.past_due_notice": "Payment failed for your Pro subscription. Update your payment method to keep Pro features.",
+  "dashboard.billing.manage_billing": "MANAGE BILLING",
   "dashboard.header.title": "Webhook Activity & DLQ",
   "dashboard.header.connecting": "Connecting to live stream...",
   "dashboard.header.just_now": "just now",

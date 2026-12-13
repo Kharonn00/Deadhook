@@ -200,7 +200,7 @@
 
         <!-- Mobile Bottom Navigation Dock -->
         <nav aria-label="{{ t('nav.mobile_nav_aria') }}" class="dh-mobile-dock lg:hidden">
-            <div class="grid grid-cols-4 gap-1 px-2 pt-1 font-mono text-xs">
+            <div class="grid grid-cols-5 gap-1 px-2 pt-1 font-mono text-xs">
                 <a href="/dashboard" {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}aria-current="page"{% endif %}
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'dashboard' and filter_status != 'dead_letter' %}text-cyan-300{% else %}text-slate-400{% endif %}">
                     <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.stream') }}</span>
@@ -217,6 +217,12 @@
                    class="flex flex-col items-center justify-center min-h-[44px] rounded {% if nav_active == 'guide' %}text-cyan-300{% else %}text-slate-400{% endif %}">
                     <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.guide') }}</span>
                 </a>
+                {# P0-5: the only checkout/portal controls must exist below lg too. #}
+                <button type="button"
+                        {% if user.plan == 'pro' %}data-action="open-portal"{% else %}data-action="start-checkout"{% endif %}
+                        class="flex flex-col items-center justify-center min-h-[44px] rounded {% if user.plan == 'pro' %}text-violet-300{% else %}text-emerald-300{% endif %}">
+                    <span class="px-1 text-center leading-tight truncate max-w-full">{{ t('nav.dock.billing') if user.plan == 'pro' else t('nav.dock.upgrade') }}</span>
+                </button>
             </div>
         </nav>
     </div>
@@ -243,7 +249,20 @@
                 <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                 {% endif %}
                 {{ language_switcher(panel_align='right') }}
-                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
+                {# CSP-safe mobile menu: a native <details> dropdown, no JS needed. #}
+                <details class="relative sm:hidden">
+                    <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none" aria-haspopup="true">{{ t('nav.menu') }}</summary>
+                    <div class="absolute right-0 top-full mt-2 w-52 rounded-md border border-white/10 bg-[#0D1017] p-2 shadow-xl font-mono text-xs z-[45]">
+                        <a href="{{ locale_url('/tools') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.tools') }}</a>
+                        <a href="{{ locale_url('/integrations') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.integrations') }}</a>
+                        <a href="{{ locale_url('/guide') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('footer.guide') }}</a>
+                        {% if docs_enabled %}
+                        <a href="/docs" target="_blank" rel="noopener" class="block px-3 py-2.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-white/[0.05]">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
+                        {% endif %}
+                        <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="block px-3 py-2.5 rounded text-cyan-300 hover:bg-white/[0.05]">{{ t('nav.log_in') }}</a>
+                    </div>
+                </details>
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
                 <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3 text-xs sm:text-xs">{{ t('nav.start_free') }}</a>
             </nav>
         </div>

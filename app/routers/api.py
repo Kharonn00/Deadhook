@@ -11,6 +11,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_, desc, delete, update, tuple_, case
 from sqlalchemy.orm import selectinload, defer
@@ -624,7 +625,20 @@ async def create_endpoint(
     if payload.egress_proxy_url:
         endpoint.egress_proxy_url = payload.egress_proxy_url
     db.add(endpoint)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        # The slug pre-check above is not atomic; a concurrent create with the
+        # same slug can win the UNIQUE race. Surface a localized 400 instead
+        # of a 500. Any other constraint violation is not a slug conflict.
+        await db.rollback()
+        if "slug" in str(getattr(exc, "orig", exc)).lower():
+            raise LocalizedHTTPException(
+                status_code=400,
+                error_code="errors.api.slug_exists",
+                error_params={"slug": payload.slug},
+            )
+        raise
     await db.refresh(endpoint, ["destinations"])
 
     record_audit_event(

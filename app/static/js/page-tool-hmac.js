@@ -91,19 +91,30 @@
     }
 
     function parseTwilioParams(rawBody) {
+        // Returns null when a pair contains malformed percent-encoding so the
+        // caller can warn instead of silently mis-signing the payload.
         const pairs = [];
         if (!rawBody) return '';
         const trimmed = rawBody.trim();
         if (trimmed.startsWith('{') || trimmed.startsWith('[') || !rawBody.includes('=')) {
             return '';
         }
+        const safeDecode = (raw) => {
+            try {
+                return decodeURIComponent(raw.replace(/\+/g, ' '));
+            } catch (_) {
+                // A raw '%' crashes decodeURIComponent; surface it, never throw.
+                return null;
+            }
+        };
         for (const chunk of rawBody.split('&')) {
             if (!chunk) continue;
             const eq = chunk.indexOf('=');
             const rawK = eq === -1 ? chunk : chunk.slice(0, eq);
             const rawV = eq === -1 ? '' : chunk.slice(eq + 1);
-            const k = decodeURIComponent(rawK.replace(/\+/g, ' '));
-            const v = decodeURIComponent(rawV.replace(/\+/g, ' '));
+            const k = safeDecode(rawK);
+            const v = safeDecode(rawV);
+            if (k === null || v === null) return null;
             pairs.push([k, v]);
         }
         pairs.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -142,6 +153,10 @@
         const body = payloadInput.value || '';
         if (!secret) {
             setStatus('err', t('client_tools.hmac.missing_secret', null, 'Enter a signing secret to compute the HMAC.'));
+            // Clear stale output so a red status never sits next to an old
+            // valid signature.
+            expectedOut.textContent = '';
+            curlOut.textContent = '';
             return;
         }
 
@@ -151,16 +166,22 @@
         let skewWarn = false;
 
         if (currentProvider === 'stripe' || currentProvider === 'deadhook') {
-            const parsed = parseTimestampedHeader(headerInput.value);
-            const ts = (!seedSampleHeader && currentMode === 'verify' && parsed.t) ? parsed.t : String(nowSec);
+            const ts = (currentMode === 'verify' && !seedSampleHeader && parseTimestampedHeader(headerInput.value).t)
+                ? parseTimestampedHeader(headerInput.value).t
+                : String(nowSec);
             const prefix = currentProvider === 'deadhook' ? `t=${ts}.` : `${ts}.`;
             const mac = await hmacBytes('SHA-256', secret, enc.encode(prefix + body));
             const digest = toHex(mac);
             expectedHeader = `t=${ts},v1=${digest}`;
-            if (seedSampleHeader) headerInput.value = expectedHeader;
+            if (seedSampleHeader) {
+                // Seed the sample header BEFORE verifying: the pre-seed parse
+                // is stale by definition and always rendered INVALID.
+                headerInput.value = expectedHeader;
+            }
             if (currentMode === 'verify') {
-                match = Boolean(parsed.t) && parsed.v1.some((sig) => safeEqual(sig, digest));
+                const verifyParsed = parseTimestampedHeader(headerInput.value);
                 const tsNum = Number(ts);
+                match = Boolean(verifyParsed.t) && verifyParsed.v1.some((sig) => safeEqual(sig, digest));
                 skewWarn = !Number.isFinite(tsNum) || Math.abs(nowSec - tsNum) > 300;
             }
         } else if (currentProvider === 'shopify') {
@@ -176,6 +197,14 @@
         } else if (currentProvider === 'twilio') {
             const fullUrl = (urlInput.value || '').trim();
             const paramStr = parseTwilioParams(body);
+            if (paramStr === null) {
+                // Malformed percent-encoding (e.g. a raw '%'): warn and clear
+                // stale output instead of signing a silently wrong string.
+                setStatus('warn', t('client_tools.hmac.malformed_encoding', null, 'WARNING // MALFORMED PERCENT-ENCODING IN BODY'));
+                expectedOut.textContent = '';
+                curlOut.textContent = '';
+                return;
+            }
             const mac = await hmacBytes('SHA-1', secret, enc.encode(fullUrl + paramStr));
             expectedHeader = toBase64(mac);
             if (seedSampleHeader) headerInput.value = expectedHeader;
@@ -184,8 +213,13 @@
 
         expectedOut.textContent = `${SAMPLES[currentProvider].headerName}: ${expectedHeader}`;
         const ct = currentProvider === 'twilio' ? 'application/x-www-form-urlencoded' : 'application/json';
-        const singleLineBody = body.replace(/\r?\n/g, '').replace(/'/g, "'\\''");
-        curlOut.textContent = `curl -X POST "https://deadhook.dev/wh/${currentProvider}-test" \\\n  -H "Content-Type: ${ct}" \\\n  -H "${SAMPLES[currentProvider].headerName}: ${expectedHeader}" \\\n  -d '${singleLineBody}'`;
+        // Sign and send the EXACT same bytes: --data-binary preserves
+        // newlines, and the curl URL matches the URL that was signed.
+        const shellBody = body.replace(/'/g, "'\\''");
+        const curlUrl = currentProvider === 'twilio' && (urlInput.value || '').trim()
+            ? (urlInput.value || '').trim()
+            : `https://deadhook.dev/wh/${currentProvider}-test`;
+        curlOut.textContent = `curl -X POST "${curlUrl}" \\\n  -H "Content-Type: ${ct}" \\\n  -H "${SAMPLES[currentProvider].headerName}: ${expectedHeader}" \\\n  --data-binary '${shellBody}'`;
 
         if (currentMode === 'generate') {
             setStatus('ok', t('client_tools.hmac.generated', null, 'GENERATED // READY TO SEND'));

@@ -38,7 +38,7 @@
   "guide.overview.body_before_code": "Als je server crasht, vertraagt of herstart tijdens een deploy, bewaart DeadHook de webhook veilig in ruwe binaire vorm en antwoordt direct met",
   "guide.overview.body_after_code": ". Achtergrondworkers leveren hem af zodra je server weer klaar is.",
   "guide.overview.latency_label": "WARME LATENTIE (P50, LOKAAL)",
-  "guide.overview.latency_value": "202 Accepted",
+  "guide.overview.latency_value": "~45ms",
   "guide.overview.latency_sub": "60 verzoeken · SQLite WAL",
   "guide.overview.tile_ingest_label": "INGEST-RESPONS",
   "guide.overview.tile_ingest_val": "202 Accepted",

@@ -159,6 +159,9 @@
                 case 'toggle-dest':
                     toggleDestination(btn.dataset.epId, btn.dataset.destId, btn.dataset.nextActive === 'true');
                     break;
+                case 'toggle-endpoint':
+                    toggleEndpoint(btn.dataset.epId, btn.dataset.epName, btn.dataset.nextActive === 'true');
+                    break;
                 case 'delete-dest':
                     deleteDestination(btn.dataset.epId, btn.dataset.destId, btn.dataset.destName);
                     break;
@@ -283,6 +286,10 @@
                         const fmtSecs = window.DeadHookI18n ? window.DeadHookI18n.formatNumber(secs) : String(secs);
                         cbBadge.className = 'dh-badge dh-badge--crimson';
                         cbBadge.textContent = _epT('client_app.endpoints.circuit_open', { seconds: fmtSecs }, `CIRCUIT: OPEN (${secs}s)`);
+                        // The SSR [RESET CIRCUIT] button only exists when the
+                        // circuit was already open at render time. Inject one
+                        // when the circuit trips while the page is open.
+                        ensureResetCircuitButton(epId);
                     } else if (pt.state === 'half_open') {
                         cbBadge.className = 'dh-badge dh-badge--amber';
                         cbBadge.textContent = _epT('client_app.endpoints.circuit_probing', null, 'CIRCUIT: PROBING');
@@ -303,18 +310,33 @@
                     const p95 = window.DeadHookI18n ? window.DeadHookI18n.formatNumber(Math.round(p95Raw)) : p95Raw.toFixed(0);
                     const st = String(slaStats.state || 'insufficient_data').toLowerCase();
                     if (st === 'breaching') {
-                        slaEl.className = 'dh-badge dh-badge--amber tabular-nums';
+                        slaEl.className = 'dh-badge dh-badge--amber dh-badge--wrap tabular-nums';
                         slaEl.textContent = _epT('client_app.endpoints.sla_breaching', { p50, p95 }, `SLA BREACHING: P50 ${p50} / P95 ${p95} MS`);
                     } else if (st === 'healthy') {
-                        slaEl.className = 'dh-badge dh-badge--cyan tabular-nums';
+                        slaEl.className = 'dh-badge dh-badge--cyan dh-badge--wrap tabular-nums';
                         slaEl.textContent = _epT('client_app.endpoints.sla_nominal', { p50, p95 }, `SLA NOMINAL: P50 ${p50} / P95 ${p95} MS`);
                     } else {
-                        slaEl.className = 'dh-badge dh-badge--muted tabular-nums';
+                        slaEl.className = 'dh-badge dh-badge--muted dh-badge--wrap tabular-nums';
                         slaEl.textContent = _epT('client_app.endpoints.sla_no_samples', null, 'SLA: NO SAMPLES');
                     }
                 }
             }
         } catch (e) { /* Ignore transient polling errors. */ }
+    }
+
+    function ensureResetCircuitButton(epId) {
+        // Mirror the SSR markup at endpoints.html: the [RESET CIRCUIT] button
+        // sits next to the circuit badge in the same flex row.
+        const badge = document.getElementById(`circuit-badge-${epId}`);
+        if (!badge || !badge.parentElement) return;
+        if (badge.parentElement.querySelector(`[data-action="reset-circuit"][data-ep-id="${epId}"]`)) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.setAttribute('data-action', 'reset-circuit');
+        btn.setAttribute('data-ep-id', epId);
+        btn.className = 'dh-btn-crimson dh-btn-micro dh-touch';
+        btn.textContent = _epT('client_app.endpoints.circuit_reset_btn', null, '[RESET CIRCUIT]');
+        badge.parentElement.appendChild(btn);
     }
 
     async function validateMtlsInputs(certId, keyId, caId, resultId) {
@@ -629,6 +651,27 @@
         }
         const nameInput = document.getElementById('new-key-name');
         if (nameInput) nameInput.value = '';
+        hideKeyModalError();
+    }
+
+    // Inline failure message inside the top-layer key modal. A page-level
+    // toast renders underneath an open dialog, so keep the error attached.
+    function showKeyModalError(message) {
+        const el = document.getElementById('key-modal-error');
+        if (!el) {
+            showToast(message, 'error');
+            return;
+        }
+        el.textContent = message;
+        el.hidden = false;
+    }
+
+    function hideKeyModalError() {
+        const el = document.getElementById('key-modal-error');
+        if (el) {
+            el.textContent = '';
+            el.hidden = true;
+        }
     }
 
     function openCreateKeyModal() {
@@ -643,12 +686,21 @@
         closeDialogEl(document.getElementById('key-modal'));
     }
 
+    let createKeyInFlight = false;
+
     async function submitCreateKey() {
+        // A rapid double click would create two live API keys; the loser key
+        // is orphaned with a secret that was never shown. Serialize requests.
+        if (createKeyInFlight) return;
         const name = document.getElementById('new-key-name').value.trim();
         if (!name) {
-            showToast(_epT('client_app.endpoints.keys_name_required', null, 'Please provide a name for the key'), 'error');
+            showKeyModalError(_epT('client_app.endpoints.keys_name_required', null, 'Please provide a name for the key'));
+            document.getElementById('new-key-name')?.focus();
             return;
         }
+        createKeyInFlight = true;
+        const btn = document.querySelector('[data-action="submit-create-key"]');
+        if (btn) btn.disabled = true;
         try {
             const res = await fetch('/api/keys', {
                 method: 'POST',
@@ -667,10 +719,13 @@
                 }
                 loadApiKeys();
             } else {
-                showToast(await readApiError(res, _epT('client_app.endpoints.keys_create_failed', null, 'Error generating key')), 'error');
+                showKeyModalError(await readApiError(res, _epT('client_app.endpoints.keys_create_failed', null, 'Error generating key')));
             }
         } catch (err) {
-            showToast(_epT('client_app.endpoints.keys_create_network_error', null, 'Network error generating API key'), 'error');
+            showKeyModalError(_epT('client_app.endpoints.keys_create_network_error', null, 'Network error generating API key'));
+        } finally {
+            createKeyInFlight = false;
+            if (btn) btn.disabled = false;
         }
     }
 
@@ -811,6 +866,10 @@
             payload.deduplication_use_payload_hash = document.getElementById('ep-dedup-payload-hash')?.checked || false;
         }
 
+        // Disable the submit button while in flight: a rapid double click
+        // submits twice and races on the endpoint slug.
+        const submitBtn = e.submitter || document.querySelector('#create-endpoint-form button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
         try {
             const res = await fetch('/api/endpoints', {
                 method: 'POST',
@@ -824,6 +883,8 @@
             }
         } catch (err) {
             showToast(_epT('client_app.endpoints.ep_create_network_error', null, 'Network error creating endpoint'), 'error');
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
         }
     }
 
@@ -944,8 +1005,14 @@
         }
     }
 
+    let retentionSweepInFlight = false;
+
     async function triggerRetentionSweep(epId) {
+        if (retentionSweepInFlight) return;
         const url = epId ? `/api/retention/sweep?endpoint_id=${encodeURIComponent(epId)}` : '/api/retention/sweep';
+        retentionSweepInFlight = true;
+        const btn = document.querySelector('[data-action="run-retention-sweep"]');
+        if (btn) btn.disabled = true;
         try {
             showToast(_epT('client_app.endpoints.sweep_starting', null, 'Starting retention sweep...'));
             const res = await fetch(url, { method: 'POST' });
@@ -957,6 +1024,29 @@
             }
         } catch (err) {
             showToast(_epT('client_app.endpoints.sweep_network_error', null, 'Network error running retention sweep'), 'error');
+        } finally {
+            retentionSweepInFlight = false;
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    // Inline failure message inside the top-layer destination modal. A
+    // page-level toast renders underneath an open dialog.
+    function showDestModalError(message) {
+        const el = document.getElementById('dest-modal-error');
+        if (!el) {
+            showToast(message, 'error');
+            return;
+        }
+        el.textContent = message;
+        el.hidden = false;
+    }
+
+    function hideDestModalError() {
+        const el = document.getElementById('dest-modal-error');
+        if (el) {
+            el.textContent = '';
+            el.hidden = true;
         }
     }
 
@@ -965,6 +1055,7 @@
         document.getElementById('dest-ep-name-display').textContent = epName;
         document.getElementById('dest-name').value = '';
         document.getElementById('dest-target-url').value = '';
+        hideDestModalError();
         const mtlsChk = document.getElementById('dest-mtls-enabled');
         if (mtlsChk) mtlsChk.checked = false;
         ['dest-mtls-cert', 'dest-mtls-key', 'dest-mtls-ca'].forEach((id) => {
@@ -986,12 +1077,12 @@
         const name = document.getElementById('dest-name').value.trim();
         const targetUrl = document.getElementById('dest-target-url').value.trim();
         if (!name) {
-            showToast(_epT('client_app.endpoints.dest_name_blank', null, 'Target name cannot be blank'), 'error');
+            showDestModalError(_epT('client_app.endpoints.dest_name_blank', null, 'Target name cannot be blank'));
             document.getElementById('dest-name')?.focus();
             return;
         }
         if (!targetUrl) {
-            showToast(_epT('client_app.endpoints.dest_url_blank', null, 'Target URL cannot be blank'), 'error');
+            showDestModalError(_epT('client_app.endpoints.dest_url_blank', null, 'Target URL cannot be blank'));
             document.getElementById('dest-target-url')?.focus();
             return;
         }
@@ -1005,6 +1096,8 @@
             payload.mtls_ca_cert_pem = document.getElementById('dest-mtls-ca')?.value.trim() || null;
         }
 
+        const submitBtn = e.submitter || document.querySelector('#dest-add-form button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
         try {
             const res = await fetch(`/api/endpoints/${epId}/destinations`, {
                 method: 'POST',
@@ -1015,10 +1108,12 @@
                 closeAddDestinationModal();
                 reloadWithToast(_epT('client_app.endpoints.dest_add_success', null, 'Fan-out target added successfully!'));
             } else {
-                showToast(await readApiError(res, _epT('client_app.endpoints.dest_add_failed', null, 'Error adding target')), 'error');
+                showDestModalError(await readApiError(res, _epT('client_app.endpoints.dest_add_failed', null, 'Error adding target')));
             }
         } catch (err) {
-            showToast(_epT('client_app.endpoints.dest_add_network_error', null, 'Network error adding target'), 'error');
+            showDestModalError(_epT('client_app.endpoints.dest_add_network_error', null, 'Network error adding target'));
+        } finally {
+            if (submitBtn) submitBtn.disabled = false;
         }
     }
 
@@ -1104,6 +1199,37 @@
             });
         });
     })();
+
+    async function toggleEndpoint(epId, epName, newActiveState) {
+        // Pausing stops buffering; require confirmation like other destructive
+        // toggles. Resuming reactivates the route directly.
+        if (!newActiveState) {
+            const ok = await DeadHookHud.confirmModal({
+                title: _epT('client_app.endpoints.ep_pause_title', null, 'PAUSE ENDPOINT'),
+                message: _epT('client_app.endpoints.ep_pause_msg', { name: epName }, `Pause "${epName}"? Inbound webhooks stop being buffered until you resume it.`),
+                confirmLabel: _epT('client_app.endpoints.ep_pause_confirm', null, 'PAUSE ENDPOINT'),
+                cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'ABORT'),
+                tone: 'amber',
+            });
+            if (!ok) return;
+        }
+        try {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ is_active: Boolean(newActiveState) }),
+            });
+            if (res.ok) {
+                reloadWithToast(newActiveState
+                    ? _epT('client_app.endpoints.ep_resumed', null, 'Endpoint resumed')
+                    : _epT('client_app.endpoints.ep_paused', null, 'Endpoint paused'));
+            } else {
+                showToast(await readApiError(res, _epT('client_app.endpoints.ep_update_failed', null, 'Failed to update endpoint')), 'error');
+            }
+        } catch (err) {
+            showToast(_epT('client_app.endpoints.ep_update_network_error', null, 'Network error updating endpoint'), 'error');
+        }
+    }
 
     async function toggleDestination(epId, destId, newActiveState) {
         try {
@@ -1397,7 +1523,7 @@
         list.replaceChildren();
         if (!schema.fields || schema.fields.length === 0) {
             const empty = document.createElement('div');
-            empty.className = 'font-mono text-xs text-slate-500';
+            empty.className = 'font-mono text-xs text-slate-400';
             empty.textContent = _epT('client_app.endpoints.schema_no_fields', null, 'No fields recorded.');
             list.appendChild(empty);
             return;
@@ -1426,7 +1552,7 @@
         list.replaceChildren();
         if (!drifts || drifts.length === 0) {
             const empty = document.createElement('div');
-            empty.className = 'font-mono text-xs text-slate-500';
+            empty.className = 'font-mono text-xs text-slate-400';
             empty.textContent = _epT('client_app.endpoints.schema_no_changes', null, 'No changes recorded.');
             list.appendChild(empty);
             return;
@@ -1452,7 +1578,7 @@
             path.className = 'font-mono text-xs text-slate-200 break-all mt-0.5';
             path.textContent = drift.field_path;
             const time = document.createElement('div');
-            time.className = 'font-mono text-xs text-slate-500 mt-0.5';
+            time.className = 'font-mono text-xs text-slate-400 mt-0.5';
             time.textContent = drift.detected_at ? _epFormatDate(drift.detected_at) : '-';
             row.appendChild(head);
             row.appendChild(path);

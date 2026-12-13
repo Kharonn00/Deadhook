@@ -38,7 +38,7 @@
   "guide.overview.body_before_code": "If your server crashes, slows down, or restarts during a code deploy, DeadHook holds the webhook safely in raw binary form and replies",
   "guide.overview.body_after_code": "right away. Background workers deliver it when your server is ready.",
   "guide.overview.latency_label": "WARM LATENCY (P50, LOCAL)",
-  "guide.overview.latency_value": "202 Accepted",
+  "guide.overview.latency_value": "~45ms",
   "guide.overview.latency_sub": "60 requests · SQLite WAL",
   "guide.overview.tile_ingest_label": "INGEST RESPONSE",
   "guide.overview.tile_ingest_val": "202 Accepted",

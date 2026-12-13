@@ -49,7 +49,12 @@ function triggerRowReplayFeedback(eventId) {
     }
 }
 
+// One replay POST per event id: a rapid double click must not queue two
+// manual replays for the same event.
+const _replayInFlight = new Set();
+
 async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = false) {
+    if (_replayInFlight.has(eventId)) return false;
     // Require confirmation for delivered events or mobile touch taps to prevent accidental replay.
     // A delivered event needs the force flag on the replay URL.
     const isCoarseOrMobile = typeof window.matchMedia === 'function'
@@ -72,6 +77,7 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
             : false;
         if (!confirmed) return false;
     }
+    _replayInFlight.add(eventId);
     try {
         const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
         const res = await fetch(url, { method: 'POST' });
@@ -98,6 +104,8 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
     } catch (err) {
         showToast(_dashT('client_app.dashboard.replay_network_error', null, 'Network error triggering replay'), 'error');
         return false;
+    } finally {
+        _replayInFlight.delete(eventId);
     }
 }
 

@@ -6,6 +6,12 @@
 
 {% block content %}
 <div id="live-region" class="space-y-6">
+    {% if user and user.plan == 'pro' and user.subscription_status == 'past_due' %}
+    <div class="p-3 border border-amber-500/40 bg-amber-500/[0.06] font-mono text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <span>{{ t('dashboard.billing.past_due_notice') }}</span>
+        <button type="button" data-action="open-portal" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">{{ t('dashboard.billing.manage_billing') }}</button>
+    </div>
+    {% endif %}
     <!-- Command Header -->
     <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div class="space-y-1">
@@ -18,6 +24,8 @@
                 <span id="live-age">{{ t('dashboard.header.just_now') }}</span>
             </p>
         </div>
+        {# P1-6c: daily ingest quota (GET /api/stats full response). #}
+        <div id="quota-line" class="font-mono text-xs text-slate-400 tabular-nums" hidden></div>
 
         <div class="flex flex-wrap items-center gap-2.5">
             <button id="dashboard-refresh-btn" type="button" data-action="refresh-dashboard" class="dh-btn-ghost dh-touch">
@@ -94,7 +102,7 @@
                 {% if filter_endpoint_id %}{% set qns.url = qns.url ~ qns.sep ~ 'endpoint_id=' ~ (filter_endpoint_id | urlencode) %}{% set qns.sep = '&' %}{% endif %}
                 {% if filter_q %}{% set qns.url = qns.url ~ qns.sep ~ 'q=' ~ (filter_q | urlencode) %}{% set qns.sep = '&' %}{% endif %}
                 <a href="{{ qns.url }}"
-                   class="dh-btn-ghost dh-btn-micro dh-touch {% if filter_status == val %}border-cyan-400/60 bg-cyan-500/10 text-cyan-300{% endif %}">
+                   class="dh-btn-ghost dh-btn-micro dh-touch {% if filter_status == val %}border-cyan-400/60 bg-cyan-500/10 text-cyan-300{% endif %}" {% if filter_status == val %}aria-current="true"{% endif %}>
                     {{ label }}
                 </a>
                 {% endfor %}

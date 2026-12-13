@@ -55,6 +55,7 @@ def _billing_user_snapshot(user: User) -> SimpleNamespace:
         id=user.id,
         email=user.email,
         plan=user.plan,
+        subscription_status=user.subscription_status,
         stripe_customer_id=user.stripe_customer_id,
     )
 
@@ -76,8 +77,18 @@ async def create_checkout(
         dict: Dictionary containing the `checkout_url` redirect target.
 
     Raises:
-        HTTPException: With 503 when Stripe billing is unconfigured, or 500 on error.
+        HTTPException: With 409 when an active Pro subscription already exists,
+            503 when Stripe billing is unconfigured, or 500 on error.
     """
+    # Reject duplicate checkouts before hitting Stripe: a second completed
+    # session would overwrite stripe_subscription_id and orphan the first
+    # paid subscription.
+    if user.plan == "pro" and user.subscription_status in ("active", "trialing", "past_due"):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code="errors.billing.already_subscribed",
+        )
+
     # Snapshot the scalars, then end the read transaction so the Stripe HTTP
     # call runs without pinning a database pool connection.
     billing_user = _billing_user_snapshot(user)
@@ -226,7 +237,8 @@ async def stripe_billing_webhook(
 
     Raises:
         HTTPException: With 413 when payload exceeds 64 KB, 503 when secret is unset
-            outside `DEBUG`, or 400 on invalid signature or processing failure.
+            outside `DEBUG`, 400 on invalid signature or malformed payloads, and 500
+            on transient processing failures so Stripe retries them.
     """
     # Limit billing webhook bodies to 64 KB before reading or parsing JSON.
     MAX_BILLING_PAYLOAD_BYTES = 65536
@@ -285,11 +297,29 @@ async def stripe_billing_webhook(
 
     try:
         event_data = json.loads(raw_payload.decode("utf-8"))
-        await process_billing_event(db, event_data)
-        return {"received": True}
-    except Exception as exc:
-        logger.error(f"Error handling billing webhook: {exc}")
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        logger.warning("Rejected Stripe billing webhook with malformed JSON body: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed JSON payload.",
+        )
+
+    try:
+        await process_billing_event(db, event_data)
+        return {"received": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A malformed event dict is a permanent 400; any other failure is a
+        # transient server fault that Stripe must retry.
+        if not isinstance(event_data, dict) or not event_data.get("type"):
+            logger.warning("Rejected Stripe billing event with missing or non-dict data.")
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Webhook payload missing event type.",
+            )
+        logger.exception("Error handling billing webhook")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Webhook processing error.",
         )

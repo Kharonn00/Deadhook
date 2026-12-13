@@ -97,7 +97,7 @@
   "landing.pricing.pro_desc": "Rétention étendue, jusqu'à 10 cibles de diffusion multiple actives, transformations de charge utile et support proxy sortant ou mTLS.",
   "landing.pricing.pro_bullet_quota": "{quota} webhooks/jour · {delivered_days} j livrés · {dlq_days} j rétention DLQ",
   "landing.pricing.pro_bullet_limits": "Endpoints illimités · Jusqu'à 10 cibles fan-out actives + transforms JSON",
-  "landing.pricing.pro_bullet_security": "Archivage froid JSONL + proxy sortant et support mTLS",
+  "landing.pricing.pro_bullet_security": "Export JSONL chiffré + proxy sortant et support mTLS",
   "landing.pricing.pro_cta": "Démarrer le forfait Pro",
   "landing.footer.tagline": "DEADHOOK // TAMPON WEBHOOK, PROXY DE REPRISE & DLQ",
   "landing.footer.log_in": "Connexion",

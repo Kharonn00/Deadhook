@@ -1,5 +1,7 @@
 {
   "dashboard.header.kicker": "TELEMETRIE // LIVE STROOM",
+  "dashboard.billing.past_due_notice": "De betaling van je Pro-abonnement is mislukt. Werk je betaalmethode bij om Pro-functies te behouden.",
+  "dashboard.billing.manage_billing": "FACTURERING BEHEREN",
   "dashboard.header.title": "Webhook-activiteit & DLQ",
   "dashboard.header.connecting": "Verbinden met live stroom...",
   "dashboard.header.just_now": "zojuist",

@@ -141,7 +141,7 @@
   "legal.terms.s4_quota_label": "Quotumhandhaving:",
   "legal.terms.s4_quota_body": "Verzoeken boven uw dagelijkse abonnementslimiet retourneren HTTP 429 tot de volgende UTC-dag.",
   "legal.terms.s4_billing_label": "Facturatie & annulering:",
-  "legal.terms.s4_billing_body": "Stripe verwerkt Pro-abonnementen. U kunt uw abonnement op elk moment annuleren of beheren via het Stripe-klantenportaal; betaalde toegang blijft actief tot het einde van de lopende facturatieperiode.",
+  "legal.terms.s4_billing_body": "Pro-abonnementen worden maandelijks vernieuwd en door Stripe afgerekend; toepasselijke belastingen en btw worden bij het afrekenen toegevoegd, en facturen en ontvangsten worden per e-mail via Stripe verzonden. U kunt uw abonnement op elk moment annuleren of beheren via het Stripe-klantenportaal; betaalde toegang blijft actief tot het einde van de lopende facturatieperiode; annuleringen worden niet pro rata verrekend en er worden geen gedeeltelijke terugbetalingen verstrekt. Bij downgrade of annulering worden de retentielimieten onmiddellijk verscherpt (afgeleverde events van 14 dagen naar 1 dag, DLQ-events van 90 dagen naar 7 dagen), waardoor vervallen events buiten de nieuwe limieten worden gewist en onherstelbaar zijn. Bij het verwijderen van uw account wordt het Stripe-abonnement onmiddellijk geannuleerd zonder terugbetaling.",
   "legal.terms.s5_frame_title": "[05 // GEGEVENSBEWARING]",
   "legal.terms.s5_frame_status": "LEVENSCYCLUS",
   "legal.terms.s5_heading": "5. Gegevensbewaring en verwijdering",
