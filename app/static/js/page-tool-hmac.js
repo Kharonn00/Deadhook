@@ -241,6 +241,7 @@
             const active = btn.getAttribute('data-hmac-provider') === prov;
             btn.classList.toggle('dh-btn-primary', active);
             btn.classList.toggle('dh-btn-ghost', !active);
+            btn.setAttribute('aria-pressed', String(active));
         });
         headerNameEl.textContent = spec.headerName;
         urlWrap.hidden = !spec.urlVisible;
@@ -254,6 +255,7 @@
             const active = btn.getAttribute('data-hmac-mode') === mode;
             btn.classList.toggle('dh-btn-primary', active);
             btn.classList.toggle('dh-btn-ghost', !active);
+            btn.setAttribute('aria-pressed', String(active));
         });
         headerWrap.hidden = mode === 'generate';
         computeAndRender(false);
@@ -267,11 +269,13 @@
     });
     document.getElementById('hmac-sample-btn')?.addEventListener('click', () => selectProvider(currentProvider));
     document.getElementById('hmac-run-btn')?.addEventListener('click', () => computeAndRender(false));
-    document.getElementById('hmac-copy-expected')?.addEventListener('click', () => {
-        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(expectedOut.textContent);
+    const copyExpBtn = document.getElementById('hmac-copy-expected');
+    copyExpBtn?.addEventListener('click', () => {
+        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(expectedOut.textContent, copyExpBtn);
     });
-    document.getElementById('hmac-copy-curl')?.addEventListener('click', () => {
-        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(curlOut.textContent);
+    const copyCurlBtn = document.getElementById('hmac-copy-curl');
+    copyCurlBtn?.addEventListener('click', () => {
+        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(curlOut.textContent, copyCurlBtn);
     });
 
     selectProvider(currentProvider);

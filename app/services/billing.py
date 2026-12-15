@@ -81,6 +81,56 @@ class BillingNotConfiguredError(RuntimeError):
         self.code = code
 
 
+class BillingUpstreamError(RuntimeError):
+    """Raise when Stripe returns a non-200 HTTP response."""
+
+    def __init__(
+        self,
+        status_code: int,
+        error_type: str = "",
+        error_code: str = "",
+        message: str = "",
+    ) -> None:
+        super().__init__(message or f"Stripe upstream error HTTP {status_code}")
+        self.status_code = status_code
+        self.error_type = error_type
+        self.error_code = error_code
+
+
+async def _is_duplicate_stripe_event_async(event_id: Optional[str]) -> bool:
+    """Check process-local cache and optional Redis store for processed Stripe event IDs."""
+    if not event_id or not isinstance(event_id, str):
+        return False
+    if _is_duplicate_stripe_event(event_id):
+        return True
+    if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
+        try:
+            from app.services.redis_client import get_redis_client
+
+            client = get_redis_client()
+            if client is not None:
+                return bool(await client.exists(f"dh:stripe_evt:{event_id}"))
+        except Exception as exc:
+            logger.warning("Redis Stripe dedup check failed: %s", exc)
+    return False
+
+
+async def _mark_stripe_event_processed_async(event_id: Optional[str]) -> None:
+    """Record a processed Stripe event ID in process-local cache and optional Redis."""
+    if not event_id or not isinstance(event_id, str):
+        return
+    _mark_stripe_event_processed(event_id)
+    if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
+        try:
+            from app.services.redis_client import get_redis_client
+
+            client = get_redis_client()
+            if client is not None:
+                await client.set(f"dh:stripe_evt:{event_id}", "1", ex=86400)
+        except Exception as exc:
+            logger.warning("Redis Stripe dedup write failed: %s", exc)
+
+
 def verify_stripe_signature(
     payload_bytes: bytes,
     sig_header: str,
@@ -155,8 +205,8 @@ class BillingUserLike(Protocol):
     stripe_customer_id: Optional[str]
 
 
-def _extract_stripe_error_summary(response: httpx.Response) -> str:
-    """Return HTTP status + structured Stripe error type/code without raw response body."""
+def _extract_stripe_error_details(response: httpx.Response) -> tuple[str, str, str]:
+    """Return (summary, error_type, error_code) without leaking raw response body."""
     err_type = ""
     err_code = ""
     try:
@@ -171,7 +221,13 @@ def _extract_stripe_error_summary(response: httpx.Response) -> str:
         parts.append(f"type={err_type}")
     if err_code:
         parts.append(f"code={err_code}")
-    return " ".join(parts)
+    return " ".join(parts), err_type, err_code
+
+
+def _extract_stripe_error_summary(response: httpx.Response) -> str:
+    """Return HTTP status + structured Stripe error type/code without raw response body."""
+    summary, _, _ = _extract_stripe_error_details(response)
+    return summary
 
 
 async def create_checkout_session(
@@ -214,6 +270,7 @@ async def create_checkout_session(
         "line_items[0][price]": settings.STRIPE_PRO_PRICE_ID,
         "line_items[0][quantity]": "1",
         "metadata[user_id]": user.id,
+        "subscription_data[metadata][user_id]": user.id,
         "locale": validate_locale(locale),
     }
 
@@ -222,6 +279,10 @@ async def create_checkout_session(
     if user.stripe_customer_id:
         data["customer"] = user.stripe_customer_id
         data.pop("customer_email", None)
+    if settings.STRIPE_AUTOMATIC_TAX:
+        data["automatic_tax[enabled]"] = "true"
+        if user.stripe_customer_id:
+            data["customer_update[address]"] = "auto"
 
     async with get_saas_http_client("billing", timeout=10.0) as client:
         response = await client.post(
@@ -234,9 +295,14 @@ async def create_checkout_session(
         )
 
         if response.status_code != 200:
-            summary = _extract_stripe_error_summary(response)
+            summary, err_type, err_code = _extract_stripe_error_details(response)
             logger.error("Failed to create Stripe Checkout Session: %s", summary)
-            raise RuntimeError(f"Stripe Checkout error: {summary}")
+            raise BillingUpstreamError(
+                response.status_code,
+                err_type,
+                err_code,
+                f"Stripe Checkout error: {summary}",
+            )
 
         session_data = response.json()
         return session_data["url"]
@@ -290,9 +356,14 @@ async def create_customer_portal_session(
         )
 
         if response.status_code != 200:
-            summary = _extract_stripe_error_summary(response)
+            summary, err_type, err_code = _extract_stripe_error_details(response)
             logger.error("Failed to create Stripe Portal Session: %s", summary)
-            raise RuntimeError(f"Stripe Portal error: {summary}")
+            raise BillingUpstreamError(
+                response.status_code,
+                err_type,
+                err_code,
+                f"Stripe Portal error: {summary}",
+            )
 
         portal_data = response.json()
         return portal_data["url"]
@@ -332,7 +403,7 @@ async def cancel_stripe_subscription(subscription_id: str) -> bool:
         response = await client.delete(
             endpoint,
             auth=(settings.STRIPE_SECRET_KEY, ""),
-            headers={"Idempotency-Key": f"dh_cancel_{uuid.uuid4()}"},
+            headers={"Idempotency-Key": f"dh_cancel_{subscription_id}"},
         )
         if response.status_code in (200, 404):
             return True
@@ -362,7 +433,7 @@ async def _commit_plan_change(db: AsyncSession, user_id: str) -> None:
 async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) -> None:
     """Process verified Stripe webhook events and update user subscription status."""
     event_id = event_data.get("id")
-    if _is_duplicate_stripe_event(event_id):
+    if await _is_duplicate_stripe_event_async(event_id):
         logger.info("Ignoring duplicate Stripe billing event: %s", event_id)
         return
 
@@ -418,45 +489,54 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
         customer_id = data_obj.get("customer")
         sub_status = data_obj.get("status", "active")
         sub_id = data_obj.get("id")
+        meta_user_id = (data_obj.get("metadata") or {}).get("user_id")
 
+        user = None
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
-            if user:
-                # A subscription renewal gets a new id. The guard applies to
-                # updated AND created events, so a stale or second subscription
-                # cannot overwrite the active one.
-                if (
-                    user.stripe_subscription_id
-                    and sub_id
-                    and sub_id != user.stripe_subscription_id
-                ):
-                    logger.info(
-                        "Ignoring stale subscription %s for user %s (active=%s)",
-                        sub_id,
-                        user.id,
-                        user.stripe_subscription_id,
-                    )
-                    _mark_stripe_event_processed(event_id)
-                    return
+        if not user and meta_user_id:
+            result = await db.execute(select(User).where(User.id == meta_user_id))
+            user = result.scalar_one_or_none()
+            if user and customer_id and not user.stripe_customer_id:
+                user.stripe_customer_id = customer_id
 
-                old_plan = user.plan
-                user.subscription_status = sub_status
-                user.stripe_subscription_id = sub_id
-                if sub_status in ("active", "trialing"):
-                    user.plan = "pro"
-                elif sub_status in ("canceled", "unpaid", "incomplete_expired"):
-                    user.plan = "free"
-                await _commit_plan_change(db, user.id)
-                record_audit_event(
-                    event_type="billing.subscription_status_changed",
-                    actor_user_id=user.id,
-                    actor_email=user.email,
-                    resource_type="subscription",
-                    resource_id=sub_id,
-                    details={"status": sub_status, "previous_plan": old_plan, "plan": user.plan},
+        if user:
+            # A subscription renewal gets a new id. The guard applies to
+            # updated AND created events, so a stale or second subscription
+            # cannot overwrite an active one; terminal statuses allow replacement.
+            if (
+                user.stripe_subscription_id
+                and sub_id
+                and sub_id != user.stripe_subscription_id
+                and (user.subscription_status or "").lower() not in ("", "canceled", "incomplete_expired")
+            ):
+                logger.info(
+                    "Ignoring stale subscription %s for user %s (active=%s)",
+                    sub_id,
+                    user.id,
+                    user.stripe_subscription_id,
                 )
-                logger.info(f"User {user.id} subscription updated to status: {sub_status}")
+                await _mark_stripe_event_processed_async(event_id)
+                return
+
+            old_plan = user.plan
+            user.subscription_status = sub_status
+            user.stripe_subscription_id = sub_id
+            if sub_status in ("active", "trialing"):
+                user.plan = "pro"
+            elif sub_status in ("canceled", "unpaid", "incomplete_expired", "paused"):
+                user.plan = "free"
+            await _commit_plan_change(db, user.id)
+            record_audit_event(
+                event_type="billing.subscription_status_changed",
+                actor_user_id=user.id,
+                actor_email=user.email,
+                resource_type="subscription",
+                resource_id=sub_id,
+                details={"status": sub_status, "previous_plan": old_plan, "plan": user.plan},
+            )
+            logger.info(f"User {user.id} subscription updated to status: {sub_status}")
 
     elif event_type == "customer.subscription.deleted":
         customer_id = data_obj.get("customer")
@@ -472,11 +552,12 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                         user.id,
                         user.stripe_subscription_id,
                     )
-                    _mark_stripe_event_processed(event_id)
+                    await _mark_stripe_event_processed_async(event_id)
                     return
 
                 user.plan = "free"
                 user.subscription_status = "canceled"
+                user.stripe_subscription_id = None
                 await _commit_plan_change(db, user.id)
                 record_audit_event(
                     event_type="billing.subscription_downgraded",
@@ -490,10 +571,21 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
 
     elif event_type == "invoice.payment_failed":
         customer_id = data_obj.get("customer")
+        invoice_sub = data_obj.get("subscription")
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user:
+                if (
+                    user.stripe_subscription_id
+                    and invoice_sub
+                    and invoice_sub != user.stripe_subscription_id
+                ):
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
+                if user.plan != "pro" or (user.subscription_status or "").lower() in ("canceled", "incomplete_expired"):
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
                 user.subscription_status = "past_due"
                 await _commit_plan_change(db, user.id)
                 record_audit_event(
@@ -501,26 +593,54 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                     actor_user_id=user.id,
                     actor_email=user.email,
                     resource_type="subscription",
-                    resource_id=data_obj.get("subscription"),
+                    resource_id=invoice_sub,
                     details={"status": "past_due"},
                 )
                 logger.warning(f"User {user.id} marked past_due after invoice.payment_failed.")
 
-    elif event_type == "charge.refunded":
+    elif event_type in ("invoice.payment_succeeded", "invoice.paid"):
         customer_id = data_obj.get("customer")
+        invoice_sub = data_obj.get("subscription")
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
+            if user and (not user.stripe_subscription_id or not invoice_sub or invoice_sub == user.stripe_subscription_id):
+                if (user.subscription_status or "").lower() == "past_due":
+                    old_plan = user.plan
+                    user.subscription_status = "active"
+                    user.plan = "pro"
+                    await _commit_plan_change(db, user.id)
+                    record_audit_event(
+                        event_type="billing.subscription_status_changed",
+                        actor_user_id=user.id,
+                        actor_email=user.email,
+                        resource_type="subscription",
+                        resource_id=invoice_sub or user.stripe_subscription_id,
+                        details={"status": "active", "previous_plan": old_plan, "plan": "pro"},
+                    )
+                    logger.info(f"User {user.id} subscription restored to active after invoice payment.")
+
+    elif event_type == "charge.refunded":
+        customer_id = data_obj.get("customer")
+        is_full_refund = bool(data_obj.get("refunded"))
+        if customer_id:
+            result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
+            user = result.scalar_one_or_none()
+            if user and is_full_refund:
+                user.plan = "free"
+                user.subscription_status = "canceled"
+                user.stripe_subscription_id = None
+                await _commit_plan_change(db, user.id)
             record_audit_event(
                 event_type="billing.charge_refunded",
                 actor_user_id=user.id if user else None,
                 actor_email=user.email if user else None,
                 resource_type="charge",
                 resource_id=data_obj.get("id"),
-                details={"amount_refunded": data_obj.get("amount_refunded")},
+                details={"amount_refunded": data_obj.get("amount_refunded"), "full_refund": is_full_refund},
             )
-            logger.info("Charge %s refunded.", data_obj.get("id"))
+            logger.info("Charge %s refunded (full=%s).", data_obj.get("id"), is_full_refund)
 
     # Mark processed on every path, so a Stripe retry of a handled event stays
     # a no-op within the cache TTL.
-    _mark_stripe_event_processed(event_id)
+    await _mark_stripe_event_processed_async(event_id)

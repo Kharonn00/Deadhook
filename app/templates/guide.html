@@ -49,7 +49,7 @@
     <header class="border-b border-white/15 pb-5 space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs tracking-[0.12em] uppercase text-slate-400">
             <span class="text-cyan-300">{{ t('guide.page.kicker') }}</span>
-            <span>{{ t('guide.page.last_revision', date='2026-11-21') }}</span>
+            <span>{{ t('guide.page.last_revision', date='2026-12-15') }}</span>
         </div>
         <h1 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">
             {{ t('guide.page.heading', app_name=app_name or 'DeadHook') }}
@@ -63,8 +63,8 @@
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
 
         <!-- Left Rail: Sticky HUD Table of Contents -->
-        <aside class="lg:col-span-3 lg:sticky lg:top-20 lg:max-h-[85dvh] lg:overflow-y-auto">
-            <nav aria-label="{{ t('guide.toc.aria_label') }}" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <aside class="lg:col-span-3 lg:sticky {{ 'lg:top-6' if user else 'lg:top-20' }} lg:max-h-[85dvh] lg:overflow-y-auto">
+            <nav aria-label="{{ t('guide.toc.aria_label') }}" class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan)">
                 <header class="dh-hud-frame-head">
                     <span class="dh-hud-frame-title">{{ t('guide.toc.title') }}</span>
                     <button type="button" id="toc-toggle-btn" aria-expanded="false" aria-controls="toc-list" class="dh-touch dh-btn-micro lg:hidden font-mono text-xs text-cyan-300 hover:text-white tracking-[0.1em] uppercase">{{ t('guide.toc.show_btn') }}</button>
@@ -117,7 +117,7 @@
         <div class="lg:col-span-9 space-y-10 min-w-0 dh-prose-scope">
 
             <!-- Quick Overview Card -->
-            <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan)">
                 <header class="dh-hud-frame-head">
                     <span class="dh-hud-frame-title">{{ t('guide.overview.frame_title') }}</span>
                     <span class="dh-hud-frame-status">{{ t('guide.overview.frame_status') }}</span>
@@ -161,13 +161,12 @@
             </section>
 
             <!-- SECTION 1 -->
-            <section id="section-1" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <section id="section-1" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan)">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">{{ t('guide.sec_1.frame_title') }}</span>
+                    <h2 class="text-base sm:text-lg font-bold text-white">{{ t('guide.sec_1.heading') }}</h2>
                     <a href="#section-1" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_1.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-5">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_1.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
                         {{ t('guide.sec_1.intro') }}
                     </p>
@@ -180,7 +179,7 @@
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-1" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s1_heading') }}</h3>
+                        <h3 id="section-1-1" class="scroll-mt-24 text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s1_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
                             {{ t('guide.sec_1.s1_intro_before') }} <code class="font-mono text-xs dh-inline-code text-cyan-300">/wh/{slug}</code>{{ t('guide.sec_1.s1_intro_after') }}
                         </p>
@@ -193,7 +192,7 @@
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-2" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s2_heading') }}</h3>
+                        <h3 id="section-1-2" class="scroll-mt-24 text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s2_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
                             {{ t('guide.sec_1.s2_intro') }}
                         </p>
@@ -204,7 +203,7 @@
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-3" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s3_heading') }}</h3>
+                        <h3 id="section-1-3" class="scroll-mt-24 text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s3_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
                             {{ t('guide.sec_1.s3_intro') }}
                         </p>
@@ -216,7 +215,7 @@
                     </div>
 
                     <div class="space-y-2 pt-2">
-                        <h3 id="section-1-4" class="text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s4_heading') }}</h3>
+                        <h3 id="section-1-4" class="scroll-mt-24 text-base sm:text-lg font-semibold text-white">{{ t('guide.sec_1.s4_heading') }}</h3>
                         <p class="text-sm text-slate-300 leading-relaxed">
                             {{ t('guide.sec_1.s4_before_formula') }}
                             <code class="font-mono text-xs text-cyan-300 dh-inline-code">t = min(t_max, t_base * 2^(attempt-1)) ± jitter</code>.
@@ -227,22 +226,21 @@
             </section>
 
             <!-- SECTION 2: ENDPOINT INPUTS DICTIONARY -->
-            <section id="section-2" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+            <section id="section-2" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet)">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">{{ t('guide.sec_2.frame_title') }}</span>
+                    <h2 class="text-base sm:text-lg font-bold text-white">{{ t('guide.sec_2.heading') }}</h2>
                     <a href="#section-2" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_2.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-6">
                     <div>
-                        <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_2.heading') }}</h2>
-                        <p class="text-sm text-slate-300 leading-relaxed mt-2">
+                        <p class="text-sm text-slate-300 leading-relaxed">
                             {{ t('guide.sec_2.intro_before') }} <code class="font-mono text-xs text-cyan-300">?</code> {{ t('guide.sec_2.intro_after') }}
                         </p>
                     </div>
 
                     <div class="space-y-4">
                         <!-- 2.1 Endpoint Name -->
-                        <div id="input-ep-name" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-name" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -258,7 +256,7 @@
                         </div>
 
                         <!-- 2.2 Slug Identifier -->
-                        <div id="input-ep-slug" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-slug" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -277,7 +275,7 @@
                         </div>
 
                         <!-- 2.3 Provider Preset -->
-                        <div id="input-ep-provider" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-provider" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -296,7 +294,7 @@
                         </div>
 
                         <!-- 2.4 Destination URL -->
-                        <div id="input-ep-target" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-target" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -311,7 +309,7 @@
                         </div>
 
                         <!-- 2.5 Provider Signing Secret -->
-                        <div id="input-ep-provider-secret" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-provider-secret" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -327,7 +325,7 @@
                         </div>
 
                         <!-- 2.6 Max Retries -->
-                        <div id="input-ep-retries" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-retries" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -343,7 +341,7 @@
                         </div>
 
                         <!-- 2.7 Timeout -->
-                        <div id="input-ep-timeout" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-timeout" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -359,7 +357,7 @@
                         </div>
 
                         <!-- 2.8 Rate Limit -->
-                        <div id="input-ep-rate-limit" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-rate-limit" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -374,7 +372,7 @@
                         </div>
 
                         <!-- 2.9 Burst Capacity -->
-                        <div id="input-ep-burst" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-burst" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -386,7 +384,7 @@
                         </div>
 
                         <!-- 2.10 Include Event Patterns -->
-                        <div id="input-ep-filter-include" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-filter-include" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -401,7 +399,7 @@
                         </div>
 
                         <!-- 2.11 Exclude Event Patterns -->
-                        <div id="input-ep-filter-exclude" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-filter-exclude" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -413,7 +411,7 @@
                         </div>
 
                         <!-- 2.12 Delivered Retention Days -->
-                        <div id="input-ep-retention-delivered" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-retention-delivered" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -425,7 +423,7 @@
                         </div>
 
                         <!-- 2.13 Dead-Letter Retention Days -->
-                        <div id="input-ep-retention-dead-letter" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-retention-dead-letter" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -437,7 +435,7 @@
                         </div>
 
                         <!-- 2.14 Archive Cold Storage -->
-                        <div id="input-ep-archive-storage" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-archive-storage" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -449,7 +447,7 @@
                         </div>
 
                         <!-- 2.15 Custom Forwarding Headers -->
-                        <div id="input-ep-custom-headers" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-custom-headers" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -464,7 +462,7 @@
                         </div>
 
                         <!-- 2.16 Payload Transformation Rules -->
-                        <div id="input-ep-transform-rules" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-transform-rules" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -478,7 +476,7 @@
                         </div>
 
                         <!-- 2.17 Static Egress Proxy -->
-                        <div id="input-ep-egress-proxy" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-egress-proxy" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -490,7 +488,7 @@
                         </div>
 
                         <!-- 2.18 Mutual TLS (mTLS) -->
-                        <div id="input-ep-mtls" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-mtls" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -507,7 +505,7 @@
                         </div>
 
                         <!-- 2.19 Deduplication -->
-                        <div id="input-ep-dedup" class="dh-obsidian-card p-5 space-y-2 scroll-mt-24">
+                        <div id="input-ep-dedup" class="dh-card p-5 space-y-2 scroll-mt-24">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <h3 class="text-base font-bold text-white font-mono flex items-center gap-2">
                                     <span class="dh-brand-dot" aria-hidden="true"></span>
@@ -528,29 +526,28 @@
             </section>
 
             <!-- SECTION 3: PROVIDER PRESETS -->
-            <section id="section-3" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <section id="section-3" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan)">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">{{ t('guide.sec_3.frame_title') }}</span>
+                    <h2 class="text-base sm:text-lg font-bold text-white">{{ t('guide.sec_3.heading') }}</h2>
                     <a href="#section-3" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_3.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-4">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_3.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
                         {{ t('guide.sec_3.intro_before') }} <code class="font-mono text-xs text-cyan-300">curl</code> {{ t('guide.sec_3.intro_after') }}
                     </p>
 
                     <!-- Provider filter tabs preserving guide-tab-btn and provider-pill hooks. -->
                     <div class="flex flex-wrap gap-2" role="group" aria-label="{{ t('guide.sec_3.filter_aria') }}">
-                        <button type="button" data-provider-tab="all" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">{{ t('guide.sec_3.tab_all') }}</button>
-                        <button type="button" data-provider-tab="stripe" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[STRIPE]</button>
-                        <button type="button" data-provider-tab="github" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[GITHUB]</button>
-                        <button type="button" data-provider-tab="shopify" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[SHOPIFY]</button>
-                        <button type="button" data-provider-tab="twilio" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">[TWILIO]</button>
+                        <button type="button" data-provider-tab="all" aria-pressed="true" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">{{ t('guide.sec_3.tab_all') }}</button>
+                        <button type="button" data-provider-tab="stripe" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">Stripe</button>
+                        <button type="button" data-provider-tab="github" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
+                        <button type="button" data-provider-tab="shopify" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
+                        <button type="button" data-provider-tab="twilio" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                         <!-- Stripe -->
-                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="stripe">
+                        <div class="provider-detail dh-card p-4 space-y-2.5 min-w-0" data-provider="stripe">
                             <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <span class="dh-provider-tag dh-provider-tag--stripe">STRIPE</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">Stripe-Signature</code>
@@ -564,7 +561,7 @@
                         </div>
 
                         <!-- GitHub -->
-                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="github">
+                        <div class="provider-detail dh-card p-4 space-y-2.5 min-w-0" data-provider="github">
                             <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <span class="dh-provider-tag dh-provider-tag--github">GITHUB</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">X-Hub-Signature-256</code>
@@ -578,7 +575,7 @@
                         </div>
 
                         <!-- Shopify -->
-                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="shopify">
+                        <div class="provider-detail dh-card p-4 space-y-2.5 min-w-0" data-provider="shopify">
                             <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <span class="dh-provider-tag dh-provider-tag--shopify">SHOPIFY</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">X-Shopify-Hmac-Sha256</code>
@@ -592,7 +589,7 @@
                         </div>
 
                         <!-- Twilio -->
-                        <div class="provider-detail dh-obsidian-card p-4 space-y-2.5 min-w-0" data-provider="twilio">
+                        <div class="provider-detail dh-card p-4 space-y-2.5 min-w-0" data-provider="twilio">
                             <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
                                 <span class="dh-provider-tag dh-provider-tag--twilio">TWILIO</span>
                                 <code class="font-mono text-cyan-300 text-xs truncate">X-Twilio-Signature</code>
@@ -609,13 +606,12 @@
             </section>
 
             <!-- SECTION 4: LOCAL CLI FORWARDING -->
-            <section id="section-4" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+            <section id="section-4" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-cyan)">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">{{ t('guide.sec_4.frame_title') }}</span>
+                    <h2 class="text-base sm:text-lg font-bold text-white">{{ t('guide.sec_4.heading') }}</h2>
                     <a href="#section-4" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_4.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-4">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_4.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
                         {{ t('guide.sec_4.intro_before') }} <strong>{{ t('guide.sec_4.intro_routes_label') }}</strong> {{ t('guide.sec_4.intro_after') }} <code class="font-mono text-xs text-cyan-300">localhost</code>.
                     </p>
@@ -649,13 +645,12 @@
             </section>
 
             <!-- SECTION 5: DECLARATIVE PAYLOAD TRANSFORMATIONS -->
-            <section id="section-5" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+            <section id="section-5" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-violet)">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">{{ t('guide.sec_5.frame_title') }}</span>
+                    <h2 class="text-base sm:text-lg font-bold text-white">{{ t('guide.sec_5.heading') }}</h2>
                     <a href="#section-5" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_5.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-5">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_5.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
                         {{ t('guide.sec_5.intro') }}
                     </p>
@@ -664,9 +659,9 @@
                         <table class="w-full text-left text-xs">
                             <thead class="border-b border-white/10 text-slate-400 font-mono uppercase">
                                 <tr>
-                                    <th class="p-3">{{ t('guide.sec_5.col_action') }}</th>
-                                    <th class="p-3">{{ t('guide.sec_5.col_what') }}</th>
-                                    <th class="p-3">{{ t('guide.sec_5.col_fields') }}</th>
+                                    <th scope="col" class="p-3">{{ t('guide.sec_5.col_action') }}</th>
+                                    <th scope="col" class="p-3">{{ t('guide.sec_5.col_what') }}</th>
+                                    <th scope="col" class="p-3">{{ t('guide.sec_5.col_fields') }}</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-white/10">
@@ -700,14 +695,14 @@
                     </div>
 
                     <!-- Transformation Sandbox -->
-                    <div class="dh-obsidian-card p-5 space-y-4">
+                    <div class="dh-card p-5 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                             <span class="font-mono text-xs uppercase tracking-[0.1em] text-white">{{ t('guide.sec_5.sandbox_title') }}</span>
                             <div class="flex flex-wrap gap-1.5" role="group" aria-label="{{ t('guide.sec_5.sandbox_presets_aria') }}">
-                                <button type="button" data-preset="rename" id="pr-rename" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
-                                <button type="button" data-preset="mask" id="pr-mask" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
-                                <button type="button" data-preset="remove" id="pr-remove" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
-                                <button type="button" data-preset="set" id="pr-set" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">set</button>
+                                <button type="button" data-preset="rename" id="pr-rename" aria-pressed="true" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
+                                <button type="button" data-preset="mask" id="pr-mask" aria-pressed="false" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
+                                <button type="button" data-preset="remove" id="pr-remove" aria-pressed="false" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
+                                <button type="button" data-preset="set" id="pr-set" aria-pressed="false" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">set</button>
                             </div>
                         </div>
 
@@ -734,26 +729,25 @@
             </section>
 
             <!-- SECTION 6: ERROR CLASSIFICATION -->
-            <section id="section-6" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+            <section id="section-6" class="dh-hud-frame dh-crosshairs scroll-mt-24" style="--dh-card-accent: var(--dh-amber)">
                 <header class="dh-hud-frame-head">
-                    <span class="dh-hud-frame-title">{{ t('guide.sec_6.frame_title') }}</span>
+                    <h2 class="text-base sm:text-lg font-bold text-white">{{ t('guide.sec_6.heading') }}</h2>
                     <a href="#section-6" class="dh-anchor font-mono text-xs text-slate-400 hover:text-cyan-300" aria-label="{{ t('guide.sec_6.anchor_aria') }}">#</a>
                 </header>
                 <div class="dh-hud-frame-body p-6 space-y-4">
-                    <h2 class="text-xl sm:text-2xl font-bold text-white">{{ t('guide.sec_6.heading') }}</h2>
                     <p class="text-sm text-slate-300 leading-relaxed">
                         {{ t('guide.sec_6.intro') }}
                     </p>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-                        <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-cyan);">
+                        <div class="dh-card p-4 space-y-2" style="--dh-card-accent: var(--dh-cyan);">
                             <span class="dh-badge dh-badge--cyan">{{ t('guide.sec_6.card_2xx_badge') }}</span>
                             <p class="text-slate-300"><strong class="text-white">{{ t('guide.sec_6.card_2xx_strong') }}</strong> {{ t('guide.sec_6.card_2xx_desc') }}</p>
                         </div>
-                        <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-amber);">
+                        <div class="dh-card p-4 space-y-2" style="--dh-card-accent: var(--dh-amber);">
                             <span class="dh-badge dh-badge--amber">{{ t('guide.sec_6.card_5xx_badge') }}</span>
                             <p class="text-slate-300"><strong class="text-white">{{ t('guide.sec_6.card_5xx_strong') }}</strong> {{ t('guide.sec_6.card_5xx_desc') }}</p>
                         </div>
-                        <div class="dh-obsidian-card p-4 space-y-2" style="--dh-card-accent: var(--dh-crimson);">
+                        <div class="dh-card p-4 space-y-2" style="--dh-card-accent: var(--dh-crimson);">
                             <span class="dh-badge dh-badge--crimson">{{ t('guide.sec_6.card_4xx_badge') }}</span>
                             <p class="text-slate-300"><strong class="text-white">{{ t('guide.sec_6.card_4xx_strong') }}</strong> {{ t('guide.sec_6.card_4xx_desc') }}</p>
                         </div>
@@ -764,12 +758,9 @@
     </div>
 
     {% if not user %}
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
         <div class="dh-hud-frame-body p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div class="space-y-1">
-                <span class="dh-badge dh-badge--cyan">{{ t('nav.start_free') }}</span>
-                <p class="text-sm text-slate-300">{{ t('guide.page.subtitle') }}</p>
-            </div>
+            <p class="text-sm text-slate-300">{{ t('guide.page.cta_prompt') }}</p>
             <div class="flex flex-wrap items-center gap-3 shrink-0">
                 <a href="{{ locale_url('/tools') }}" class="dh-btn-ghost dh-touch text-xs">{{ t('nav.tools') }}</a>
                 <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>

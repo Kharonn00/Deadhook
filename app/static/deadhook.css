@@ -127,9 +127,6 @@ p, li {
 .dh-card h2,
 .dh-card h3,
 .dh-card p,
-.dh-obsidian-card h2,
-.dh-obsidian-card h3,
-.dh-obsidian-card p,
 .dh-hud-frame h2,
 .dh-hud-frame h3,
 .dh-hud-frame p,
@@ -227,13 +224,14 @@ img, video {
 }
 
 /* Interactive Control Minimum Hit Targets */
-:where(button, select, textarea, input:not([type="checkbox"], [type="radio"]), [role="button"], nav a) {
+:where(button, select, textarea, input:not([type="checkbox"], [type="radio"]), [role="button"], nav a, summary) {
   min-block-size: var(--dh-target-size);
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 /* Core Surface Primitives */
 .dh-card,
-.dh-obsidian-card,
 .dh-hud-frame {
   background: var(--dh-surface-1);
   border: 1px solid var(--dh-hairline);
@@ -429,7 +427,7 @@ img, video {
 .dh-btn-ghost {
   background: rgba(255, 255, 255, 0.03);
   color: var(--dh-text);
-  border: 1px solid var(--dh-hairline-strong);
+  border: 1px solid var(--dh-control-border);
 }
 
 .dh-btn-ghost:hover:not(:disabled) {
@@ -1054,7 +1052,7 @@ dialog.dh-cmd-palette {
   gap: 0.375rem;
   padding: 0.175rem 0.5rem;
   border-radius: var(--dh-radius-sm);
-  border: 1px solid var(--dh-hairline);
+  border: 1px solid var(--dh-control-border);
   background: var(--dh-well);
   font-family: var(--dh-font-mono);
   font-size: 0.75rem;
@@ -1244,7 +1242,7 @@ dialog.dh-cmd-palette {
 }
 
 .dh-collapse {
-  border: 1px solid var(--dh-hairline);
+  border: 1px solid var(--dh-control-border);
   border-radius: var(--dh-radius-md);
   background: var(--dh-well);
 }
@@ -1326,7 +1324,7 @@ dialog.dh-cmd-palette {
   min-block-size: 30px;
   padding: 0.25rem 0.6rem;
   border-radius: var(--dh-radius-sm);
-  border: 1px solid var(--dh-hairline);
+  border: 1px solid var(--dh-control-border);
   background: var(--dh-well);
   color: var(--dh-text-secondary);
   font-family: var(--dh-font-mono);
@@ -1938,7 +1936,7 @@ dialog.dh-cmd-palette {
   .dh-anchor::after {
     content: "";
     position: absolute;
-    inset: -10px;
+    inset: -11px;
   }
 }
 

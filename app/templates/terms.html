@@ -50,7 +50,7 @@
         <p class="font-mono text-xs tracking-[0.14em] uppercase text-cyan-300">{{ t('legal.terms.kicker') }}</p>
         <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('legal.terms.heading') }}</h1>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>{{ t('legal.common.effective_date', date=legal_effective_date | default('November 28, 2026')) }} · {{ t('legal.terms.subtitle', app_name=app_name or 'DeadHook') }}</span>
+            <span>{{ t('legal.common.effective_date', date=legal_effective_date | default('December 13, 2026')) }} · {{ t('legal.terms.subtitle', app_name=app_name or 'DeadHook') }}</span>
             <div class="flex flex-wrap items-center gap-1.5">
                 <span class="dh-badge dh-badge--cyan">{{ t('legal.terms.badge_proxy') }}</span>
                 <span class="dh-badge dh-badge--cyan">{{ t('legal.terms.badge_retention') }}</span>
@@ -59,13 +59,11 @@
     </header>
 
     <div class="space-y-6 text-slate-300 text-sm leading-relaxed dh-prose-scope">
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.terms.s1_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.terms.s1_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.terms.s1_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s1_heading') }}</h2>
                 <p>
                     {{ t('legal.terms.s1_before_link', app_name=app_name or 'DeadHook', jurisdiction=operator_jurisdiction | default('United States')) }}
                     <a href="{{ locale_url('/privacy') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.privacy_policy') }}</a>{{ t('legal.terms.s1_after_link') }}
@@ -77,24 +75,20 @@
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.terms.s2_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.terms.s2_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.terms.s2_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s2_heading') }}</h2>
                 <p>{{ t('legal.terms.s2_body') }}</p>
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.terms.s3_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.terms.s3_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.terms.s3_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s3_heading') }}</h2>
                 <p>{{ t('legal.terms.s3_lead', app_name=app_name or 'DeadHook') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li>{{ t('legal.terms.s3_b1') }}</li>
@@ -107,29 +101,29 @@
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.terms.s4_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.terms.s4_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.terms.s4_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s4_heading') }}</h2>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li><strong class="text-white">{{ t('legal.terms.s4_free_label') }}</strong> {{ t('legal.terms.s4_free_body', free_quota=format_number(free_daily_quota | default(1000))) }}</li>
                     <li><strong class="text-white">{{ t('legal.terms.s4_pro_label', pro_price=format_currency(19)) }}</strong> {{ t('legal.terms.s4_pro_body', pro_quota=format_number(pro_daily_quota | default(50000))) }}</li>
                     <li><strong class="text-white">{{ t('legal.terms.s4_quota_label') }}</strong> {{ t('legal.terms.s4_quota_body') }}</li>
-                    <li><strong class="text-white">{{ t('legal.terms.s4_billing_label') }}</strong> {{ t('legal.terms.s4_billing_body') }}</li>
+                    <li><strong class="text-white">{{ t('legal.terms.s4_billing_label') }}</strong> {{ t('legal.terms.s4_billing_body',
+                         free_delivered=tn('units.days', free_delivered_days | default(1)),
+                         free_dlq=tn('units.days', free_dlq_days | default(7)),
+                         pro_delivered=tn('units.days', pro_delivered_days | default(14)),
+                         pro_dlq=tn('units.days', pro_dlq_days | default(90))) }}</li>
                 </ul>
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.terms.s5_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.terms.s5_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.terms.s5_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s5_heading') }}</h2>
                 <p>
                     {{ t('legal.terms.s5_body',
                          app_name=app_name or 'DeadHook',
@@ -144,13 +138,11 @@
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.terms.s6_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.terms.s6_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.terms.s6_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.terms.s6_heading') }}</h2>
                 <p>{{ t('legal.terms.s6_body', app_name=app_name or 'DeadHook', min_cap=format_currency(50)) }}</p>
                 <p>{{ t('legal.terms.s6_indemnity_body', app_name=app_name or 'DeadHook') }}</p>
                 <p>{{ t('legal.terms.s6_law_body', jurisdiction=operator_jurisdiction | default('United States')) }}</p>
@@ -169,14 +161,6 @@
                 {% else %}
                 <p>{{ t('legal.terms.s6_without_email') }}</p>
                 {% endif %}
-                <div class="pt-1 flex flex-wrap items-center gap-3">
-                    {% if user %}
-                    <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">{{ t('legal.common.return_dashboard') }}</a>
-                    {% else %}
-                    <a href="{{ locale_url('/') }}" class="dh-btn-primary dh-touch min-h-[44px]">{{ t('legal.common.return_home') }}</a>
-                    {% endif %}
-                    <a href="{{ locale_url('/privacy') }}" class="dh-btn-ghost dh-touch min-h-[44px]">{{ t('legal.common.privacy_policy') }}</a>
-                </div>
             </div>
         </section>
     </div>

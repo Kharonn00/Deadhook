@@ -150,3 +150,61 @@
     </section>
 </div>
 {% endmacro %}
+
+{# Shared public header for both landing.html and unauthenticated base.html pages. #}
+{% macro public_header(show_pricing_anchor=False) %}
+<header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
+        style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
+    <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+        <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
+            <span class="dh-brand-mark" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
+                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+                </svg>
+            </span>
+            <span class="font-mono text-xs sm:text-sm font-bold tracking-[0.1em] sm:tracking-[0.14em] text-white" translate="no">DEADHOOK</span>
+        </a>
+
+        <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-nowrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
+            <a href="{{ locale_url('/tools') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.tools') }}</a>
+            <a href="{{ locale_url('/integrations') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.integrations') }}</a>
+            <a href="{{ locale_url('/guide') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('footer.guide') }}</a>
+            {% if show_pricing_anchor %}
+            <a href="#pricing" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('landing.nav.pricing') }}</a>
+            {% endif %}
+            {% if docs_enabled %}
+            <a href="/docs" target="_blank" rel="noopener" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition whitespace-nowrap">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
+            {% endif %}
+            <div class="hidden sm:block">{{ language_switcher(panel_align='right') }}</div>
+            {# CSP-safe mobile/tablet menu: native <details> dropdown covering < lg (375px–1023px). #}
+            <details class="relative lg:hidden" data-mobile-nav-menu>
+                <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none whitespace-nowrap" aria-haspopup="true">{{ t('nav.menu') }}</summary>
+                <div class="absolute right-0 top-full mt-2 w-56 rounded-md border border-white/10 bg-[#0D1017] p-2 shadow-xl font-mono text-xs z-[45]">
+                    <a href="{{ locale_url('/tools') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.tools') }}</a>
+                    <a href="{{ locale_url('/integrations') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.integrations') }}</a>
+                    <a href="{{ locale_url('/guide') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('footer.guide') }}</a>
+                    {% if show_pricing_anchor %}
+                    <a href="#pricing" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('landing.nav.pricing') }}</a>
+                    {% endif %}
+                    {% if docs_enabled %}
+                    <a href="/docs" target="_blank" rel="noopener" class="block px-3 py-2.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-white/[0.05]">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
+                    {% endif %}
+                    <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="sm:hidden block px-3 py-2.5 rounded text-cyan-300 hover:bg-white/[0.05]">{{ t('nav.log_in') }}</a>
+                    <div class="sm:hidden border-t border-white/[0.08] mt-1.5 pt-1.5 flex items-center justify-between gap-1 px-1" role="group" aria-label="{{ t('lang.menu_label') }}">
+                        {% for code in supported_locales %}
+                            {% if locale_url_mode and locale_switch_urls and code in locale_switch_urls %}
+                            <a href="{{ locale_switch_urls[code] }}" hreflang="{{ code }}" lang="{{ code }}" data-locale-switch="{{ code }}" class="px-2 py-1.5 rounded text-xs {% if code == locale %}text-cyan-300 font-bold{% else %}text-slate-400 hover:text-white{% endif %}"{% if code == locale %} aria-current="true"{% endif %}>{{ code | upper }}</a>
+                            {% else %}
+                            <button type="button" data-action="set-locale" data-locale="{{ code }}" lang="{{ code }}" class="px-2 py-1.5 rounded text-xs {% if code == locale %}text-cyan-300 font-bold{% else %}text-slate-400 hover:text-white{% endif %}"{% if code == locale %} aria-current="true"{% endif %}>{{ code | upper }}</button>
+                            {% endif %}
+                        {% endfor %}
+                    </div>
+                </div>
+            </details>
+            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.log_in') }}</a>
+            <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3.5 text-xs whitespace-nowrap shrink-0">{{ t('nav.start_free') }}</a>
+        </nav>
+    </div>
+</header>
+{% endmacro %}

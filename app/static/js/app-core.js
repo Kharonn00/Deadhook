@@ -108,7 +108,12 @@ function extractErrorMessage(data, fallback = _coreT('client_public.core.request
                         ? item.msg.trim()
                         : (typeof item.message === 'string' ? item.message.trim() : '');
                     if (!rawMsg) continue;
-                    const cleanMsg = rawMsg.replace(/^Value error,\s*/i, '');
+                    let cleanMsg = rawMsg.replace(/^Value error,\s*/i, '');
+                    if (window.DeadHookI18n && item.type === 'string_too_short' && item.ctx && item.ctx.min_length !== undefined) {
+                        cleanMsg = _coreT('client_public.validation.string_too_short', { min: item.ctx.min_length }, cleanMsg);
+                    } else if (window.DeadHookI18n && item.type === 'string_pattern_mismatch') {
+                        cleanMsg = _coreT('client_public.validation.string_pattern_mismatch', null, cleanMsg);
+                    }
                     const rawLoc = Array.isArray(item.loc) ? item.loc.map((seg) => String(seg)) : [];
                     const locParts = (rawLoc.length > 0 && wrappers.has(rawLoc[0]))
                         ? rawLoc.slice(1)
@@ -730,10 +735,15 @@ function escapeHtml(str) {
             const attemptsDisplay = window.DeadHookI18n
                 ? window.DeadHookI18n.formatNumber(evt.attempts_count ?? 0)
                 : String(evt.attempts_count ?? 0);
+            const statusLabel = _coreT(`client_app.drawer.status_${status}`, null, status.toUpperCase());
+            const rawProv = String(evt.provider || 'generic').toLowerCase();
+            const provLabel = rawProv === 'generic'
+                ? _coreT('client_app.drawer.provider_generic', null, 'GENERIC')
+                : rawProv.toUpperCase();
             body.innerHTML = `
                 <div class="flex flex-wrap items-center gap-2">
-                    <span class="dh-badge dh-badge--${statusVariant}">${escapeHtml(status.toUpperCase())}</span>
-                    <span class="dh-badge dh-badge--cyan">${escapeHtml((evt.provider || 'generic').toUpperCase())}</span>
+                    <span class="dh-badge dh-badge--${statusVariant}">${escapeHtml(statusLabel)}</span>
+                    <span class="dh-badge dh-badge--cyan">${escapeHtml(provLabel)}</span>
                     ${evt.event_type ? `<span class="dh-badge dh-badge--violet">${escapeHtml(evt.event_type)}</span>` : ''}
                 </div>
                 <div class="dh-card p-3.5 space-y-1.5 font-mono text-xs">

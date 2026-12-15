@@ -17,7 +17,7 @@
                     sigKey: 'Stripe-Signature',
                     sigMasked: `t=1731790381,v1=•••••••••••••••• ${hiddenTag}`,
                     sigRaw: 't=1731790381,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd',
-                    payload: { id: 'evt_3Q9kL2eZvKYlo2C01', type: 'invoice.payment_succeeded', data: { object: { customer: 'cus_R2m9x', amount_paid: 4900, currency: 'usd' } } }
+                    payload: { id: 'evt_01JCPX9M2K8Q4V7N', type: 'invoice.payment_failed', data: { customer: 'cus_Q9m2Kx4Lp8', amount_due: 4900, currency: 'usd', attempt_count: 1 } }
                 },
                 shopify: {
                     label: t('client_landing.sim.header_prefix', { header: 'X-Shopify-Hmac-Sha256' }, 'SECURITY HEADER // X-Shopify-Hmac-Sha256'),
@@ -69,6 +69,7 @@
             const headerLabel = document.getElementById('sim-header-label');
             const sigKey = document.getElementById('sim-sig-key');
             const sigVal = document.getElementById('sim-sig-val');
+            const evtIdEl = document.getElementById('sim-evt-id');
             const revealBtn = document.getElementById('sim-reveal-sig');
             const payloadPre = document.getElementById('sim-payload-pre');
             const simLogList = document.getElementById('sim-log-list');
@@ -272,6 +273,10 @@
                 headerLabel.textContent = p.label;
                 sigKey.textContent = p.sigKey;
                 sigVal.textContent = revealed ? p.sigRaw : p.sigMasked;
+                if (evtIdEl) {
+                    const fallbackId = currentProvider === 'github' ? 'evt_gh_757107' : 'evt_01JCPX9M2K8Q4V7N';
+                    evtIdEl.textContent = String(p.payload.id || p.payload.MessageSid || fallbackId);
+                }
                 if (animatePayload) {
                     typeHighlightedJson(payloadPre, p.payload, 520);
                 } else {

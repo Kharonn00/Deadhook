@@ -249,7 +249,11 @@
         var now = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now();
         var diffSec = Math.round((ts - now) / 1000);
         if (Math.abs(diffSec) < 5) {
-            return t('client_app.dashboard.time_just_now', null, 'just now');
+            var justNow = t('client_app.dashboard.time_just_now', null, '');
+            if (!justNow) {
+                justNow = t('client_public.time_just_now', null, 'just now');
+            }
+            return justNow;
         }
         var rtf = getRelativeTimeFormat();
         var absSec = Math.abs(diffSec);

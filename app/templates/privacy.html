@@ -50,7 +50,7 @@
         <p class="font-mono text-xs tracking-[0.14em] uppercase text-cyan-300">{{ t('legal.privacy.kicker') }}</p>
         <h1 class="text-2xl font-bold text-white tracking-tight">{{ t('legal.privacy.heading') }}</h1>
         <div class="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-slate-400">
-            <span>{{ t('legal.common.effective_date', date=legal_effective_date | default('November 28, 2026')) }} · {{ t('legal.privacy.subtitle') }}</span>
+            <span>{{ t('legal.common.effective_date', date=legal_effective_date | default('December 13, 2026')) }} · {{ t('legal.privacy.subtitle') }}</span>
             <div class="flex flex-wrap items-center gap-1.5">
                 <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_cipher') }}</span>
                 <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_tls') }}</span>
@@ -61,13 +61,11 @@
     </header>
 
     <div class="space-y-6 text-slate-300 text-sm leading-relaxed dh-prose-scope">
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.privacy.s1_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.privacy.s1_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.privacy.s1_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s1_heading') }}</h2>
                 <p>{{ t('legal.privacy.s1_p1', app_name=app_name or 'DeadHook', jurisdiction=operator_jurisdiction | default('United States')) }}</p>
                 <p>{{ t('legal.privacy.s1_p2', app_name=app_name or 'DeadHook') }}</p>
                 <p><strong class="text-white">{{ t('legal.privacy.s1_categories_lead') }}</strong></p>
@@ -81,20 +79,11 @@
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.privacy.s2_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.privacy.s2_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.privacy.s2_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s2_heading') }}</h2>
-                    <div class="flex flex-wrap gap-1.5">
-                        <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_cipher') }}</span>
-                        <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_tls') }}</span>
-                        <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_ssrf') }}</span>
-                    </div>
-                </div>
                 <p>{{ t('legal.privacy.s2_lead') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li><strong class="text-white">{{ t('legal.privacy.s2_aes_label') }}</strong> {{ t('legal.privacy.s2_aes_before_col') }}<code class="font-mono text-cyan-300">raw_payload</code>{{ t('legal.privacy.s2_aes_after_col') }}</li>
@@ -105,35 +94,29 @@
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.privacy.s3_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.privacy.s3_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.privacy.s3_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s3_heading') }}</h2>
-                    <span class="dh-badge dh-badge--cyan">{{ t('legal.privacy.badge_perms') }}</span>
-                </div>
                 <p>{{ t('legal.privacy.s3_lead') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li><strong class="text-white">{{ t('legal.privacy.s3_delivered_label') }}</strong> {{ t('legal.privacy.s3_delivered_body', pro_days=tn('units.days', pro_delivered_days | default(14)), free_days=tn('units.days', free_delivered_days | default(1)), free_hours=tn('units.hours', (free_delivered_days | default(1)) * 24)) }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s3_dlq_label') }}</strong> {{ t('legal.privacy.s3_dlq_body', free_dlq_days=tn('units.days', free_dlq_days | default(7)), pro_dlq_days=tn('units.days', pro_dlq_days | default(90))) }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s3_partitions_label') }}</strong> {{ t('legal.privacy.s3_partitions_body', partition_months=tn('units.months', partition_retention_months | default(4)), partition_days=tn('units.days', (partition_retention_months | default(4)) * 30)) }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s3_drift_label') }}</strong> {{ t('legal.privacy.s3_drift_body', drift_days=tn('units.days', schema_drift_retention_days | default(90))) }}</li>
+                    <li><strong class="text-white">{{ t('legal.privacy.s3_otp_label') }}</strong> {{ t('legal.privacy.s3_otp_body') }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s3_cold_label') }}</strong> {{ t('legal.privacy.s3_cold_before_env') }}<code class="font-mono text-cyan-300">RETENTION_ARCHIVE_COLD_STORAGE</code>{{ t('legal.privacy.s3_cold_after_env') }}</li>
                     <li><strong class="text-white">{{ t('legal.privacy.s3_subproc_label') }}</strong> {{ t('legal.privacy.s3_subproc_before_alert') }} <code class="font-mono text-cyan-300">ALERT_WEBHOOK_URL</code> {{ t('legal.privacy.s3_subproc_between') }} <code class="font-mono text-cyan-300">OTEL_EXPORTER_OTLP_ENDPOINT</code>{{ t('legal.privacy.s3_subproc_after_otel') }}</li>
                 </ul>
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.privacy.s4_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.privacy.s4_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.privacy.s4_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-3">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s4_heading') }}</h2>
                 <p>{{ t('legal.privacy.s4_lead') }}</p>
                 <ul class="list-disc list-inside space-y-2 text-slate-300">
                     <li><strong class="text-white">{{ t('legal.privacy.s4_ondemand_label') }}</strong> {{ t('legal.privacy.s4_ondemand_body') }}</li>
@@ -154,13 +137,11 @@
             </div>
         </section>
 
-        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+        <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
             <header class="dh-hud-frame-head">
-                <span class="dh-hud-frame-title">{{ t('legal.privacy.s5_frame_title') }}</span>
-                <span class="dh-hud-frame-status">{{ t('legal.privacy.s5_frame_status') }}</span>
+                <h2 class="text-base font-bold text-white">{{ t('legal.privacy.s5_heading') }}</h2>
             </header>
             <div class="dh-hud-frame-body p-6 space-y-4">
-                <h2 class="text-lg font-bold text-white">{{ t('legal.privacy.s5_heading') }}</h2>
                 <p><strong class="text-white">{{ t('legal.privacy.s5_transfers_label') }}</strong> {{ t('legal.privacy.s5_transfers_body', app_name=app_name or 'DeadHook', jurisdiction=operator_jurisdiction | default('United States')) }}</p>
                 {% set after_terms = t('legal.privacy.s5_after_link') %}
                 {% if support_email %}
@@ -186,23 +167,6 @@
                     <a href="{{ locale_url('/terms') }}" class="text-cyan-300 hover:text-white underline">{{ t('legal.common.terms_of_service') }}</a>{% if after_terms and after_terms[0] not in '.,;:!?' %} {% endif %}{{ after_terms }}
                 </p>
                 {% endif %}
-                <div class="pt-1 flex flex-wrap items-center gap-3">
-                    {% if user %}
-                    <a href="/dashboard" class="dh-btn-primary dh-touch min-h-[44px]">
-                        {{ t('legal.common.return_dashboard') }}
-                    </a>
-                    {% else %}
-                    <a href="{{ locale_url('/') }}" class="dh-btn-primary dh-touch min-h-[44px]">
-                        {{ t('legal.common.return_brand', app_name=app_name or 'DeadHook') }}
-                    </a>
-                    {% endif %}
-                    <a href="{{ locale_url('/terms') }}" class="dh-btn-ghost dh-touch min-h-[44px]">{{ t('legal.common.terms_of_service') }}</a>
-                    {% if docs_enabled %}
-                    <a href="/docs" target="_blank" rel="noopener" class="dh-btn-ghost dh-touch min-h-[44px]">
-                        {{ t('nav.api_docs') }} ↗
-                    </a>
-                    {% endif %}
-                </div>
             </div>
         </section>
     </div>

@@ -21,6 +21,7 @@
             const active = btn.getAttribute('data-provider-tab') === provider;
             btn.classList.toggle('dh-btn-primary', active);
             btn.classList.toggle('dh-btn-ghost', !active);
+            btn.setAttribute('aria-pressed', String(active));
         });
         document.querySelectorAll('.provider-detail').forEach((card) => {
             const matches = provider === 'all' || card.getAttribute('data-provider') === provider;
@@ -57,6 +58,7 @@
             const active = k === name;
             btn.classList.toggle('dh-btn-primary', active);
             btn.classList.toggle('dh-btn-ghost', !active);
+            btn.setAttribute('aria-pressed', String(active));
         });
 
         document.getElementById('payload-before').textContent = JSON.stringify(item.before, null, 2);
@@ -95,13 +97,28 @@
     })();
 
     document.getElementById('toc-toggle-btn')?.addEventListener('click', toggleToc);
+    document.querySelectorAll('#toc-list a[data-toc-link]').forEach((link) => {
+        link.addEventListener('click', () => {
+            if (window.innerWidth < 1024) {
+                const list = document.getElementById('toc-list');
+                const btn = document.getElementById('toc-toggle-btn');
+                if (list && !list.classList.contains('hidden')) {
+                    list.classList.add('hidden');
+                    if (btn) {
+                        btn.setAttribute('aria-expanded', 'false');
+                        btn.textContent = _guideT('client_public.guide.toc_show', null, '[show]');
+                    }
+                }
+            }
+        });
+    });
     document.querySelectorAll('.guide-tab-btn[data-provider-tab]').forEach((btn) => {
         btn.addEventListener('click', () => filterProvider(btn.getAttribute('data-provider-tab')));
     });
     document.querySelectorAll('[data-copy-prev]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const text = btn.previousElementSibling?.textContent?.trim() || '';
-            copyToClipboard(text);
+            copyToClipboard(text, btn);
         });
     });
     document.querySelectorAll('.trans-preset[data-preset]').forEach((btn) => {

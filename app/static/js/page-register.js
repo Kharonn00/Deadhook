@@ -106,8 +106,14 @@
                                     window.location.href = co.checkout_url;
                                     return;
                                 }
+                            } else {
+                                const coErr = await readApiError(coRes, t('client_public.register.checkout_failed', null, 'Account created, but Stripe checkout could not be started.'));
+                                try { sessionStorage.setItem('dh_flash', JSON.stringify({ msg: coErr, type: 'error' })); } catch (_) {}
                             }
-                        } catch (_) { /* fall through to the dashboard */ }
+                        } catch (_) {
+                            const coNetErr = t('client_public.register.checkout_failed', null, 'Account created, but Stripe checkout could not be started.');
+                            try { sessionStorage.setItem('dh_flash', JSON.stringify({ msg: coNetErr, type: 'error' })); } catch (_) {}
+                        }
                     }
 
                     const rawNext = new URLSearchParams(window.location.search).get('next');

@@ -12,5 +12,6 @@
   "client_tools.backoff.cb_trip": "Trips Circuit Breaker",
   "client_tools.transform.ok": "Transformed ({count} rules applied)",
   "client_tools.transform.err_json": "Invalid JSON: {msg}",
-  "client_tools.transform.err_rules": "Rules must be a JSON array of rule objects."
+  "client_tools.transform.err_rules": "Rules must be a JSON array of rule objects.",
+  "client_tools.transform.err_unknown_action": "Unsupported action \"{action}\". Allowed: rename, remove, delete, mask, set, extract_root."
 }

@@ -12,5 +12,6 @@
   "client_tools.backoff.cb_trip": "Triggert Circuit Breaker",
   "client_tools.transform.ok": "Getransformeerd ({count} regels toegepast)",
   "client_tools.transform.err_json": "Ongeldige JSON: {msg}",
-  "client_tools.transform.err_rules": "Regels moeten een JSON-array van objecten zijn."
+  "client_tools.transform.err_rules": "Regels moeten een JSON-array van objecten zijn.",
+  "client_tools.transform.err_unknown_action": "Niet-ondersteunde actie \"{action}\". Toegestaan: rename, remove, delete, mask, set, extract_root."
 }

@@ -112,6 +112,7 @@
   "errors.api.destination_not_on_endpoint": "Destination introuvable sur cet endpoint",
   "errors.api.event_not_found": "Événement webhook introuvable",
   "errors.api.unknown_change_type": "change_type inconnu",
+  "errors.api.rate_limit_requests": "Trop de requêtes.",
   "errors.api.replay_rate_limited": "Limite de débit de rejeu dépassée. Réessayez après {seconds}s.",
   "errors.api.replay_duplicate_blocked": "Les événements doublons ne stockent aucune charge utile et ne peuvent pas être rejoués. Rejouez plutôt l'événement d'origine.",
   "errors.api.replay_already_delivered": "L'événement a déjà été livré avec succès. Pour le réexpédier, fournissez ?force=true.",

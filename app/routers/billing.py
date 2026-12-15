@@ -15,6 +15,7 @@ from app.routers.ingest import invalidate_user_endpoint_cache
 from app.services.auth import get_current_user, require_cookie_session
 from app.services.billing import (
     BillingNotConfiguredError,
+    BillingUpstreamError,
     create_checkout_session,
     create_customer_portal_session,
     process_billing_event,
@@ -25,11 +26,32 @@ from app.services.i18n import (
     format_currency,
     resolve_request_locale,
     t,
+    tn,
 )
+from app.services.limiter import TokenBucketLimiter
 
 logger = logging.getLogger("billing")
 
 router = APIRouter(prefix="/api/billing", tags=["Stripe Billing"])
+billing_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+
+
+async def _enforce_billing_rate_limit(user_id: str, locale: str) -> None:
+    allowed, retry_after = await billing_limiter.acquire(
+        f"billing:{user_id}",
+        rate_per_minute=10,
+        burst=5,
+    )
+    if not allowed:
+        wait_sec = int(retry_after) + 1
+        prefix = t(locale, "errors.api.rate_limit_requests")
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            error_code="errors.auth.rate_limit_try_again",
+            error_params={"prefix": prefix, "count": wait_sec},
+            detail=tn(locale, "errors.auth.rate_limit_try_again", wait_sec, prefix=prefix),
+            headers={"Retry-After": str(wait_sec)},
+        )
 
 
 def _request_locale(request: Request) -> str:
@@ -80,6 +102,9 @@ async def create_checkout(
         HTTPException: With 409 when an active Pro subscription already exists,
             503 when Stripe billing is unconfigured, or 500 on error.
     """
+    locale = _request_locale(request)
+    await _enforce_billing_rate_limit(user.id, locale)
+
     # Reject duplicate checkouts before hitting Stripe: a second completed
     # session would overwrite stripe_subscription_id and orphan the first
     # paid subscription.
@@ -97,7 +122,6 @@ async def create_checkout(
     base = settings.BASE_URL.rstrip("/")
     success_url = f"{base}/dashboard?billing=success"
     cancel_url = f"{base}/dashboard?billing=cancel"
-    locale = _request_locale(request)
 
     try:
         checkout_url = await create_checkout_session(
@@ -112,6 +136,12 @@ async def create_checkout(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             error_code=exc.code or "errors.billing.not_configured",
             detail=None if exc.code else str(exc),
+        )
+    except BillingUpstreamError as exc:
+        status_out = status.HTTP_400_BAD_REQUEST if 400 <= exc.status_code < 500 else status.HTTP_502_BAD_GATEWAY
+        raise LocalizedHTTPException(
+            status_code=status_out,
+            error_code="errors.billing.checkout_init_failed",
         )
     except Exception as exc:
         logger.error(f"Error creating checkout session: {exc}")
@@ -140,6 +170,9 @@ async def create_portal(
     Raises:
         HTTPException: With 503 when Stripe billing is unconfigured, or 500 on error.
     """
+    locale = _request_locale(request)
+    await _enforce_billing_rate_limit(user.id, locale)
+
     # Snapshot the scalars, then end the read transaction so the Stripe HTTP
     # call runs without pinning a database pool connection.
     billing_user = _billing_user_snapshot(user)
@@ -147,7 +180,6 @@ async def create_portal(
 
     base = settings.BASE_URL.rstrip("/")
     return_url = f"{base}/dashboard"
-    locale = _request_locale(request)
 
     try:
         portal_url = await create_customer_portal_session(
@@ -161,6 +193,12 @@ async def create_portal(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             error_code=exc.code or "errors.billing.portal_not_configured",
             detail=None if exc.code else str(exc),
+        )
+    except BillingUpstreamError as exc:
+        status_out = status.HTTP_400_BAD_REQUEST if 400 <= exc.status_code < 500 else status.HTTP_502_BAD_GATEWAY
+        raise LocalizedHTTPException(
+            status_code=status_out,
+            error_code="errors.billing.portal_init_failed",
         )
     except Exception as exc:
         logger.error(f"Error creating customer portal session: {exc}")

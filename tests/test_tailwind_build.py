@@ -154,3 +154,13 @@ def test_hidden_state_rules_in_deadhook_css():
         "deadhook.css must keep the .dh-badge.hidden/.dh-alert-banner.hidden "
         "cascade guard; the bare .hidden utility loses to .dh-badge inline-flex."
     )
+
+
+def test_deadhook_min_css_matches_deadhook_css():
+    """Verify committed app/static/deadhook.min.css stays in sync with deadhook.css."""
+    repo_root = Path(__file__).resolve().parent.parent
+    src = (repo_root / "app" / "static" / "deadhook.css").read_text(encoding="utf-8")
+    minified = (repo_root / "app" / "static" / "deadhook.min.css").read_text(encoding="utf-8")
+    no_comments = re.sub(r"/\*[\s\S]*?\*/", "", src)
+    expected = "\n".join(line.strip() for line in no_comments.splitlines() if line.strip()) + "\n"
+    assert minified == expected, "app/static/deadhook.min.css is stale. Run 'npm run build'."

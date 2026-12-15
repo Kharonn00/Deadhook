@@ -119,11 +119,11 @@
             <span class="text-slate-400">{{ t('integrations.common.related_title') }}:</span>
             {% for sibling in ['stripe', 'shopify', 'github', 'twilio'] %}
                 {% if sibling != p %}
-                <a href="{{ locale_url('/integrations/' ~ sibling) }}" class="text-cyan-300 hover:text-white underline">{{ t('integrations.' ~ sibling ~ '.name') }}</a>
+                <a href="{{ locale_url('/integrations/' ~ sibling) }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('integrations.' ~ sibling ~ '.name') }}</a>
                 {% endif %}
             {% endfor %}
         </div>
-        <a href="{{ locale_url('/guide') }}#section-3" class="text-cyan-300 hover:text-white underline">{{ t('nav.developer_guide') }} →</a>
+        <a href="{{ locale_url('/guide') }}#section-3" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('nav.developer_guide') }} →</a>
     </section>
 </div>
 {% endblock %}

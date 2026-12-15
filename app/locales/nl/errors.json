@@ -112,6 +112,7 @@
   "errors.api.destination_not_on_endpoint": "Bestemming niet gevonden op dit endpoint",
   "errors.api.event_not_found": "Webhook-event niet gevonden",
   "errors.api.unknown_change_type": "Onbekende change_type",
+  "errors.api.rate_limit_requests": "Te veel verzoeken.",
   "errors.api.replay_rate_limited": "Snelheidslimiet voor herverzending overschreden. Probeer het opnieuw na {seconds}s.",
   "errors.api.replay_duplicate_blocked": "Dubbele events slaan geen payload op en kunnen niet opnieuw worden verzonden. Verzend in plaats daarvan het oorspronkelijke event opnieuw.",
   "errors.api.replay_already_delivered": "Event is al succesvol afgeleverd. Geef ?force=true mee om opnieuw te verzenden.",

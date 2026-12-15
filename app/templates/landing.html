@@ -1,4 +1,4 @@
-{% from "_hud_macros.html" import language_switcher, i18n_scripts with context -%}
+{% from "_hud_macros.html" import language_switcher, i18n_scripts, public_header with context -%}
 <!DOCTYPE html>
 <html lang="{{ locale }}" dir="ltr" class="dark" data-locale="{{ locale }}">
 <head>
@@ -114,36 +114,7 @@
     <a href="#main" class="dh-skip">{{ t('nav.skip_to_main') }}</a>
 
     <!-- Top Navigation -->
-    <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
-            style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-        <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-1.5 sm:gap-4">
-            <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
-                <span class="dh-brand-mark" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
-                        <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
-                    </svg>
-                </span>
-                <span class="font-mono text-xs sm:text-sm font-bold tracking-[0.1em] sm:tracking-[0.14em] text-white">DEADHOOK</span>
-            </a>
-
-            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-nowrap sm:flex-wrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
-                <a href="{{ locale_url('/tools') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.tools') }}</a>
-                <a href="{{ locale_url('/integrations') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.integrations') }}</a>
-                <a href="{{ locale_url('/guide') }}" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('footer.guide') }}</a>
-                <a href="#pricing" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('landing.nav.pricing') }}</a>
-                {# docs_enabled hides the /docs link when OpenAPI docs are off. #}
-                {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
-                {% endif %}
-                {{ language_switcher(panel_align='right') }}
-                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 sm:px-2.5 text-slate-300 hover:text-white transition">{{ t('landing.nav.log_in') }}</a>
-                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-4 text-xs leading-tight max-w-[9.5rem] sm:max-w-none">
-                    {{ t('landing.nav.start_free') }}
-                </a>
-            </nav>
-        </div>
-    </header>
+    {{ public_header(show_pricing_anchor=True) }}
 
     <main id="main" tabindex="-1" class="relative z-10 flex-1 focus:outline-none">
         <!-- Hero & Interactive Live Webhook Simulator -->
@@ -168,32 +139,17 @@
                         <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-5 py-3 text-xs sm:text-sm">
                             {{ t('landing.hero.cta_primary') }}
                         </a>
-                        <a href="#simulator" id="sim-locate-btn" class="dh-btn-ghost dh-touch px-5 py-3 text-xs sm:text-sm">
+                        <a href="#simulator" id="sim-locate-btn" class="lg:hidden dh-btn-ghost dh-touch px-5 py-3 text-xs sm:text-sm">
                             <span>{{ t('landing.hero.cta_demo') }}</span>
                             <span class="dh-locate-arrow dh-locate-arrow--desktop" aria-hidden="true">→</span>
                             <span class="dh-locate-arrow dh-locate-arrow--mobile" aria-hidden="true">↓</span>
                         </a>
                     </div>
                     <p class="font-mono text-xs text-slate-400">{{ t('landing.hero.trust_strip') }}</p>
-
-                    <dl class="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-white/[0.08] font-mono">
-                        <div>
-                            <dt class="text-xs uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_latency_label') }}</dt>
-                            <dd class="text-base sm:text-lg font-bold text-cyan-300 tabular-nums mt-0.5">{{ t('landing.hero.metric_latency_value') }}</dd>
-                        </div>
-                        <div>
-                            <dt class="text-xs uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_format_label') }}</dt>
-                            <dd class="text-base sm:text-lg font-bold text-white tabular-nums mt-0.5">{{ t('landing.hero.metric_format_value') }}</dd>
-                        </div>
-                        <div>
-                            <dt class="text-xs uppercase tracking-wider text-slate-400">{{ t('landing.hero.metric_cipher_label') }}</dt>
-                            <dd class="text-base sm:text-lg font-bold text-emerald-300 tabular-nums mt-0.5">{{ t('landing.hero.metric_cipher_value') }}</dd>
-                        </div>
-                    </dl>
                 </div>
 
                 <!-- Right: Interactive Live Webhook Simulator -->
-                <div id="simulator" class="lg:col-span-7 dh-card overflow-hidden">
+                <div id="simulator" class="lg:col-span-7 dh-card overflow-hidden scroll-mt-24">
                     <div class="dh-hud-frame-head flex-wrap">
                         <div class="flex items-center gap-2">
                             <span id="sim-dot" class="dh-live-dot" data-state="live" aria-hidden="true"></span>
@@ -297,7 +253,7 @@
 
                         <div id="sim-replay-cta" hidden class="p-3 rounded-md border border-emerald-400/35 bg-emerald-500/[0.08] flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
                             <span class="text-emerald-200">{{ t('landing.hero.trust_strip') }}</span>
-                            <a href="{{ locale_url('/register') }}" class="text-cyan-300 hover:text-white font-semibold underline">{{ t('landing.hero.cta_primary') }} →</a>
+                            <a href="{{ locale_url('/register') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white font-semibold underline">{{ t('landing.hero.cta_primary') }} →</a>
                         </div>
                     </div>
                 </div>
@@ -305,7 +261,7 @@
         </section>
 
         <!-- How It Works Section -->
-        <section id="pipeline" class="border-y border-white/[0.08] bg-[#0D1017]/60 py-12 sm:py-16">
+        <section id="pipeline" class="scroll-mt-24 border-y border-white/[0.08] bg-[#0D1017]/60 py-12 sm:py-16">
             <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="max-w-2xl space-y-2">
                     <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.pipeline.kicker') }}</div>
@@ -368,71 +324,47 @@
         </section>
 
         <!-- Bento Feature & Trust Grid -->
-        <section id="features" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
+        <section id="features" class="scroll-mt-24 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
             <div class="max-w-2xl space-y-2">
                 <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.features.kicker') }}</div>
                 <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.features.heading') }}</h2>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--cyan">{{ t('landing.features.hmac_badge') }}</span>
-                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.hmac_title') }}</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.hmac_desc') }}</p>
-                </article>
-
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--violet">{{ t('landing.features.drift_badge') }}</span>
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-2.5" style="--dh-delay: 0ms;">
                     <h3 class="text-lg font-bold text-white">{{ t('landing.features.drift_title') }}</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.drift_desc') }}</p>
                 </article>
 
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--emerald">{{ t('landing.features.dedup_badge') }}</span>
-                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.dedup_title') }}</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.dedup_desc', max_batch=format_number(1000)) }}</p>
-                </article>
-
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--amber">{{ t('landing.features.cb_badge') }}</span>
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-2.5" style="--dh-delay: 60ms;">
                     <h3 class="text-lg font-bold text-white">{{ t('landing.features.cb_title') }}</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.cb_desc') }}</p>
                 </article>
 
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--crimson">{{ t('landing.features.egress_badge') }}</span>
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-2.5" style="--dh-delay: 120ms;">
                     <h3 class="text-lg font-bold text-white">{{ t('landing.features.egress_title') }}</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.egress_desc') }}</p>
                 </article>
 
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--muted">{{ t('landing.features.cli_badge') }}</span>
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-2.5" style="--dh-delay: 0ms;">
                     <h3 class="text-lg font-bold text-white">{{ t('landing.features.cli_title') }}</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.cli_desc_before_host') }} <code class="font-mono text-cyan-300">localhost:3000</code> {{ t('landing.features.cli_desc_before_listen') }} <code class="font-mono text-cyan-300">deadhook listen</code> {{ t('landing.features.cli_desc_between_cmds') }} <code class="font-mono text-cyan-300">deadhook tail</code>{{ t('landing.features.cli_desc_after_tail') }}</p>
+                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.cli_desc_before_host') }} <code class="font-mono text-cyan-300" translate="no">localhost:3000</code> {{ t('landing.features.cli_desc_before_listen') }} <code class="font-mono text-cyan-300" translate="no">deadhook listen</code> {{ t('landing.features.cli_desc_between_cmds') }} <code class="font-mono text-cyan-300" translate="no">deadhook tail</code>{{ t('landing.features.cli_desc_after_tail') }}</p>
                 </article>
 
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 0ms;">
-                    <span class="dh-badge dh-badge--cyan">{{ t('landing.features.fanout_badge') }}</span>
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-2.5" style="--dh-delay: 60ms;">
                     <h3 class="text-lg font-bold text-white">{{ t('landing.features.fanout_title') }}</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.fanout_desc') }}</p>
                 </article>
 
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 60ms;">
-                    <span class="dh-badge dh-badge--amber">{{ t('landing.features.alerts_badge') }}</span>
+                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-2.5" style="--dh-delay: 120ms;">
                     <h3 class="text-lg font-bold text-white">{{ t('landing.features.alerts_title') }}</h3>
                     <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.alerts_desc') }}</p>
-                </article>
-
-                <article class="dh-card dh-card--interactive dh-reveal p-6 space-y-3" style="--dh-delay: 120ms;">
-                    <span class="dh-badge dh-badge--emerald">{{ t('landing.features.oss_badge') }}</span>
-                    <h3 class="text-lg font-bold text-white">{{ t('landing.features.oss_title') }}</h3>
-                    <p class="text-sm text-slate-300 leading-relaxed">{{ t('landing.features.oss_desc') }} <a href="https://github.com/Kharonn00/Deadhook" target="_blank" rel="noopener noreferrer" class="text-cyan-300 hover:text-white underline">{{ t('landing.features.oss_link') }}</a></p>
                 </article>
             </div>
         </section>
 
         <!-- Transparent Pricing -->
-        <section id="pricing" class="border-t border-white/[0.08] bg-[#0D1017]/60 py-12 sm:py-16">
+        <section id="pricing" class="scroll-mt-24 border-t border-white/[0.08] bg-[#0D1017]/60 py-12 sm:py-16">
             <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
                 <div class="text-center space-y-2">
                     <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.pricing.kicker') }}</div>
@@ -480,7 +412,7 @@
         </section>
 
         <!-- Technical FAQ -->
-        <section id="faq" class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
+        <section id="faq" class="scroll-mt-24 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
             <div class="space-y-2">
                 <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.faq.kicker') }}</div>
                 <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.faq.heading') }}</h2>
@@ -488,7 +420,7 @@
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {% for q_key, a_key in [('q1','a1'), ('q2','a2'), ('q3','a3'), ('q4','a4'), ('q5','a5'), ('q6','a6')] %}
-                <details class="dh-card p-5 space-y-2" open>
+                <details class="dh-card p-5 space-y-2"{% if loop.first %} open{% endif %}>
                     <summary class="font-semibold text-white cursor-pointer select-none">{{ t('landing.faq.' ~ q_key) }}</summary>
                     <p class="text-sm text-slate-300 leading-relaxed pt-1">{{ t('landing.faq.' ~ a_key) }}</p>
                 </details>
@@ -533,17 +465,16 @@
             </div>
         </div>
         <div class="max-w-7xl mx-auto pt-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hover:text-cyan-300 transition">{{ t('landing.footer.log_in') }}</a>
+            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hover:text-cyan-300 transition">{{ t('nav.log_in') }}</a>
             <div class="flex flex-wrap items-center justify-center gap-4">
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}
-                {% if locale_switch_urls %}
-                {{ language_switcher(panel_dir='up', panel_align='right') }}
-                {% endif %}
             </div>
         </div>
     </footer>
+
+    <div id="toast" role="status" aria-live="polite" class="dh-hud-toast translate-y-20 opacity-0 pointer-events-none"></div>
 
     {{ i18n_scripts(public_only=True) }}
     <script defer src="{{ static_url('js/page-landing.js') }}"></script>

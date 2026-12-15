@@ -54,5 +54,13 @@
   "tools.transform.rules_label": "Reglas de transformación (Array JSON)",
   "tools.transform.output_label": "Payload saliente transformado",
   "tools.transform.run_btn": "Aplicar reglas",
-  "tools.transform.cta_pro": "Ejecuta estas reglas en vivo con DeadHook Pro →"
+  "tools.transform.cta_pro": "Ejecuta estas reglas en vivo con DeadHook Pro →",
+  "tools.common.status_ready": "LISTO",
+  "tools.transform.preset_stripe": "Limpiar Stripe",
+  "tools.transform.preset_shopify": "Extraer Shopify",
+  "tools.transform.preset_github": "Reducir GitHub",
+  "tools.transform.preset_pii": "Enmascarar PII",
+  "tools.hub.badge_hmac": "HMAC-SHA256 / SHA1",
+  "tools.hub.badge_backoff": "BACKOFF + JITTER",
+  "tools.hub.badge_transform": "TRANSFORMACIONES JSON"
 }

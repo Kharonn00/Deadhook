@@ -666,7 +666,7 @@ class SecurityHeadersMiddleware:
         path = scope.get("path", "")
         is_probe = path in _PROBE_PATHS
         is_non_html = is_probe or path.startswith(_NON_HTML_PREFIXES) or path in _NON_HTML_EXACT
-        is_docs = path in _DOCS_PATHS
+        is_docs = settings.DEBUG and path in _DOCS_PATHS
         is_no_store_route = path.startswith(_NO_STORE_HTML_PREFIXES)
         is_api_route = path.startswith(("/api/", "/auth/")) and not path.startswith("/api/ws/")
 
@@ -929,10 +929,13 @@ async def http_exception_handler(
         from app.routers.dashboard import render_404_page
 
         return render_404_page(request)
+    json_headers = dict(exc.headers or {})
+    if exc.status_code == 404:
+        json_headers.setdefault("Cache-Control", "no-store")
     return JSONResponse(
         status_code=exc.status_code,
         content={"detail": exc.detail},
-        headers=exc.headers,
+        headers=json_headers,
     )
 
 
@@ -940,8 +943,16 @@ async def http_exception_handler(
 async def localized_http_exception_handler(
     request: Request,
     exc: LocalizedHTTPException,
-) -> JSONResponse:
-    """Resolve `LocalizedHTTPException` into a localized JSON error response."""
+) -> Response:
+    """Resolve `LocalizedHTTPException` into a localized JSON error or 404 HTML page."""
+    if (
+        exc.status_code == 404
+        and "text/html" in request.headers.get("accept", "")
+        and not request.url.path.startswith("/api/")
+    ):
+        from app.routers.dashboard import render_404_page
+
+        return render_404_page(request)
     locale = getattr(request.state, "locale", DEFAULT_LOCALE)
     detail = resolve_error_detail(
         locale,
@@ -1001,15 +1012,28 @@ async def unhandled_exception_handler(
     if "text/html" in request.headers.get("accept", ""):
         from app.routers.dashboard import render_500_page
 
-        return render_500_page(request)
+        resp = render_500_page(request)
+        if not settings.DEBUG:
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return resp
+    headers = {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": _PERMISSIONS_POLICY,
+        "Content-Security-Policy": _COMPACT_API_CSP,
+    }
+    if not settings.DEBUG:
+        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return JSONResponse(
         status_code=500,
         content={"detail": t(locale, "errors.server_error.body")},
-        headers={"Cache-Control": "no-store"},
+        headers=headers,
     )
 
 
-@app.get("/healthz", tags=["System"])
+@app.api_route("/healthz", methods=["GET", "HEAD"], tags=["System"])
 async def health_check():
     """Return process liveness metadata without querying external dependencies.
 
@@ -1024,7 +1048,7 @@ async def health_check():
     }
 
 
-@app.get("/readyz", tags=["System"])
+@app.api_route("/readyz", methods=["GET", "HEAD"], tags=["System"])
 async def readiness_check():
     """Verify database reachability and return service readiness status.
 

@@ -24,7 +24,7 @@
             {% if user %}
             <a href="/dashboard" class="dh-btn-primary dh-touch w-full">{{ t('auth.verify_email.return_dashboard') }}</a>
             {% else %}
-            <a href="/login" class="dh-btn-primary dh-touch w-full">{{ t('auth.verify_email.sign_in') }}</a>
+            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="dh-btn-primary dh-touch w-full">{{ t('auth.verify_email.sign_in') }}</a>
             {% endif %}
         </div>
     {% endcall %}

@@ -6,12 +6,6 @@
 
 {% block content %}
 <div id="live-region" class="space-y-6">
-    {% if user and user.plan == 'pro' and user.subscription_status == 'past_due' %}
-    <div class="p-3 border border-amber-500/40 bg-amber-500/[0.06] font-mono text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <span>{{ t('dashboard.billing.past_due_notice') }}</span>
-        <button type="button" data-action="open-portal" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">{{ t('dashboard.billing.manage_billing') }}</button>
-    </div>
-    {% endif %}
     <!-- Command Header -->
     <div class="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div class="space-y-1">
@@ -23,9 +17,9 @@
                 <span class="text-slate-600" aria-hidden="true">//</span>
                 <span id="live-age">{{ t('dashboard.header.just_now') }}</span>
             </p>
+            {# P1-6c: daily ingest quota (GET /api/stats full response). #}
+            <div id="quota-line" class="font-mono text-xs text-slate-400 tabular-nums pt-0.5" hidden></div>
         </div>
-        {# P1-6c: daily ingest quota (GET /api/stats full response). #}
-        <div id="quota-line" class="font-mono text-xs text-slate-400 tabular-nums" hidden></div>
 
         <div class="flex flex-wrap items-center gap-2.5">
             <button id="dashboard-refresh-btn" type="button" data-action="refresh-dashboard" class="dh-btn-ghost dh-touch">
@@ -42,45 +36,41 @@
 
     <!-- 4-Card KPI Strip -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <button type="button" data-kpi-filter="" aria-pressed="{{ 'true' if not filter_status else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-violet);">
+        <div class="dh-card dh-kpi p-4 sm:p-5 text-left w-full flex flex-col justify-between" style="--kpi: var(--dh-violet);">
             <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-violet-300">{{ t('dashboard.kpi.ingested_label') }}</span>
                 <span class="dh-badge dh-badge--violet">{{ t('dashboard.kpi.ingested_badge') }}</span>
             </div>
             <div id="kpi-total" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.total) }}</div>
             <div class="mt-1 font-mono text-xs text-slate-400">{{ t('dashboard.kpi.ingested_sub') }}</div>
-        </button>
+        </div>
 
-        <button type="button" data-kpi-filter="delivered" aria-pressed="{{ 'true' if filter_status == 'delivered' else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-emerald);">
+        <div class="dh-card dh-kpi p-4 sm:p-5 text-left w-full flex flex-col justify-between" style="--kpi: var(--dh-emerald);">
             <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-emerald-300">{{ t('dashboard.kpi.delivered_label') }}</span>
                 <span class="dh-badge dh-badge--emerald">{{ t('dashboard.kpi.delivered_badge') }}</span>
             </div>
             <div id="kpi-delivered" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.delivered) }}</div>
             <div id="kpi-success-rate" class="mt-1 font-mono text-xs text-emerald-300/90 tabular-nums">{{ t('dashboard.kpi.success_rate', rate=format_percent(stats.success_rate)) }}</div>
-        </button>
+        </div>
 
-        <button type="button" data-kpi-filter="retrying" aria-pressed="{{ 'true' if filter_status == 'retrying' else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-amber);">
+        <div class="dh-card dh-kpi p-4 sm:p-5 text-left w-full flex flex-col justify-between" style="--kpi: var(--dh-amber);">
             <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-amber-300">{{ t('dashboard.kpi.retrying_label') }}</span>
                 <span class="dh-badge dh-badge--amber">{{ t('dashboard.kpi.retrying_badge') }}</span>
             </div>
             <div id="kpi-retrying" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.retrying) }}</div>
             <div class="mt-1 font-mono text-xs text-amber-300/90">{{ t('dashboard.kpi.retrying_sub') }}</div>
-        </button>
+        </div>
 
-        <button type="button" data-kpi-filter="dead_letter" aria-pressed="{{ 'true' if filter_status == 'dead_letter' else 'false' }}"
-                class="dh-card dh-kpi p-4 sm:p-5 text-left w-full cursor-pointer flex flex-col justify-between" style="--kpi: var(--dh-crimson);">
+        <div class="dh-card dh-kpi p-4 sm:p-5 text-left w-full flex flex-col justify-between" style="--kpi: var(--dh-crimson);">
             <div class="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                 <span class="font-mono text-xs font-semibold uppercase tracking-wider text-rose-300">{{ t('dashboard.kpi.dlq_label') }}</span>
                 <span class="dh-badge dh-badge--crimson">{{ t('dashboard.kpi.dlq_badge') }}</span>
             </div>
             <div id="kpi-dead-letter" class="mt-2.5 font-mono text-2xl sm:text-3xl font-bold tabular-nums text-white">{{ format_number(stats.dead_letter) }}</div>
             <div class="mt-1 font-mono text-xs text-rose-300/90">{{ t('dashboard.kpi.dlq_sub') }}</div>
-        </button>
+        </div>
     </div>
 
     <!-- Filter & Search Bar -->
@@ -154,10 +144,10 @@
                 {% for evt in events %}
                 <tr id="event-row-{{ evt.id }}" data-event-id="{{ evt.id }}" data-status="{{ evt.status.value }}">
                     <th scope="row" class="font-mono text-xs text-cyan-300 whitespace-nowrap">
-                        <button type="button" data-action="open-event-drawer" data-event-id="{{ evt.id }}"
-                                class="dh-touch hover:underline text-left font-mono font-semibold text-cyan-300 min-h-[36px] inline-flex items-center">
+                        <a href="/events/{{ evt.id }}"
+                           class="dh-touch hover:underline text-left font-mono font-semibold text-cyan-300 min-h-[36px] inline-flex items-center">
                             {{ evt.id }}
-                        </button>
+                        </a>
                     </th>
                     <td id="status-cell-{{ evt.id }}" data-label="{{ t('dashboard.table.col_status') }}">
                         {% if evt.status.value == 'delivered' %}
@@ -182,7 +172,7 @@
                     <td data-label="{{ t('dashboard.table.col_endpoint') }}" class="font-mono text-xs text-slate-300">
                         {{ evt.endpoint.name if evt.endpoint else evt.endpoint_id }}
                     </td>
-                    <td data-label="{{ t('dashboard.table.col_attempts') }}" class="font-mono text-xs text-slate-300 tabular-nums">
+                    <td id="attempts-cell-{{ evt.id }}" data-label="{{ t('dashboard.table.col_attempts') }}" class="font-mono text-xs text-slate-300 tabular-nums">
                         <span class="inline-flex items-center gap-1">
                             {{ format_number(evt.attempts_count) }}
                             {% if evt.last_status_code %}
@@ -257,6 +247,7 @@
             <span class="dh-badge dh-badge--amber">{{ t('dashboard.dlq_dialog.badge') }}</span>
         </div>
         <form id="dlq-batch-form" class="p-5 space-y-4">
+            <div id="dlq-batch-error" role="alert" class="hidden w-full dh-badge dh-badge--crimson dh-alert-banner justify-start text-left py-2.5 px-3 text-xs"></div>
             <p class="text-sm text-slate-300">{{ t('dashboard.dlq_dialog.description') }}</p>
             <div>
                 <label class="dh-label" for="dlq-endpoint-select">{{ t('dashboard.dlq_dialog.scope_label') }}</label>

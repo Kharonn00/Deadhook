@@ -112,6 +112,7 @@
   "errors.api.destination_not_on_endpoint": "Destino no encontrado en este endpoint",
   "errors.api.event_not_found": "Evento de webhook no encontrado",
   "errors.api.unknown_change_type": "change_type desconocido",
+  "errors.api.rate_limit_requests": "Demasiadas solicitudes.",
   "errors.api.replay_rate_limited": "Límite de tasa de reenvío excedido. Reintenta después de {seconds}s.",
   "errors.api.replay_duplicate_blocked": "Los eventos duplicados no almacenan carga útil y no pueden reenviarse. Reenvía el evento original en su lugar.",
   "errors.api.replay_already_delivered": "El evento ya fue entregado con éxito. Para reenviarlo de nuevo, pasa ?force=true.",

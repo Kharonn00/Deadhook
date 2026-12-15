@@ -43,7 +43,7 @@
         <p class="text-sm text-slate-300 dh-prose">{{ t('tools.backoff.subtitle') }}</p>
     </header>
 
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber);">
         <div class="dh-hud-frame-body p-5 space-y-5">
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div>
@@ -71,20 +71,20 @@
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div class="dh-obsidian-card p-4">
+                <div class="dh-card p-4">
                     <div class="font-mono text-xs text-slate-400 uppercase">{{ t('tools.backoff.summary_window') }}</div>
-                    <div id="bo-total-window" class="text-xl font-bold text-cyan-300 font-mono mt-1">-</div>
+                    <div id="bo-total-window" class="text-xl font-bold text-cyan-300 font-mono tabular-nums mt-1">-</div>
                 </div>
-                <div class="dh-obsidian-card p-4">
+                <div class="dh-card p-4">
                     <div class="font-mono text-xs text-slate-400 uppercase">{{ t('tools.backoff.summary_ceiling') }}</div>
-                    <div id="bo-ceiling-status" role="status" aria-live="polite" class="text-xl font-bold text-emerald-300 font-mono mt-1">-</div>
+                    <div id="bo-ceiling-status" role="status" aria-live="polite" class="text-xl font-bold text-emerald-300 font-mono tabular-nums mt-1">-</div>
                 </div>
             </div>
 
             <p id="bo-clamp-status" role="status" aria-live="polite" hidden class="font-mono text-xs text-amber-300"></p>
 
-            <div class="overflow-x-auto">
-                <table class="dh-table dh-table--responsive w-full text-left font-mono text-xs">
+            <div class="dh-table-wrapper">
+                <table class="dh-table dh-table--responsive tabular-nums w-full text-left font-mono text-xs">
                     <thead>
                         <tr class="border-b border-white/10 text-slate-400">
                             <th scope="col" class="p-3">{{ t('tools.backoff.col_attempt') }}</th>
@@ -98,7 +98,7 @@
                 </table>
             </div>
 
-            <div class="dh-obsidian-card p-4 space-y-2">
+            <div class="dh-card p-4 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.backoff.config_label') }}</span>
                     <button type="button" id="bo-copy-cfg" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
@@ -110,8 +110,8 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3 pt-2 font-mono text-xs">
         <div class="flex flex-wrap gap-3">
-            <a href="{{ locale_url('/tools/hmac-verifier') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.hmac.heading') }} →</a>
-            <a href="{{ locale_url('/tools/payload-transform') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.transform.heading') }} →</a>
+            <a href="{{ locale_url('/tools/hmac-verifier') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('tools.hmac.heading') }} →</a>
+            <a href="{{ locale_url('/tools/payload-transform') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('tools.transform.heading') }} →</a>
         </div>
         <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>
     </div>

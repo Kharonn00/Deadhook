@@ -43,33 +43,33 @@
     <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
         <article class="dh-card dh-card--interactive p-6 flex flex-col justify-between space-y-4">
             <div class="space-y-3">
-                <span class="dh-badge dh-badge--cyan">HMAC-SHA256 / SHA1</span>
+                <span class="dh-badge dh-badge--cyan">{{ t('tools.hub.badge_hmac') }}</span>
                 <h2 class="text-lg font-bold text-white">{{ t('tools.hmac.heading') }}</h2>
                 <p class="text-sm text-slate-300 leading-relaxed">{{ t('tools.hmac.subtitle') }}</p>
             </div>
-            <a href="{{ locale_url('/tools/hmac-verifier') }}" class="dh-btn-primary dh-touch text-xs w-full">{{ t('tools.hub.open_tool') }}</a>
+            <a href="{{ locale_url('/tools/hmac-verifier') }}" aria-label="{{ t('tools.hub.open_tool') }} — {{ t('tools.hmac.heading') }}" class="dh-btn-primary dh-touch text-xs w-full">{{ t('tools.hub.open_tool') }}</a>
         </article>
 
         <article class="dh-card dh-card--interactive p-6 flex flex-col justify-between space-y-4">
             <div class="space-y-3">
-                <span class="dh-badge dh-badge--amber">BACKOFF + JITTER</span>
+                <span class="dh-badge dh-badge--amber">{{ t('tools.hub.badge_backoff') }}</span>
                 <h2 class="text-lg font-bold text-white">{{ t('tools.backoff.heading') }}</h2>
                 <p class="text-sm text-slate-300 leading-relaxed">{{ t('tools.backoff.subtitle') }}</p>
             </div>
-            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="dh-btn-primary dh-touch text-xs w-full">{{ t('tools.hub.open_tool') }}</a>
+            <a href="{{ locale_url('/tools/backoff-calculator') }}" aria-label="{{ t('tools.hub.open_tool') }} — {{ t('tools.backoff.heading') }}" class="dh-btn-primary dh-touch text-xs w-full">{{ t('tools.hub.open_tool') }}</a>
         </article>
 
         <article class="dh-card dh-card--interactive p-6 flex flex-col justify-between space-y-4">
             <div class="space-y-3">
-                <span class="dh-badge dh-badge--violet">JSON TRANSFORMS</span>
+                <span class="dh-badge dh-badge--violet">{{ t('tools.hub.badge_transform') }}</span>
                 <h2 class="text-lg font-bold text-white">{{ t('tools.transform.heading') }}</h2>
                 <p class="text-sm text-slate-300 leading-relaxed">{{ t('tools.transform.subtitle') }}</p>
             </div>
-            <a href="{{ locale_url('/tools/payload-transform') }}" class="dh-btn-primary dh-touch text-xs w-full">{{ t('tools.hub.open_tool') }}</a>
+            <a href="{{ locale_url('/tools/payload-transform') }}" aria-label="{{ t('tools.hub.open_tool') }} — {{ t('tools.transform.heading') }}" class="dh-btn-primary dh-touch text-xs w-full">{{ t('tools.hub.open_tool') }}</a>
         </article>
     </div>
 
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
         <div class="dh-hud-frame-body p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div class="space-y-1">
                 <h2 class="text-lg font-bold text-white">{{ t('tools.hub.cta_heading') }}</h2>

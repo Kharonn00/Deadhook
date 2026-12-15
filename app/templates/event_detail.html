@@ -18,7 +18,7 @@
     <!-- Breadcrumb & Actions -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <nav aria-label="{{ t('event_detail.breadcrumb.aria_label') }}" class="font-mono text-xs tracking-[0.08em] uppercase text-slate-400 flex items-center gap-2 flex-wrap">
-            <a href="/" class="hover:text-cyan-300 transition">{{ t('event_detail.breadcrumb.console') }}</a>
+            <a href="/" class="inline-flex items-center dh-touch hover:text-cyan-300 transition">{{ t('event_detail.breadcrumb.console') }}</a>
             <span class="text-slate-600" aria-hidden="true">/</span>
             <span>{{ t('event_detail.breadcrumb.events') }}</span>
             <span class="text-slate-600" aria-hidden="true">/</span>
@@ -46,9 +46,9 @@
 
     <!-- Overview HudFrame -->
     <section class="dh-hud-frame dh-crosshairs"
-             style="--dh-card-accent: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }}; --dh-reticle: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }};">
+             style="--dh-card-accent: {{ 'var(--dh-crimson)' if event.status.value == 'dead_letter' else ('var(--dh-amber)' if event.status.value == 'retrying' else 'var(--dh-cyan)') }}">
         <header class="dh-hud-frame-head flex-wrap">
-            <h2 class="dh-hud-frame-title">{{ t('event_detail.overview.frame_title') }}</h2>
+            <span class="dh-hud-frame-title">{{ t('event_detail.overview.frame_title') }}</span>
             <span class="dh-hud-frame-status">{{ event.http_method }} // {{ event.content_type or t('event_detail.overview.unknown_media') }}</span>
         </header>
         <div class="dh-hud-frame-body flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -121,7 +121,7 @@
 
     <!-- Fan-Out Topology -->
     {% if event.child_events %}
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet)">
         <header class="dh-hud-frame-head">
             <h2 class="dh-hud-frame-title">{{ t('event_detail.fanout.frame_title') }}</h2>
             <span class="dh-hud-frame-status">{{ tn('event_detail.fanout.targets_count', event.child_events | length, count=format_number(event.child_events | length)) }}</span>
@@ -129,7 +129,7 @@
         <div class="dh-hud-frame-body">
             <div class="dh-fanout-rail dh-auto-grid">
                 {% for child in event.child_events %}
-                <a href="/events/{{ child.id }}" class="dh-fanout-node dh-obsidian-card p-3.5 block space-y-1.5" style="--dh-card-accent: {{ 'var(--dh-cyan)' if child.status.value == 'delivered' else ('var(--dh-crimson)' if child.status.value == 'dead_letter' else 'var(--dh-amber)') }};">
+                <a href="/events/{{ child.id }}" class="dh-fanout-node dh-card p-3.5 block space-y-1.5" style="--dh-card-accent: {{ 'var(--dh-cyan)' if child.status.value == 'delivered' else ('var(--dh-crimson)' if child.status.value == 'dead_letter' else 'var(--dh-amber)') }};">
                     <div class="flex items-center justify-between gap-2">
                         <span class="font-mono text-xs text-cyan-300 truncate">{{ child.id }}</span>
                         {% if child.status.value == 'delivered' %}
@@ -274,7 +274,7 @@
             <div class="dh-attempt-rail space-y-5">
                 {% for att in event.attempts %}
                 {% set pct = ((att.latency_ms or 0) / ns_lat.max_ms * 100) | round(0) | int %}
-                <article class="dh-attempt-item dh-obsidian-card p-4 space-y-3"
+                <article class="dh-attempt-item dh-card p-4 space-y-3"
                          data-attempt-index="{{ loop.index0 }}"
                          data-attempt-status="{{ att.response_status_code if att.response_status_code else t('event_detail.attempts.status_failed') }}"
                          data-attempt-latency="{{ att.latency_ms or 0 }}"

@@ -360,7 +360,12 @@ def render_500_page(request: Request) -> HTMLResponse:
     Callers outside the normal middleware stack must set their own
     `Cache-Control: no-store`; this function always includes it.
     """
+    req_path = request.url.path or "/"
     loc = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
+    for candidate in NON_DEFAULT_LOCALES:
+        if req_path == f"/{candidate}" or req_path.startswith(f"/{candidate}/"):
+            loc = candidate
+            break
     request.state.locale = loc
     request.state.is_tier1 = False
     request.state.omit_canonical = True
@@ -374,8 +379,36 @@ def render_500_page(request: Request) -> HTMLResponse:
             "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "DENY",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+            "Content-Security-Policy": (
+                "default-src 'self'; "
+                "script-src 'self'; "
+                "style-src 'self' 'unsafe-inline'; "
+                "font-src 'self'; "
+                "img-src 'self' data: https:; "
+                "object-src 'none'; "
+                "base-uri 'self'; "
+                "form-action 'self'; "
+                "frame-ancestors 'none';"
+            ),
         },
     )
+
+
+_LOCALIZED_US_JURISDICTION = {
+    "en": "United States",
+    "es": "Estados Unidos",
+    "fr": "les États-Unis",
+    "nl": "de Verenigde Staten",
+}
+
+
+def _localized_jurisdiction(locale: str) -> str:
+    raw = (settings.OPERATOR_JURISDICTION or "United States").strip()
+    if raw == "United States":
+        return _LOCALIZED_US_JURISDICTION.get(locale, raw)
+    return raw
 
 
 def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
@@ -394,7 +427,7 @@ def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
         "support_email": (settings.SUPPORT_EMAIL or "").strip() or None,
         "legal_email": (settings.LEGAL_EMAIL or "").strip() or None,
         "privacy_email": (settings.PRIVACY_EMAIL or "").strip() or None,
-        "operator_jurisdiction": (settings.OPERATOR_JURISDICTION or "United States").strip(),
+        "operator_jurisdiction": _localized_jurisdiction(locale),
         "email_configured": is_email_configured(),
         "legal_effective_date": i18n_format_date(
             LEGAL_EFFECTIVE_DATE, locale, "long"
@@ -418,7 +451,7 @@ _FAVICON_ICO_PATH = BASE_DIR / "static" / "favicon.ico"
 _FAVICON_ICO_EXISTS = _FAVICON_ICO_PATH.exists()
 
 
-@router.get("/robots.txt", response_class=PlainTextResponse)
+@router.api_route("/robots.txt", methods=["GET", "HEAD"], response_class=PlainTextResponse)
 async def robots_txt(request: Request):
     """Return `robots.txt` directives for search engine and AI crawlers."""
     base = settings.BASE_URL.rstrip("/")
@@ -616,7 +649,7 @@ async def site_webmanifest(request: Request):
     )
 
 
-@router.get("/sitemap.xml")
+@router.api_route("/sitemap.xml", methods=["GET", "HEAD"])
 async def sitemap_xml(request: Request):
     """Return a multilingual XML sitemap with bidirectional hreflang links."""
     base = settings.BASE_URL.rstrip("/")
@@ -710,7 +743,7 @@ async def set_locale_preference(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             error_code="errors.auth.rate_limit_wait",
             error_params={
-                "prefix_code": "errors.auth.rate_limit_verification_requests",
+                "prefix_code": "errors.api.rate_limit_requests",
                 "count": wait_sec,
             },
             headers={"Retry-After": str(wait_sec)},
@@ -762,7 +795,7 @@ def _render_cached_landing(request: Request, locale: str) -> Response:
     return resp
 
 
-@router.get("/", response_class=HTMLResponse)
+@router.api_route("/", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def landing_or_dashboard(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
@@ -992,8 +1025,8 @@ async def login_page(
         context={
             **_common_context(locale),
             "user": None,
-            "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
-            "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
+            "github_oauth_enabled": is_oauth_configured("github"),
+            "google_oauth_enabled": is_oauth_configured("google"),
             "error_msg": request.query_params.get("error"),
         },
     )
@@ -1019,8 +1052,8 @@ def _render_register(
         context={
             **_common_context(loc),
             "user": None,
-            "github_oauth_enabled": bool(settings.GITHUB_CLIENT_ID),
-            "google_oauth_enabled": bool(settings.GOOGLE_CLIENT_ID),
+            "github_oauth_enabled": is_oauth_configured("github"),
+            "google_oauth_enabled": is_oauth_configured("google"),
             "error_msg": request.query_params.get("error"),
         },
     )
@@ -1411,7 +1444,7 @@ def _render_legal_page(
     return resp
 
 
-@router.get("/privacy", response_class=HTMLResponse)
+@router.api_route("/privacy", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def privacy_policy(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),
@@ -1420,7 +1453,7 @@ async def privacy_policy(
     return _render_legal_page(request, user, "privacy.html", DEFAULT_LOCALE)
 
 
-@router.get("/terms", response_class=HTMLResponse)
+@router.api_route("/terms", methods=["GET", "HEAD"], response_class=HTMLResponse)
 async def terms_of_service(
     request: Request,
     user: Optional[User] = Depends(get_optional_user),

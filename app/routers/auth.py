@@ -9,12 +9,13 @@ import logging
 import secrets
 from contextlib import nullcontext
 from typing import List, Optional
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -412,7 +413,14 @@ async def register(
         terms_version=LEGAL_EFFECTIVE_DATE.isoformat(),
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code="errors.auth.email_already_exists",
+        )
     await db.refresh(user)
 
     # Bind the session cookie to the user's initial session_version.
@@ -589,7 +597,7 @@ async def verify_2fa_challenge(
             wait_sec = int(retry_after) + 1
             # The JSON detail carries the wait seconds so the client can show
             # an exact countdown instead of a vague "try again later".
-            prefix = t(locale, "errors.auth.rate_limit_2fa")
+            prefix = t(locale, "errors.auth.rate_limit_2fa_verify")
             raise LocalizedHTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                 error_code="errors.auth.rate_limit_try_again",
@@ -704,7 +712,13 @@ async def verify_2fa_challenge(
             error_code="errors.auth.invalid_2fa_code",
         )
 
-    response.delete_cookie(key="deadhook_2fa_pending")
+    response.delete_cookie(
+        key="deadhook_2fa_pending",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+    )
 
     record_audit_event(
         event_type=AuditEventType.TWO_FACTOR_VERIFIED,
@@ -1611,6 +1625,7 @@ async def delete_account(
         "past_due",
         "unpaid",
         "incomplete",
+        "paused",
     ):
         try:
             stripe_canceled = await cancel_stripe_subscription(
@@ -1886,6 +1901,7 @@ async def oauth_redirect(
     request: Request,
     redirect: Optional[str] = "/dashboard",
     lang: Optional[str] = None,
+    plan: Optional[str] = None,
 ) -> RedirectResponse:
     """Redirect the user to the selected OAuth provider consent page.
 
@@ -1935,7 +1951,13 @@ async def oauth_redirect(
 
     nonce = secrets.token_hex(16)
     safe_redirect = sanitize_redirect_path(redirect)
-    state = create_oauth_state(p, redirect_to=safe_redirect, nonce=nonce)
+    safe_plan = "pro" if (plan or "").strip().lower() == "pro" else None
+    state = create_oauth_state(
+        p,
+        redirect_to=safe_redirect,
+        nonce=nonce,
+        plan=safe_plan,
+    )
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
     auth_url = get_oauth_authorization_url(p, state, redirect_uri)
     res = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
@@ -1981,6 +2003,11 @@ async def oauth_link_redirect(
         LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
     """
     if _email_verification_required_for_user(user):
+        if "text/html" in request.headers.get("accept", ""):
+            return RedirectResponse(
+                url="/endpoints-ui?error=verify_email_required#sec-security",
+                status_code=status.HTTP_302_FOUND,
+            )
         raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             error_code="errors.api.verify_email_required",
@@ -2184,7 +2211,13 @@ async def _handle_oauth_link_callback(
             url=f"/endpoints-ui?{query}#sec-security",
             status_code=status.HTTP_302_FOUND,
         )
-        res.delete_cookie(key="deadhook_oauth_nonce")
+        res.delete_cookie(
+            key="deadhook_oauth_nonce",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+            path="/",
+        )
         return res
 
     if (
@@ -2386,6 +2419,8 @@ async def oauth_callback(
                 await _reclaim_unverified_account(
                     db, existing_user, clear_password=True
                 )
+                existing_user.terms_accepted_at = utcnow()
+                existing_user.terms_version = LEGAL_EFFECTIVE_DATE.isoformat()
                 reclaimed_unverified_user_id = existing_user.id
                 user = existing_user
             elif existing_user.hashed_password and existing_user.email_verified:
@@ -2430,16 +2465,41 @@ async def oauth_callback(
     if not user or not user.is_active:
         return _login_error_redirect("errors.auth.account_inactive")
 
+    if state_data.get("plan") == "pro" and (user.plan or "free") != "pro":
+        sep = "&" if "?" in redirect_target else "?"
+        if "plan=pro" not in redirect_target:
+            redirect_target = f"{redirect_target}{sep}plan=pro"
+
     if user.is_totp_enabled:
         pending_token = create_2fa_pending_token(
             user.id,
             session_version=user.session_version or 1,
         )
-        redir_res = RedirectResponse(
-            url="/auth/2fa",
-            status_code=status.HTTP_302_FOUND,
+        twofa_url = (
+            f"/auth/2fa?next={quote(redirect_target, safe='')}"
+            if redirect_target and redirect_target != "/dashboard"
+            else "/auth/2fa"
         )
-        redir_res.delete_cookie(key="deadhook_oauth_nonce")
+        twofa_candidate = twofa_url.replace("\\", "")
+        if twofa_candidate.startswith("//"):
+            twofa_candidate = "/auth/2fa"
+        if not urlparse(twofa_candidate).netloc and not urlparse(twofa_candidate).scheme:
+            redir_res = RedirectResponse(
+                url=twofa_candidate,
+                status_code=status.HTTP_302_FOUND,
+            )
+        else:
+            redir_res = RedirectResponse(
+                url="/auth/2fa",
+                status_code=status.HTTP_302_FOUND,
+            )
+        redir_res.delete_cookie(
+            key="deadhook_oauth_nonce",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+            path="/",
+        )
         redir_res.set_cookie(
             key="deadhook_2fa_pending",
             value=pending_token,
@@ -2459,6 +2519,12 @@ async def oauth_callback(
         url=redirect_target,
         status_code=status.HTTP_302_FOUND,
     )
-    redir_res.delete_cookie(key="deadhook_oauth_nonce")
+    redir_res.delete_cookie(
+        key="deadhook_oauth_nonce",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+        path="/",
+    )
     set_session_cookie(redir_res, token, remember_me=False)
     return redir_res
