@@ -181,6 +181,7 @@
             } else {
                 renderLineTable(exactRawText, false);
             }
+            window.DeadHookHud?.syncTabGlider?.(rawBtn?.closest('.dh-tab-strip'));
         }
 
         if (rawBtn) rawBtn.addEventListener('click', () => setMode('raw'));
@@ -192,7 +193,7 @@
                 const textToCopy = currentMode === 'pretty' && prettyText !== null
                     ? prettyText
                     : (currentMode === 'diff' && transformedRawText !== null ? transformedRawText : exactRawText);
-                copyToClipboard(textToCopy);
+                copyToClipboard(textToCopy, copyBtn);
             });
         }
 

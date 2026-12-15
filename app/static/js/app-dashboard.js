@@ -53,7 +53,7 @@ function triggerRowReplayFeedback(eventId) {
 // manual replays for the same event.
 const _replayInFlight = new Set();
 
-async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = false) {
+async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = false, triggerBtn = null) {
     if (_replayInFlight.has(eventId)) return false;
     // Require confirmation for delivered events or mobile touch taps to prevent accidental replay.
     // A delivered event needs the force flag on the replay URL.
@@ -78,6 +78,10 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
         if (!confirmed) return false;
     }
     _replayInFlight.add(eventId);
+    if (triggerBtn) {
+        triggerBtn.dataset.loading = 'true';
+        triggerBtn.disabled = true;
+    }
     try {
         const url = alreadyDelivered ? `/api/events/${eventId}/replay?force=true` : `/api/events/${eventId}/replay`;
         const res = await fetch(url, { method: 'POST' });
@@ -106,6 +110,10 @@ async function replayEvent(eventId, alreadyDelivered = false, skipConfirm = fals
         return false;
     } finally {
         _replayInFlight.delete(eventId);
+        if (triggerBtn) {
+            delete triggerBtn.dataset.loading;
+            triggerBtn.disabled = false;
+        }
     }
 }
 
@@ -147,7 +155,7 @@ document.addEventListener('click', (event) => {
     } else if (action === 'replay-event') {
         const eventId = actionEl.getAttribute('data-event-id');
         if (eventId) {
-            replayEvent(eventId, actionEl.getAttribute('data-already-delivered') === 'true');
+            replayEvent(eventId, actionEl.getAttribute('data-already-delivered') === 'true', false, actionEl);
         }
     } else if (action === 'open-event-drawer') {
         const eventId = actionEl.getAttribute('data-event-id');

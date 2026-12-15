@@ -32,7 +32,7 @@
 
 {% block content %}
 <div class="w-full max-w-md lg:max-w-5xl mx-auto my-auto">
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:items-center">
         <!-- Sign Up Card -->
         <section id="auth-frame" class="lg:col-span-6 dh-card p-6 sm:p-8 flex flex-col justify-center space-y-6">
             <div class="space-y-2">
@@ -129,10 +129,10 @@
                 </div>
 
                 <div>
-                    <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                        <label class="dh-label mb-0" for="password">{{ t('auth.register.password_label') }}</label>
+                    <div class="flex items-center justify-between gap-2 mb-1.5">
+                        <label class="dh-label mb-0 min-w-0" for="password">{{ t('auth.register.password_label') }}</label>
                         <button type="button" data-password-toggle="password" aria-pressed="false" aria-label="{{ t('auth.common.show_password_aria') }}"
-                                class="dh-touch font-mono text-xs text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
+                                class="dh-touch shrink-0 font-mono text-xs text-slate-400 hover:text-cyan-300 transition inline-flex items-center px-2">
                             {{ t('auth.common.show_password') }}
                         </button>
                     </div>
@@ -185,7 +185,7 @@
         </section>
 
         <!-- Desktop Onboarding Telemetry Preview -->
-        <aside class="hidden lg:flex lg:col-span-6 dh-card flex-col justify-between overflow-hidden">
+        <aside class="hidden lg:flex lg:col-span-6 dh-card flex-col overflow-hidden">
             <div class="dh-hud-frame-head dh-hud-frame-head--nowrap gap-2">
                 <div class="flex items-center gap-2 min-w-0">
                     <span class="dh-live-dot" data-state="live" aria-hidden="true"></span>
@@ -194,7 +194,7 @@
                 <span class="dh-badge dh-badge--cyan shrink-0">{{ t('auth.register.aside_status_badge') }}</span>
             </div>
 
-            <div class="p-6 space-y-5 flex-1 flex flex-col justify-center">
+            <div class="p-6 space-y-5">
                 <div class="space-y-1">
                     <div class="font-mono text-xs text-cyan-300">{{ t('auth.register.aside_kicker') }}</div>
                     <h2 class="text-xl font-bold text-white">{{ t('auth.register.aside_heading') }}</h2>

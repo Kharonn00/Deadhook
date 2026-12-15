@@ -155,7 +155,7 @@
 {% macro public_header(show_pricing_anchor=False) %}
 <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
         style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-    <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
+    <div class="relative max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
         <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2 sm:gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
             <span class="dh-brand-mark" aria-hidden="true">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -178,9 +178,9 @@
             {% endif %}
             <div class="hidden sm:block">{{ language_switcher(panel_align='right') }}</div>
             {# CSP-safe mobile/tablet menu: native <details> dropdown covering < lg (375px–1023px). #}
-            <details class="relative lg:hidden" data-mobile-nav-menu>
+            <details class="lg:hidden sm:relative" data-mobile-nav-menu>
                 <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none whitespace-nowrap" aria-haspopup="true">{{ t('nav.menu') }}</summary>
-                <div class="absolute right-0 top-full mt-2 w-56 rounded-md border border-white/10 bg-[#0D1017] p-2 shadow-xl font-mono text-xs z-[45]">
+                <div class="dh-dropdown-panel absolute right-0 top-full mt-2 w-56 rounded-md border border-white/10 bg-[#0D1017] p-2 shadow-xl font-mono text-xs z-[45]">
                     <a href="{{ locale_url('/tools') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.tools') }}</a>
                     <a href="{{ locale_url('/integrations') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.integrations') }}</a>
                     <a href="{{ locale_url('/guide') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('footer.guide') }}</a>

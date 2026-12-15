@@ -126,9 +126,30 @@ async function copyToClipboard(text, btnElement = null) {
         await navigator.clipboard.writeText(text);
         showToast(_coreT('client_public.core.copied', null, 'Copied to clipboard'));
         if (btnElement) {
-            const orig = btnElement.textContent;
+            if (btnElement._copyTimer) {
+                clearTimeout(btnElement._copyTimer);
+                btnElement._copyTimer = null;
+            }
+            if (!Object.prototype.hasOwnProperty.call(btnElement.dataset, 'copyOrigText')) {
+                btnElement.dataset.copyOrigText = btnElement.textContent;
+            }
+            const rect = btnElement.getBoundingClientRect();
+            if (rect.width > 0 && !btnElement.classList.contains('dh-sim-copyable')) {
+                btnElement.style.minInlineSize = `${Math.ceil(rect.width)}px`;
+            }
             btnElement.textContent = _coreT('client_public.core.btn_copied', null, '[COPIED]');
-            setTimeout(() => { btnElement.textContent = orig; }, 1600);
+            btnElement.classList.remove('dh-copy-success');
+            void btnElement.offsetWidth;
+            btnElement.classList.add('dh-copy-success');
+            btnElement._copyTimer = setTimeout(() => {
+                if (Object.prototype.hasOwnProperty.call(btnElement.dataset, 'copyOrigText')) {
+                    btnElement.textContent = btnElement.dataset.copyOrigText;
+                    delete btnElement.dataset.copyOrigText;
+                }
+                btnElement.style.minInlineSize = '';
+                btnElement.classList.remove('dh-copy-success');
+                btnElement._copyTimer = null;
+            }, 1200);
         }
     } catch (_) {
         showToast(_coreT('client_public.core.copy_failed', null, 'Failed to copy'), 'error');
@@ -251,8 +272,117 @@ async function switchLocalePreference(nextLocale) {
     }
 }
 
+function initCardSpotlights() {
+    if (
+        !window.matchMedia('(hover: hover) and (pointer: fine)').matches ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+        return;
+    }
+    let activeCard = null;
+    let activeRect = null;
+    let rafId = 0;
+    let pendingX = 0;
+    let pendingY = 0;
+
+    document.addEventListener('pointerenter', (e) => {
+        const target = e.target instanceof Element ? e.target.closest('.dh-card--interactive, .dh-spotlight-card') : null;
+        if (!target || target === activeCard) return;
+        activeCard = target;
+        activeRect = target.getBoundingClientRect();
+        target.dataset.spotlight = 'active';
+    }, { capture: true, passive: true });
+
+    document.addEventListener('pointermove', (e) => {
+        if (!activeCard) return;
+        if (!activeRect) activeRect = activeCard.getBoundingClientRect();
+        pendingX = e.clientX - activeRect.left;
+        pendingY = e.clientY - activeRect.top;
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            if (!activeCard) return;
+            activeCard.style.setProperty('--dh-px', `${pendingX.toFixed(1)}px`);
+            activeCard.style.setProperty('--dh-py', `${pendingY.toFixed(1)}px`);
+        });
+    }, { passive: true });
+
+    window.addEventListener('scroll', () => { activeRect = null; }, { passive: true });
+
+    document.addEventListener('pointerleave', (e) => {
+        if (!activeCard || !(e.target instanceof Element)) return;
+        if (e.target === activeCard || !activeCard.contains(e.relatedTarget)) {
+            delete activeCard.dataset.spotlight;
+            activeCard = null;
+            activeRect = null;
+        }
+    }, { capture: true, passive: true });
+}
+
+function syncTabGlider(strip) {
+    if (!strip || !(strip instanceof Element)) return;
+    let glider = strip.querySelector(':scope > .dh-tab-glider');
+    if (!glider) {
+        glider = document.createElement('span');
+        glider.className = 'dh-tab-glider';
+        glider.setAttribute('aria-hidden', 'true');
+        strip.appendChild(glider);
+    }
+    const tabs = Array.from(strip.querySelectorAll('[role="tab"], [aria-pressed]')).filter(
+        (el) => el instanceof HTMLElement && el.offsetParent !== null
+    );
+    if (tabs.length < 2) {
+        strip.dataset.gliderReady = 'false';
+        return;
+    }
+    const baseTop = tabs[0].offsetTop;
+    const singleRow = tabs.every((t) => Math.abs(t.offsetTop - baseTop) <= 4);
+    if (!singleRow) {
+        strip.dataset.gliderReady = 'false';
+        return;
+    }
+    const active = tabs.find(
+        (t) => t.getAttribute('aria-selected') === 'true' || t.getAttribute('aria-pressed') === 'true'
+    );
+    if (!active) {
+        strip.dataset.gliderReady = 'false';
+        return;
+    }
+    strip.style.setProperty('--dh-glider-x', `${active.offsetLeft}px`);
+    strip.style.setProperty('--dh-glider-w', `${active.offsetWidth}`);
+    strip.dataset.gliderReady = 'true';
+}
+
+function initTabGliders() {
+    const strips = () => Array.from(document.querySelectorAll('.dh-tab-strip'));
+    strips().forEach(syncTabGlider);
+
+    document.addEventListener('click', (e) => {
+        const strip = e.target instanceof Element ? e.target.closest('.dh-tab-strip') : null;
+        if (strip) requestAnimationFrame(() => syncTabGlider(strip));
+    });
+
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+            const strip = e.target instanceof Element ? e.target.closest('.dh-tab-strip') : null;
+            if (strip) requestAnimationFrame(() => syncTabGlider(strip));
+        }
+    });
+
+    let resizeRaf = 0;
+    window.addEventListener('resize', () => {
+        if (resizeRaf) return;
+        resizeRaf = requestAnimationFrame(() => {
+            resizeRaf = 0;
+            strips().forEach(syncTabGlider);
+        });
+    }, { passive: true });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     bindPasswordToggles();
+    initCardSpotlights();
+    initTabGliders();
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -301,4 +431,5 @@ window.DeadHookHud = {
     copyToClipboard,
     showToast,
     bindPasswordToggles,
+    syncTabGlider,
 };

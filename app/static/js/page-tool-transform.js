@@ -259,6 +259,7 @@
         inputEl.value = JSON.stringify(p.payload, null, 2);
         rulesEl.value = JSON.stringify(p.rules, null, 2);
         applyRules();
+        window.DeadHookHud?.syncTabGlider?.(document.querySelector('[data-tf-preset]')?.closest('.dh-tab-strip'));
     }
 
     document.querySelectorAll('[data-tf-preset]').forEach((btn) => {

@@ -57,43 +57,45 @@
         <header class="dh-hud-frame-head">
             <h2 class="dh-hud-frame-title">{{ t('integrations.hub.matrix_heading') }}</h2>
         </header>
-        <div class="dh-hud-frame-body p-4 overflow-x-auto">
-            <table class="dh-table w-full text-left font-mono text-xs">
-                <thead>
-                    <tr class="border-b border-white/10 text-slate-400">
-                        <th scope="col" class="p-3">{{ t('integrations.hub.col_provider') }}</th>
-                        <th scope="col" class="p-3">{{ t('integrations.hub.col_header') }}</th>
-                        <th scope="col" class="p-3">{{ t('integrations.hub.col_algo') }}</th>
-                        <th scope="col" class="p-3">{{ t('integrations.hub.col_event') }}</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-white/[0.06] text-slate-200">
-                    <tr>
-                        <td class="p-3 font-semibold text-white">Stripe</td>
-                        <td class="p-3 text-cyan-300">Stripe-Signature</td>
-                        <td class="p-3">{{ t('integrations.stripe.algo', t='t', raw_body='raw_body') }}</td>
-                        <td class="p-3">{{ t('integrations.stripe.event_source') }}</td>
-                    </tr>
-                    <tr>
-                        <td class="p-3 font-semibold text-white">Shopify</td>
-                        <td class="p-3 text-cyan-300">X-Shopify-Hmac-Sha256</td>
-                        <td class="p-3">{{ t('integrations.shopify.algo') }}</td>
-                        <td class="p-3">{{ t('integrations.shopify.event_source') }}</td>
-                    </tr>
-                    <tr>
-                        <td class="p-3 font-semibold text-white">GitHub</td>
-                        <td class="p-3 text-cyan-300">X-Hub-Signature-256</td>
-                        <td class="p-3">{{ t('integrations.github.algo') }}</td>
-                        <td class="p-3">{{ t('integrations.github.event_source') }}</td>
-                    </tr>
-                    <tr>
-                        <td class="p-3 font-semibold text-white">Twilio</td>
-                        <td class="p-3 text-cyan-300">X-Twilio-Signature</td>
-                        <td class="p-3">{{ t('integrations.twilio.algo') }}</td>
-                        <td class="p-3">{{ t('integrations.twilio.event_source') }}</td>
-                    </tr>
-                </tbody>
-            </table>
+        <div class="dh-hud-frame-body p-4">
+            <div class="dh-table-wrapper">
+                <table class="dh-table dh-table--responsive w-full text-left font-mono text-xs">
+                    <thead>
+                        <tr class="border-b border-white/10 text-slate-400">
+                            <th scope="col" class="p-3">{{ t('integrations.hub.col_provider') }}</th>
+                            <th scope="col" class="p-3">{{ t('integrations.hub.col_header') }}</th>
+                            <th scope="col" class="p-3">{{ t('integrations.hub.col_algo') }}</th>
+                            <th scope="col" class="p-3">{{ t('integrations.hub.col_event') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-white/[0.06] text-slate-200">
+                        <tr>
+                            <th scope="row" class="p-3 font-semibold text-white">Stripe</th>
+                            <td class="p-3 text-cyan-300" data-label="{{ t('integrations.hub.col_header') }}">Stripe-Signature</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_algo') }}">{{ t('integrations.stripe.algo', t='t', raw_body='raw_body') }}</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_event') }}">{{ t('integrations.stripe.event_source') }}</td>
+                        </tr>
+                        <tr>
+                            <th scope="row" class="p-3 font-semibold text-white">Shopify</th>
+                            <td class="p-3 text-cyan-300" data-label="{{ t('integrations.hub.col_header') }}">X-Shopify-Hmac-Sha256</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_algo') }}">{{ t('integrations.shopify.algo') }}</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_event') }}">{{ t('integrations.shopify.event_source') }}</td>
+                        </tr>
+                        <tr>
+                            <th scope="row" class="p-3 font-semibold text-white">GitHub</th>
+                            <td class="p-3 text-cyan-300" data-label="{{ t('integrations.hub.col_header') }}">X-Hub-Signature-256</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_algo') }}">{{ t('integrations.github.algo') }}</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_event') }}">{{ t('integrations.github.event_source') }}</td>
+                        </tr>
+                        <tr>
+                            <th scope="row" class="p-3 font-semibold text-white">Twilio</th>
+                            <td class="p-3 text-cyan-300" data-label="{{ t('integrations.hub.col_header') }}">X-Twilio-Signature</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_algo') }}">{{ t('integrations.twilio.algo') }}</td>
+                            <td class="p-3" data-label="{{ t('integrations.hub.col_event') }}">{{ t('integrations.twilio.event_source') }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </section>
 </div>

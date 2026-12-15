@@ -76,16 +76,13 @@
                     {% endif %}
                 </div>
 
-                <div class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <div class="font-mono text-xs text-slate-400 flex flex-wrap items-center gap-x-4 gap-y-1">
                     <span>{{ t('event_detail.overview.label_endpoint') }} <strong class="text-slate-200">{{ event.endpoint.name if event.endpoint else event.endpoint_id }}</strong></span>
                     {% if event.destination_name %}
-                    <span class="text-slate-600" aria-hidden="true">//</span>
                     <span>{{ t('event_detail.overview.label_destination') }} <strong class="text-cyan-300">{{ event.destination_name }}</strong></span>
                     {% endif %}
-                    <span class="text-slate-600" aria-hidden="true">//</span>
                     <span class="break-all">{{ t('event_detail.overview.label_target') }} <span class="text-cyan-300">{{ event.destination.target_url if event.destination else (event.endpoint.target_url if event.endpoint else t('event_detail.overview.na')) }}</span></span>
                     {% if event.parent_event_id %}
-                    <span class="text-slate-600" aria-hidden="true">//</span>
                     <span>{{ t('event_detail.overview.label_parent') }} <a href="/events/{{ event.parent_event_id }}" class="text-purple-300 hover:underline">{{ event.parent_event_id }}</a></span>
                     {% endif %}
                 </div>
@@ -165,7 +162,7 @@
                 <span id="payload-byte-badge" class="dh-badge dh-badge--muted tabular-nums">{{ tn('event_detail.payload.chars_count', payload_char_len, count=format_number(payload_char_len)) }}</span>
             </div>
             <div class="flex items-center gap-2 flex-wrap">
-                <div class="inline-flex flex-wrap items-center gap-1" role="group" aria-label="{{ t('event_detail.payload.mode_group_aria') }}">
+                <div class="dh-tab-strip inline-flex flex-wrap items-center gap-1" role="group" aria-label="{{ t('event_detail.payload.mode_group_aria') }}">
                     <button id="payload-raw-btn" type="button" aria-pressed="true" class="dh-mode-tab">{{ t('event_detail.payload.tab_raw') }}</button>
                     <button id="payload-pretty-btn" type="button" aria-pressed="false" class="dh-mode-tab">{{ t('event_detail.payload.tab_pretty') }}</button>
                     {% if transformed_payload_text %}

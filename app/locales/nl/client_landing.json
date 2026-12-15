@@ -39,5 +39,10 @@
   "client_landing.stages.s4_title": "Isoleert mislukte events in de DLQ voor herverzending met één klik",
   "client_landing.stages.s4_desc": "Uitgeputte herkansingen en 4xx-fouten verhuizen naar de Dead-Letter Queue (DLQ), de wachtrij voor mislukte events. Inspecteer de respons, los de bug op en verzend losse events of batches opnieuw.",
   "client_landing.stages.s4_badge": "DLQ GEREED",
-  "client_landing.sim.cta_after_replay": "Buffer je echte webhooks gratis →"
+  "client_landing.sim.cta_after_replay": "Buffer je echte webhooks gratis →",
+  "client_landing.sim.inspect_tag": "INSPECTIE",
+  "client_landing.sim.inspect_step1": "Ruwe bytes gebufferd vóór JSON-parsing -> 202 Accepted",
+  "client_landing.sim.inspect_step2": "Payload en geheimen versleuteld in rust met AES-256-GCM (DHG1)",
+  "client_landing.sim.inspect_step3": "TLS 1.2+ uitgaand met DNS-IP-pinning blokkeert privé-SSRF",
+  "client_landing.sim.inspect_step4": "Exponentiële backoff + volledige jitter; mislukkingen gaan naar DLQ"
 }

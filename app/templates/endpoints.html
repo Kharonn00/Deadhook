@@ -24,7 +24,7 @@
             <h1 class="text-2xl font-bold tracking-tight text-white">{{ t('endpoints.page.heading') }}</h1>
             <p class="text-slate-400 text-sm mt-1">{{ t('endpoints.page.subtitle') }}</p>
         </div>
-        <span class="dh-badge dh-badge--muted dh-badge--wrap tabular-nums">
+        <span class="dh-badge dh-badge--muted dh-badge--wrap tabular-nums sm:shrink-0">
             {# The badge limit applies to ACTIVE endpoints on the Free plan; count active rows. #}
             {{ t('endpoints.page.quota_badge', count=format_number(endpoints | selectattr("is_active") | list | length), limit=t('endpoints.page.unlimited') if user.plan == 'pro' else '3', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}
         </span>
@@ -117,36 +117,30 @@
                                 {% endif %}
                             </div>
 
-                            {% if ep.filter_events_include or ep.filter_events_exclude %}
-                            <div class="flex flex-wrap items-center gap-2 text-xs">
+                            {% if ep.filter_events_include or ep.filter_events_exclude or ep.custom_headers or ep.parsed_transformation_rules %}
+                            <div class="flex flex-wrap items-center gap-1.5 text-xs">
                                 {% if ep.filter_events_include %}
                                 <span class="dh-badge dh-badge--cyan dh-badge--wrap">{{ t('endpoints.list.badge_allow', patterns=ep.filter_events_include) }}</span>
                                 {% endif %}
                                 {% if ep.filter_events_exclude %}
                                 <span class="dh-badge dh-badge--crimson dh-badge--wrap">{{ t('endpoints.list.badge_drop', patterns=ep.filter_events_exclude) }}</span>
                                 {% endif %}
-                            </div>
-                            {% endif %}
-
-                            {% if ep.custom_headers %}
-                            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                                {% if ep.custom_headers %}
                                 <span class="dh-badge dh-badge--amber dh-badge--wrap">{{ t('endpoints.list.badge_auth_headers', headers=ep.custom_headers.keys() | join(', ')) }}</span>
-                            </div>
-                            {% endif %}
-
-                            {% if ep.parsed_transformation_rules %}
-                            <div class="flex flex-wrap items-center gap-1.5 text-xs">
+                                {% endif %}
+                                {% if ep.parsed_transformation_rules %}
                                 <span class="dh-badge dh-badge--violet">{{ tn('endpoints.list.badge_transforms', ep.parsed_transformation_rules | length, count=format_number(ep.parsed_transformation_rules | length)) }}</span>
+                                {% endif %}
                             </div>
                             {% endif %}
                         </div>
 
-                        <div class="flex items-center gap-2 flex-wrap">
+                        <div class="relative flex items-center gap-2 flex-wrap lg:shrink-0 lg:flex-nowrap">
                             <button type="button"
                                 data-action="open-add-dest"
                                 data-ep-id="{{ ep.id }}"
                                 data-ep-name="{{ ep.name }}"
-                                class="dh-btn-primary dh-btn-micro dh-touch">
+                                class="{{ 'dh-btn-primary' if ep.is_active else 'dh-btn-ghost' }} dh-btn-micro dh-touch">
                                 {{ t('endpoints.list.btn_add_target') }}
                             </button>
                             <button type="button"
@@ -157,9 +151,9 @@
                                 class="dh-btn-{{ 'amber' if ep.is_active else 'primary' }} dh-btn-micro dh-touch">
                                 {{ t('endpoints.list.btn_pause') if ep.is_active else t('endpoints.list.btn_resume') }}
                             </button>
-                            <details class="relative" data-card-actions-menu>
+                            <details class="lg:relative" data-card-actions-menu>
                                 <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none" aria-haspopup="true">{{ t('endpoints.list.btn_actions_menu') }}</summary>
-                                <div class="absolute right-0 top-full mt-1.5 w-52 rounded-md border border-white/15 bg-[#0D1017] p-1.5 shadow-xl font-mono text-xs z-30 space-y-1">
+                                <div class="dh-dropdown-panel absolute left-0 lg:left-auto lg:right-0 top-full mt-1.5 w-52 rounded-md border border-white/15 bg-[#0D1017] p-1.5 shadow-xl font-mono text-xs z-30 space-y-1">
                                     <button type="button"
                                         data-action="open-edit-ep"
                                         data-ep-id="{{ ep.id }}"

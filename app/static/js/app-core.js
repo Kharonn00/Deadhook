@@ -255,6 +255,10 @@ async function copyToClipboard(text, triggerBtn) {
             if (triggerBtn._copyTimer) {
                 window.clearTimeout(triggerBtn._copyTimer);
             }
+            const rect = triggerBtn.getBoundingClientRect();
+            if (rect.width > 0) {
+                triggerBtn.style.minInlineSize = `${Math.ceil(rect.width)}px`;
+            }
             triggerBtn.textContent = _coreT('client_public.core.btn_copied', null, '[COPIED]');
             triggerBtn.classList.remove('dh-copy-success');
             // Force a reflow so repeated clicks replay the pop keyframe cleanly.
@@ -262,6 +266,7 @@ async function copyToClipboard(text, triggerBtn) {
             triggerBtn.classList.add('dh-copy-success');
             triggerBtn._copyTimer = window.setTimeout(() => {
                 triggerBtn.textContent = triggerBtn.dataset.copyOrigText || _coreT('client_app.drawer.btn_copy', null, '[COPY]');
+                triggerBtn.style.minInlineSize = '';
                 triggerBtn.classList.remove('dh-copy-success');
                 delete triggerBtn.dataset.copyOrigText;
                 triggerBtn._copyTimer = null;
@@ -1060,7 +1065,116 @@ function escapeHtml(str) {
                 }
             });
         });
+        initCardSpotlights();
+        initTabGliders();
     });
+
+    function initCardSpotlights() {
+        if (
+            !window.matchMedia('(hover: hover) and (pointer: fine)').matches ||
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ) {
+            return;
+        }
+        let activeCard = null;
+        let activeRect = null;
+        let rafId = 0;
+        let pendingX = 0;
+        let pendingY = 0;
+
+        document.addEventListener('pointerenter', (e) => {
+            const target = e.target instanceof Element ? e.target.closest('.dh-card--interactive, .dh-spotlight-card') : null;
+            if (!target || target === activeCard) return;
+            activeCard = target;
+            activeRect = target.getBoundingClientRect();
+            target.dataset.spotlight = 'active';
+        }, { capture: true, passive: true });
+
+        document.addEventListener('pointermove', (e) => {
+            if (!activeCard) return;
+            if (!activeRect) activeRect = activeCard.getBoundingClientRect();
+            pendingX = e.clientX - activeRect.left;
+            pendingY = e.clientY - activeRect.top;
+            if (rafId) return;
+            rafId = requestAnimationFrame(() => {
+                rafId = 0;
+                if (!activeCard) return;
+                activeCard.style.setProperty('--dh-px', `${pendingX.toFixed(1)}px`);
+                activeCard.style.setProperty('--dh-py', `${pendingY.toFixed(1)}px`);
+            });
+        }, { passive: true });
+
+        window.addEventListener('scroll', () => { activeRect = null; }, { passive: true });
+
+        document.addEventListener('pointerleave', (e) => {
+            if (!activeCard || !(e.target instanceof Element)) return;
+            if (e.target === activeCard || !activeCard.contains(e.relatedTarget)) {
+                delete activeCard.dataset.spotlight;
+                activeCard = null;
+                activeRect = null;
+            }
+        }, { capture: true, passive: true });
+    }
+
+    function syncTabGlider(strip) {
+        if (!strip || !(strip instanceof Element)) return;
+        let glider = strip.querySelector(':scope > .dh-tab-glider');
+        if (!glider) {
+            glider = document.createElement('span');
+            glider.className = 'dh-tab-glider';
+            glider.setAttribute('aria-hidden', 'true');
+            strip.appendChild(glider);
+        }
+        const tabs = Array.from(strip.querySelectorAll('[role="tab"], [aria-pressed]')).filter(
+            (el) => el instanceof HTMLElement && el.offsetParent !== null
+        );
+        if (tabs.length < 2) {
+            strip.dataset.gliderReady = 'false';
+            return;
+        }
+        const baseTop = tabs[0].offsetTop;
+        const singleRow = tabs.every((t) => Math.abs(t.offsetTop - baseTop) <= 4);
+        if (!singleRow) {
+            strip.dataset.gliderReady = 'false';
+            return;
+        }
+        const active = tabs.find(
+            (t) => t.getAttribute('aria-selected') === 'true' || t.getAttribute('aria-pressed') === 'true'
+        );
+        if (!active) {
+            strip.dataset.gliderReady = 'false';
+            return;
+        }
+        strip.style.setProperty('--dh-glider-x', `${active.offsetLeft}px`);
+        strip.style.setProperty('--dh-glider-w', `${active.offsetWidth}`);
+        strip.dataset.gliderReady = 'true';
+    }
+
+    function initTabGliders() {
+        const strips = () => Array.from(document.querySelectorAll('.dh-tab-strip'));
+        strips().forEach(syncTabGlider);
+
+        document.addEventListener('click', (e) => {
+            const strip = e.target instanceof Element ? e.target.closest('.dh-tab-strip') : null;
+            if (strip) requestAnimationFrame(() => syncTabGlider(strip));
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+                const strip = e.target instanceof Element ? e.target.closest('.dh-tab-strip') : null;
+                if (strip) requestAnimationFrame(() => syncTabGlider(strip));
+            }
+        });
+
+        let resizeRaf = 0;
+        window.addEventListener('resize', () => {
+            if (resizeRaf) return;
+            resizeRaf = requestAnimationFrame(() => {
+                resizeRaf = 0;
+                strips().forEach(syncTabGlider);
+            });
+        }, { passive: true });
+    }
 
     // The single global object exposes the shared helpers to page scripts.
     window.DeadHookHud = {
@@ -1079,5 +1193,6 @@ function escapeHtml(str) {
         openCommandPalette,
         enableLightDismissFallback,
         highlightJson,
+        syncTabGlider,
     };
 })();

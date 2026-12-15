@@ -537,7 +537,7 @@
                     </p>
 
                     <!-- Provider filter tabs preserving guide-tab-btn and provider-pill hooks. -->
-                    <div class="flex flex-wrap gap-2" role="group" aria-label="{{ t('guide.sec_3.filter_aria') }}">
+                    <div class="dh-tab-strip flex flex-wrap gap-2" role="group" aria-label="{{ t('guide.sec_3.filter_aria') }}">
                         <button type="button" data-provider-tab="all" aria-pressed="true" class="guide-tab-btn provider-pill dh-btn-primary dh-btn-micro dh-touch">{{ t('guide.sec_3.tab_all') }}</button>
                         <button type="button" data-provider-tab="stripe" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">Stripe</button>
                         <button type="button" data-provider-tab="github" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
@@ -545,7 +545,7 @@
                         <button type="button" data-provider-tab="twilio" aria-pressed="false" class="guide-tab-btn provider-pill dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                    <div id="guide-providers-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                         <!-- Stripe -->
                         <div class="provider-detail dh-card p-4 space-y-2.5 min-w-0" data-provider="stripe">
                             <div class="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
@@ -655,8 +655,8 @@
                         {{ t('guide.sec_5.intro') }}
                     </p>
 
-                    <div class="overflow-x-auto border border-white/10 dh-code-well">
-                        <table class="w-full text-left text-xs">
+                    <div class="dh-table-wrapper">
+                        <table class="dh-table dh-table--responsive w-full text-left text-xs">
                             <thead class="border-b border-white/10 text-slate-400 font-mono uppercase">
                                 <tr>
                                     <th scope="col" class="p-3">{{ t('guide.sec_5.col_action') }}</th>
@@ -666,29 +666,29 @@
                             </thead>
                             <tbody class="divide-y divide-white/10">
                                 <tr>
-                                    <td class="p-3 font-mono text-cyan-300">rename</td>
-                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.rename_desc_1') }} <code class="font-mono">from_path</code> {{ t('guide.sec_5.rename_desc_2') }} <code class="font-mono">to_path</code>.</td>
-                                    <td class="p-3 font-mono text-slate-400">from_path, to_path</td>
+                                    <th scope="row" class="p-3 font-mono text-cyan-300">rename</th>
+                                    <td class="p-3 text-slate-300" data-label="{{ t('guide.sec_5.col_what') }}">{{ t('guide.sec_5.rename_desc_1') }} <code class="font-mono">from_path</code> {{ t('guide.sec_5.rename_desc_2') }} <code class="font-mono">to_path</code>.</td>
+                                    <td class="p-3 font-mono text-slate-400" data-label="{{ t('guide.sec_5.col_fields') }}">from_path, to_path</td>
                                 </tr>
                                 <tr>
-                                    <td class="p-3 font-mono text-rose-400">remove</td>
-                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.remove_desc_1') }} <code class="font-mono">path</code> {{ t('guide.sec_5.remove_desc_2') }}</td>
-                                    <td class="p-3 font-mono text-slate-400">path</td>
+                                    <th scope="row" class="p-3 font-mono text-rose-400">remove</th>
+                                    <td class="p-3 text-slate-300" data-label="{{ t('guide.sec_5.col_what') }}">{{ t('guide.sec_5.remove_desc_1') }} <code class="font-mono">path</code> {{ t('guide.sec_5.remove_desc_2') }}</td>
+                                    <td class="p-3 font-mono text-slate-400" data-label="{{ t('guide.sec_5.col_fields') }}">path</td>
                                 </tr>
                                 <tr>
-                                    <td class="p-3 font-mono text-amber-400">mask</td>
-                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.mask_desc') }}</td>
-                                    <td class="p-3 font-mono text-slate-400">path</td>
+                                    <th scope="row" class="p-3 font-mono text-amber-400">mask</th>
+                                    <td class="p-3 text-slate-300" data-label="{{ t('guide.sec_5.col_what') }}">{{ t('guide.sec_5.mask_desc') }}</td>
+                                    <td class="p-3 font-mono text-slate-400" data-label="{{ t('guide.sec_5.col_fields') }}">path</td>
                                 </tr>
                                 <tr>
-                                    <td class="p-3 font-mono text-emerald-400">set</td>
-                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.set_desc_1') }} <code class="font-mono">path</code>.</td>
-                                    <td class="p-3 font-mono text-slate-400">path, value</td>
+                                    <th scope="row" class="p-3 font-mono text-emerald-400">set</th>
+                                    <td class="p-3 text-slate-300" data-label="{{ t('guide.sec_5.col_what') }}">{{ t('guide.sec_5.set_desc_1') }} <code class="font-mono">path</code>.</td>
+                                    <td class="p-3 font-mono text-slate-400" data-label="{{ t('guide.sec_5.col_fields') }}">path, value</td>
                                 </tr>
                                 <tr>
-                                    <td class="p-3 font-mono text-violet-300">extract_root</td>
-                                    <td class="p-3 text-slate-300">{{ t('guide.sec_5.extract_desc_1') }} <code class="font-mono">path</code> {{ t('guide.sec_5.extract_desc_2') }}</td>
-                                    <td class="p-3 font-mono text-slate-400">path</td>
+                                    <th scope="row" class="p-3 font-mono text-violet-300">extract_root</th>
+                                    <td class="p-3 text-slate-300" data-label="{{ t('guide.sec_5.col_what') }}">{{ t('guide.sec_5.extract_desc_1') }} <code class="font-mono">path</code> {{ t('guide.sec_5.extract_desc_2') }}</td>
+                                    <td class="p-3 font-mono text-slate-400" data-label="{{ t('guide.sec_5.col_fields') }}">path</td>
                                 </tr>
                             </tbody>
                         </table>
@@ -698,7 +698,7 @@
                     <div class="dh-card p-5 space-y-4">
                         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2.5">
                             <span class="font-mono text-xs uppercase tracking-[0.1em] text-white">{{ t('guide.sec_5.sandbox_title') }}</span>
-                            <div class="flex flex-wrap gap-1.5" role="group" aria-label="{{ t('guide.sec_5.sandbox_presets_aria') }}">
+                            <div class="dh-tab-strip flex flex-wrap gap-1.5" role="group" aria-label="{{ t('guide.sec_5.sandbox_presets_aria') }}">
                                 <button type="button" data-preset="rename" id="pr-rename" aria-pressed="true" class="trans-preset dh-btn-primary dh-btn-micro dh-touch">rename</button>
                                 <button type="button" data-preset="mask" id="pr-mask" aria-pressed="false" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">mask</button>
                                 <button type="button" data-preset="remove" id="pr-remove" aria-pressed="false" class="trans-preset dh-btn-ghost dh-btn-micro dh-touch">remove</button>
@@ -709,7 +709,7 @@
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
                             <div class="min-w-0">
                                 <span class="dh-label">{{ t('guide.sec_5.before_label') }}</span>
-                                <pre id="payload-before" class="dh-code-well p-3 border border-white/10 text-slate-200 overflow-x-auto">{
+                                <pre id="payload-before" class="dh-code-well p-3 border border-white/10 text-slate-200 overflow-x-auto min-h-[6.75rem]">{
   "customer_id": "cus_123",
   "amount_in_cents": 5000,
   "card_number": "4242424242424242"
@@ -717,7 +717,7 @@
                             </div>
                             <div class="min-w-0">
                                 <span class="dh-label">{{ t('guide.sec_5.after_label') }}</span>
-                                <pre id="payload-after" class="dh-code-well p-3 border border-white/10 text-cyan-300 overflow-x-auto">{
+                                <pre id="payload-after" class="dh-code-well p-3 border border-white/10 text-cyan-300 overflow-x-auto min-h-[6.75rem]">{
   "user_id": "cus_123",
   "amount_in_cents": 5000,
   "card_number": "4242424242424242"
