@@ -13,7 +13,7 @@ import logging
 import secrets
 import time
 from typing import Optional, Dict, Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlparse
 
 from app.config import settings
 from app.services.auth import _derive_auth_key
@@ -47,7 +47,7 @@ def sanitize_redirect_path(target: Optional[str]) -> str:
         return "/dashboard"
     if ":" in cleaned.split("/", 2)[1]:
         return "/dashboard"
-    parsed = urlsplit(cleaned)
+    parsed = urlparse(cleaned)
     if parsed.scheme or parsed.netloc:
         return "/dashboard"
     return cleaned

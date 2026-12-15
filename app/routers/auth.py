@@ -9,7 +9,7 @@ import logging
 import secrets
 from contextlib import nullcontext
 from typing import List, Optional
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -2480,10 +2480,19 @@ async def oauth_callback(
             if redirect_target and redirect_target != "/dashboard"
             else "/auth/2fa"
         )
-        redir_res = RedirectResponse(
-            url=twofa_url,
-            status_code=status.HTTP_302_FOUND,
-        )
+        twofa_candidate = twofa_url.replace("\\", "")
+        if twofa_candidate.startswith("//"):
+            twofa_candidate = "/auth/2fa"
+        if not urlparse(twofa_candidate).netloc and not urlparse(twofa_candidate).scheme:
+            redir_res = RedirectResponse(
+                url=twofa_candidate,
+                status_code=status.HTTP_302_FOUND,
+            )
+        else:
+            redir_res = RedirectResponse(
+                url="/auth/2fa",
+                status_code=status.HTTP_302_FOUND,
+            )
         redir_res.delete_cookie(
             key="deadhook_oauth_nonce",
             httponly=True,

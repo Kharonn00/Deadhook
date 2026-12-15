@@ -15,7 +15,6 @@ from app.models import User
 from app.routers.auth import auth_limiter
 from app.services.auth import create_2fa_pending_token, create_session_token, hash_password
 from app.services.billing import _processed_stripe_events, process_billing_event
-from app.services.oauth import create_oauth_state, verify_oauth_state
 from tests.conftest import TestSessionLocal
 
 
@@ -309,12 +308,47 @@ async def test_2fa_rate_limit_copy_not_doubled(client, auth_user):
 
 
 @pytest.mark.asyncio
-async def test_oauth_state_plan_pro_and_unverified_link_redirect(auth_client, auth_user, monkeypatch):
-    """P1-3 & P1-5: OAuth state carries plan=pro, and unverified /link redirects cleanly instead of raw JSON 403."""
-    state = create_oauth_state("github", redirect_to="/dashboard", nonce="n1", plan="pro")
-    parsed = verify_oauth_state(state, "github")
-    assert parsed is not None
-    assert parsed["plan"] == "pro"
+async def test_oauth_state_plan_pro_and_unverified_link_redirect(client, auth_client, auth_user, monkeypatch):
+    """P1-3 & P1-5: OAuth redirect/callback preserves plan=pro & 2FA ?next=, and unverified /link redirects cleanly."""
+    from urllib.parse import parse_qs, urlparse
+
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "gh_test_id")
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "gh_test_secret")
+
+    init_res = await client.get(
+        "/auth/oauth/github?plan=pro&redirect=/endpoints-ui",
+        follow_redirects=False,
+    )
+    assert init_res.status_code == 302
+    auth_loc = urlparse(init_res.headers["location"])
+    state_val = parse_qs(auth_loc.query)["state"][0]
+    nonce_cookie = init_res.cookies.get("deadhook_oauth_nonce")
+    assert nonce_cookie
+
+    monkeypatch.setattr(
+        "app.routers.auth.exchange_github_code",
+        AsyncMock(
+            return_value={
+                "provider_user_id": "gh_round3_totp",
+                "email": auth_user.email,
+                "name": "Round 3 User",
+            }
+        ),
+    )
+    async with TestSessionLocal() as db:
+        user = await db.get(User, auth_user.id)
+        user.email_verified = True
+        user.hashed_password = None
+        user.is_totp_enabled = True
+        await db.commit()
+
+    client.cookies.set("deadhook_oauth_nonce", nonce_cookie)
+    cb_res = await client.get(
+        f"/auth/oauth/github/callback?code=ok&state={state_val}",
+        follow_redirects=False,
+    )
+    assert cb_res.status_code == 302
+    assert cb_res.headers["location"] == "/auth/2fa?next=%2Fendpoints-ui%3Fplan%3Dpro"
 
     monkeypatch.setattr(settings, "REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS", True)
     async with TestSessionLocal() as db:
