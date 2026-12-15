@@ -5,7 +5,7 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-486%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-578%20passed-brightgreen.svg)]()
 [![Live Service](https://img.shields.io/badge/service-live%20on%20railway-brightgreen)](https://deadhook.dev/)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-purple.svg)](LICENSE)
 
@@ -16,6 +16,9 @@
 DeadHook is deployed and operational on Railway:
 - **Live Application & Dashboard**: [https://deadhook.dev/](https://deadhook.dev/)
 - **Interactive Developer Guide**: [https://deadhook.dev/guide](https://deadhook.dev/guide)
+- **Developer Tools**: [https://deadhook.dev/tools](https://deadhook.dev/tools) (HMAC verifier, backoff calculator, payload transform playground)
+- **Provider Integrations**: [https://deadhook.dev/integrations](https://deadhook.dev/integrations) (`stripe`, `shopify`, `github`, `twilio`)
+- **Legal Disclosures**: [https://deadhook.dev/terms](https://deadhook.dev/terms) and [https://deadhook.dev/privacy](https://deadhook.dev/privacy)
 - **API Documentation**: `/docs` (served only when the deployment runs with `DEBUG=True`; hardened production builds disable it)
 - **Liveness Probe**: [https://deadhook.dev/healthz](https://deadhook.dev/healthz)
 - **Readiness Probe**: [https://deadhook.dev/readyz](https://deadhook.dev/readyz) (verifies database connectivity with a 3-second timeout)
@@ -84,8 +87,8 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Mutual TLS (mTLS)**: Authenticates downstream servers using client certificates and private keys encrypted at rest with AES-256-GCM.
 - **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
 - **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
-- **Multi-Factor, Email & OAuth**: RFC 6238 TOTP authentication with backup codes, Resend HTTPS email transport (`EMAIL_PROVIDER=resend`) for email verification, password reset, and login OTP, GitHub/Google OAuth sign-in and account linking/unlinking, and instant session version invalidation.
-- **Browser & Header Hardening**: Enforces `script-src 'self'` CSP on HTML responses (all executable scripts are external versioned assets — zero inline JavaScript), `Cache-Control: no-store` on authenticated routes, and `Host` header validation on HTTP and WebSocket scopes.
+- **Multi-Factor, Email & OAuth**: RFC 6238 TOTP authentication with backup codes, Resend HTTPS email transport (`EMAIL_PROVIDER=resend`) for email verification, password reset, and login OTP, GitHub/Google OAuth sign-in and account linking/unlinking, clickwrap `terms_accepted` audit persistence, and instant `session_version` / `POST /api/auth/sessions/revoke-all` invalidation.
+- **Browser & Header Hardening**: Enforces `script-src 'self'` CSP on HTML responses (all executable scripts are external versioned assets — zero inline JavaScript), `Cache-Control: no-store` on authenticated routes and JSON 404s, full security headers on HTML/JSON `404`/`500` error responses, and `Host` header validation on HTTP and WebSocket scopes.
 - **Login Throttling**: Per-IP and per-account token buckets on `/auth/login` resist both single-source and distributed password spraying.
 
 ### ⚡ Distributed State & Process Decoupling
@@ -93,10 +96,10 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 - **Redis State Plane**: Optional distributed Redis backend (`STATE_BACKEND=redis`) for distributed token buckets, circuit breaker states, and retry promotion.
 - **Ingress Burst Absorption**: In-memory 30-second TTL cache for endpoint lookups eliminates datastore load spikes during webhook floods.
 
-### 🌍 Multi-Language Interface
-- **4 Locales**: Full UI coverage in English, Spanish, French, and Dutch with CI-gated translation-key parity across catalogs.
-- **Path-Locked Public URLs**: Tier-1 public pages resolve locale from the URL path (`/fr/terms`, `/es/landing`), emit canonical/hreflang alternates, and stay CDN-cacheable without cache-poisoning `Vary` combinations.
-- **Locale Resolution**: Authenticated routes honor `?lang=`, the locale cookie, then `Accept-Language`; a CSRF-protected preferences endpoint persists the choice.
+### 🌍 Multi-Language Interface & Discovery
+- **4 Locales**: Full UI coverage in English, Spanish, French, and Dutch (`en`, `es`, `fr`, `nl`) across 16 namespaces with CI-gated translation-key parity (`python scripts/check_i18n_parity.py`).
+- **Path-Locked Public URLs**: Tier-1 public routes (`/`, `/guide`, `/tools/*`, `/integrations/*`, `/privacy`, `/terms`, `/register`) resolve locale from the URL path (e.g., `/fr/terms`, `/es/guide`), emit canonical/hreflang alternates across all 56 sitemap URLs, and stay cacheable with ETags.
+- **Discovery & Locale Resolution**: Serves `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/llms-full.txt`, `/.well-known/security.txt`, and `/site.webmanifest`. Authenticated routes honor `?lang=`, the locale cookie, then `Accept-Language`; a CSRF-protected preferences endpoint persists the choice.
 
 ### 📊 Observability & Compliance
 - **W3C Distributed Tracing**: Propagates `traceparent` headers across all dispatches and exports spans via non-blocking OTLP JSON.
@@ -192,9 +195,9 @@ deadhook worker --batch-size 50 --poll-interval 1.0 --metrics-port 9100
 
 ### 4. Production Deployment (Docker & Railway)
 
-DeadHook ships with a two-stage [Dockerfile](Dockerfile) (Node 22 Tailwind CSS build + Python 3.12 non-root runtime) and [railway.toml](railway.toml) (`healthcheckPath = "/readyz"`):
+DeadHook ships with a two-stage [Dockerfile](Dockerfile) (`node:22-slim` Tailwind CSS + `deadhook.min.css` build and `python:3.12-slim` non-root runtime pinned by `@sha256:` digest, installing hash-locked dependencies from `requirements.lock`) and [railway.toml](railway.toml) (`healthcheckPath = "/readyz"`):
 - Set `PROCESS_MODE=server` for a single-replica monolith with PostgreSQL, or run `PROCESS_MODE=worker` on a separate worker service (clear the healthcheck path in Railway settings for worker-only services).
-- Production startup (`ENVIRONMENT=production` or `DEBUG=False`) fails closed if `DATABASE_URL` is not PostgreSQL, `COOKIE_SECURE=false`, `ENCRYPT_PAYLOADS_AT_REST=false`, `ALLOWED_HOSTS=["*"]`, `METRICS_SECRET_TOKEN` is unset, or `WEB_CONCURRENCY > 1` uses local queue/state backends.
+- Production startup (`ENVIRONMENT=production` or `DEBUG=False`) fails closed if `DATABASE_URL` is not PostgreSQL, `COOKIE_SECURE=false`, `ENCRYPT_PAYLOADS_AT_REST=false`, `ALLOWED_HOSTS=["*"]`, `METRICS_SECRET_TOKEN` is unset, `WEB_CONCURRENCY > 1` uses local queue/state backends, or Stripe billing env vars (`STRIPE_SECRET_KEY`, `STRIPE_PRO_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`) are only partially configured (`STRIPE_AUTOMATIC_TAX` defaults `false` opt-in).
 - Create consistent PostgreSQL backups with `scripts/backup_prod_db.py`:
 
 ```bash
@@ -261,6 +264,7 @@ deadhook db current
 | | `POST` | `/auth/login` | Authenticate with email and password |
 | | `POST` | `/auth/2fa` | Complete pending TOTP or backup-code 2FA login |
 | | `POST` | `/auth/logout` | Invalidate session and disconnect active WebSockets |
+| | `POST` | `/api/auth/sessions/revoke-all` | Bump `session_version`, close active WebSockets, and rotate caller cookie |
 | | `DELETE` | `/api/auth/account` | Self-service account deletion (cancels Stripe subscription) |
 | | `GET` | `/auth/me` | Return current authenticated user profile |
 | | `POST` | `/auth/verify-email` | Verify account email with OTP code |
@@ -305,15 +309,17 @@ python simulation/traffic_generator.py --provider github --url http://localhost:
 
 ---
 
-## 🧪 Automated Testing Suite (490 Tests)
+## 🧪 Automated Testing & Asset Checks (582 Tests)
 
-DeadHook maintains comprehensive automated test coverage across 58 specialized test modules:
+DeadHook maintains comprehensive automated test coverage across 67 test modules, plus Tailwind CSS / minified stylesheet and 4-locale i18n parity checks:
 
 ```bash
+npm run build
+python scripts/check_i18n_parity.py
 pytest -v
 ```
 
-Current baseline: **486 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
+Current baseline: **578 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
 
 | Test Module | Coverage Scope |
 |---|---|
@@ -335,6 +341,12 @@ Current baseline: **486 passed, 4 skipped** (the 4 skips are environment-gated: 
 | `test_audit_logging.py` | Append-only immutable JSON audit trails |
 | `test_audit_remediation.py` | Security audit remediation checks (F-01 through F-20, U-01 through U-05) |
 | `test_audit_api_billing.py` to `test_audit_redis_state.py` | Independent audit remediation across API/billing, auth, config/data, egress/crypto, frontend, ingest/worker, and Redis state |
+| `test_security_audit_p0.py` to `test_security_audit_p3.py` | P0–P3 security & reliability audit regression coverage (SSRF, crypto, OAuth, leases, partition locks, IP parsing) |
+| `test_audit_round2.py` & `test_audit_round3.py` | External audit rounds 2–3 remediation (Stripe billing/tax lifecycle, OAuth/2FA `?next=` & `?plan=pro`, `500`/`404` handlers, modals/redesign, CSP, UI parity) |
+| `test_seo_aeo_growth.py` | Public `/guide`, `/tools/*`, `/integrations/*`, sitemap, `robots.txt`, `llms.txt`, JSON-LD, and SEO headers |
+| `test_session_security.py` | Session cookie flags (`__Host-`), idle/sliding expiry, `revoke-all`, and WS disconnect |
+| `test_legal_compliance.py` & `test_compliance_fixes.py` | `/privacy` & `/terms` disclosures, effective dates, jurisdiction localization, and `terms_accepted` clickwrap |
+| `test_tailwind_build.py` | Compiled `tailwind.css` & `deadhook.min.css` sync, hidden-state guards, and template `dh-*` class coverage |
 | `test_ingest_quota.py` | Daily per-user ingest quota enforcement, duplicate release, and cold-start seeding |
 | `test_railway_prep.py` | Railway container config, `RAILWAY_PUBLIC_DOMAIN`, and Resend email settings |
 | `test_step3_launch_blockers.py` | Email verification, password reset, billing fail-closed guards, and legal pages |
@@ -354,8 +366,6 @@ Current baseline: **486 passed, 4 skipped** (the 4 skips are environment-gated: 
 | `test_cli.py` | CLI commands (`server`, `api`, `worker`, `ping`, `listen`, `tail`, `db`) |
 | `test_guide.py` | Developer guide access and contextual anchor tooltips |
 | `test_i18n.py` | Locale catalogs, tier-1 path-locked routing, Accept-Language resolution, client bundles |
-| `test_compliance_fixes.py` | Legal-compliance and security alignment fixes (legal pages, effective dates) |
-| `test_tailwind_build.py` | Compiled Tailwind CSS covers every template utility class |
 | `test_status_normalization.py` | Legacy status value normalization |
 | `test_backup_prod_db.py` | Production backup script behavior |
 | `test_phase1_security.py` to `test_phase7_hygiene.py` | Security boundaries, ingest hardening, signing, lease ownership, commercial billing, client IP resolution, and code hygiene |
