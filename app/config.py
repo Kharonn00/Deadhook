@@ -439,6 +439,7 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
     STRIPE_PRO_PRICE_ID: str = ""
+    STRIPE_AUTOMATIC_TAX: bool = False
 
     # OAuth 2.0 credentials for GitHub and Google login.
     GITHUB_CLIENT_ID: Optional[str] = None
@@ -681,6 +682,17 @@ class Settings(BaseSettings):
                     f"Refusing to start with WEB_CONCURRENCY={self.WEB_CONCURRENCY} and "
                     "local memory/builtin backends. Set QUEUE_BACKEND='redis' and "
                     "STATE_BACKEND='redis' for multi-process deployments."
+                )
+            stripe_vars = (
+                (self.STRIPE_SECRET_KEY or "").strip(),
+                (self.STRIPE_PRO_PRICE_ID or "").strip(),
+                (self.STRIPE_WEBHOOK_SECRET or "").strip(),
+            )
+            if any(stripe_vars) and not all(stripe_vars):
+                raise ValueError(
+                    "Refusing to start with partial Stripe configuration: "
+                    "STRIPE_SECRET_KEY, STRIPE_PRO_PRICE_ID, and STRIPE_WEBHOOK_SECRET "
+                    "must all be set when Stripe billing is enabled."
                 )
         return self
 

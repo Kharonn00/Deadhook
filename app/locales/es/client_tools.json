@@ -12,5 +12,6 @@
   "client_tools.backoff.cb_trip": "Abre Circuit Breaker",
   "client_tools.transform.ok": "Transformado ({count} reglas aplicadas)",
   "client_tools.transform.err_json": "JSON inválido: {msg}",
-  "client_tools.transform.err_rules": "Las reglas deben ser un array JSON de objetos."
+  "client_tools.transform.err_rules": "Las reglas deben ser un array JSON de objetos.",
+  "client_tools.transform.err_unknown_action": "Acción no compatible \"{action}\". Permitidas: rename, remove, delete, mask, set, extract_root."
 }

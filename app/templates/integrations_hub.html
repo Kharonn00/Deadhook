@@ -46,14 +46,14 @@
                 <p class="text-sm text-slate-300 leading-relaxed">{{ t('integrations.' ~ slug ~ '.lead') }}</p>
             </div>
             <div class="flex flex-wrap items-center gap-3 pt-2">
-                <a href="{{ locale_url('/integrations/' ~ slug) }}" class="dh-btn-primary dh-touch text-xs">{{ t('integrations.hub.view_guide') }}</a>
-                <a href="{{ locale_url('/tools/hmac-verifier') }}?provider={{ slug }}" class="dh-btn-ghost dh-touch text-xs">{{ t('integrations.hub.test_hmac') }}</a>
+                <a href="{{ locale_url('/integrations/' ~ slug) }}" aria-label="{{ t('integrations.hub.view_guide') }} — {{ t('integrations.' ~ slug ~ '.name') }}" class="dh-btn-primary dh-touch text-xs">{{ t('integrations.hub.view_guide') }}</a>
+                <a href="{{ locale_url('/tools/hmac-verifier') }}?provider={{ slug }}" aria-label="{{ t('integrations.hub.test_hmac') }} — {{ t('integrations.' ~ slug ~ '.name') }}" class="dh-btn-ghost dh-touch text-xs">{{ t('integrations.hub.test_hmac') }}</a>
             </div>
         </article>
         {% endfor %}
     </div>
 
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
         <header class="dh-hud-frame-head">
             <h2 class="dh-hud-frame-title">{{ t('integrations.hub.matrix_heading') }}</h2>
         </header>
@@ -61,10 +61,10 @@
             <table class="dh-table w-full text-left font-mono text-xs">
                 <thead>
                     <tr class="border-b border-white/10 text-slate-400">
-                        <th class="p-3">{{ t('integrations.hub.col_provider') }}</th>
-                        <th class="p-3">{{ t('integrations.hub.col_header') }}</th>
-                        <th class="p-3">{{ t('integrations.hub.col_algo') }}</th>
-                        <th class="p-3">{{ t('integrations.hub.col_event') }}</th>
+                        <th scope="col" class="p-3">{{ t('integrations.hub.col_provider') }}</th>
+                        <th scope="col" class="p-3">{{ t('integrations.hub.col_header') }}</th>
+                        <th scope="col" class="p-3">{{ t('integrations.hub.col_algo') }}</th>
+                        <th scope="col" class="p-3">{{ t('integrations.hub.col_event') }}</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-white/[0.06] text-slate-200">

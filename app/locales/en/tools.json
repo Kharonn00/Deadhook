@@ -54,5 +54,13 @@
   "tools.transform.rules_label": "Transformation Rules (JSON Array)",
   "tools.transform.output_label": "Transformed Outbound Payload",
   "tools.transform.run_btn": "Apply Rules",
-  "tools.transform.cta_pro": "Run these rules live on DeadHook Pro →"
+  "tools.transform.cta_pro": "Run these rules live on DeadHook Pro →",
+  "tools.common.status_ready": "READY",
+  "tools.transform.preset_stripe": "Stripe Scrub",
+  "tools.transform.preset_shopify": "Shopify Extract",
+  "tools.transform.preset_github": "GitHub Slim",
+  "tools.transform.preset_pii": "PII Mask",
+  "tools.hub.badge_hmac": "HMAC-SHA256 / SHA1",
+  "tools.hub.badge_backoff": "BACKOFF + JITTER",
+  "tools.hub.badge_transform": "JSON TRANSFORMS"
 }

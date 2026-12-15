@@ -43,7 +43,7 @@
         <p class="text-sm text-slate-300 dh-prose">{{ t('tools.hmac.subtitle') }}</p>
     </header>
 
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan); --dh-reticle: var(--dh-cyan);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
         <header class="dh-hud-frame-head">
             <h2 class="dh-hud-frame-title">{{ t('tools.hmac.provider_label') }}</h2>
             <button type="button" id="hmac-sample-btn" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.load_sample') }}</button>
@@ -51,45 +51,45 @@
         <div class="dh-hud-frame-body p-5 space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div class="flex flex-wrap gap-2" role="group" aria-label="{{ t('tools.hmac.provider_label') }}">
-                    <button type="button" data-hmac-provider="stripe" class="dh-btn-primary dh-btn-micro dh-touch">Stripe</button>
-                    <button type="button" data-hmac-provider="shopify" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
-                    <button type="button" data-hmac-provider="github" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
-                    <button type="button" data-hmac-provider="twilio" class="dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
-                    <button type="button" data-hmac-provider="deadhook" class="dh-btn-ghost dh-btn-micro dh-touch">DeadHook</button>
+                    <button type="button" data-hmac-provider="stripe" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">Stripe</button>
+                    <button type="button" data-hmac-provider="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
+                    <button type="button" data-hmac-provider="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
+                    <button type="button" data-hmac-provider="twilio" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
+                    <button type="button" data-hmac-provider="deadhook" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">DeadHook</button>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                    <button type="button" data-hmac-mode="verify" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.hmac.mode_verify') }}</button>
-                    <button type="button" data-hmac-mode="generate" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.mode_generate') }}</button>
+                    <button type="button" data-hmac-mode="verify" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.hmac.mode_verify') }}</button>
+                    <button type="button" data-hmac-mode="generate" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.mode_generate') }}</button>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label for="hmac-secret" class="dh-label">{{ t('tools.hmac.secret_label') }}</label>
-                    <input id="hmac-secret" type="text" class="dh-input font-mono text-xs" value="whsec_test_secret_key_for_local_debug">
+                    <input id="hmac-secret" type="text" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs" value="whsec_test_secret_key_for_local_debug">
                 </div>
                 <div id="hmac-header-wrap">
                     <label for="hmac-header" class="dh-label">{{ t('tools.hmac.header_label') }} (<span id="hmac-header-name" class="text-cyan-300">Stripe-Signature</span>)</label>
-                    <input id="hmac-header" type="text" class="dh-input font-mono text-xs" placeholder="t=...,v1=...">
+                    <input id="hmac-header" type="text" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs" placeholder="t=...,v1=...">
                 </div>
             </div>
 
             <div id="hmac-url-wrap" hidden>
                 <label for="hmac-url" class="dh-label">{{ t('tools.hmac.url_label') }}</label>
-                <input id="hmac-url" type="url" class="dh-input font-mono text-xs" value="https://example.com/wh/twilio-sms">
+                <input id="hmac-url" type="url" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs" value="https://example.com/wh/twilio-sms">
             </div>
 
             <div>
                 <label for="hmac-payload" class="dh-label">{{ t('tools.hmac.payload_label') }}</label>
-                <textarea id="hmac-payload" rows="7" class="dh-input font-mono text-xs"></textarea>
+                <textarea id="hmac-payload" rows="7" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs"></textarea>
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
                 <button type="button" id="hmac-run-btn" class="dh-btn-primary dh-touch text-xs">{{ t('tools.hmac.run_btn') }}</button>
-                <span id="hmac-status-badge" class="dh-badge dh-badge--muted">READY</span>
+                <span id="hmac-status-badge" role="status" aria-live="polite" class="dh-badge dh-badge--muted dh-badge--wrap">{{ t('tools.common.status_ready') }}</span>
             </div>
 
-            <div class="dh-obsidian-card p-4 space-y-3">
+            <div class="dh-card p-4 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.hmac.expected_label') }}</span>
                     <button type="button" id="hmac-copy-expected" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
@@ -106,8 +106,8 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3 pt-2 font-mono text-xs">
         <div class="flex flex-wrap gap-3">
-            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.backoff.heading') }} →</a>
-            <a href="{{ locale_url('/tools/payload-transform') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.transform.heading') }} →</a>
+            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('tools.backoff.heading') }} →</a>
+            <a href="{{ locale_url('/tools/payload-transform') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('tools.transform.heading') }} →</a>
         </div>
         <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch text-xs">{{ t('nav.start_free') }}</a>
     </div>

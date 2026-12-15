@@ -112,6 +112,7 @@
   "errors.api.destination_not_on_endpoint": "Destination not found on this endpoint",
   "errors.api.event_not_found": "Webhook event not found",
   "errors.api.unknown_change_type": "Unknown change_type",
+  "errors.api.rate_limit_requests": "Too many requests.",
   "errors.api.replay_rate_limited": "Replay rate limit exceeded. Retry after {seconds}s.",
   "errors.api.replay_duplicate_blocked": "Duplicate events store no payload and cannot be replayed. Replay the original event instead.",
   "errors.api.replay_already_delivered": "Event has already been delivered successfully. To re-dispatch, provide ?force=true.",

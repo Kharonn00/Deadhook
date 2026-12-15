@@ -38,295 +38,11 @@
         <a href="#sec-security" class="dh-subnav-link">{{ t('endpoints.subnav.sec_security') }}</a>
     </nav>
 
-    <!-- Section 01: Create & Manage Endpoints -->
+    <!-- Section 01: Manage & Create Endpoints -->
     <section id="sec-endpoints" class="space-y-6 scroll-mt-32">
-        <!-- Create New Endpoint Form -->
-        <div class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-cyan);">
-            <div class="dh-hud-frame-head flex-wrap">
-                <h2 class="dh-hud-frame-title">{{ t('endpoints.create.frame_title') }}</h2>
-                <span class="dh-hud-frame-status">{{ t('endpoints.create.allocated_status', count=format_number(endpoints | selectattr("is_active") | list | length), limit='∞' if user.plan == 'pro' else '3') }}</span>
-            </div>
-            <div class="dh-hud-frame-body">
-                <form id="create-endpoint-form" class="space-y-4">
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div>
-                            <label for="ep-name" class="dh-label">
-                                {{ t('endpoints.create.name_label') }}
-                                {{ help_tip('input-ep-name', t('endpoints.help.ep_name')) }}
-                            </label>
-                            <input type="text" id="ep-name" required placeholder="{{ t('endpoints.create.name_placeholder') }}" class="dh-input">
-                        </div>
-                        <div>
-                            <label for="ep-slug" class="dh-label">
-                                {{ t('endpoints.create.slug_label') }}
-                                {{ help_tip('input-ep-slug', t('endpoints.help.ep_slug')) }}
-                            </label>
-                            <input type="text" id="ep-slug" required placeholder="{{ t('endpoints.create.slug_placeholder') }}" pattern="^[a-zA-Z0-9_-]+$" class="dh-input">
-                        </div>
-                        <div>
-                            <label for="ep-provider" class="dh-label">
-                                {{ t('endpoints.create.provider_label') }}
-                                {{ help_tip('input-ep-provider', t('endpoints.help.ep_provider')) }}
-                            </label>
-                            <select id="ep-provider" class="dh-input">
-                                <option value="generic">{{ t('endpoints.create.provider_generic') }}</option>
-                                <option value="stripe">{{ t('endpoints.create.provider_stripe') }}</option>
-                                <option value="shopify">{{ t('endpoints.create.provider_shopify') }}</option>
-                                <option value="github">{{ t('endpoints.create.provider_github') }}</option>
-                                <option value="twilio">{{ t('endpoints.create.provider_twilio') }}</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div>
-                            <label for="ep-target" class="dh-label">
-                                {{ t('endpoints.create.target_label') }}
-                                {{ help_tip('input-ep-target', t('endpoints.help.ep_target')) }}
-                            </label>
-                            <input type="url" id="ep-target" required placeholder="{{ t('endpoints.create.target_placeholder') }}" class="dh-input">
-                        </div>
-                        <div>
-                            <label for="ep-provider-secret" class="dh-label">
-                                {{ t('endpoints.create.provider_secret_label') }}
-                                {{ help_tip('input-ep-provider-secret', t('endpoints.help.ep_provider_secret')) }}
-                            </label>
-                            <input type="password" id="ep-provider-secret" autocomplete="new-password" placeholder="{{ t('endpoints.create.provider_secret_placeholder') }}" class="dh-input">
-                        </div>
-                    </div>
-
-                    <!-- Collapsible Section 1: Delivery & Rate-Limit Policy -->
-                    <details class="dh-collapse group">
-                        <summary class="dh-collapse-head">
-                            <span class="min-w-0">{{ t('endpoints.create.policy_summary') }} <span class="text-slate-400 font-normal">{{ t('endpoints.create.policy_defaults') }}</span></span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
-                        </summary>
-                        <div class="dh-collapse-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                            <div>
-                                <label for="ep-retries" class="dh-label">
-                                    {{ t('endpoints.create.retries_label') }}
-                                    {{ help_tip('input-ep-retries', t('endpoints.help.ep_retries')) }}
-                                </label>
-                                <input type="number" id="ep-retries" value="5" min="0" max="20" class="dh-input">
-                            </div>
-                            <div>
-                                <label for="ep-timeout" class="dh-label">
-                                    {{ t('endpoints.create.timeout_label') }}
-                                    {{ help_tip('input-ep-timeout', t('endpoints.help.ep_timeout')) }}
-                                </label>
-                                <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="dh-input">
-                            </div>
-                            <div>
-                                <label for="ep-rate-limit" class="dh-label">
-                                    {{ t('endpoints.create.rate_limit_label') }}
-                                    {{ help_tip('input-ep-rate-limit', t('endpoints.help.ep_rate_limit')) }}
-                                </label>
-                                <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="dh-input">
-                            </div>
-                            <div>
-                                <label for="ep-burst" class="dh-label">
-                                    {{ t('endpoints.create.burst_label') }}
-                                    {{ help_tip('input-ep-burst', t('endpoints.help.ep_burst')) }}
-                                </label>
-                                <input type="number" id="ep-burst" value="10" min="1" max="1000" class="dh-input">
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Collapsible Section 2: Event Filtering & Retention Policy -->
-                    <details class="dh-collapse group">
-                        <summary class="dh-collapse-head">
-                            <span class="min-w-0">{{ t('endpoints.create.filter_retention_summary') }} <span class="text-slate-400 font-normal">{% if user.plan == 'free' %}{{ t('endpoints.create.retention_summary_free', delivered_days=free_delivered_days, dlq_days=free_dlq_days) }}{% else %}{{ t('endpoints.create.retention_summary_pro', delivered_days=pro_delivered_days, dlq_days=pro_dlq_days) }}{% endif %}</span></span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
-                        </summary>
-                        <div class="dh-collapse-body space-y-4">
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label for="ep-filter-include" class="dh-label">
-                                        {{ t('endpoints.create.filter_include_label') }}
-                                        {{ help_tip('input-ep-filter-include', t('endpoints.help.ep_filter_include')) }}
-                                    </label>
-                                    <input type="text" id="ep-filter-include" placeholder="{{ t('endpoints.create.filter_include_placeholder') }}" class="dh-input">
-                                </div>
-                                <div>
-                                    <label for="ep-filter-exclude" class="dh-label">
-                                        {{ t('endpoints.create.filter_exclude_label') }}
-                                        {{ help_tip('input-ep-filter-exclude', t('endpoints.help.ep_filter_exclude')) }}
-                                    </label>
-                                    <input type="text" id="ep-filter-exclude" placeholder="{{ t('endpoints.create.filter_exclude_placeholder') }}" class="dh-input">
-                                </div>
-                            </div>
-
-                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
-                                <div>
-                                    <label for="ep-retention-delivered" class="dh-label">
-                                        {{ t('endpoints.create.retention_delivered_label') }}
-                                        {{ help_tip('input-ep-retention-delivered', t('endpoints.help.ep_retention_delivered')) }}
-                                    </label>
-                                    <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" class="dh-input">
-                                </div>
-                                <div>
-                                    <label for="ep-retention-dead-letter" class="dh-label">
-                                        {{ t('endpoints.create.retention_dlq_label') }}
-                                        {{ help_tip('input-ep-retention-dead-letter', t('endpoints.help.ep_retention_dlq')) }}
-                                    </label>
-                                    <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" class="dh-input">
-                                </div>
-                                <div class="sm:col-span-2">
-                                    <label for="ep-archive-storage" class="dh-check-row">
-                                        {# Default off: cold-storage JSONL is an operator-managed export, not a user-facing archive. #}
-                                        <input type="checkbox" id="ep-archive-storage" class="dh-checkbox">
-                                        <span>{{ t('endpoints.create.archive_storage_label') }}</span>
-                                        {{ help_tip('input-ep-archive-storage', t('endpoints.help.ep_archive_storage')) }}
-                                    </label>
-                                </div>
-                            </div>
-                            {% if user.plan == 'free' %}
-                            <p class="font-mono text-xs text-amber-300">
-                                {{ t('endpoints.create.free_retention_note', delivered_days=free_delivered_days, dlq_days=free_dlq_days, max_days=format_number(pro_delivered_days), max_dlq_days=format_number(pro_dlq_days)) }}
-                            </p>
-                            {% endif %}
-                        </div>
-                    </details>
-
-                    <!-- Collapsible Section 3: Outbound Headers, Transformations & Egress Proxy -->
-                    <details id="ep-advanced-security-details" class="dh-collapse group">
-                        <summary class="dh-collapse-head">
-                            <span class="min-w-0">{{ t('endpoints.create.outbound_summary') }}</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
-                        </summary>
-                        <div class="dh-collapse-body space-y-4">
-                            <div>
-                                <label for="ep-custom-headers" class="dh-label">
-                                    {{ t('endpoints.create.custom_headers_label') }}
-                                    {{ help_tip('input-ep-custom-headers', t('endpoints.help.ep_custom_headers')) }}
-                                </label>
-                                <textarea id="ep-custom-headers" rows="2" aria-describedby="ep-custom-headers-err" placeholder='{"Authorization": "Bearer your_secret_token"}' class="dh-input"></textarea>
-                                <p id="ep-custom-headers-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
-                            </div>
-
-                            <div>
-                                <label for="ep-transform-rules" class="dh-label">
-                                    {{ t('endpoints.create.transform_rules_label') }}
-                                    {{ help_tip('input-ep-transform-rules', t('endpoints.help.ep_transform_rules')) }}
-                                </label>
-                                <textarea id="ep-transform-rules" rows="2" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="dh-input"></textarea>
-                                <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
-                            </div>
-
-                            <div>
-                                <label for="ep-egress-proxy" class="dh-label">
-                                    {{ t('endpoints.create.egress_proxy_label') }}
-                                    {{ help_tip('input-ep-egress-proxy', t('endpoints.help.ep_egress_proxy')) }}
-                                </label>
-                                <input type="url" id="ep-egress-proxy" placeholder="{{ t('endpoints.create.egress_proxy_placeholder') }}" class="dh-input">
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Collapsible Section 4: Mutual TLS (mTLS) with Pre-Flight Validator -->
-                    <details class="dh-collapse group">
-                        <summary class="dh-collapse-head">
-                            <span class="min-w-0">{{ t('endpoints.create.mtls_summary') }}</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
-                        </summary>
-                        <div class="dh-collapse-body space-y-4">
-                            <label for="ep-mtls-enabled" class="dh-check-row">
-                                <input type="checkbox" id="ep-mtls-enabled" class="dh-checkbox">
-                                <span>{{ t('endpoints.create.mtls_enabled_label') }}</span>
-                                {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_enabled')) }}
-                            </label>
-
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label for="ep-mtls-cert" class="dh-label">
-                                        {{ t('endpoints.create.mtls_cert_label') }}
-                                        {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_cert')) }}
-                                    </label>
-                                    <textarea id="ep-mtls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
-                                </div>
-                                <div>
-                                    <label for="ep-mtls-key" class="dh-label">
-                                        {{ t('endpoints.create.mtls_key_label') }}
-                                        {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_key')) }}
-                                    </label>
-                                    <textarea id="ep-mtls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="dh-input"></textarea>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label for="ep-mtls-ca" class="dh-label">
-                                    {{ t('endpoints.create.mtls_ca_label') }}
-                                    {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_ca')) }}
-                                </label>
-                                <textarea id="ep-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
-                            </div>
-
-                            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-                                <button type="button" data-action="validate-mtls" data-cert-id="ep-mtls-cert" data-key-id="ep-mtls-key" data-ca-id="ep-mtls-ca" data-result-id="ep-mtls-validate-result" class="dh-btn-ghost dh-touch">
-                                    {{ t('endpoints.create.validate_mtls_btn') }}
-                                </button>
-                                <div id="ep-mtls-validate-result" role="status" aria-live="polite" class="font-mono text-xs"></div>
-                            </div>
-                        </div>
-                    </details>
-
-                    <!-- Collapsible Section 5: Inbound Deduplication & Idempotency -->
-                    <details class="dh-collapse group">
-                        <summary class="dh-collapse-head">
-                            <span class="min-w-0">{{ t('endpoints.create.dedup_summary') }}</span>
-                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
-                        </summary>
-                        <div class="dh-collapse-body space-y-4">
-                            <label for="ep-dedup-enabled" class="dh-check-row">
-                                <input type="checkbox" id="ep-dedup-enabled" class="dh-checkbox">
-                                <span>{{ t('endpoints.create.dedup_enabled_label') }}</span>
-                                {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_enabled')) }}
-                            </label>
-
-                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div>
-                                    <label for="ep-dedup-window" class="dh-label">
-                                        {{ t('endpoints.create.dedup_window_label') }}
-                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_window')) }}
-                                    </label>
-                                    <input type="number" id="ep-dedup-window" value="300" min="1" max="86400" class="dh-input">
-                                </div>
-                                <div>
-                                    <label for="ep-dedup-header" class="dh-label">
-                                        {{ t('endpoints.create.dedup_header_label') }}
-                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_header')) }}
-                                    </label>
-                                    <input type="text" id="ep-dedup-header" placeholder="{{ t('endpoints.create.dedup_header_placeholder') }}" class="dh-input">
-                                </div>
-                                <div class="sm:col-span-2 lg:col-span-1">
-                                    <label for="ep-dedup-json-path" class="dh-label">
-                                        {{ t('endpoints.create.dedup_json_path_label') }}
-                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_json_path')) }}
-                                    </label>
-                                    <input type="text" id="ep-dedup-json-path" placeholder="{{ t('endpoints.create.dedup_json_path_placeholder') }}" class="dh-input">
-                                </div>
-                            </div>
-
-                            <label for="ep-dedup-payload-hash" class="dh-check-row">
-                                <input type="checkbox" id="ep-dedup-payload-hash" class="dh-checkbox">
-                                <span>{{ t('endpoints.create.dedup_payload_hash_label') }}</span>
-                                {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_payload_hash')) }}
-                            </label>
-                        </div>
-                    </details>
-
-                    <div class="pt-2 flex justify-end">
-                        <button type="submit" class="dh-btn-primary dh-touch">
-                            {{ t('endpoints.create.submit_btn') }}
-                        </button>
-                    </div>
-                </form>
-            </div>
-        </div>
-
-        <!-- Existing Endpoints List -->
-        <div class="dh-hud-frame dh-crosshairs dh-card-static overflow-hidden">
+        {% if endpoints %}
+        <!-- Existing Endpoints List (shown first when endpoints exist) -->
+        <div class="dh-hud-frame dh-crosshairs dh-card-static">
             <div class="dh-hud-frame-head flex-wrap">
                 <h2 class="dh-hud-frame-title">{{ t('endpoints.list.frame_title') }}</h2>
                 <span class="dh-hud-frame-status tabular-nums">{{ t('endpoints.list.total_status', count=format_number(endpoints|length)) }}</span>
@@ -425,23 +141,7 @@
                             {% endif %}
                         </div>
 
-                        <div class="flex items-center gap-2 flex-wrap shrink-0">
-                            <button type="button"
-                                data-action="open-transform"
-                                data-ep-id="{{ ep.id }}"
-                                data-ep-name="{{ ep.name }}"
-                                data-ep-slug="{{ ep.slug }}"
-                                data-ep-rules='{{ ep.transformation_rules | tojson if ep.transformation_rules else "null" }}'
-                                class="dh-btn-ghost dh-btn-micro dh-touch">
-                                {{ t('endpoints.list.btn_transform') }}
-                            </button>
-                            <button type="button"
-                                data-action="open-schema"
-                                data-ep-id="{{ ep.id }}"
-                                data-ep-name="{{ ep.name }}"
-                                class="dh-btn-amber dh-btn-micro dh-touch">
-                                {{ t('endpoints.list.btn_schema') }}
-                            </button>
+                        <div class="flex items-center gap-2 flex-wrap">
                             <button type="button"
                                 data-action="open-add-dest"
                                 data-ep-id="{{ ep.id }}"
@@ -457,22 +157,49 @@
                                 class="dh-btn-{{ 'amber' if ep.is_active else 'primary' }} dh-btn-micro dh-touch">
                                 {{ t('endpoints.list.btn_pause') if ep.is_active else t('endpoints.list.btn_resume') }}
                             </button>
-                            <button type="button"
-                                data-action="rotate-signing-secret"
-                                data-ep-id="{{ ep.id }}"
-                                data-ep-name="{{ ep.name }}"
-                                class="dh-btn-amber dh-btn-micro dh-touch">
-                                {{ t('endpoints.list.btn_rotate_secret') }}
-                            </button>
-                            <button type="button"
-                                data-action="open-delete-ep"
-                                data-ep-id="{{ ep.id }}"
-                                data-ep-name="{{ ep.name }}"
-                                data-ep-slug="{{ ep.slug }}"
-                                data-ep-events="{{ endpoint_event_counts.get(ep.id, 0) if endpoint_event_counts is defined else 0 }}"
-                                class="dh-btn-crimson dh-btn-micro dh-touch">
-                                {{ t('endpoints.list.btn_delete') }}
-                            </button>
+                            <details class="relative" data-card-actions-menu>
+                                <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none" aria-haspopup="true">{{ t('endpoints.list.btn_actions_menu') }}</summary>
+                                <div class="absolute right-0 top-full mt-1.5 w-52 rounded-md border border-white/15 bg-[#0D1017] p-1.5 shadow-xl font-mono text-xs z-30 space-y-1">
+                                    <button type="button"
+                                        data-action="open-edit-ep"
+                                        data-ep-id="{{ ep.id }}"
+                                        class="w-full text-left px-3 py-2 rounded text-slate-200 hover:bg-white/[0.06] min-h-[40px]">
+                                        {{ t('endpoints.list.btn_edit') }}
+                                    </button>
+                                    <button type="button"
+                                        data-action="open-transform"
+                                        data-ep-id="{{ ep.id }}"
+                                        data-ep-name="{{ ep.name }}"
+                                        data-ep-slug="{{ ep.slug }}"
+                                        data-ep-rules='{{ ep.transformation_rules | tojson if ep.transformation_rules else "null" }}'
+                                        class="w-full text-left px-3 py-2 rounded text-slate-200 hover:bg-white/[0.06] min-h-[40px]">
+                                        {{ t('endpoints.list.btn_transform') }}
+                                    </button>
+                                    <button type="button"
+                                        data-action="open-schema"
+                                        data-ep-id="{{ ep.id }}"
+                                        data-ep-name="{{ ep.name }}"
+                                        class="w-full text-left px-3 py-2 rounded text-amber-200 hover:bg-white/[0.06] min-h-[40px]">
+                                        {{ t('endpoints.list.btn_schema') }}
+                                    </button>
+                                    <button type="button"
+                                        data-action="rotate-signing-secret"
+                                        data-ep-id="{{ ep.id }}"
+                                        data-ep-name="{{ ep.name }}"
+                                        class="w-full text-left px-3 py-2 rounded text-amber-200 hover:bg-white/[0.06] min-h-[40px]">
+                                        {{ t('endpoints.list.btn_rotate_secret') }}
+                                    </button>
+                                    <button type="button"
+                                        data-action="open-delete-ep"
+                                        data-ep-id="{{ ep.id }}"
+                                        data-ep-name="{{ ep.name }}"
+                                        data-ep-slug="{{ ep.slug }}"
+                                        data-ep-events="{{ endpoint_event_counts.get(ep.id, 0) if endpoint_event_counts is defined else 0 }}"
+                                        class="w-full text-left px-3 py-2 rounded text-rose-300 hover:bg-rose-500/10 min-h-[40px]">
+                                        {{ t('endpoints.list.btn_delete') }}
+                                    </button>
+                                </div>
+                            </details>
                         </div>
                     </div>
 
@@ -523,11 +250,6 @@
                         <div class="dh-code-well p-3 border border-white/10 space-y-1 min-w-0">
                             <div class="font-mono text-xs uppercase tracking-[0.1em] text-slate-400">{{ t('endpoints.list.secret_url_label') }}</div>
                             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
-                                {# Secret ingest URL masking:
-                                   The server sends only the masked URL, never the full one.
-                                   The data-masked attribute holds the masked text.
-                                   The data-revealed attribute tracks the state.
-                                   The page script fetches the full URL on the first reveal or copy. #}
                                 {% set masked_ingest = endpoint_masked_ingest_urls[ep.id] if endpoint_masked_ingest_urls is defined and ep.id in endpoint_masked_ingest_urls else (base_url ~ '/wh/••••••••') %}
                                 <code id="secret-url-{{ ep.id }}"
                                       data-masked="{{ masked_ingest }}"
@@ -549,41 +271,326 @@
                         </div>
                     </div>
 
-                    <!-- Local Developer CLI Tunnel Box -->
-                    <div class="dh-code-well p-3 border border-white/10 space-y-2 text-xs">
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                            <div class="flex items-center gap-2 overflow-hidden min-w-0 flex-1">
-                                <span class="font-mono text-cyan-300 font-semibold shrink-0">{{ t('endpoints.list.cli_tunnel_label') }}</span>
-                                <code id="cli-cmd-{{ ep.id }}" class="text-slate-300 font-mono truncate">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook -s {{ base_url }} -k &lt;YOUR_API_KEY&gt;</code>
+                    <!-- Local Developer CLI Tunnel Box (collapsed by default) -->
+                    <details class="dh-collapse group">
+                        <summary class="dh-collapse-head font-mono text-xs">
+                            <span class="text-cyan-300 font-semibold min-w-0">{{ t('endpoints.list.cli_tunnel_label') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="dh-collapse-body space-y-2 text-xs">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <code id="cli-cmd-{{ ep.id }}" class="text-slate-300 font-mono truncate flex-1 min-w-0">deadhook listen -e {{ ep.slug }} -f http://localhost:3000/webhook -s {{ base_url }} -k &lt;YOUR_API_KEY&gt;</code>
+                                <button type="button" data-action="copy-el-text" data-target-id="cli-cmd-{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0 self-end sm:self-center">
+                                    {{ t('endpoints.list.btn_copy_cmd') }}
+                                </button>
                             </div>
-                            <button type="button" data-action="copy-el-text" data-target-id="cli-cmd-{{ ep.id }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0 self-end sm:self-center">
-                                {{ t('endpoints.list.btn_copy_cmd') }}
-                            </button>
-                        </div>
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/5 text-slate-400">
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <label for="cli-target-{{ ep.id }}" class="font-mono text-xs text-slate-400">
-                                    {{ t('endpoints.list.cli_local_target') }}
-                                    {{ help_tip('section-4', t('endpoints.help.cli_target')) }}
-                                </label>
-                                <input id="cli-target-{{ ep.id }}" type="url" value="http://localhost:3000/webhook"
-                                    data-cli-target-input="true"
-                                    data-ep-id="{{ ep.id }}"
-                                    data-ep-slug="{{ ep.slug }}"
-                                    data-base-url="{{ base_url }}"
-                                    class="dh-input dh-input--compact sm:w-64">
+                            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-white/5 text-slate-400">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <label for="cli-target-{{ ep.id }}" class="font-mono text-xs text-slate-400">
+                                        {{ t('endpoints.list.cli_local_target') }}
+                                        {{ help_tip('section-4', t('endpoints.help.cli_target')) }}
+                                    </label>
+                                    <input id="cli-target-{{ ep.id }}" type="url" value="http://localhost:3000/webhook" spellcheck="false" autocomplete="off"
+                                        data-cli-target-input="true"
+                                        data-ep-id="{{ ep.id }}"
+                                        data-ep-slug="{{ ep.slug }}"
+                                        data-base-url="{{ base_url }}"
+                                        class="dh-input dh-input--compact sm:w-64">
+                                </div>
+                                <a href="#api-keys" class="inline-flex items-center dh-touch font-mono text-xs text-cyan-300 hover:underline">{{ t('endpoints.list.btn_generate_key_link') }}</a>
                             </div>
-                            <a href="#api-keys" class="font-mono text-xs text-cyan-300 hover:underline">{{ t('endpoints.list.btn_generate_key_link') }}</a>
                         </div>
-                    </div>
+                    </details>
                 </article>
-                {% else %}
-                <div class="p-10 text-center font-mono text-xs text-slate-400">
-                    {{ t('endpoints.list.empty') }}
-                </div>
                 {% endfor %}
             </div>
         </div>
+        {% endif %}
+
+        <!-- Create New Endpoint Form (collapsed when endpoints exist, open when empty) -->
+        <details id="create-endpoint-collapse" class="dh-hud-frame dh-crosshairs group" style="--dh-card-accent: var(--dh-cyan);"{% if not endpoints %} open{% endif %}>
+            <summary class="dh-hud-frame-head flex-wrap cursor-pointer list-none">
+                <h2 class="dh-hud-frame-title">{{ t('endpoints.create.frame_title') }}</h2>
+                <span class="font-mono text-xs text-slate-400 group-open:rotate-180 transition-transform" aria-hidden="true">▾</span>
+            </summary>
+            <div class="dh-hud-frame-body">
+                <form id="create-endpoint-form" class="space-y-4">
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div>
+                            <label for="ep-name" class="dh-label">
+                                {{ t('endpoints.create.name_label') }}
+                                {{ help_tip('input-ep-name', t('endpoints.help.ep_name')) }}
+                            </label>
+                            <input type="text" id="ep-name" required placeholder="{{ t('endpoints.create.name_placeholder') }}" class="dh-input">
+                        </div>
+                        <div>
+                            <label for="ep-slug" class="dh-label">
+                                {{ t('endpoints.create.slug_label') }}
+                                {{ help_tip('input-ep-slug', t('endpoints.help.ep_slug')) }}
+                            </label>
+                            <input type="text" id="ep-slug" required spellcheck="false" autocomplete="off" placeholder="{{ t('endpoints.create.slug_placeholder') }}" pattern="[a-zA-Z0-9_-]+" class="dh-input">
+                        </div>
+                        <div>
+                            <label for="ep-provider" class="dh-label">
+                                {{ t('endpoints.create.provider_label') }}
+                                {{ help_tip('input-ep-provider', t('endpoints.help.ep_provider')) }}
+                            </label>
+                            <select id="ep-provider" class="dh-select">
+                                <option value="generic">{{ t('endpoints.create.provider_generic') }}</option>
+                                <option value="stripe">{{ t('endpoints.create.provider_stripe') }}</option>
+                                <option value="shopify">{{ t('endpoints.create.provider_shopify') }}</option>
+                                <option value="github">{{ t('endpoints.create.provider_github') }}</option>
+                                <option value="twilio">{{ t('endpoints.create.provider_twilio') }}</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div>
+                            <label for="ep-target" class="dh-label">
+                                {{ t('endpoints.create.target_label') }}
+                                {{ help_tip('input-ep-target', t('endpoints.help.ep_target')) }}
+                            </label>
+                            <input type="url" id="ep-target" required spellcheck="false" autocomplete="off" placeholder="{{ t('endpoints.create.target_placeholder') }}" class="dh-input">
+                        </div>
+                        <div>
+                            <label for="ep-provider-secret" class="dh-label">
+                                {{ t('endpoints.create.provider_secret_label') }}
+                                {{ help_tip('input-ep-provider-secret', t('endpoints.help.ep_provider_secret')) }}
+                            </label>
+                            <input type="password" id="ep-provider-secret" autocomplete="new-password" placeholder="{{ t('endpoints.create.provider_secret_placeholder') }}" class="dh-input">
+                        </div>
+                    </div>
+
+                    <!-- Collapsible Section 1: Delivery & Rate-Limit Policy -->
+                    <details class="dh-collapse group">
+                        <summary class="dh-collapse-head">
+                            <span class="min-w-0">{{ t('endpoints.create.policy_summary') }} <span class="text-slate-400 font-normal">{{ t('endpoints.create.policy_defaults') }}</span></span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="dh-collapse-body grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                            <div>
+                                <label for="ep-retries" class="dh-label">
+                                    {{ t('endpoints.create.retries_label') }}
+                                    {{ help_tip('input-ep-retries', t('endpoints.help.ep_retries')) }}
+                                </label>
+                                <input type="number" id="ep-retries" value="5" min="0" max="20" class="dh-input">
+                            </div>
+                            <div>
+                                <label for="ep-timeout" class="dh-label">
+                                    {{ t('endpoints.create.timeout_label') }}
+                                    {{ help_tip('input-ep-timeout', t('endpoints.help.ep_timeout')) }}
+                                </label>
+                                <input type="number" id="ep-timeout" value="10" min="1" max="120" step="0.5" class="dh-input">
+                            </div>
+                            <div>
+                                <label for="ep-rate-limit" class="dh-label">
+                                    {{ t('endpoints.create.rate_limit_label') }}
+                                    {{ help_tip('input-ep-rate-limit', t('endpoints.help.ep_rate_limit')) }}
+                                </label>
+                                <input type="number" id="ep-rate-limit" value="60" min="1" max="10000" class="dh-input">
+                            </div>
+                            <div>
+                                <label for="ep-burst" class="dh-label">
+                                    {{ t('endpoints.create.burst_label') }}
+                                    {{ help_tip('input-ep-burst', t('endpoints.help.ep_burst')) }}
+                                </label>
+                                <input type="number" id="ep-burst" value="10" min="1" max="1000" class="dh-input">
+                            </div>
+                        </div>
+                    </details>
+
+                    <!-- Collapsible Section 2: Event Filtering & Retention Policy -->
+                    <details class="dh-collapse group">
+                        <summary class="dh-collapse-head">
+                            <span class="min-w-0">{{ t('endpoints.create.filter_retention_summary') }} <span class="text-slate-400 font-normal">{% if user.plan == 'free' %}{{ t('endpoints.create.retention_summary_free', delivered_days=free_delivered_days, dlq_days=free_dlq_days) }}{% else %}{{ t('endpoints.create.retention_summary_pro', delivered_days=pro_delivered_days, dlq_days=pro_dlq_days) }}{% endif %}</span></span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="dh-collapse-body space-y-4">
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label for="ep-filter-include" class="dh-label">
+                                        {{ t('endpoints.create.filter_include_label') }}
+                                        {{ help_tip('input-ep-filter-include', t('endpoints.help.ep_filter_include')) }}
+                                    </label>
+                                    <input type="text" id="ep-filter-include" placeholder="{{ t('endpoints.create.filter_include_placeholder') }}" class="dh-input">
+                                </div>
+                                <div>
+                                    <label for="ep-filter-exclude" class="dh-label">
+                                        {{ t('endpoints.create.filter_exclude_label') }}
+                                        {{ help_tip('input-ep-filter-exclude', t('endpoints.help.ep_filter_exclude')) }}
+                                    </label>
+                                    <input type="text" id="ep-filter-exclude" placeholder="{{ t('endpoints.create.filter_exclude_placeholder') }}" class="dh-input">
+                                </div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+                                <div>
+                                    <label for="ep-retention-delivered" class="dh-label">
+                                        {{ t('endpoints.create.retention_delivered_label') }}
+                                        {{ help_tip('input-ep-retention-delivered', t('endpoints.help.ep_retention_delivered')) }}
+                                    </label>
+                                    <input type="number" id="ep-retention-delivered" value="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" min="1" max="{{ free_delivered_days if user.plan == 'free' else pro_delivered_days }}" class="dh-input">
+                                </div>
+                                <div>
+                                    <label for="ep-retention-dead-letter" class="dh-label">
+                                        {{ t('endpoints.create.retention_dlq_label') }}
+                                        {{ help_tip('input-ep-retention-dead-letter', t('endpoints.help.ep_retention_dlq')) }}
+                                    </label>
+                                    <input type="number" id="ep-retention-dead-letter" value="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" min="1" max="{{ free_dlq_days if user.plan == 'free' else pro_dlq_days }}" class="dh-input">
+                                </div>
+                                <div class="sm:col-span-2">
+                                    <label for="ep-archive-storage" class="dh-check-row">
+                                        {# Default off: cold-storage JSONL is an operator-managed export, not a user-facing archive. #}
+                                        <input type="checkbox" id="ep-archive-storage" class="dh-checkbox"{% if user.plan == 'free' %} disabled{% endif %}>
+                                        <span>{{ t('endpoints.create.archive_storage_label') }}{% if user.plan == 'free' %} <span class="text-amber-300">(Pro)</span>{% endif %}</span>
+                                        {{ help_tip('input-ep-archive-storage', t('endpoints.help.ep_archive_storage')) }}
+                                    </label>
+                                </div>
+                            </div>
+                            {% if user.plan == 'free' %}
+                            <p class="font-mono text-xs text-amber-300">
+                                {{ t('endpoints.create.free_retention_note', delivered_days=free_delivered_days, dlq_days=free_dlq_days, max_days=format_number(pro_delivered_days), max_dlq_days=format_number(pro_dlq_days)) }}
+                            </p>
+                            {% endif %}
+                        </div>
+                    </details>
+
+                    <!-- Collapsible Section 3: Outbound Headers, Transformations & Egress Proxy -->
+                    <details id="ep-advanced-security-details" class="dh-collapse group">
+                        <summary class="dh-collapse-head">
+                            <span class="min-w-0">{{ t('endpoints.create.outbound_summary') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="dh-collapse-body space-y-4">
+                            <div>
+                                <label for="ep-custom-headers" class="dh-label">
+                                    {{ t('endpoints.create.custom_headers_label') }}
+                                    {{ help_tip('input-ep-custom-headers', t('endpoints.help.ep_custom_headers')) }}
+                                </label>
+                                <textarea id="ep-custom-headers" rows="2" spellcheck="false" autocomplete="off" aria-describedby="ep-custom-headers-err" placeholder='{"Authorization": "Bearer your_secret_token"}' class="dh-input"></textarea>
+                                <p id="ep-custom-headers-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
+                            </div>
+
+                            <div>
+                                <label for="ep-transform-rules" class="dh-label">
+                                    {{ t('endpoints.create.transform_rules_label') }}{% if user.plan == 'free' %} <span class="text-amber-300">(Pro)</span>{% endif %}
+                                    {{ help_tip('input-ep-transform-rules', t('endpoints.help.ep_transform_rules')) }}
+                                </label>
+                                <textarea id="ep-transform-rules" rows="2" spellcheck="false" autocomplete="off" aria-describedby="ep-transform-rules-err" placeholder='[{"action": "mask", "path": "card.number"}]' class="dh-input"{% if user.plan == 'free' %} disabled{% endif %}></textarea>
+                                <p id="ep-transform-rules-err" role="alert" class="mt-1 hidden font-mono text-xs text-rose-300"></p>
+                            </div>
+
+                            <div>
+                                <label for="ep-egress-proxy" class="dh-label">
+                                    {{ t('endpoints.create.egress_proxy_label') }}
+                                    {{ help_tip('input-ep-egress-proxy', t('endpoints.help.ep_egress_proxy')) }}
+                                </label>
+                                <input type="url" id="ep-egress-proxy" spellcheck="false" autocomplete="off" placeholder="{{ t('endpoints.create.egress_proxy_placeholder') }}" class="dh-input">
+                            </div>
+                        </div>
+                    </details>
+
+                    <!-- Collapsible Section 4: Mutual TLS (mTLS) with Pre-Flight Validator -->
+                    <details class="dh-collapse group">
+                        <summary class="dh-collapse-head">
+                            <span class="min-w-0">{{ t('endpoints.create.mtls_summary') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="dh-collapse-body space-y-4">
+                            <label for="ep-mtls-enabled" class="dh-check-row">
+                                <input type="checkbox" id="ep-mtls-enabled" class="dh-checkbox">
+                                <span>{{ t('endpoints.create.mtls_enabled_label') }}</span>
+                                {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_enabled')) }}
+                            </label>
+
+                            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div>
+                                    <label for="ep-mtls-cert" class="dh-label">
+                                        {{ t('endpoints.create.mtls_cert_label') }}
+                                        {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_cert')) }}
+                                    </label>
+                                    <textarea id="ep-mtls-cert" rows="3" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
+                                </div>
+                                <div>
+                                    <label for="ep-mtls-key" class="dh-label">
+                                        {{ t('endpoints.create.mtls_key_label') }}
+                                        {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_key')) }}
+                                    </label>
+                                    <textarea id="ep-mtls-key" rows="3" placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----" class="dh-input"></textarea>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label for="ep-mtls-ca" class="dh-label">
+                                    {{ t('endpoints.create.mtls_ca_label') }}
+                                    {{ help_tip('input-ep-mtls', t('endpoints.help.ep_mtls_ca')) }}
+                                </label>
+                                <textarea id="ep-mtls-ca" rows="2" placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----" class="dh-input"></textarea>
+                            </div>
+
+                            <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                                <button type="button" data-action="validate-mtls" data-cert-id="ep-mtls-cert" data-key-id="ep-mtls-key" data-ca-id="ep-mtls-ca" data-result-id="ep-mtls-validate-result" class="dh-btn-ghost dh-touch">
+                                    {{ t('endpoints.create.validate_mtls_btn') }}
+                                </button>
+                                <div id="ep-mtls-validate-result" role="status" aria-live="polite" class="font-mono text-xs"></div>
+                            </div>
+                        </div>
+                    </details>
+
+                    <!-- Collapsible Section 5: Inbound Deduplication & Idempotency -->
+                    <details class="dh-collapse group">
+                        <summary class="dh-collapse-head">
+                            <span class="min-w-0">{{ t('endpoints.create.dedup_summary') }}</span>
+                            <span class="text-slate-400 group-open:rotate-180 transition-transform shrink-0" aria-hidden="true">▾</span>
+                        </summary>
+                        <div class="dh-collapse-body space-y-4">
+                            <label for="ep-dedup-enabled" class="dh-check-row">
+                                <input type="checkbox" id="ep-dedup-enabled" class="dh-checkbox">
+                                <span>{{ t('endpoints.create.dedup_enabled_label') }}</span>
+                                {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_enabled')) }}
+                            </label>
+
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                <div>
+                                    <label for="ep-dedup-window" class="dh-label">
+                                        {{ t('endpoints.create.dedup_window_label') }}
+                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_window')) }}
+                                    </label>
+                                    <input type="number" id="ep-dedup-window" value="300" min="1" max="86400" class="dh-input">
+                                </div>
+                                <div>
+                                    <label for="ep-dedup-header" class="dh-label">
+                                        {{ t('endpoints.create.dedup_header_label') }}
+                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_header')) }}
+                                    </label>
+                                    <input type="text" id="ep-dedup-header" spellcheck="false" autocomplete="off" placeholder="{{ t('endpoints.create.dedup_header_placeholder') }}" class="dh-input">
+                                </div>
+                                <div>
+                                    <label for="ep-dedup-json-path" class="dh-label">
+                                        {{ t('endpoints.create.dedup_json_path_label') }}
+                                        {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_json_path')) }}
+                                    </label>
+                                    <input type="text" id="ep-dedup-json-path" spellcheck="false" autocomplete="off" placeholder="{{ t('endpoints.create.dedup_json_path_placeholder') }}" class="dh-input">
+                                </div>
+                            </div>
+
+                            <label for="ep-dedup-payload-hash" class="dh-check-row">
+                                <input type="checkbox" id="ep-dedup-payload-hash" class="dh-checkbox">
+                                <span>{{ t('endpoints.create.dedup_payload_hash_label') }}</span>
+                                {{ help_tip('input-ep-dedup', t('endpoints.help.ep_dedup_payload_hash')) }}
+                            </label>
+                        </div>
+                    </details>
+
+                    <div class="pt-2 flex justify-end">
+                        <button type="submit" class="dh-btn-primary dh-touch">
+                            {{ t('endpoints.create.submit_btn') }}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </details>
     </section>
 
     <!-- Section 02: Developer API Keys -->
@@ -599,15 +606,13 @@
         </div>
         <div id="api-keys-container" class="divide-y divide-white/10" data-ssr-hydrated="true">
             {% if api_keys %}
-                {% for key in api_keys if key.is_active %}
+                {% for key in api_keys %}
                 <div class="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                         <div class="flex items-center gap-2 flex-wrap">
                             <span class="text-sm font-bold text-white">{{ key.name }}</span>
                             <span class="dh-badge dh-badge--violet">{{ key.key_prefix }}</span>
-                            <span class="dh-badge {% if key.is_active %}dh-badge--cyan{% else %}dh-badge--crimson{% endif %}">
-                                {% if key.is_active %}{{ t('client_app.endpoints.keys_status_active') }}{% else %}{{ t('client_app.endpoints.keys_status_revoked') }}{% endif %}
-                            </span>
+                            <span class="dh-badge dh-badge--cyan">{{ t('client_app.endpoints.keys_status_active') }}</span>
                         </div>
                         <div class="font-mono text-xs text-slate-400 mt-1">
                             {% if key.created_at %}
@@ -636,7 +641,7 @@
     </section>
 
     <!-- Section 03: Retention Sweeper -->
-    <section id="sec-retention" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+    <section id="sec-retention" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-amber)">
         <div class="dh-hud-frame-head flex-wrap">
             <h2 class="dh-hud-frame-title">{{ t('endpoints.retention.frame_title') }}</h2>
             <span class="dh-badge dh-badge--muted">{{ t('endpoints.retention.plan_badge', plan=t('endpoints.page.plan_pro') if user.plan == 'pro' else t('endpoints.page.plan_free')) }}</span>
@@ -672,7 +677,7 @@
     </section>
 
     <!-- Section 04: Operator Security & 2FA -->
-    <section id="sec-security" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+    <section id="sec-security" class="dh-hud-frame dh-crosshairs scroll-mt-32" style="--dh-card-accent: var(--dh-violet)">
         <div class="dh-hud-frame-head flex-wrap">
             <h2 class="dh-hud-frame-title">{{ t('endpoints.security.frame_title') }}</h2>
             <span id="twofa-status-badge" role="status" aria-live="polite" class="dh-badge {{ 'dh-badge--cyan' if user.is_totp_enabled else 'dh-badge--amber' }}">
@@ -720,7 +725,7 @@
                         <div id="twofa-backup-codes" class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs text-cyan-300"></div>
                     </div>
 
-                    <form id="twofa-enable-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                    <form id="twofa-enable-form" class="grid grid-cols-1 {{ 'sm:grid-cols-3' if user.hashed_password else 'sm:grid-cols-2' }} gap-3 items-end">
                         {% if user.hashed_password %}
                         <div>
                             <label for="twofa-enable-password" class="dh-label">{{ t('endpoints.security.current_password_label') }}</label>
@@ -744,7 +749,7 @@
                 <p class="font-mono text-xs text-cyan-300">
                     {{ t('endpoints.security.enabled_desc') }}
                 </p>
-                <form id="twofa-disable-form" class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <form id="twofa-disable-form" class="grid grid-cols-1 {{ 'sm:grid-cols-3' if user.hashed_password else 'sm:grid-cols-2' }} gap-3 items-end">
                     {% if user.hashed_password %}
                     <div>
                         <label for="twofa-disable-password" class="dh-label">{{ t('endpoints.security.current_password_label') }}</label>
@@ -838,7 +843,7 @@
 </div>
 
 <!-- Dialog for One-Time Outbound Signing Secret Reveal -->
-<dialog id="signing-secret-modal" closedby="closerequest" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+<dialog id="signing-secret-modal" closedby="closerequest" aria-labelledby="signing-secret-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber)">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
         <h2 id="signing-secret-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.signing_secret_title') }}</h2>
         <button type="button" data-action="close-dialog" data-dialog-id="signing-secret-modal" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
@@ -867,7 +872,7 @@
         <button type="button" data-action="close-create-key" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
     </div>
     <div class="p-5 space-y-4">
-        <div id="key-create-form-view">
+        <form id="key-create-form-view">
             <p class="font-mono text-xs text-slate-400 mb-4">{{ t('endpoints.modals.api_key_form_desc') }}</p>
             <div class="space-y-3">
                 <div>
@@ -875,15 +880,15 @@
                         {{ t('endpoints.modals.api_key_name_label') }}
                         {{ help_tip('section-4', t('endpoints.help.api_key_name')) }}
                     </label>
-                    <input type="text" id="new-key-name" placeholder="{{ t('endpoints.modals.api_key_name_placeholder') }}" class="dh-input">
+                    <input type="text" id="new-key-name" required placeholder="{{ t('endpoints.modals.api_key_name_placeholder') }}" class="dh-input">
                 </div>
                 <div class="flex flex-wrap justify-end gap-2 pt-2">
                     <button type="button" data-action="close-create-key" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
-                    <button type="button" data-action="submit-create-key" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.api_key_btn_generate') }}</button>
+                    <button type="submit" id="key-create-submit-btn" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.api_key_btn_generate') }}</button>
                 </div>
                 <p id="key-modal-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
             </div>
-        </div>
+        </form>
 
         <div id="key-revealed-view" class="hidden space-y-4">
             <div class="p-3 bg-amber-950/40 border border-amber-500/40 text-amber-200 font-mono text-xs">
@@ -910,7 +915,7 @@
    endpoint slug, without case sensitivity.
    The confirmed delete removes the endpoint, its buffered events, and all
    attempt logs. #}
-<dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+<dialog id="delete-ep-modal" closedby="any" aria-labelledby="delete-ep-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson)">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
         <h2 id="delete-ep-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.delete_ep_title') }}</h2>
         <button type="button" data-action="close-delete-ep" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
@@ -934,7 +939,7 @@
 </dialog>
 
 <!-- Dialog for Permanent Account Deletion -->
-<dialog id="delete-account-modal" closedby="any" aria-labelledby="delete-account-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson); --dh-reticle: var(--dh-crimson);">
+<dialog id="delete-account-modal" closedby="any" aria-labelledby="delete-account-title" class="dh-dialog dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-crimson)">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
         <h2 id="delete-account-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.delete_account_title') }}</h2>
         <button type="button" data-action="close-dialog" data-dialog-id="delete-account-modal" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
@@ -1101,13 +1106,88 @@
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" data-action="close-transform" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
-            <button type="button" data-action="save-transform" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.transform_btn_save') }}</button>
+            <button type="button" id="transform-save-btn" data-action="save-transform" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.transform_btn_save') }}</button>
         </div>
+        <p id="transform-modal-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
     </div>
 </dialog>
 
+<!-- Dialog for Editing Endpoint Settings -->
+<dialog id="edit-endpoint-modal" closedby="any" aria-labelledby="edit-ep-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs">
+    <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
+        <h2 id="edit-ep-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.edit_title') }}</h2>
+        <button type="button" data-action="close-edit-ep" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
+    </div>
+    <form id="edit-endpoint-form" class="p-5 space-y-4">
+        <input type="hidden" id="edit-ep-id">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+                <label for="edit-ep-name" class="dh-label">{{ t('endpoints.create.name_label') }}</label>
+                <input type="text" id="edit-ep-name" required class="dh-input">
+            </div>
+            <div>
+                <label for="edit-ep-provider" class="dh-label">{{ t('endpoints.create.provider_label') }}</label>
+                <select id="edit-ep-provider" class="dh-select">
+                    <option value="generic">{{ t('endpoints.create.provider_generic') }}</option>
+                    <option value="stripe">{{ t('endpoints.create.provider_stripe') }}</option>
+                    <option value="shopify">{{ t('endpoints.create.provider_shopify') }}</option>
+                    <option value="github">{{ t('endpoints.create.provider_github') }}</option>
+                    <option value="twilio">{{ t('endpoints.create.provider_twilio') }}</option>
+                </select>
+            </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+                <label for="edit-ep-target" class="dh-label">{{ t('endpoints.create.target_label') }}</label>
+                <input type="url" id="edit-ep-target" required spellcheck="false" autocomplete="off" class="dh-input">
+            </div>
+            <div>
+                <label for="edit-ep-provider-secret" class="dh-label">{{ t('endpoints.create.provider_secret_label') }}</label>
+                <input type="password" id="edit-ep-provider-secret" autocomplete="new-password" placeholder="{{ t('endpoints.modals.edit_secret_placeholder') }}" class="dh-input">
+            </div>
+        </div>
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div>
+                <label for="edit-ep-retries" class="dh-label">{{ t('endpoints.create.max_retries_label') }}</label>
+                <input type="number" id="edit-ep-retries" min="0" max="20" class="dh-input">
+            </div>
+            <div>
+                <label for="edit-ep-timeout" class="dh-label">{{ t('endpoints.create.timeout_label') }}</label>
+                <input type="number" id="edit-ep-timeout" min="1" max="120" class="dh-input">
+            </div>
+            <div>
+                <label for="edit-ep-rate" class="dh-label">{{ t('endpoints.create.rate_limit_label') }}</label>
+                <input type="number" id="edit-ep-rate" min="1" max="10000" class="dh-input">
+            </div>
+            <div>
+                <label for="edit-ep-burst" class="dh-label">{{ t('endpoints.create.burst_label') }}</label>
+                <input type="number" id="edit-ep-burst" min="1" max="1000" class="dh-input">
+            </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+                <label for="edit-ep-filter-include" class="dh-label">{{ t('endpoints.create.filter_include_label') }}</label>
+                <input type="text" id="edit-ep-filter-include" spellcheck="false" autocomplete="off" class="dh-input">
+            </div>
+            <div>
+                <label for="edit-ep-filter-exclude" class="dh-label">{{ t('endpoints.create.filter_exclude_label') }}</label>
+                <input type="text" id="edit-ep-filter-exclude" spellcheck="false" autocomplete="off" class="dh-input">
+            </div>
+        </div>
+        <div>
+            <label for="edit-ep-egress-proxy" class="dh-label">{{ t('endpoints.create.egress_proxy_label') }}</label>
+            <input type="url" id="edit-ep-egress-proxy" spellcheck="false" autocomplete="off" placeholder="{{ t('endpoints.create.egress_proxy_placeholder') }}" class="dh-input">
+        </div>
+        <div class="flex flex-wrap justify-end gap-2 pt-2">
+            <button type="button" data-action="close-edit-ep" class="dh-btn-ghost dh-touch">{{ t('endpoints.modals.btn_cancel') }}</button>
+            <button type="submit" id="edit-ep-submit-btn" class="dh-btn-primary dh-touch">{{ t('endpoints.modals.edit_btn_save') }}</button>
+        </div>
+        <p id="edit-ep-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
+    </form>
+</dialog>
+
 <!-- Dialog for Payload Schema Drift -->
-<dialog id="schema-modal" closedby="any" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber); --dh-reticle: var(--dh-amber);">
+<dialog id="schema-modal" closedby="any" aria-labelledby="schema-modal-title" class="dh-dialog dh-dialog--wide dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-amber)">
     <div class="dh-hud-frame-head dh-hud-frame-head--nowrap">
         <h2 id="schema-modal-title" class="dh-hud-frame-title min-w-0 truncate">{{ t('endpoints.modals.schema_title_prefix') }} <span id="schema-modal-name">{{ t('endpoints.modals.schema_title_default') }}</span>]</h2>
         <button type="button" data-action="close-schema" aria-label="{{ t('endpoints.modals.close_aria') }}" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.modals.btn_esc') }}</button>
@@ -1144,6 +1224,7 @@
         </div>
 
         <div id="schema-status" role="status" aria-live="polite" class="font-mono text-xs text-slate-400">{{ t('client_app.endpoints.schema_loading') }}</div>
+        <p id="schema-modal-error" role="alert" hidden class="font-mono text-xs text-rose-300"></p>
 
         <div class="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" data-action="reset-schema" class="dh-btn-crimson dh-touch">{{ t('endpoints.modals.schema_btn_reset') }}</button>

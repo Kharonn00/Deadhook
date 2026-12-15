@@ -106,8 +106,9 @@
     [retriesEl, baseEl, maxEl, jitterEl, cbEl].forEach((el) => {
         el?.addEventListener('input', recalculate);
     });
-    document.getElementById('bo-copy-cfg')?.addEventListener('click', () => {
-        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(cfgOut.textContent);
+    const copyCfgBtn = document.getElementById('bo-copy-cfg');
+    copyCfgBtn?.addEventListener('click', () => {
+        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(cfgOut.textContent, copyCfgBtn);
     });
 
     recalculate();

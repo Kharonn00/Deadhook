@@ -227,17 +227,22 @@
                         const masked = keep > 0 && s.length > keep ? '*'.repeat(s.length - keep) + s.slice(-keep) : (s.length > 0 ? '*'.repeat(s.length) : '***');
                         data = setPath(data, tokens, masked);
                     }
+                } else {
+                    outputEl.replaceChildren();
+                    statusEl.className = 'dh-badge dh-badge--crimson dh-badge--wrap';
+                    statusEl.textContent = t('client_tools.transform.err_unknown_action', { action: op || '(empty)' }, `Unsupported action "${op || '(empty)'}". Allowed: rename, remove, delete, mask, set, extract_root.`);
+                    return;
                 }
             }
             const formatted = JSON.stringify(data, null, 2);
             renderHighlightedJson(outputEl, formatted);
-            statusEl.className = 'dh-badge dh-badge--emerald';
+            statusEl.className = 'dh-badge dh-badge--emerald dh-badge--wrap';
             statusEl.textContent = t('client_tools.transform.ok', { count: rules.length }, `Transformed (${rules.length} rules applied)`);
         } catch (err) {
             // Clear the stale output so a red status never sits next to an
             // old valid transform result.
             outputEl.replaceChildren();
-            statusEl.className = 'dh-badge dh-badge--crimson';
+            statusEl.className = 'dh-badge dh-badge--crimson dh-badge--wrap';
             statusEl.textContent = t('client_tools.transform.err_json', { msg: err.message }, `Invalid JSON: ${err.message}`);
         }
     }
@@ -249,6 +254,7 @@
             const active = btn.getAttribute('data-tf-preset') === name;
             btn.classList.toggle('dh-btn-primary', active);
             btn.classList.toggle('dh-btn-ghost', !active);
+            btn.setAttribute('aria-pressed', String(active));
         });
         inputEl.value = JSON.stringify(p.payload, null, 2);
         rulesEl.value = JSON.stringify(p.rules, null, 2);
@@ -259,8 +265,9 @@
         btn.addEventListener('click', () => loadPreset(btn.getAttribute('data-tf-preset')));
     });
     document.getElementById('tf-run-btn')?.addEventListener('click', applyRules);
-    document.getElementById('tf-copy-out')?.addEventListener('click', () => {
-        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(outputEl.textContent);
+    const copyOutBtn = document.getElementById('tf-copy-out');
+    copyOutBtn?.addEventListener('click', () => {
+        if (window.DeadHookHud?.copyToClipboard) window.DeadHookHud.copyToClipboard(outputEl.textContent, copyOutBtn);
     });
 
     loadPreset('stripe');

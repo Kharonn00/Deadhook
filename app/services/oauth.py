@@ -58,6 +58,7 @@ def create_oauth_state(
     redirect_to: str = "/dashboard",
     nonce: Optional[str] = None,
     link_user_id: Optional[str] = None,
+    plan: Optional[str] = None,
 ) -> str:
     """Create a signed HMAC state parameter to protect against CSRF attacks.
 
@@ -73,6 +74,8 @@ def create_oauth_state(
     }
     if link_user_id:
         payload["link_user_id"] = link_user_id
+    if plan == "pro":
+        payload["plan"] = "pro"
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
     sig = hmac.new(

@@ -6,11 +6,12 @@
   "client_tools.hmac.missing_secret": "Saisissez un secret pour calculer le HMAC.",
   "client_tools.hmac.malformed_encoding": "AVERTISSEMENT // ENCODAGE POURCENTAGE MALFORMÉ DANS LE CORPS",
   "client_tools.hmac.missing_header": "Saisissez un en-tête de signature à vérifier.",
-  "client_tools.backoff.clamped": "Ajusté à la plage valide\u00a0: {fields}",
+  "client_tools.backoff.clamped": "Ajusté à la plage valide : {fields}",
   "client_tools.backoff.within_24h": "Sous le plafond 24h",
   "client_tools.backoff.exceeds_24h": "Dépasse 24h (DLQ auto)",
   "client_tools.backoff.cb_trip": "Déclenche coupe-circuit",
   "client_tools.transform.ok": "Transformé ({count} règles appliquées)",
   "client_tools.transform.err_json": "JSON invalide : {msg}",
-  "client_tools.transform.err_rules": "Les règles doivent être un tableau JSON d'objets."
+  "client_tools.transform.err_rules": "Les règles doivent être un tableau JSON d'objets.",
+  "client_tools.transform.err_unknown_action": "Action non prise en charge \"{action}\". Autorisées : rename, remove, delete, mask, set, extract_root."
 }

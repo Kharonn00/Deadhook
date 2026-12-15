@@ -43,33 +43,33 @@
         <p class="text-sm text-slate-300 dh-prose">{{ t('tools.transform.subtitle') }}</p>
     </header>
 
-    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet); --dh-reticle: var(--dh-violet);">
+    <section class="dh-hud-frame dh-crosshairs" style="--dh-card-accent: var(--dh-violet);">
         <div class="dh-hud-frame-body p-5 space-y-5">
             <div class="flex flex-wrap items-center gap-2">
                 <span class="font-mono text-xs text-slate-400">{{ t('tools.transform.presets_label') }}</span>
-                <button type="button" data-tf-preset="stripe" class="dh-btn-primary dh-btn-micro dh-touch">Stripe Scrub</button>
-                <button type="button" data-tf-preset="shopify" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify Extract</button>
-                <button type="button" data-tf-preset="github" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub Slim</button>
-                <button type="button" data-tf-preset="pii" class="dh-btn-ghost dh-btn-micro dh-touch">PII Mask</button>
+                <button type="button" data-tf-preset="stripe" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.transform.preset_stripe') }}</button>
+                <button type="button" data-tf-preset="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_shopify') }}</button>
+                <button type="button" data-tf-preset="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_github') }}</button>
+                <button type="button" data-tf-preset="pii" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_pii') }}</button>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div>
                     <label for="tf-input" class="dh-label">{{ t('tools.transform.input_label') }}</label>
-                    <textarea id="tf-input" rows="11" class="dh-input font-mono text-xs"></textarea>
+                    <textarea id="tf-input" rows="11" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs"></textarea>
                 </div>
                 <div>
                     <label for="tf-rules" class="dh-label">{{ t('tools.transform.rules_label') }}</label>
-                    <textarea id="tf-rules" rows="11" class="dh-input font-mono text-xs"></textarea>
+                    <textarea id="tf-rules" rows="11" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs"></textarea>
                 </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-3">
                 <button type="button" id="tf-run-btn" class="dh-btn-primary dh-touch text-xs">{{ t('tools.transform.run_btn') }}</button>
-                <span id="tf-status" class="dh-badge dh-badge--muted">READY</span>
+                <span id="tf-status" role="status" aria-live="polite" class="dh-badge dh-badge--muted dh-badge--wrap">{{ t('tools.common.status_ready') }}</span>
             </div>
 
-            <div class="dh-obsidian-card p-4 space-y-2">
+            <div class="dh-card p-4 space-y-2">
                 <div class="flex items-center justify-between gap-2">
                     <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.transform.output_label') }}</span>
                     <button type="button" id="tf-copy-out" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
@@ -81,8 +81,8 @@
 
     <div class="flex flex-wrap items-center justify-between gap-3 pt-2 font-mono text-xs">
         <div class="flex flex-wrap gap-3">
-            <a href="{{ locale_url('/tools/hmac-verifier') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.hmac.heading') }} →</a>
-            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="text-cyan-300 hover:text-white underline">{{ t('tools.backoff.heading') }} →</a>
+            <a href="{{ locale_url('/tools/hmac-verifier') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('tools.hmac.heading') }} →</a>
+            <a href="{{ locale_url('/tools/backoff-calculator') }}" class="inline-flex items-center dh-touch text-cyan-300 hover:text-white underline">{{ t('tools.backoff.heading') }} →</a>
         </div>
         <a href="{{ locale_url('/register') }}?plan=pro" class="dh-btn-primary dh-touch text-xs">{{ t('tools.transform.cta_pro') }}</a>
     </div>

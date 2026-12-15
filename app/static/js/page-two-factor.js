@@ -42,6 +42,7 @@
             submitBtn.disabled = true;
             submitTextEl.textContent = t('client_public.auth.verifying', null, 'Verifying...');
 
+            let retryWaitSec = 0;
             try {
                 const res = await fetch('/auth/2fa', {
                     method: 'POST',
@@ -58,6 +59,10 @@
                     window.location.href = safeNext;
                     return;
                 }
+                if (res.status === 429) {
+                    const ra = parseInt(res.headers.get('Retry-After') || '0', 10);
+                    if (Number.isFinite(ra) && ra > 0) retryWaitSec = ra;
+                }
                 alertBox.textContent = await readApiError(res, t('client_public.two_factor.invalid_code', null, 'Invalid 2FA code.'));
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
@@ -65,6 +70,18 @@
                 alertBox.textContent = t('client_public.auth.network_error', null, 'Network error. Please try again.');
                 alertBox.classList.remove('hidden');
                 window.DeadHookHud?.triggerShake('auth-frame');
+            }
+
+            if (retryWaitSec > 0) {
+                submitBtn.disabled = true;
+                submitTextEl.textContent = t('client_public.auth.waiting', null, 'Please wait...');
+                window.setTimeout(() => {
+                    codeInput.disabled = false;
+                    submitBtn.disabled = false;
+                    submitTextEl.textContent = t('client_public.two_factor.verify_default', null, 'Verify & Continue');
+                    codeInput.focus();
+                }, retryWaitSec * 1000);
+                return;
             }
 
             codeInput.disabled = false;

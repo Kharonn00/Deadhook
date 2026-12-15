@@ -60,7 +60,10 @@
             showToast(_epT('client_app.endpoints.oauth_linked_toast', { provider: linkedProvider.toUpperCase() }, `${linkedProvider.toUpperCase()} account linked successfully`));
             window.history.replaceState({}, '', window.location.pathname + window.location.hash);
         } else if (oauthErr) {
-            showToast(oauthErr, 'error');
+            const friendlyErr = oauthErr === 'verify_email_required'
+                ? _epT('errors.api.verify_email_required', null, 'Verify your email address before performing this action.')
+                : oauthErr;
+            showToast(friendlyErr, 'error');
             window.history.replaceState({}, '', window.location.pathname + window.location.hash);
         }
 
@@ -135,9 +138,24 @@
         }, 15000);
 
         document.getElementById('create-endpoint-form')?.addEventListener('submit', handleCreateEndpoint);
+        document.getElementById('edit-endpoint-form')?.addEventListener('submit', submitEditEndpoint);
         document.getElementById('twofa-enable-form')?.addEventListener('submit', submitEnableTwoFactor);
         document.getElementById('twofa-disable-form')?.addEventListener('submit', submitDisableTwoFactor);
         document.getElementById('dest-add-form')?.addEventListener('submit', submitAddDestination);
+        document.getElementById('key-create-form-view')?.addEventListener('submit', (e) => {
+            e.preventDefault();
+            submitCreateKey();
+        });
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                document.querySelectorAll('[data-card-actions-menu][open]').forEach((menu) => {
+                    const summary = menu.querySelector('summary');
+                    menu.removeAttribute('open');
+                    if (summary && typeof summary.focus === 'function') summary.focus();
+                });
+            }
+        });
 
         document.addEventListener('input', (e) => {
             const el = e.target instanceof Element ? e.target.closest('[data-cli-target-input]') : null;
@@ -146,10 +164,22 @@
         });
 
         document.addEventListener('click', (e) => {
-            const btn = e.target instanceof Element ? e.target.closest('[data-action]') : null;
+            const rawTarget = e.target instanceof Element ? e.target : null;
+            document.querySelectorAll('[data-card-actions-menu][open]').forEach((menu) => {
+                if (!rawTarget || !menu.contains(rawTarget)) menu.removeAttribute('open');
+            });
+            const btn = rawTarget ? rawTarget.closest('[data-action]') : null;
             if (!btn) return;
+            const parentMenu = btn.closest('[data-card-actions-menu]');
+            if (parentMenu) parentMenu.removeAttribute('open');
             const action = btn.getAttribute('data-action');
             switch (action) {
+                case 'open-edit-ep':
+                    openEditEndpointModal(btn.dataset.epId);
+                    break;
+                case 'close-edit-ep':
+                    closeEditEndpointModal();
+                    break;
                 case 'validate-mtls':
                     validateMtlsInputs(btn.dataset.certId, btn.dataset.keyId, btn.dataset.caId, btn.dataset.resultId);
                     break;
@@ -293,9 +323,11 @@
                     } else if (pt.state === 'half_open') {
                         cbBadge.className = 'dh-badge dh-badge--amber';
                         cbBadge.textContent = _epT('client_app.endpoints.circuit_probing', null, 'CIRCUIT: PROBING');
+                        removeResetCircuitButton(epId);
                     } else {
                         cbBadge.className = 'dh-badge dh-badge--cyan';
                         cbBadge.textContent = _epT('client_app.endpoints.circuit_closed', null, 'CIRCUIT: CLOSED');
+                        removeResetCircuitButton(epId);
                     }
                 }
                 if (flapBadge) {
@@ -322,6 +354,12 @@
                 }
             }
         } catch (e) { /* Ignore transient polling errors. */ }
+    }
+
+    function removeResetCircuitButton(epId) {
+        const badge = document.getElementById(`circuit-badge-${epId}`);
+        const existing = badge?.parentElement?.querySelector(`[data-action="reset-circuit"][data-ep-id="${epId}"]`);
+        if (existing) existing.remove();
     }
 
     function ensureResetCircuitButton(epId) {
@@ -466,8 +504,13 @@
         window.print();
     }
 
+    let twofaEnableInFlight = false;
     async function submitEnableTwoFactor(e) {
         e.preventDefault();
+        if (twofaEnableInFlight) return;
+        twofaEnableInFlight = true;
+        const submitBtn = document.getElementById('twofa-enable-btn');
+        if (submitBtn) submitBtn.disabled = true;
         const code = (document.getElementById('twofa-enable-code')?.value || '').trim();
         const pwEl = document.getElementById('twofa-enable-password');
         const password = pwEl ? pwEl.value : null;
@@ -490,20 +533,28 @@
             }
         } catch (err) {
             showToast(_epT('client_app.endpoints.twofa_enable_network_error', null, 'Network error activating 2FA'), 'error');
+        } finally {
+            twofaEnableInFlight = false;
+            if (submitBtn) submitBtn.disabled = false;
         }
     }
 
+    let twofaDisableInFlight = false;
     async function submitDisableTwoFactor(e) {
         e.preventDefault();
+        if (twofaDisableInFlight) return;
         const ok = await DeadHookHud.confirmModal({
             title: _epT('client_app.endpoints.twofa_disable_title', null, 'DISABLE TWO-FACTOR AUTH'),
             message: _epT('client_app.endpoints.twofa_disable_msg', null, 'Disable TOTP two-factor authentication on your operator account?'),
             confirmLabel: _epT('client_app.endpoints.twofa_disable_confirm', null, 'DISABLE 2FA'),
-            cancelLabel: _epT('client_app.endpoints.twofa_disable_cancel', null, 'KEEP ENABLED'),
+            cancelLabel: _epT('client_app.dashboard.confirm_abort', null, 'KEEP ENABLED'),
             tone: 'crimson',
         });
         if (!ok) return;
 
+        twofaDisableInFlight = true;
+        const submitBtn = document.getElementById('twofa-disable-btn');
+        if (submitBtn) submitBtn.disabled = true;
         const pwEl = document.getElementById('twofa-disable-password');
         const password = pwEl ? pwEl.value : 'oauth-verified';
         const code = (document.getElementById('twofa-disable-code')?.value || '').trim();
@@ -522,6 +573,9 @@
             }
         } catch (err) {
             showToast(_epT('client_app.endpoints.twofa_disable_network_error', null, 'Network error disabling 2FA'), 'error');
+        } finally {
+            twofaDisableInFlight = false;
+            if (submitBtn) submitBtn.disabled = false;
         }
     }
 
@@ -699,7 +753,7 @@
             return;
         }
         createKeyInFlight = true;
-        const btn = document.querySelector('[data-action="submit-create-key"]');
+        const btn = document.getElementById('key-create-submit-btn') || document.querySelector('[data-action="submit-create-key"]');
         if (btn) btn.disabled = true;
         try {
             const res = await fetch('/api/keys', {
@@ -999,7 +1053,7 @@
             showToast(message, 'error');
             showDeleteAccountError(message);
         } catch (err) {
-            showToast(_epT('client_app.endpoints.acct_delete_network_error', null, 'Network error deleting account'), 'error');
+            showDeleteAccountError(_epT('client_app.endpoints.acct_delete_network_error', null, 'Network error deleting account'));
         } finally {
             if (btn) btn.disabled = false;
         }
@@ -1125,7 +1179,7 @@
             if (revealedIngestUrls.has(epId)) {
                 return revealedIngestUrls.get(epId);
             }
-            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}?reveal=true`, {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}/ingest-url`, {
                 cache: 'no-store',
             });
             if (!res.ok) {
@@ -1301,27 +1355,24 @@
             statusEl.className = 'font-mono text-xs text-slate-400';
         }
         try {
-            const listRes = await fetch(`/api/events?endpoint_id=${encodeURIComponent(currentTransformTarget.id)}&limit=1`);
-            if (!listRes.ok) throw new Error(_epT('client_app.endpoints.transform_query_failed', null, 'Failed to query endpoint events'));
-            const list = await listRes.json();
-            if (!Array.isArray(list) || list.length === 0) {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(currentTransformTarget.id)}/latest-payload`);
+            if (res.status === 404) {
                 if (statusEl) {
                     statusEl.textContent = _epT('client_app.endpoints.transform_no_events', null, 'No events found for this endpoint yet. Using default sample.');
                     statusEl.className = 'font-mono text-xs text-amber-300';
                 }
                 return;
             }
-            const detailRes = await fetch(`/api/events/${encodeURIComponent(list[0].id)}`);
-            if (!detailRes.ok) throw new Error(_epT('client_app.endpoints.transform_payload_failed', null, 'Failed to load event payload'));
-            const detail = await detailRes.json();
-            const rawText = detail.payload_preview || '{}';
+            if (!res.ok) throw new Error(_epT('client_app.endpoints.transform_payload_failed', null, 'Failed to load event payload'));
+            const detail = await res.json();
+            const rawText = detail.payload_preview || (detail.payload ? JSON.stringify(detail.payload, null, 2) : '{}');
             try {
                 sampleEl.value = JSON.stringify(JSON.parse(rawText), null, 2);
             } catch (e) {
                 sampleEl.value = rawText;
             }
             if (statusEl) {
-                statusEl.textContent = _epT('client_app.endpoints.transform_loaded_sample', { event_id: list[0].id }, `Loaded payload from ${list[0].id}`);
+                statusEl.textContent = _epT('client_app.endpoints.transform_loaded_sample', { event_id: detail.event_id || currentTransformTarget.slug }, `Loaded payload from ${detail.event_id || currentTransformTarget.slug}`);
                 statusEl.className = 'font-mono text-xs text-cyan-300';
             }
         } catch (err) {
@@ -1429,7 +1480,18 @@
         }
     }
 
+    function showTransformModalError(message) {
+        const errEl = document.getElementById('transform-modal-error');
+        if (errEl) {
+            errEl.textContent = message || '';
+            errEl.hidden = !message;
+        }
+    }
+
+    let saveTransformInFlight = false;
     async function saveTransformRules() {
+        if (saveTransformInFlight) return;
+        showTransformModalError('');
         const rulesRaw = document.getElementById('transform-rules-input').value.trim();
         let rules = null;
         if (rulesRaw) {
@@ -1437,11 +1499,14 @@
                 rules = JSON.parse(rulesRaw);
                 if (!Array.isArray(rules)) throw new Error(_epT('client_app.endpoints.transform_rules_must_be_array', null, 'Rules must be an array'));
             } catch (err) {
-                showToast(_epT('client_app.endpoints.transform_save_invalid', null, 'Rules must be a valid JSON array'), 'error');
+                showTransformModalError(_epT('client_app.endpoints.transform_save_invalid', null, 'Rules must be a valid JSON array'));
                 return;
             }
         }
 
+        saveTransformInFlight = true;
+        const saveBtn = document.getElementById('transform-save-btn');
+        if (saveBtn) saveBtn.disabled = true;
         try {
             const res = await fetch(`/api/endpoints/${currentTransformTarget.id}`, {
                 method: 'PUT',
@@ -1452,10 +1517,118 @@
                 closeTransformModal();
                 reloadWithToast(_epT('client_app.endpoints.transform_save_success', null, 'Transformation rules saved successfully!'));
             } else {
-                showToast(await readApiError(res, _epT('client_app.endpoints.transform_save_failed', null, 'Error saving rules')), 'error');
+                showTransformModalError(await readApiError(res, _epT('client_app.endpoints.transform_save_failed', null, 'Error saving rules')));
             }
         } catch (err) {
-            showToast(_epT('client_app.endpoints.transform_save_network_error', null, 'Network error saving rules'), 'error');
+            showTransformModalError(_epT('client_app.endpoints.transform_save_network_error', null, 'Network error saving rules'));
+        } finally {
+            saveTransformInFlight = false;
+            if (saveBtn) saveBtn.disabled = false;
+        }
+    }
+
+    function closeEditEndpointModal() {
+        closeDialogEl(document.getElementById('edit-endpoint-modal'));
+    }
+
+    async function openEditEndpointModal(epId) {
+        const dlg = document.getElementById('edit-endpoint-modal');
+        const errEl = document.getElementById('edit-ep-error');
+        if (!dlg || !epId) return;
+        if (errEl) {
+            errEl.textContent = '';
+            errEl.hidden = true;
+        }
+        document.getElementById('edit-ep-id').value = epId;
+        document.getElementById('edit-ep-provider-secret').value = '';
+        const proxyEl = document.getElementById('edit-ep-egress-proxy');
+        if (proxyEl) proxyEl.value = '';
+        openDialogEl(dlg);
+        try {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}`, { cache: 'no-store' });
+            if (!res.ok) {
+                if (errEl) {
+                    errEl.textContent = await readApiError(res, _epT('client_app.endpoints.load_failed', null, 'Failed to load endpoint settings'));
+                    errEl.hidden = false;
+                }
+                return;
+            }
+            const ep = await res.json();
+            document.getElementById('edit-ep-name').value = ep.name || '';
+            document.getElementById('edit-ep-provider').value = ep.provider || 'generic';
+            document.getElementById('edit-ep-target').value = ep.target_url || '';
+            document.getElementById('edit-ep-retries').value = ep.max_retries ?? 5;
+            document.getElementById('edit-ep-timeout').value = ep.timeout_sec ?? 10;
+            document.getElementById('edit-ep-rate').value = ep.rate_limit_per_minute ?? 60;
+            document.getElementById('edit-ep-burst').value = ep.rate_limit_burst ?? 10;
+            document.getElementById('edit-ep-filter-include').value = ep.filter_events_include || '';
+            document.getElementById('edit-ep-filter-exclude').value = ep.filter_events_exclude || '';
+            if (proxyEl) {
+                proxyEl.value = '';
+                if (ep.egress_proxy_url) proxyEl.placeholder = ep.egress_proxy_url;
+            }
+        } catch (_) {
+            if (errEl) {
+                errEl.textContent = _epT('client_app.auth.network_error', null, 'Network error. Please try again.');
+                errEl.hidden = false;
+            }
+        }
+    }
+
+    let editEndpointInFlight = false;
+    async function submitEditEndpoint(e) {
+        e.preventDefault();
+        if (editEndpointInFlight) return;
+        const epId = document.getElementById('edit-ep-id').value;
+        const errEl = document.getElementById('edit-ep-error');
+        const submitBtn = document.getElementById('edit-ep-submit-btn');
+        if (errEl) {
+            errEl.textContent = '';
+            errEl.hidden = true;
+        }
+        const payload = {
+            name: document.getElementById('edit-ep-name').value.trim(),
+            provider: document.getElementById('edit-ep-provider').value,
+            target_url: document.getElementById('edit-ep-target').value.trim(),
+            max_retries: Number(document.getElementById('edit-ep-retries').value),
+            timeout_sec: Number(document.getElementById('edit-ep-timeout').value),
+            rate_limit_per_minute: Number(document.getElementById('edit-ep-rate').value),
+            rate_limit_burst: Number(document.getElementById('edit-ep-burst').value),
+            filter_events_include: document.getElementById('edit-ep-filter-include').value.trim() || null,
+            filter_events_exclude: document.getElementById('edit-ep-filter-exclude').value.trim() || null,
+        };
+        const proxyVal = document.getElementById('edit-ep-egress-proxy').value.trim();
+        if (proxyVal) {
+            payload.egress_proxy_url = proxyVal;
+        }
+        const secretVal = document.getElementById('edit-ep-provider-secret').value.trim();
+        if (secretVal) {
+            payload.provider_secret = secretVal;
+        }
+
+        editEndpointInFlight = true;
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+            const res = await fetch(`/api/endpoints/${encodeURIComponent(epId)}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            if (res.ok) {
+                closeEditEndpointModal();
+                reloadWithToast(_epT('client_app.endpoints.edit_success', null, 'Endpoint updated'));
+            } else if (errEl) {
+                errEl.textContent = await readApiError(res, _epT('client_app.endpoints.edit_failed', null, 'Failed to update endpoint'));
+                errEl.hidden = false;
+            }
+        } catch (_) {
+            if (errEl) {
+                errEl.textContent = _epT('client_app.auth.network_error', null, 'Network error. Please try again.');
+                errEl.hidden = false;
+            }
+        } finally {
+            editEndpointInFlight = false;
+            if (submitBtn) submitBtn.disabled = false;
         }
     }
 
@@ -1589,6 +1762,11 @@
 
     async function resetSchemaBaseline() {
         if (!currentSchemaEndpoint) return;
+        const schemaErr = document.getElementById('schema-modal-error');
+        if (schemaErr) {
+            schemaErr.textContent = '';
+            schemaErr.hidden = true;
+        }
         const ok = await DeadHookHud.confirmModal({
             title: _epT('client_app.endpoints.schema_reset_title', null, 'RESET SCHEMA BASELINE'),
             message: _epT('client_app.endpoints.schema_reset_msg', null, 'Reset the schema baseline? The next event starts a new baseline while drift history is kept.'),
@@ -1606,10 +1784,14 @@
             if (res.ok) {
                 showToast(_epT('client_app.endpoints.schema_reset_success', null, 'Schema baseline reset'));
                 await loadSchemaData(currentSchemaEndpoint);
-            } else {
-                showToast(await readApiError(res, _epT('client_app.endpoints.schema_reset_failed', null, 'Failed to reset schema baseline')), 'error');
+            } else if (schemaErr) {
+                schemaErr.textContent = await readApiError(res, _epT('client_app.endpoints.schema_reset_failed', null, 'Failed to reset schema baseline'));
+                schemaErr.hidden = false;
             }
         } catch (err) {
-            showToast(_epT('client_app.endpoints.schema_reset_network_error', null, 'Network error resetting schema baseline'), 'error');
+            if (schemaErr) {
+                schemaErr.textContent = _epT('client_app.endpoints.schema_reset_network_error', null, 'Network error resetting schema baseline');
+                schemaErr.hidden = false;
+            }
         }
     }

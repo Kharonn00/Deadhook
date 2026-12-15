@@ -63,20 +63,17 @@
             }
         };
 
-        // KPI card click filtering (preserving active endpoint_id and search query)
-        document.querySelectorAll('[data-kpi-filter]').forEach((btn) => {
-            btn.addEventListener('click', () => {
-                const status = btn.getAttribute('data-kpi-filter');
-                window.location.href = buildDashboardFilterUrl({ status });
-            });
-        });
-
         // Native DLQ dialog wiring
         const dlqDialog = document.getElementById('dlq-batch-dialog');
+        const dlqError = document.getElementById('dlq-batch-error');
         if (dlqDialog && window.DeadHookHud) {
             window.DeadHookHud.enableLightDismissFallback(dlqDialog);
         }
         window.openDlqDialog = function () {
+            if (dlqError) {
+                dlqError.textContent = '';
+                dlqError.classList.add('hidden');
+            }
             if (dlqDialog && !dlqDialog.open) dlqDialog.showModal();
         };
         document.getElementById('dashboard-refresh-btn')?.addEventListener('click', () => window.refreshDashboard());
@@ -95,6 +92,10 @@
             // Serialize double clicks: each submit queues another batch replay.
             if (dlqBatchInFlight) return;
             dlqBatchInFlight = true;
+            if (dlqError) {
+                dlqError.textContent = '';
+                dlqError.classList.add('hidden');
+            }
             const epId = document.getElementById('dlq-endpoint-select').value;
             const limit = Number(document.getElementById('dlq-limit').value) || 100;
             const payload = { status: 'dead_letter', limit };
@@ -112,11 +113,22 @@
                     reloadWithToast(data.message || t('client_app.index.dlq_queued', null, 'DLQ batch replay queued'));
                 } else {
                     const errMsg = await readApiError(res, t('client_app.index.dlq_failed', null, 'Batch replay failed'));
-                    dlqDialog.close();
-                    showToast(errMsg, 'error');
+                    if (dlqError) {
+                        dlqError.textContent = errMsg;
+                        dlqError.classList.remove('hidden');
+                    } else {
+                        dlqDialog.close();
+                        showToast(errMsg, 'error');
+                    }
                 }
             } catch (err) {
-                showToast(t('client_app.index.dlq_network_error', null, 'Network error executing batch replay'), 'error');
+                const netMsg = t('client_app.index.dlq_network_error', null, 'Network error executing batch replay');
+                if (dlqError) {
+                    dlqError.textContent = netMsg;
+                    dlqError.classList.remove('hidden');
+                } else {
+                    showToast(netMsg, 'error');
+                }
             } finally {
                 dlqBatchInFlight = false;
             }
@@ -220,10 +232,13 @@
                 if (ageEl) ageEl.textContent = t('client_app.dashboard.time_just_now', null, 'just now');
                 try {
                     const msg = JSON.parse(event.data || '{}');
-                    const evtId = msg.event_id || (msg.event && msg.event.id);
-                    const nextStatus = msg.status || (msg.event && msg.event.status);
-                    if (evtId && nextStatus) {
-                        scheduleRowUpdate(evtId, nextStatus);
+                    const evt = msg.event || {};
+                    const evtId = msg.event_id || evt.id;
+                    const nextStatus = msg.status || evt.status;
+                    if (msg.type === 'event_ingested' && evtId && !document.getElementById(`event-row-${evtId}`)) {
+                        prependIngestedEventRow(msg, evtId, nextStatus || 'pending');
+                    } else if (evtId && nextStatus) {
+                        scheduleRowUpdate(evtId, nextStatus, msg.attempts_count ?? evt.attempts_count, msg.last_status_code ?? evt.last_status_code);
                     }
                     if (msg.type === 'event_updated' || msg.type === 'event_ingested') {
                         window.refreshDashboardStats();
@@ -253,13 +268,100 @@
                 window.setTimeout(connectWebSocket, delay);
             };
         }
+        function prependIngestedEventRow(msg, evtId, statusVal) {
+            const params = new URLSearchParams(window.location.search);
+            const filterStatus = (params.get('status') || '').toLowerCase();
+            const filterEp = params.get('endpoint_id') || '';
+            const filterQ = (params.get('q') || '').trim().toLowerCase();
+            const ev = msg.event || {};
+            const normStatus = String(statusVal || 'pending').toLowerCase();
+            if (filterStatus && filterStatus !== normStatus) return;
+            if (filterEp && msg.endpoint_id && filterEp !== String(msg.endpoint_id)) return;
+            if (filterQ && !String(evtId).toLowerCase().includes(filterQ)) return;
+
+            const tbody = document.getElementById('events-tbody');
+            if (!tbody) {
+                window.refreshDashboard();
+                return;
+            }
+            const tr = document.createElement('tr');
+            tr.id = `event-row-${evtId}`;
+            tr.dataset.eventId = evtId;
+            tr.dataset.status = normStatus;
+            tr.className = 'dh-row-arrival';
+
+            const th = document.createElement('th');
+            th.scope = 'row';
+            th.className = 'font-mono text-xs text-cyan-300 whitespace-nowrap';
+            const link = document.createElement('a');
+            link.href = `/events/${encodeURIComponent(evtId)}`;
+            link.className = 'dh-touch hover:underline text-left font-mono font-semibold text-cyan-300 min-h-[36px] inline-flex items-center';
+            link.textContent = evtId;
+            th.appendChild(link);
+
+            const statusTd = document.createElement('td');
+            statusTd.id = `status-cell-${evtId}`;
+            const spec = statusBadgeSpec(normStatus);
+            const badge = document.createElement('span');
+            badge.className = `dh-badge ${spec.cls}`;
+            badge.textContent = spec.label;
+            statusTd.appendChild(badge);
+
+            const provTd = document.createElement('td');
+            provTd.className = 'font-mono text-xs text-slate-300 uppercase';
+            provTd.textContent = String(msg.provider || ev.provider || 'generic').toUpperCase();
+
+            const epTd = document.createElement('td');
+            epTd.className = 'font-mono text-xs text-slate-300';
+            epTd.textContent = String(msg.endpoint_name || ev.endpoint_name || msg.endpoint_id || '');
+
+            const attTd = document.createElement('td');
+            attTd.id = `attempts-cell-${evtId}`;
+            attTd.className = 'font-mono text-xs text-slate-300 tabular-nums';
+            attTd.textContent = String(msg.attempts_count ?? ev.attempts_count ?? 0);
+
+            const timeTd = document.createElement('td');
+            timeTd.className = 'font-mono text-xs text-slate-400 tabular-nums whitespace-nowrap';
+            const timeEl = document.createElement('time');
+            const rawTs = msg.created_at || ev.created_at || new Date().toISOString();
+            timeEl.dateTime = rawTs;
+            timeEl.textContent = String(rawTs).replace('T', ' ').slice(0, 19);
+            timeTd.appendChild(timeEl);
+
+            const actTd = document.createElement('td');
+            actTd.className = 'text-right';
+            const actWrap = document.createElement('div');
+            actWrap.className = 'inline-flex flex-wrap items-center justify-end gap-1.5';
+            const inspBtn = document.createElement('button');
+            inspBtn.type = 'button';
+            inspBtn.dataset.action = 'open-event-drawer';
+            inspBtn.dataset.eventId = evtId;
+            inspBtn.className = 'dh-btn-ghost dh-btn-micro dh-touch';
+            inspBtn.textContent = t('client_app.index.inspect_btn', null, 'Inspect');
+            const repBtn = document.createElement('button');
+            repBtn.type = 'button';
+            repBtn.dataset.action = 'replay-event';
+            repBtn.dataset.eventId = evtId;
+            repBtn.dataset.alreadyDelivered = String(normStatus === 'delivered');
+            repBtn.className = 'dh-btn-amber dh-btn-micro dh-touch';
+            repBtn.textContent = t('client_app.index.replay_btn', null, 'Replay');
+            actWrap.append(inspBtn, repBtn);
+            actTd.appendChild(actWrap);
+
+            tr.append(th, statusTd, provTd, epTd, attTd, timeTd, actTd);
+            tbody.prepend(tr);
+            while (tbody.children.length > 30) {
+                tbody.lastElementChild.remove();
+            }
+        }
+
         // FE-01: batch WS row updates into one animation frame. Each burst
         // costs two rAF ticks (remove class, re-apply) instead of one forced
         // reflow (`offsetWidth`) per message.
         const pendingRowUpdates = new Map();
         let rowFlushScheduled = false;
-        function scheduleRowUpdate(evtId, nextStatus) {
-            pendingRowUpdates.set(evtId, nextStatus);
+        function scheduleRowUpdate(evtId, nextStatus, attemptsCount, lastStatusCode) {
+            pendingRowUpdates.set(evtId, { nextStatus, attemptsCount, lastStatusCode });
             if (rowFlushScheduled) return;
             rowFlushScheduled = true;
             requestAnimationFrame(() => {
@@ -271,7 +373,8 @@
                     if (row) row.classList.remove('dh-row-arrival');
                 }
                 requestAnimationFrame(() => {
-                    for (const [id, statusVal] of updates) {
+                    for (const [id, payload] of updates) {
+                        const statusVal = payload.nextStatus;
                         const row = document.getElementById(`event-row-${id}`);
                         if (!row) continue;
                         row.dataset.status = String(statusVal).toLowerCase();
@@ -280,6 +383,13 @@
                         if (statusCell) {
                             const spec = statusBadgeSpec(statusVal);
                             statusCell.innerHTML = `<span class="dh-badge ${spec.cls}">${escapeHtml(spec.label)}</span>`;
+                        }
+                        if (payload.attemptsCount !== undefined && payload.attemptsCount !== null) {
+                            const attCell = document.getElementById(`attempts-cell-${id}`);
+                            if (attCell) {
+                                const codePart = payload.lastStatusCode ? ` (${payload.lastStatusCode})` : '';
+                                attCell.textContent = `${payload.attemptsCount}${codePart}`;
+                            }
                         }
                         // Keep the replay button's delivered flag in sync so a
                         // WS transition to delivered still shows the confirm

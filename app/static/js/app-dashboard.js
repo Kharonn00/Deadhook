@@ -141,9 +141,9 @@ document.addEventListener('click', (event) => {
     if (!actionEl) return;
     const action = actionEl.getAttribute('data-action');
     if (action === 'open-portal') {
-        openPortal();
+        openPortal(actionEl);
     } else if (action === 'start-checkout') {
-        startCheckout();
+        startCheckout(actionEl);
     } else if (action === 'replay-event') {
         const eventId = actionEl.getAttribute('data-event-id');
         if (eventId) {
@@ -157,7 +157,11 @@ document.addEventListener('click', (event) => {
     }
 });
 
-async function startCheckout() {
+let checkoutInFlight = false;
+async function startCheckout(triggerBtn = null) {
+    if (checkoutInFlight) return;
+    checkoutInFlight = true;
+    if (triggerBtn) triggerBtn.disabled = true;
     try {
         showToast(_dashT('client_app.dashboard.checkout_opening', null, 'Opening Stripe checkout...'));
         const res = await fetch('/api/billing/checkout', { method: 'POST' });
@@ -165,16 +169,24 @@ async function startCheckout() {
             const data = await res.json();
             if (data.checkout_url) {
                 window.location.href = data.checkout_url;
+                return;
             }
         } else {
             showToast(await readApiError(res, _dashT('client_app.dashboard.checkout_error', null, 'Checkout error')), 'error');
         }
     } catch (err) {
         showToast(_dashT('client_app.dashboard.checkout_network_error', null, 'Network error starting checkout'), 'error');
+    } finally {
+        checkoutInFlight = false;
+        if (triggerBtn) triggerBtn.disabled = false;
     }
 }
 
-async function openPortal() {
+let portalInFlight = false;
+async function openPortal(triggerBtn = null) {
+    if (portalInFlight) return;
+    portalInFlight = true;
+    if (triggerBtn) triggerBtn.disabled = true;
     try {
         showToast(_dashT('client_app.dashboard.portal_opening', null, 'Opening billing portal...'));
         const res = await fetch('/api/billing/portal', { method: 'POST' });
@@ -182,14 +194,28 @@ async function openPortal() {
             const data = await res.json();
             if (data.portal_url) {
                 window.location.href = data.portal_url;
+                return;
             }
         } else {
             showToast(await readApiError(res, _dashT('client_app.dashboard.portal_error', null, 'Billing portal error')), 'error');
         }
     } catch (err) {
         showToast(_dashT('client_app.dashboard.portal_network_error', null, 'Network error opening billing portal'), 'error');
+    } finally {
+        portalInFlight = false;
+        if (triggerBtn) triggerBtn.disabled = false;
     }
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('plan') === 'pro') {
+        params.delete('plan');
+        const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '') + window.location.hash;
+        window.history.replaceState(null, '', nextUrl);
+        startCheckout();
+    }
+});
 
 // Timestamps come from the server in UTC. Treat a missing zone as UTC.
 function parseUtcTimestamp(isoStr) {

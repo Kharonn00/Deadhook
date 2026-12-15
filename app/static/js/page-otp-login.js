@@ -143,8 +143,10 @@
                 verifyBtn.disabled = true;
                 verifyTextEl.textContent = t('client_public.auth.waiting', null, 'Please wait...');
                 window.setTimeout(() => {
+                    otpInput.disabled = remainingAttempts === 0;
                     verifyBtn.disabled = remainingAttempts === 0;
                     verifyTextEl.textContent = t('client_public.otp.verify_default', null, 'Verify & Log In');
+                    if (!otpInput.disabled) otpInput.focus();
                 }, retryWaitSec * 1000);
                 return;
             }

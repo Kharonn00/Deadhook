@@ -67,7 +67,12 @@ function extractErrorMessage(data, fallback = _coreT('client_public.core.request
                 else if (item && typeof item === 'object') {
                     const rawMsg = typeof item.msg === 'string' ? item.msg.trim() : (typeof item.message === 'string' ? item.message.trim() : '');
                     if (!rawMsg) continue;
-                    const cleanMsg = rawMsg.replace(/^Value error,\s*/i, '');
+                    let cleanMsg = rawMsg.replace(/^Value error,\s*/i, '');
+                    if (window.DeadHookI18n && item.type === 'string_too_short' && item.ctx && item.ctx.min_length !== undefined) {
+                        cleanMsg = _coreT('client_public.validation.string_too_short', { min: item.ctx.min_length }, cleanMsg);
+                    } else if (window.DeadHookI18n && item.type === 'string_pattern_mismatch') {
+                        cleanMsg = _coreT('client_public.validation.string_pattern_mismatch', null, cleanMsg);
+                    }
                     const rawLoc = Array.isArray(item.loc) ? item.loc.map((seg) => String(seg)) : [];
                     const locParts = (rawLoc.length > 0 && wrappers.has(rawLoc[0])) ? rawLoc.slice(1) : rawLoc;
                     const field = _localizeFieldName(locParts.join('.'));
@@ -106,7 +111,9 @@ function showToast(message, type = 'success') {
         ? _coreT('client_public.core.toast_err_prefix', null, '[ERR] ')
         : _coreT('client_public.core.toast_ok_prefix', null, '[OK] ');
     toast.textContent = prefix + message;
-    toast.className = 'dh-hud-toast ' + (type === 'error' ? 'border-rose-400/50 text-rose-200' : 'border-cyan-400/50 text-cyan-200');
+    toast.className = 'dh-hud-toast';
+    toast.style.borderColor = type === 'error' ? 'rgba(244, 63, 94, 0.55)' : 'rgba(34, 211, 238, 0.45)';
+    toast.style.color = type === 'error' ? '#FECDD3' : '#A5F3FC';
     toast.classList.remove('translate-y-20', 'opacity-0', 'pointer-events-none');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
@@ -128,29 +135,41 @@ async function copyToClipboard(text, btnElement = null) {
     }
 }
 
+const _scrambleFrames = new WeakMap();
 function scramble(el, targetText, durationMs = 260) {
     if (!el || typeof targetText !== 'string') return;
+    const prevRaf = _scrambleFrames.get(el);
+    if (prevRaf) {
+        cancelAnimationFrame(prevRaf);
+        _scrambleFrames.delete(el);
+    }
+    const canonical = el.dataset.scrambleTarget || targetText;
+    el.dataset.scrambleTarget = canonical;
     if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        el.textContent = targetText;
+        el.textContent = canonical;
         return;
     }
     const glyphs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/_-';
     const start = performance.now();
-    const len = targetText.length;
+    const len = canonical.length;
     function frame(now) {
         const progress = Math.min(1, (now - start) / durationMs);
         const locked = Math.floor(progress * len);
         let out = '';
         for (let i = 0; i < len; i++) {
-            const ch = targetText[i];
+            const ch = canonical[i];
             if (i < locked || ch === ' ' || ch === '.' || ch === ':') out += ch;
             else out += glyphs[Math.floor(Math.random() * glyphs.length)];
         }
         el.textContent = out;
-        if (progress < 1) requestAnimationFrame(frame);
-        else el.textContent = targetText;
+        if (progress < 1) {
+            _scrambleFrames.set(el, requestAnimationFrame(frame));
+        } else {
+            _scrambleFrames.delete(el);
+            el.textContent = canonical;
+        }
     }
-    requestAnimationFrame(frame);
+    _scrambleFrames.set(el, requestAnimationFrame(frame));
 }
 
 function sanitizeNextPath(rawNext, fallback = '/dashboard') {
@@ -237,7 +256,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
-            document.querySelectorAll('.dh-lang-menu[open]').forEach((menu) => {
+            document.querySelectorAll('.dh-lang-menu[open], [data-mobile-nav-menu][open]').forEach((menu) => {
                 const summary = menu.querySelector('summary');
                 menu.removeAttribute('open');
                 if (summary && typeof summary.focus === 'function') summary.focus();
@@ -247,7 +266,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.addEventListener('click', (e) => {
         const target = e.target instanceof Element ? e.target : null;
-        document.querySelectorAll('.dh-lang-menu[open]').forEach((menu) => {
+        document.querySelectorAll('.dh-lang-menu[open], [data-mobile-nav-menu][open]').forEach((menu) => {
             if (!target || !menu.contains(target)) menu.removeAttribute('open');
         });
         const switchLink = target ? target.closest('[data-locale-switch]') : null;

@@ -1,4 +1,4 @@
-{% from "_hud_macros.html" import language_switcher, i18n_scripts with context -%}
+{% from "_hud_macros.html" import language_switcher, i18n_scripts, public_header with context -%}
 <!DOCTYPE html>
 <html lang="{{ locale }}" dir="ltr" class="dark" data-locale="{{ locale }}">
 <head>
@@ -72,13 +72,13 @@
                             <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
                         </svg>
                     </span>
-                    <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
+                    <span class="font-mono text-sm font-bold tracking-[0.14em] text-white" translate="no">DEADHOOK</span>
                 </a>
                 <span class="dh-badge dh-badge--muted">v{{ app_version }}</span>
             </div>
 
             <div class="p-3 border-b border-white/[0.08]">
-                <button type="button" id="dh-cmd-trigger" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-white/10 bg-[#090A0F] text-xs font-mono text-slate-400 hover:text-white hover:border-white/20 transition">
+                <button type="button" id="dh-cmd-trigger" class="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md border border-white/30 bg-[#090A0F] text-xs font-mono text-slate-400 hover:text-white hover:border-white/45 transition">
                     <span class="truncate min-w-0">{{ t('nav.quick_jump') }}</span>
                     <kbd class="text-xs px-1.5 py-0.5 border border-white/15 rounded text-slate-400 shrink-0">⌘K</kbd>
                 </button>
@@ -123,6 +123,11 @@
                 <button type="button" data-action="start-checkout" class="w-full dh-btn-primary text-xs">
                     {{ t('nav.upgrade_pro_cta', price=format_currency(19)) }}
                 </button>
+                {% if user.stripe_customer_id %}
+                <button type="button" data-action="open-portal" class="w-full dh-btn-ghost dh-btn-micro text-slate-300">
+                    {{ t('dashboard.billing.manage_billing') }}
+                </button>
+                {% endif %}
                 {% endif %}
                 <div class="flex items-center justify-between gap-2 px-1">
                     <span class="font-mono text-xs text-slate-400">{{ t('lang.menu_label') }}</span>
@@ -148,7 +153,7 @@
                             <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
                         </svg>
                     </span>
-                    <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
+                    <span class="font-mono text-sm font-bold tracking-[0.14em] text-white" translate="no">DEADHOOK</span>
                 </a>
                 <div class="flex items-center gap-1 flex-wrap justify-end">
                     {{ language_switcher(panel_align='right') }}
@@ -178,6 +183,12 @@
                     </button>
                 </div>
                 {% endif %}
+                {% if user.plan == 'pro' and user.subscription_status == 'past_due' %}
+                <div role="alert" class="mb-4 p-3 rounded border border-amber-500/40 bg-amber-500/[0.06] font-mono text-xs text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <span>{{ t('dashboard.billing.past_due_notice') }}</span>
+                    <button type="button" data-action="open-portal" class="dh-btn-amber dh-btn-micro dh-touch shrink-0">{{ t('dashboard.billing.manage_billing') }}</button>
+                </div>
+                {% endif %}
                 {% block content %}{% endblock %}
             </main>
 
@@ -192,7 +203,6 @@
                         {% if docs_enabled %}
                         <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                         {% endif %}
-                        {{ language_switcher(panel_dir='up', panel_align='right') }}
                     </div>
                 </div>
             </footer>
@@ -228,45 +238,7 @@
     </div>
     {% else %}
     <!-- Public / Auth Shell (Unauthenticated) -->
-    <header class="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/95"
-            style="padding-top: env(safe-area-inset-top, 0px); padding-left: max(1rem, env(safe-area-inset-left, 0px)); padding-right: max(1rem, env(safe-area-inset-right, 0px));">
-        <div class="max-w-7xl mx-auto min-h-[4rem] py-1.5 flex items-center justify-between gap-2 sm:gap-3">
-            <a href="{{ locale_url('/') }}" class="inline-flex items-center gap-2.5 min-h-[44px] shrink-0" aria-label="{{ t('nav.brand_home_aria') }}">
-                <span class="dh-brand-mark" aria-hidden="true">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 2v12m0 0-4-4m4 4 4-4"/>
-                        <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
-                    </svg>
-                </span>
-                <span class="font-mono text-sm font-bold tracking-[0.14em] text-white">DEADHOOK</span>
-            </a>
-
-            <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-wrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
-                <a href="{{ locale_url('/tools') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.tools') }}</a>
-                <a href="{{ locale_url('/integrations') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.integrations') }}</a>
-                <a href="{{ locale_url('/guide') }}" class="hidden md:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('footer.guide') }}</a>
-                {% if docs_enabled %}
-                <a href="/docs" target="_blank" rel="noopener" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
-                {% endif %}
-                {{ language_switcher(panel_align='right') }}
-                {# CSP-safe mobile menu: a native <details> dropdown, no JS needed. #}
-                <details class="relative sm:hidden">
-                    <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none" aria-haspopup="true">{{ t('nav.menu') }}</summary>
-                    <div class="absolute right-0 top-full mt-2 w-52 rounded-md border border-white/10 bg-[#0D1017] p-2 shadow-xl font-mono text-xs z-[45]">
-                        <a href="{{ locale_url('/tools') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.tools') }}</a>
-                        <a href="{{ locale_url('/integrations') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('nav.integrations') }}</a>
-                        <a href="{{ locale_url('/guide') }}" class="block px-3 py-2.5 rounded text-slate-300 hover:text-white hover:bg-white/[0.05]">{{ t('footer.guide') }}</a>
-                        {% if docs_enabled %}
-                        <a href="/docs" target="_blank" rel="noopener" class="block px-3 py-2.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-white/[0.05]">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
-                        {% endif %}
-                        <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="block px-3 py-2.5 rounded text-cyan-300 hover:bg-white/[0.05]">{{ t('nav.log_in') }}</a>
-                    </div>
-                </details>
-                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition">{{ t('nav.log_in') }}</a>
-                <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3 text-xs sm:text-xs">{{ t('nav.start_free') }}</a>
-            </nav>
-        </div>
-    </header>
+    {{ public_header(show_pricing_anchor=False) }}
 
     <main id="main" tabindex="-1" class="relative z-10 flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 flex flex-col focus:outline-none">
         {# The public shell renders the content block by default. A page can override public_content instead. #}
@@ -287,7 +259,6 @@
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
                 {% endif %}
-                {{ language_switcher(panel_dir='up', panel_align='right') }}
             </div>
         </div>
     </footer>
