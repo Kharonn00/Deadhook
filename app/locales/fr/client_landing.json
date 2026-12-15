@@ -39,5 +39,10 @@
   "client_landing.stages.s4_title": "Isole les échecs dans la DLQ pour un rejeu en un clic",
   "client_landing.stages.s4_desc": "Les tentatives épuisées et erreurs 4xx passent en file de lettres mortes (DLQ). Inspectez la réponse, corrigez votre anomalie et rejouez des événements unitaires ou par lot.",
   "client_landing.stages.s4_badge": "DLQ PRÊTE",
-  "client_landing.sim.cta_after_replay": "Protégez vos webhooks gratuitement →"
+  "client_landing.sim.cta_after_replay": "Protégez vos webhooks gratuitement →",
+  "client_landing.sim.inspect_tag": "INSPECTION",
+  "client_landing.sim.inspect_step1": "Octets bruts mis en tampon avant analyse JSON -> 202 Accepted",
+  "client_landing.sim.inspect_step2": "Charge utile et secrets chiffrés au repos en AES-256-GCM (DHG1)",
+  "client_landing.sim.inspect_step3": "Sortie TLS 1.2+ avec épinglage DNS bloquant le SSRF privé",
+  "client_landing.sim.inspect_step4": "Backoff exponentiel + jitter complet ; échecs isolés en DLQ"
 }

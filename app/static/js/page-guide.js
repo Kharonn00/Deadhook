@@ -27,6 +27,8 @@
             const matches = provider === 'all' || card.getAttribute('data-provider') === provider;
             card.classList.toggle('hidden', !matches);
         });
+        document.getElementById('guide-providers-grid')?.classList.toggle('md:grid-cols-2', provider === 'all');
+        window.DeadHookHud?.syncTabGlider?.(document.querySelector('.guide-tab-btn')?.closest('.dh-tab-strip'));
     }
 
     const presets = {
@@ -63,6 +65,7 @@
 
         document.getElementById('payload-before').textContent = JSON.stringify(item.before, null, 2);
         document.getElementById('payload-after').textContent = JSON.stringify(item.after, null, 2);
+        window.DeadHookHud?.syncTabGlider?.(document.querySelector('.trans-preset')?.closest('.dh-tab-strip'));
     }
 
     // Highlight the active TOC section during scroll.
@@ -97,7 +100,7 @@
     })();
 
     document.getElementById('toc-toggle-btn')?.addEventListener('click', toggleToc);
-    document.querySelectorAll('#toc-list a[data-toc-link]').forEach((link) => {
+    document.querySelectorAll('#toc-list a').forEach((link) => {
         link.addEventListener('click', () => {
             if (window.innerWidth < 1024) {
                 const list = document.getElementById('toc-list');

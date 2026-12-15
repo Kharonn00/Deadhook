@@ -47,10 +47,12 @@
         <div class="dh-hud-frame-body p-5 space-y-5">
             <div class="flex flex-wrap items-center gap-2">
                 <span class="font-mono text-xs text-slate-400">{{ t('tools.transform.presets_label') }}</span>
-                <button type="button" data-tf-preset="stripe" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.transform.preset_stripe') }}</button>
-                <button type="button" data-tf-preset="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_shopify') }}</button>
-                <button type="button" data-tf-preset="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_github') }}</button>
-                <button type="button" data-tf-preset="pii" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_pii') }}</button>
+                <div class="dh-tab-strip flex flex-wrap items-center gap-2" role="group">
+                    <button type="button" data-tf-preset="stripe" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.transform.preset_stripe') }}</button>
+                    <button type="button" data-tf-preset="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_shopify') }}</button>
+                    <button type="button" data-tf-preset="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_github') }}</button>
+                    <button type="button" data-tf-preset="pii" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.transform.preset_pii') }}</button>
+                </div>
             </div>
 
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -74,7 +76,7 @@
                     <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.transform.output_label') }}</span>
                     <button type="button" id="tf-copy-out" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
                 </div>
-                <pre id="tf-output" class="dh-code-well p-4 font-mono text-xs text-cyan-300 overflow-x-auto"></pre>
+                <pre id="tf-output" class="dh-code-well p-4 font-mono text-xs text-cyan-300 overflow-x-auto min-h-[12rem]"></pre>
             </div>
         </div>
     </section>

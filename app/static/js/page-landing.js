@@ -243,7 +243,7 @@
                 tagEl.textContent = `[${tagText}]`;
 
                 const msgWrap = document.createElement('span');
-                msgWrap.className = 'text-slate-300 sm:truncate break-words flex-1';
+                msgWrap.className = 'text-slate-300 break-words flex-1 min-w-0';
 
                 const srOnly = document.createElement('span');
                 srOnly.className = 'dh-sr-only';
@@ -449,6 +449,72 @@
                 if (replayCta) replayCta.hidden = false;
             });
 
+            // Interactive simulator step nodes & copyable header values
+            const simStepButtons = Array.from(document.querySelectorAll('[data-sim-step]'));
+            const simSignalNodeMap = {
+                '1': '.dh-signal-node--ingress',
+                '2': '.dh-signal-node--buffer',
+                '3': '.dh-signal-node--target',
+                '4': '.dh-signal-node--state',
+            };
+            let selectedSimStep = null;
+
+            function syncSimSignalHighlight(hoverStep = null) {
+                Object.entries(simSignalNodeMap).forEach(([stepKey, selector]) => {
+                    const node = simConduit ? simConduit.querySelector(selector) : null;
+                    if (!node) return;
+                    const active = stepKey === selectedSimStep || stepKey === hoverStep;
+                    node.classList.toggle('dh-signal-node--active', active);
+                });
+            }
+
+            simStepButtons.forEach((btn) => {
+                const stepNum = btn.getAttribute('data-sim-step');
+                if (!stepNum) return;
+                btn.addEventListener('mouseenter', () => syncSimSignalHighlight(stepNum));
+                btn.addEventListener('focus', () => syncSimSignalHighlight(stepNum));
+                btn.addEventListener('mouseleave', () => syncSimSignalHighlight(null));
+                btn.addEventListener('blur', () => syncSimSignalHighlight(null));
+                btn.addEventListener('click', () => {
+                    const wasSelected = selectedSimStep === stepNum;
+                    selectedSimStep = wasSelected ? null : stepNum;
+                    simStepButtons.forEach((b) => {
+                        const isSel = b.getAttribute('data-sim-step') === selectedSimStep;
+                        b.setAttribute('aria-pressed', String(isSel));
+                        if (isSel) b.dataset.stepSelected = 'true';
+                        else delete b.dataset.stepSelected;
+                    });
+                    syncSimSignalHighlight(null);
+                    if (!wasSelected) {
+                        pulseNode(btn, 'dh-step-node--pulse');
+                        const inspectFallbacks = {
+                            '1': 'Raw request bytes buffered before JSON parse -> 202 Accepted',
+                            '2': 'Payload & secrets encrypted at rest with AES-256-GCM (DHG1)',
+                            '3': 'TLS 1.2+ egress with DNS IP pinning blocks private/metadata SSRF',
+                            '4': 'Exponential backoff + full jitter; exhausted deliveries move to DLQ',
+                        };
+                        appendSimLog(
+                            t('client_landing.sim.inspect_tag', null, 'INSPECT'),
+                            t(`client_landing.sim.inspect_step${stepNum}`, null, inspectFallbacks[stepNum] || ''),
+                            'text-cyan-300',
+                            i18n ? i18n.formatMs(0) : '0 ms'
+                        );
+                    }
+                });
+            });
+
+            document.querySelectorAll('[data-sim-copy]').forEach((copyTarget) => {
+                copyTarget.addEventListener('click', () => {
+                    const kind = copyTarget.getAttribute('data-sim-copy');
+                    if (kind === 'event-id' && evtIdEl) {
+                        window.DeadHookHud?.copyToClipboard?.(evtIdEl.textContent.trim(), evtIdEl);
+                    } else if (kind === 'sig' && sigVal) {
+                        if (!revealed && revealBtn) revealBtn.click();
+                        window.DeadHookHud?.copyToClipboard?.(PROVIDERS[currentProvider].sigRaw, sigVal);
+                    }
+                });
+            });
+
             // Interactive pipeline tabs (with Arrow/Home/End keyboard navigation & SSR panels)
             const pipeTabs = Array.from(document.querySelectorAll('[data-pipe-stage]'));
             const pipePanels = Array.from(document.querySelectorAll('[data-pipe-panel]'));
@@ -484,6 +550,7 @@
                     }
                 }
                 if (moveFocus && activeTab) activeTab.focus();
+                window.DeadHookHud?.syncTabGlider?.(activeTab?.closest('.dh-tab-strip'));
             }
 
             pipeTabs.forEach((tab, i) => {

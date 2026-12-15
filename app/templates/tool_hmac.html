@@ -50,21 +50,21 @@
         </header>
         <div class="dh-hud-frame-body p-5 space-y-5">
             <div class="flex flex-wrap items-center justify-between gap-3">
-                <div class="flex flex-wrap gap-2" role="group" aria-label="{{ t('tools.hmac.provider_label') }}">
+                <div class="dh-tab-strip flex flex-wrap gap-2" role="group" aria-label="{{ t('tools.hmac.provider_label') }}">
                     <button type="button" data-hmac-provider="stripe" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">Stripe</button>
                     <button type="button" data-hmac-provider="shopify" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Shopify</button>
                     <button type="button" data-hmac-provider="github" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">GitHub</button>
                     <button type="button" data-hmac-provider="twilio" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">Twilio</button>
                     <button type="button" data-hmac-provider="deadhook" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">DeadHook</button>
                 </div>
-                <div class="flex flex-wrap gap-2">
+                <div class="dh-tab-strip flex flex-wrap gap-2">
                     <button type="button" data-hmac-mode="verify" aria-pressed="true" class="dh-btn-primary dh-btn-micro dh-touch">{{ t('tools.hmac.mode_verify') }}</button>
                     <button type="button" data-hmac-mode="generate" aria-pressed="false" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.mode_generate') }}</button>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
+                <div id="hmac-secret-wrap">
                     <label for="hmac-secret" class="dh-label">{{ t('tools.hmac.secret_label') }}</label>
                     <input id="hmac-secret" type="text" spellcheck="false" autocomplete="off" class="dh-input font-mono text-xs" value="whsec_test_secret_key_for_local_debug">
                 </div>
@@ -94,12 +94,12 @@
                     <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.hmac.expected_label') }}</span>
                     <button type="button" id="hmac-copy-expected" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
                 </div>
-                <pre id="hmac-expected-out" class="dh-code-well p-3 font-mono text-xs text-cyan-300 overflow-x-auto"></pre>
+                <pre id="hmac-expected-out" class="dh-code-well p-3 font-mono text-xs text-cyan-300 overflow-x-auto min-h-[2.75rem]"></pre>
                 <div class="flex flex-wrap items-center justify-between gap-2 pt-2">
                     <span class="font-mono text-xs text-slate-300 uppercase tracking-wider">{{ t('tools.hmac.curl_label') }}</span>
                     <button type="button" id="hmac-copy-curl" class="dh-btn-ghost dh-btn-micro dh-touch">{{ t('tools.hmac.copy_btn') }}</button>
                 </div>
-                <pre id="hmac-curl-out" class="dh-code-well p-3 font-mono text-xs text-slate-200 overflow-x-auto"></pre>
+                <pre id="hmac-curl-out" class="dh-code-well p-3 font-mono text-xs text-slate-200 overflow-x-auto min-h-[6.5rem]"></pre>
             </div>
         </div>
     </section>

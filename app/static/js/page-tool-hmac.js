@@ -140,7 +140,7 @@
 
     function setStatus(kind, text) {
         statusBadge.textContent = text;
-        statusBadge.className = 'dh-badge ' + (
+        statusBadge.className = 'dh-badge dh-badge--wrap ' + (
             kind === 'ok' ? 'dh-badge--emerald'
             : kind === 'warn' ? 'dh-badge--amber'
             : kind === 'err' ? 'dh-badge--crimson'
@@ -247,6 +247,7 @@
         urlWrap.hidden = !spec.urlVisible;
         payloadInput.value = spec.payload;
         computeAndRender(true);
+        window.DeadHookHud?.syncTabGlider?.(document.querySelector('[data-hmac-provider]')?.closest('.dh-tab-strip'));
     }
 
     function selectMode(mode) {
@@ -258,7 +259,9 @@
             btn.setAttribute('aria-pressed', String(active));
         });
         headerWrap.hidden = mode === 'generate';
+        document.getElementById('hmac-secret-wrap')?.classList.toggle('md:col-span-2', mode === 'generate');
         computeAndRender(false);
+        window.DeadHookHud?.syncTabGlider?.(document.querySelector('[data-hmac-mode]')?.closest('.dh-tab-strip'));
     }
 
     document.querySelectorAll('[data-hmac-provider]').forEach((btn) => {

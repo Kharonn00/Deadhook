@@ -119,7 +119,7 @@
     <main id="main" tabindex="-1" class="relative z-10 flex-1 focus:outline-none">
         <!-- Hero & Interactive Live Webhook Simulator -->
         <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-12 lg:pt-12 lg:pb-16">
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start lg:items-center">
                 <!-- Left: Value Proposition -->
                 <div class="lg:col-span-5 space-y-6">
                     <div class="inline-flex items-center gap-2 dh-badge dh-badge--cyan">
@@ -193,22 +193,22 @@
 
                         <!-- Live Signal Flow Strip -->
                         <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono text-xs" aria-live="polite">
-                            <div id="sim-step-1" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                            <button type="button" id="sim-step-1" data-sim-step="1" aria-pressed="false" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0 text-left">
                                 <div class="text-slate-400">{{ t('landing.sim.step1_label') }}</div>
                                 <div class="text-white font-semibold mt-1">{{ t('landing.sim.step1_value') }}</div>
-                            </div>
-                            <div id="sim-step-2" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                            </button>
+                            <button type="button" id="sim-step-2" data-sim-step="2" aria-pressed="false" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0 text-left">
                                 <div class="text-slate-400">{{ t('landing.sim.step2_label') }}</div>
                                 <div class="text-white font-semibold mt-1">{{ t('landing.sim.step2_value') }}</div>
-                            </div>
-                            <div id="sim-step-3" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                            </button>
+                            <button type="button" id="sim-step-3" data-sim-step="3" aria-pressed="false" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0 text-left">
                                 <div class="text-slate-400">{{ t('landing.sim.step3_label') }}</div>
                                 <div id="sim-step-3-val" class="text-slate-300 font-semibold mt-1">{{ t('landing.sim.step3_idle') }}</div>
-                            </div>
-                            <div id="sim-step-4" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0">
+                            </button>
+                            <button type="button" id="sim-step-4" data-sim-step="4" aria-pressed="false" class="dh-step-node p-2.5 rounded border border-white/10 bg-[#090A0F] min-w-0 text-left">
                                 <div class="text-slate-400">{{ t('landing.sim.step4_label') }}</div>
                                 <div id="sim-step-4-val" class="text-emerald-300 font-semibold mt-1">{{ t('landing.sim.step4_ready') }}</div>
-                            </div>
+                            </button>
                         </div>
 
                         <!-- Raw Headers & JSON Inspector -->
@@ -218,13 +218,13 @@
                                 <button type="button" id="sim-reveal-sig" class="dh-btn-ghost dh-btn-micro dh-touch" aria-pressed="false">{{ t('landing.sim.show_secret') }}</button>
                             </div>
                             <div class="px-3 py-2 border-b border-white/[0.06] font-mono text-xs space-y-1 bg-[#090A0F]/60">
-                                <div class="flex flex-wrap justify-between gap-2">
+                                <div class="flex flex-wrap justify-between gap-2 min-w-0">
                                     <span class="text-slate-400" id="sim-sig-key">Stripe-Signature</span>
-                                    <span class="text-slate-300 break-words" id="sim-sig-val">t=1731790381,v1=•••••••••••••••• <span class="whitespace-nowrap">{{ t('landing.sim.hidden_tag') }}</span></span>
+                                    <button type="button" id="sim-sig-val" data-sim-copy="sig" aria-label="{{ t('macros.secret.copy_aria', key='Stripe-Signature') }}" class="dh-sim-copyable text-slate-300 min-w-0 break-all text-right">t=1731790381,v1=•••••••••••••••• <span class="whitespace-nowrap">{{ t('landing.sim.hidden_tag') }}</span></button>
                                 </div>
-                                <div class="flex flex-wrap justify-between gap-2">
+                                <div class="flex flex-wrap justify-between gap-2 min-w-0">
                                     <span class="text-slate-400">X-DeadHook-Event-ID</span>
-                                    <span class="text-cyan-300" id="sim-evt-id">evt_01JCPX9M2K8Q4V7N</span>
+                                    <button type="button" id="sim-evt-id" data-sim-copy="event-id" aria-label="{{ t('macros.secret.copy_aria', key='X-DeadHook-Event-ID') }}" class="dh-sim-copyable text-cyan-300 text-right">evt_01JCPX9M2K8Q4V7N</button>
                                 </div>
                             </div>
                             <pre id="sim-payload-pre" class="dh-code-pre dh-sim-payload max-h-56" data-wrap="true">{
@@ -243,7 +243,7 @@
                         <div id="sim-log-list" class="dh-sim-log" role="log" aria-live="polite" aria-label="{{ t('landing.sim.log_aria') }}">
                             <div class="dh-sim-log-row">
                                 <span class="text-cyan-300 font-semibold shrink-0">{{ t('landing.sim.log_ready_tag') }}</span>
-                                <span class="text-slate-300 sm:truncate break-words flex-1 min-w-0">
+                                <span class="text-slate-300 break-words flex-1 min-w-0">
                                     <span class="dh-sr-only">{{ t('landing.sim.log_initial') }}</span>
                                     <span id="sim-initial-log-text" data-sim-log-visual="true" aria-hidden="true">{{ t('landing.sim.log_initial') }}</span>
                                 </span>
@@ -273,7 +273,7 @@
                     <div id="pipe-progress-bar" class="dh-pipe-progress" style="--dh-pipe-ratio: 0.2;"></div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="{{ t('landing.pipeline.tablist_aria') }}">
+                <div class="dh-tab-strip grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3" role="tablist" aria-label="{{ t('landing.pipeline.tablist_aria') }}">
                     <button type="button" id="pipe-tab-0" role="tab" aria-selected="true" aria-controls="pipe-panel-0" tabindex="0" data-pipe-stage="0" style="--dh-delay: 0ms;" class="dh-card dh-reveal p-4 text-left border-cyan-400/50 bg-cyan-500/[0.06]">
                         <div class="font-mono text-xs text-cyan-300">{{ t('landing.pipeline.step1_tag') }}</div>
                         <div class="font-semibold text-white mt-1">{{ t('landing.pipeline.step1_title') }}</div>
@@ -372,7 +372,7 @@
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div class="dh-card dh-reveal p-5 lg:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
+                    <div class="dh-card dh-spotlight-card dh-reveal p-5 lg:p-8 flex flex-col justify-between space-y-6" style="--dh-delay: 0ms;">
                         <div class="space-y-3">
                             <span class="dh-badge dh-badge--muted">{{ t('landing.pricing.free_badge') }}</span>
                             <h3 class="text-lg font-bold text-white">{{ t('landing.pricing.free_heading') }}</h3>
@@ -390,7 +390,7 @@
                         <a href="{{ locale_url('/register') }}" class="dh-btn-ghost dh-touch w-full">{{ t('landing.pricing.free_cta') }}</a>
                     </div>
 
-                    <div class="dh-card dh-reveal p-5 lg:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
+                    <div class="dh-card dh-spotlight-card dh-reveal p-5 lg:p-8 border-cyan-400/40 flex flex-col justify-between space-y-6" style="--dh-delay: 80ms;">
                         <div class="space-y-3">
                             <span class="dh-badge dh-badge--cyan">{{ t('landing.pricing.pro_badge') }}</span>
                             <h3 class="text-lg font-bold text-white">{{ t('landing.pricing.pro_heading') }}</h3>
@@ -418,7 +418,7 @@
                 <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.faq.heading') }}</h2>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                 {% for q_key, a_key in [('q1','a1'), ('q2','a2'), ('q3','a3'), ('q4','a4'), ('q5','a5'), ('q6','a6')] %}
                 <details class="dh-card p-5 space-y-2"{% if loop.first %} open{% endif %}>
                     <summary class="font-semibold text-white cursor-pointer select-none">{{ t('landing.faq.' ~ q_key) }}</summary>
@@ -465,8 +465,10 @@
             </div>
         </div>
         <div class="max-w-7xl mx-auto pt-5 flex flex-col sm:flex-row items-center justify-between gap-3">
-            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hover:text-cyan-300 transition">{{ t('nav.log_in') }}</a>
+            <span>{{ t('footer.tagline_public') }}</span>
             <div class="flex flex-wrap items-center justify-center gap-4">
+                <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hover:text-cyan-300 transition">{{ t('nav.log_in') }}</a>
+                <a href="{{ locale_url('/register') }}" class="text-cyan-300 hover:text-white transition">{{ t('nav.start_free') }}</a>
                 {% if docs_enabled %}
                 <a href="/docs" target="_blank" rel="noopener" class="hover:text-cyan-300 transition">{{ t('nav.api_docs') }} ↗</a>
                 {% endif %}

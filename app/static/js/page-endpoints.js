@@ -241,7 +241,7 @@
                     initiateTwoFactorSetup();
                     break;
                 case 'copy-2fa-backup':
-                    copyTwoFactorBackupCodes();
+                    copyTwoFactorBackupCodes(btn);
                     break;
                 case 'print-2fa-backup':
                     printTwoFactorBackupCodes();
@@ -494,9 +494,9 @@
         }
     }
 
-    function copyTwoFactorBackupCodes() {
+    function copyTwoFactorBackupCodes(btn = null) {
         if (!pendingTwoFactorSetup.backupCodes.length) return;
-        copyToClipboard(pendingTwoFactorSetup.backupCodes.join('\n'));
+        copyToClipboard(pendingTwoFactorSetup.backupCodes.join('\n'), btn);
     }
 
     function printTwoFactorBackupCodes() {
@@ -1227,7 +1227,7 @@
                     if (!epId) return;
                     try {
                         if (revealedIngestUrls.has(epId)) {
-                            await copyToClipboard(revealedIngestUrls.get(epId));
+                            await copyToClipboard(revealedIngestUrls.get(epId), btnEl);
                             return;
                         }
                         const urlPromise = resolveSecretIngestUrl(epId);
@@ -1239,13 +1239,30 @@
                                     }),
                                 ]);
                                 showToast(_epT('client_public.core.copied', null, 'Copied to clipboard'));
+                                if (btnEl.isConnected) {
+                                    if (!btnEl.dataset.copyOrigText) btnEl.dataset.copyOrigText = btnEl.textContent || '';
+                                    if (btnEl._copyTimer) window.clearTimeout(btnEl._copyTimer);
+                                    const rect = btnEl.getBoundingClientRect();
+                                    if (rect.width > 0) btnEl.style.minInlineSize = `${Math.ceil(rect.width)}px`;
+                                    btnEl.textContent = _epT('client_public.core.btn_copied', null, '[COPIED]');
+                                    btnEl.classList.remove('dh-copy-success');
+                                    void btnEl.offsetWidth;
+                                    btnEl.classList.add('dh-copy-success');
+                                    btnEl._copyTimer = window.setTimeout(() => {
+                                        btnEl.textContent = btnEl.dataset.copyOrigText || _epT('client_app.drawer.btn_copy', null, '[COPY]');
+                                        btnEl.style.minInlineSize = '';
+                                        btnEl.classList.remove('dh-copy-success');
+                                        delete btnEl.dataset.copyOrigText;
+                                        btnEl._copyTimer = null;
+                                    }, 1200);
+                                }
                                 return;
                             } catch (_) {
                                 // Fall back to writeText below using the already-started urlPromise.
                             }
                         }
                         const fullUrl = await urlPromise;
-                        await copyToClipboard(fullUrl);
+                        await copyToClipboard(fullUrl, btnEl);
                     } catch (err) {
                         showToast(err?.message || _epT('client_app.endpoints.ingest_url_copy_failed', null, 'Failed to copy ingest URL'), 'error');
                     }
