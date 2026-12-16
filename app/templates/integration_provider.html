@@ -106,9 +106,16 @@
         <h2 class="text-xl font-bold text-white">{{ t('integrations.common.faq_title', provider=pname) }}</h2>
         <div class="space-y-3">
             {% for qk, ak in [('q1','a1'), ('q2','a2'), ('q3','a3')] %}
-            <details class="dh-card p-5 space-y-2" open>
-                <summary class="font-semibold text-white cursor-pointer">{{ t('integrations.' ~ p ~ '.' ~ qk) }}</summary>
-                <p class="text-sm text-slate-300 leading-relaxed pt-1">{{ t('integrations.' ~ p ~ '.' ~ ak) }}</p>
+            <details class="dh-card dh-faq-card" open>
+                <summary class="dh-faq-summary">
+                    <span>{{ t('integrations.' ~ p ~ '.' ~ qk) }}</span>
+                    <svg class="dh-faq-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M5.25 7.75 10 12.5l4.75-4.75" />
+                    </svg>
+                </summary>
+                <div class="dh-faq-answer">
+                    <p>{{ t('integrations.' ~ p ~ '.' ~ ak) }}</p>
+                </div>
             </details>
             {% endfor %}
         </div>
