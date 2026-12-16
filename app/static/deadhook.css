@@ -2089,6 +2089,10 @@ button.dh-step-node[data-step-selected="true"] {
   color: #cbd5e1;
 }
 
+.dh-faq-answer p {
+  max-inline-size: 72ch;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .dh-type-caret::after {
     animation: dhCaretBlink 750ms steps(1, end) infinite;
