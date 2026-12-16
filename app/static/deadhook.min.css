@@ -381,6 +381,9 @@ text-align: left;
 :where(.dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson) {
 display: inline-flex;
 }
+summary:where(.dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson) {
+display: flex;
+}
 .dh-btn-primary,
 .dh-btn-ghost,
 .dh-btn-amber,
@@ -1856,14 +1859,22 @@ animation: none;
 }
 .dh-lang-menu {
 position: relative;
-display: inline-block;
+display: inline-flex;
+align-items: center;
 flex-shrink: 0;
 }
 .dh-lang-trigger {
+display: inline-flex;
+align-items: center;
+justify-content: center;
+flex-wrap: nowrap;
 list-style: none;
 white-space: nowrap;
 gap: 0.35rem;
 user-select: none;
+}
+.dh-lang-trigger svg {
+flex-shrink: 0;
 }
 .dh-lang-trigger::-webkit-details-marker {
 display: none;
