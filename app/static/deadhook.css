@@ -461,8 +461,15 @@ img, video {
 }
 
 /* Buttons */
+/* Match element specificity on <summary> triggers so Tailwind Preflight's
+   summary { display: list-item } cannot break flex centering, while keeping
+   utility overrides (.hidden, .block) higher at (0, 1, 0). */
 :where(.dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson) {
   display: inline-flex;
+}
+
+summary:where(.dh-btn-primary, .dh-btn-ghost, .dh-btn-amber, .dh-btn-danger, .dh-btn-crimson) {
+  display: flex;
 }
 
 .dh-btn-primary,
@@ -2203,15 +2210,24 @@ button.dh-step-node[data-step-selected="true"] {
 /* Language Switcher Menu (Native <details>, Zero Inline Script) */
 .dh-lang-menu {
   position: relative;
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
 }
 
 .dh-lang-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
   list-style: none;
   white-space: nowrap;
   gap: 0.35rem;
   user-select: none;
+}
+
+.dh-lang-trigger svg {
+  flex-shrink: 0;
 }
 
 .dh-lang-trigger::-webkit-details-marker {

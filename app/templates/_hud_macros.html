@@ -166,17 +166,17 @@
             <span class="font-mono text-xs sm:text-sm font-bold tracking-[0.1em] sm:tracking-[0.14em] text-white" translate="no">DEADHOOK</span>
         </a>
 
-        <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-nowrap justify-end gap-1.5 sm:gap-3 font-mono text-xs">
-            <a href="{{ locale_url('/tools') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.tools') }}</a>
-            <a href="{{ locale_url('/integrations') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.integrations') }}</a>
-            <a href="{{ locale_url('/guide') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('footer.guide') }}</a>
+        <nav aria-label="{{ t('nav.primary_aria') }}" class="flex items-center flex-nowrap justify-end gap-1.5 sm:gap-3 lg:gap-1.5 xl:gap-3 font-mono text-xs">
+            <a href="{{ locale_url('/tools') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-1.5 xl:px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.tools') }}</a>
+            <a href="{{ locale_url('/integrations') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-1.5 xl:px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.integrations') }}</a>
+            <a href="{{ locale_url('/guide') }}" class="hidden lg:inline-flex items-center min-h-[44px] px-1.5 xl:px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('footer.guide') }}</a>
             {% if show_pricing_anchor %}
-            <a href="#pricing" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('landing.nav.pricing') }}</a>
+            <a href="#pricing" class="hidden lg:inline-flex items-center min-h-[44px] px-1.5 xl:px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('landing.nav.pricing') }}</a>
             {% endif %}
             {% if docs_enabled %}
-            <a href="/docs" target="_blank" rel="noopener" class="hidden lg:inline-flex items-center min-h-[44px] px-2 text-slate-400 hover:text-cyan-300 transition whitespace-nowrap">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
+            <a href="/docs" target="_blank" rel="noopener" class="hidden lg:inline-flex items-center min-h-[44px] px-1.5 xl:px-2 text-slate-400 hover:text-cyan-300 transition whitespace-nowrap">{{ t('nav.api_docs') }} <span aria-hidden="true">↗</span></a>
             {% endif %}
-            <div class="hidden sm:block">{{ language_switcher(panel_align='right') }}</div>
+            <div class="hidden sm:flex sm:items-center">{{ language_switcher(panel_align='right') }}</div>
             {# CSP-safe mobile/tablet menu: native <details> dropdown covering < lg (375px–1023px). #}
             <details class="lg:hidden sm:relative" data-mobile-nav-menu>
                 <summary class="dh-btn-ghost dh-btn-micro dh-touch cursor-pointer list-none whitespace-nowrap" aria-haspopup="true">{{ t('nav.menu') }}</summary>
@@ -202,7 +202,7 @@
                     </div>
                 </div>
             </details>
-            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.log_in') }}</a>
+            <a href="{{ '/login?lang=' ~ locale if locale != 'en' else '/login' }}" class="hidden sm:inline-flex items-center min-h-[44px] px-1.5 xl:px-2 text-slate-300 hover:text-white transition whitespace-nowrap">{{ t('nav.log_in') }}</a>
             <a href="{{ locale_url('/register') }}" class="dh-btn-primary dh-touch px-2.5 sm:px-3.5 text-xs whitespace-nowrap shrink-0">{{ t('nav.start_free') }}</a>
         </nav>
     </div>
