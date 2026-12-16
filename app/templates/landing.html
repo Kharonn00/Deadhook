@@ -412,28 +412,26 @@
         </section>
 
         <!-- Technical FAQ -->
-        <section id="faq" class="scroll-mt-24 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
-            <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-                <div class="lg:col-span-4 space-y-2 lg:sticky lg:top-24">
-                    <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.faq.kicker') }}</div>
-                    <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.faq.heading') }}</h2>
-                </div>
+        <section id="faq" class="scroll-mt-24 max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16 space-y-8">
+            <div class="space-y-2">
+                <div class="font-mono text-xs uppercase tracking-widest text-cyan-400">{{ t('landing.faq.kicker') }}</div>
+                <h2 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">{{ t('landing.faq.heading') }}</h2>
+            </div>
 
-                <div class="lg:col-span-8 space-y-3">
-                    {% for q_key, a_key in [('q1','a1'), ('q2','a2'), ('q3','a3'), ('q4','a4'), ('q5','a5'), ('q6','a6')] %}
-                    <details class="dh-card dh-faq-card"{% if loop.first %} open{% endif %}>
-                        <summary class="dh-faq-summary">
-                            <span>{{ t('landing.faq.' ~ q_key) }}</span>
-                            <svg class="dh-faq-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M5.25 7.75 10 12.5l4.75-4.75" />
-                            </svg>
-                        </summary>
-                        <div class="dh-faq-answer">
-                            <p>{{ t('landing.faq.' ~ a_key) }}</p>
-                        </div>
-                    </details>
-                    {% endfor %}
-                </div>
+            <div class="space-y-3">
+                {% for q_key, a_key in [('q1','a1'), ('q2','a2'), ('q3','a3'), ('q4','a4'), ('q5','a5'), ('q6','a6')] %}
+                <details class="dh-card dh-faq-card"{% if loop.first %} open{% endif %}>
+                    <summary class="dh-faq-summary">
+                        <span>{{ t('landing.faq.' ~ q_key) }}</span>
+                        <svg class="dh-faq-chevron" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M5.25 7.75 10 12.5l4.75-4.75" />
+                        </svg>
+                    </summary>
+                    <div class="dh-faq-answer">
+                        <p>{{ t('landing.faq.' ~ a_key) }}</p>
+                    </div>
+                </details>
+                {% endfor %}
             </div>
         </section>
     </main>
