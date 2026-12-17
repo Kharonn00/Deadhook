@@ -1,16 +1,28 @@
 """Send DLQ, latency SLA, and schema drift alerts to a configured webhook."""
 
+from collections import OrderedDict
 import logging
 import re
+import time
 import httpx
 from typing import Optional
 from urllib.parse import urlsplit
 from app.config import settings
-from app.services.http_pool import get_saas_http_client
+from app.services.mtls import get_default_ssl_context
 from app.services.redaction import redact_url_query
 from app.services.ssrf import resolve_and_validate
 
 logger = logging.getLogger(__name__)
+
+# Per-endpoint cooldown for dead-letter queue alerts (M-10)
+DLQ_ALERT_COOLDOWN_SEC: float = 60.0
+_DLQ_COOLDOWN_MAX_ENTRIES: int = 5000
+_dlq_alert_last_sent: "OrderedDict[str, float]" = OrderedDict()
+
+
+def clear_dlq_alert_cooldowns() -> None:
+    """Clear in-memory DLQ alert cooldown timestamps (used by tests)."""
+    _dlq_alert_last_sent.clear()
 
 
 def _sanitize_alert_text(value: Optional[str], max_len: int = 200) -> str:
@@ -34,22 +46,32 @@ def _with_discord_safe_mentions(webhook_url: str, payload: dict) -> dict:
     return payload
 
 
-async def _post_alert_webhook(payload: dict, alert_label: str) -> bool:
+async def _post_alert_webhook(
+    payload: dict,
+    alert_label: str,
+    *,
+    return_validation_status: bool = False,
+) -> Optional[bool]:
     """Send an alert payload to ALERT_WEBHOOK_URL after an SSRF check.
 
     The function pins the resolved IP address. It sends the original Host header
-    and TLS SNI name so that DNS rebinding cannot change the target.
+    and TLS SNI name so that DNS rebinding cannot change the target. Keep-alive
+    pooling and environment proxy resolution are disabled so pinned-IP TLS
+    connections cannot be reused across hostnames or redirected via env proxies.
 
     Args:
         payload: JSON body to send.
         alert_label: Short alert name for log messages.
+        return_validation_status: When True, return None if URL is missing or
+            failed SSRF validation (no HTTP attempt made).
 
     Returns:
-        True if the webhook accepts the alert. False in all other cases.
+        True if the webhook accepts the alert. False on HTTP/transport failure.
+        None only when return_validation_status=True and URL validation failed.
     """
     webhook_url = (settings.ALERT_WEBHOOK_URL or "").strip()
     if not webhook_url:
-        return False
+        return None if return_validation_status else False
 
     try:
         resolved = await resolve_and_validate(webhook_url)
@@ -57,7 +79,7 @@ async def _post_alert_webhook(payload: dict, alert_label: str) -> bool:
         logger.warning(
             f"Skipping {alert_label} alert: invalid ALERT_WEBHOOK_URL ({exc})"
         )
-        return False
+        return None if return_validation_status else False
 
     headers = {"host": resolved.host_header} if resolved.pinned else None
     extensions = (
@@ -69,11 +91,13 @@ async def _post_alert_webhook(payload: dict, alert_label: str) -> bool:
     _with_discord_safe_mentions(webhook_url, payload)
 
     try:
-        # Do not follow redirects. A redirect could bypass the SSRF check.
-        async with get_saas_http_client(
-            "alert",
+        # Do not follow redirects; disable keep-alive and env proxies (H-2, L-19).
+        async with httpx.AsyncClient(
             timeout=5.0,
             follow_redirects=False,
+            verify=get_default_ssl_context(),
+            limits=httpx.Limits(max_keepalive_connections=0),
+            trust_env=False,
         ) as client:
             req = client.build_request(
                 "POST",
@@ -110,8 +134,12 @@ async def send_dead_letter_alert(
     attempts: int,
     status_code: Optional[int],
     error_message: Optional[str],
-) -> None:
+    cooldown_key: Optional[str] = None,
+) -> bool:
     """Send an alert when an event enters the dead-letter queue.
+
+    Applies a per-endpoint cooldown (default 60s) so bursts of instant-DLQ
+    deliveries cannot flood the operator alert channel.
 
     Args:
         event_id: ID of the event in the DLQ.
@@ -120,9 +148,33 @@ async def send_dead_letter_alert(
         attempts: Number of delivery attempts.
         status_code: Last HTTP status code from the target, if any.
         error_message: Last error text, if any.
+        cooldown_key: Optional explicit per-endpoint cooldown bucket key.
+
+    Returns:
+        True if the alert webhook accepted the alert, False if skipped/suppressed/failed.
     """
     if not settings.ALERT_WEBHOOK_URL:
-        return
+        return False
+
+    cooldown_sec = float(
+        getattr(settings, "DLQ_ALERT_COOLDOWN_SEC", DLQ_ALERT_COOLDOWN_SEC)
+    )
+    bucket_key = (cooldown_key or f"{endpoint_name}:{redact_url_query(target_url)}").strip()
+    now = time.monotonic()
+    prev_sent = _dlq_alert_last_sent.get(bucket_key)
+    if cooldown_sec > 0 and prev_sent is not None and (now - prev_sent) < cooldown_sec:
+        logger.debug(
+            "Suppressing DLQ alert for %s (cooldown active, %.1fs remaining)",
+            bucket_key,
+            cooldown_sec - (now - prev_sent),
+        )
+        return False
+
+    if cooldown_sec > 0:
+        _dlq_alert_last_sent[bucket_key] = now
+        _dlq_alert_last_sent.move_to_end(bucket_key)
+        while len(_dlq_alert_last_sent) > _DLQ_COOLDOWN_MAX_ENTRIES:
+            _dlq_alert_last_sent.popitem(last=False)
 
     safe_ep_name = _sanitize_alert_text(endpoint_name, 120)
     safe_target = _sanitize_alert_text(redact_url_query(target_url), 240)
@@ -151,7 +203,15 @@ async def send_dead_letter_alert(
         ],
     }
 
-    await _post_alert_webhook(payload, "DLQ")
+    res = await _post_alert_webhook(payload, "DLQ", return_validation_status=True)
+    if res is None and cooldown_sec > 0:
+        # URL was missing or failed SSRF validation; do not poison the cooldown bucket.
+        if prev_sent is None:
+            _dlq_alert_last_sent.pop(bucket_key, None)
+        else:
+            _dlq_alert_last_sent[bucket_key] = prev_sent
+        return False
+    return bool(res)
 
 
 async def send_latency_sla_alert(

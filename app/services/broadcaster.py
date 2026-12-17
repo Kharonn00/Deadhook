@@ -119,9 +119,24 @@ class DashboardBroadcaster:
                             # Redis also delivers the publisher's own message,
                             # so skip the echo to avoid a double broadcast.
                             if payload.get("sender_id") != self._instance_id:
-                                user_id = payload.get("user_id")
-                                event_data = payload.get("event_data", {})
-                                await self._local_broadcast(user_id, event_data)
+                                if payload.get("type") == "disconnect_user":
+                                    target_user_id = payload.get("user_id")
+                                    close_code = int(payload.get("code", 1008))
+                                    if target_user_id:
+                                        await self._local_disconnect_user(
+                                            target_user_id, code=close_code
+                                        )
+                                        try:
+                                            from app.services.tunnel import tunnel_manager
+                                            await tunnel_manager.disconnect_user(
+                                                target_user_id, code=close_code
+                                            )
+                                        except Exception:
+                                            pass
+                                else:
+                                    user_id = payload.get("user_id")
+                                    event_data = payload.get("event_data", {})
+                                    await self._local_broadcast(user_id, event_data)
                         except Exception as parse_err:
                             logger.debug(f"Invalid Pub/Sub broadcast payload: {parse_err}")
             except asyncio.CancelledError:
@@ -158,12 +173,8 @@ class DashboardBroadcaster:
         logger.debug(f"Dashboard client {client_id} connected (user={user_id})")
         return client_id
 
-    async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
-        """Close and unregister all active dashboard sockets for a user.
-
-        Code 1008 marks a policy failure: logout, a password reset, or key
-        revocation. The drain task stops first, then the socket closes.
-        """
+    async def _local_disconnect_user(self, user_id: str, code: int = 1008) -> int:
+        """Close and unregister all local active dashboard sockets for a user."""
         if not user_id:
             return 0
         async with self._lock:
@@ -177,6 +188,33 @@ class DashboardBroadcaster:
             except Exception:
                 pass
         return len(clients)
+
+    async def disconnect_user(self, user_id: str, code: int = 1008) -> int:
+        """Close and unregister all active dashboard sockets for a user.
+
+        Code 1008 marks a policy failure: logout, a password reset, or key
+        revocation. Closes local sockets and publishes a control message over
+        Redis Pub/Sub so peer workers also disconnect the user's sockets.
+        """
+        if not user_id:
+            return 0
+        closed = await self._local_disconnect_user(user_id, code=code)
+
+        try:
+            from app.services.redis_client import get_redis_client
+            client = get_redis_client()
+            if client:
+                envelope = json.dumps({
+                    "type": "disconnect_user",
+                    "sender_id": self._instance_id,
+                    "user_id": user_id,
+                    "code": code,
+                })
+                await client.publish("deadhook:broadcast:events", envelope)
+        except Exception as exc:
+            logger.debug(f"Failed to publish disconnect_user control event to Redis: {exc}")
+
+        return closed
 
     async def unregister(self, user_id: Optional[str], client_id: str) -> None:
         """Unregister a disconnected dashboard client and stop its drain task."""

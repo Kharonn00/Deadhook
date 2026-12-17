@@ -9,7 +9,7 @@ from starlette.datastructures import Headers
 
 from app.config import settings
 import app.database as db_module
-from app.models import DeliveryAttempt, Endpoint, EventStatus, WebhookEvent
+from app.models import DeliveryAttempt, Endpoint, EventStatus, User, WebhookEvent
 from app.routers.tunnel import _is_valid_websocket_origin
 from app.services.alert import send_dead_letter_alert
 from app.services.broadcaster import DashboardBroadcaster, MAX_WS_CONNECTIONS_PER_USER
@@ -367,6 +367,20 @@ async def test_transform_sensitive_rules_fail_closed_on_non_json_and_oversize(
     rules = [{"action": sensitive_action, "path": "ssn"}]
 
     async with db_module.AsyncSessionLocal() as session:
+        # Transformations execute for Pro accounts only (M-4); this test
+        # exercises the Pro fail-closed path.
+        session.add(
+            User(
+                id="usr_transform_fc",
+                email="transform-fc@example.com",
+                hashed_password=None,
+                plan="pro",
+                is_active=True,
+                email_verified=True,
+                session_version=1,
+            )
+        )
+        await session.flush()
         ep = Endpoint(
             user_id="usr_transform_fc",
             name="Transform Fail Closed",

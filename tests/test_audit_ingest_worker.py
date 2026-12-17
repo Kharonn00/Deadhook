@@ -267,12 +267,12 @@ def test_build_effective_url_validates_proxy_and_sanitizes_headers(monkeypatch):
     )
     assert _build_effective_url(req_untrusted) == "http://internal.local/wh/ep1?a=1"
 
-    # Trusted peer: takes first comma-separated value
+    # Trusted peer: takes the rightmost comma-separated value (nearest proxy).
     req_trusted = _make_request(
         "10.1.2.3",
         [
-            (b"x-forwarded-proto", b"https, http"),
-            (b"x-forwarded-host", b"pub.example.com, proxy.internal"),
+            (b"x-forwarded-proto", b"http, https"),
+            (b"x-forwarded-host", b"proxy.internal, pub.example.com"),
         ],
     )
     assert _build_effective_url(req_trusted) == "https://pub.example.com/wh/ep1?a=1"
