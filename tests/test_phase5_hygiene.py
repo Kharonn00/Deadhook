@@ -147,6 +147,7 @@ def test_cli_server_workers_flag(monkeypatch):
             port=8000,
             reload=False,
             ws_max_size=65536,
+            proxy_headers=False,
             workers=4,
         )
 

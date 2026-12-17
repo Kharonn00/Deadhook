@@ -767,6 +767,7 @@ def test_l21_production_rejects_non_https_or_loopback_base_url(bad_base_url):
             METRICS_SECRET_TOKEN="metrics-token-123",
             ALLOWED_HOSTS=["deadhook.dev"],
             BASE_URL=bad_base_url,
+            WEB_CONCURRENCY=1,
         )
 
 
@@ -781,6 +782,7 @@ def test_l21_production_accepts_https_public_base_url():
         METRICS_SECRET_TOKEN="metrics-token-123",
         ALLOWED_HOSTS=["deadhook.dev"],
         BASE_URL="https://deadhook.dev",
+        WEB_CONCURRENCY=1,
     )
     assert cfg.BASE_URL == "https://deadhook.dev"
 
