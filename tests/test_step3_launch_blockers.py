@@ -436,7 +436,7 @@ async def test_stripe_go_live_hardening(auth_client, auth_user, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_dashboard_ws_close_1008_reveals_session_banner(auth_client):
-    """Dashboard WebSocket stops reconnects and shows session banner on close code 1008."""
+    """Dashboard WebSocket retries once on close code 1008, then shows the banner."""
     res = await auth_client.get("/dashboard")
     assert res.status_code == 200
     html = res.text
@@ -450,6 +450,13 @@ async def test_dashboard_ws_close_1008_reveals_session_banner(auth_client):
     page_js = (Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "page-index.js").read_text(encoding="utf-8")
     assert "event.code === 1008" in page_js
     assert "banner.hidden = false" in page_js
-    # Confirm return runs inside the 1008 block before the reconnect timer.
-    close_block = page_js.split("ws.onclose = (event) => {", 1)[1].split("connectWebSocket();", 1)[0]
-    assert close_block.index("return;") < close_block.index("window.setTimeout(connectWebSocket")
+    assert "wsExpiryRetried" in page_js
+    # The first 1008 schedules one reconnect with the slid cookie; the banner
+    # branch runs only after the retry closes 1008 again.
+    close_block = page_js.split("ws.onclose = (event) => {", 1)[1]
+    expiry_block = close_block.split("if (event && event.code === 1008)", 1)[1]
+    retry_branch, banner_rest = expiry_block.split("banner.hidden = false", 1)
+    assert "!wsExpiryRetried" in retry_branch
+    assert "window.setTimeout(connectWebSocket" in retry_branch
+    assert "return;" in retry_branch
+    assert "ws_expired" in banner_rest

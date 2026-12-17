@@ -419,6 +419,56 @@ async def test_m2_websocket_auth_returns_session_expiry():
     assert exp == now + 300
 
 
+@pytest.mark.asyncio
+async def test_m2_websocket_auth_clamps_session_expiry_to_idle_deadline():
+    """The socket deadline must be the earlier of the signed idle and absolute bounds."""
+    from app.routers.tunnel import _authenticate_websocket
+
+    now = int(time.time())
+    async with TestSessionLocal() as session:
+        await _seed_user(session, "usr_ws_idle", plan="free")
+        await session.commit()
+    token = create_session_token(
+        "usr_ws_idle", session_version=1, expiry_seconds=3600, idle_seconds=120
+    )
+    ws = MagicMock()
+    ws.headers = Headers({})
+    ws.query_params = {}
+    ws.cookies = {settings.session_cookie_name: token}
+
+    async with TestSessionLocal() as session:
+        user, session_exp = await _authenticate_websocket(ws, session)
+    assert user is not None and user.id == "usr_ws_idle"
+    assert session_exp is not None
+    assert now + 100 < session_exp <= now + 122
+
+
+@pytest.mark.asyncio
+async def test_m2_dashboard_websocket_closes_at_idle_deadline():
+    """A cookie-authenticated dashboard socket closes with 1008 at its idle bound."""
+    async with TestSessionLocal() as session:
+        await _seed_user(session, "usr_ws_close", plan="free")
+        await session.commit()
+    token = create_session_token(
+        "usr_ws_close", session_version=1, expiry_seconds=60, idle_seconds=1
+    )
+    client = TestClient(app)
+    started = time.time()
+    with client.websocket_connect(
+        "/api/ws/events",
+        headers={
+            "Cookie": f"{settings.session_cookie_name}={token}",
+            "Origin": "http://localhost:8000",
+        },
+    ) as ws:
+        frame = json.loads(ws.receive_text())
+        assert frame["type"] == "stream_connected"
+        with pytest.raises(WebSocketDisconnect) as exc_info:
+            ws.receive_text()
+    assert exc_info.value.code == 1008
+    assert time.time() - started < 10
+
+
 # --- M-4: runtime plan gating for fan-out and transformations ---
 
 

@@ -246,7 +246,8 @@ async def _authenticate_websocket(
     Returns:
         Tuple of `(User, session_exp)` when authentication succeeds, or `(None, None)`.
         `session_exp` is the Unix timestamp when a cookie-authenticated session
-        expires, or `None` for API-key authentication.
+        expires (the earlier of the signed idle and absolute deadlines), or
+        `None` for API-key authentication.
     """
     secret_key: Optional[str] = None
     api_key_header = websocket.headers.get("x-api-key")
@@ -270,7 +271,12 @@ async def _authenticate_websocket(
                 user_id = payload.get("sub")
                 token_ver = payload.get("ver", 1)
                 raw_exp = payload.get("exp")
-                session_exp = float(raw_exp) if isinstance(raw_exp, (int, float)) else None
+                raw_idle = payload.get("idle")
+                if not isinstance(raw_exp, (int, float)) or not isinstance(
+                    raw_idle, (int, float)
+                ):
+                    return None, None
+                session_exp = float(min(raw_exp, raw_idle))
                 result = await db.execute(
                     select(User).where(
                         User.id == user_id,
