@@ -4,8 +4,11 @@ Enforce payload size limits, rate limits, daily quotas, cryptographic
 signatures, and idempotency checks before storing events.
 """
 
+import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
+from datetime import datetime, timezone
+import json
 import logging
 import secrets
 import time
@@ -19,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db, AsyncSessionLocal
 from app.models import Endpoint, WebhookEvent, EventStatus, generate_id
+from app.services.auth import is_allowed_host
 from app.services.client_ip import get_client_ip, _is_trusted_proxy
 from app.services.dispatcher import dispatch_event
 from app.services.crypto import encrypt_payload
@@ -38,7 +42,11 @@ router = APIRouter(tags=["Ingest Gateway"])
 
 
 def _sanitize_forwarded_component(raw_value: Optional[str]) -> Optional[str]:
-    """Return the first header value when free of delimiters, userinfo, and control chars.
+    """Return the rightmost header value when free of delimiters, userinfo, and control chars.
+
+    The rightmost entry in a comma-separated forwarded header is the one written
+    by the nearest trusted reverse proxy; leftmost entries can be spoofed by the
+    client (L-16).
 
     Args:
         raw_value: Raw forwarded header string.
@@ -48,14 +56,15 @@ def _sanitize_forwarded_component(raw_value: Optional[str]) -> Optional[str]:
     """
     if not raw_value:
         return None
-    first = raw_value.split(",")[0].strip()
-    if not first:
+    parts = [part.strip() for part in raw_value.split(",") if part.strip()]
+    if not parts:
         return None
-    if any(ch in first for ch in ("/", "?", "#", "@")) or any(
-        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in first
+    candidate = parts[-1]
+    if any(ch in candidate for ch in ("/", "?", "#", "@")) or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in candidate
     ):
         return None
-    return first
+    return candidate
 
 
 def _build_effective_url(request: Request) -> str:
@@ -82,6 +91,12 @@ def _build_effective_url(request: Request) -> str:
         fwd_proto_lower = fwd_proto.lower()
         fwd_proto = fwd_proto_lower if fwd_proto_lower in ("http", "https") else None
     fwd_host = _sanitize_forwarded_component(host_vals[-1] if host_vals else None)
+    if fwd_host is not None:
+        try:
+            if not is_allowed_host(fwd_host):
+                fwd_host = None
+        except ValueError:
+            fwd_host = None
     if fwd_proto or fwd_host:
         scheme = fwd_proto or request.url.scheme
         host = fwd_host or request.url.netloc
@@ -92,7 +107,80 @@ def _build_effective_url(request: Request) -> str:
 
 
 MAX_BODY_BYTES = 1048576  # 1 MB maximum payload size.
-ingest_ip_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+MAX_DUPLICATE_STUB_HEADERS_BYTES = 16 * 1024  # 16 KB cap for persisted duplicate stubs (H-5).
+MAX_DUPLICATE_STUB_QUERY_PARAMS_BYTES = 4 * 1024  # 4 KB cap for persisted duplicate stubs (H-5).
+TWILIO_THREAD_OFFLOAD_THRESHOLD_BYTES = 8192  # Offload large Twilio form bodies to worker thread (H-6).
+
+ingest_ip_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0, prefix="limiter:ingest_ip")
+
+# Daily per-endpoint duplicate stub counter for memory backend (H-5).
+_DUP_STUB_COUNTS: OrderedDict[str, int] = OrderedDict()
+_DUP_STUB_MAX_KEYS: int = 10_000
+
+
+def clear_duplicate_stub_counts() -> None:
+    """Clear in-memory daily duplicate stub counters (used by tests)."""
+    _DUP_STUB_COUNTS.clear()
+
+
+def _cap_json_dict(data: dict[str, Any], max_bytes: int) -> dict[str, Any]:
+    """Bound a JSON-serializable dict to at most ``max_bytes`` serialized UTF-8 bytes."""
+    if not data:
+        return {}
+    encoded = json.dumps(data, separators=(",", ":")).encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return data
+
+    capped: dict[str, Any] = {}
+    # Start with "{}" (2 bytes) and add items only while total stays within max_bytes.
+    current_size = 2
+    for key, val in data.items():
+        k_str = str(key)[:256]
+        v_val: Any = val
+        if isinstance(v_val, str) and len(v_val) > 1024:
+            v_val = v_val[:1024]
+        item_json = json.dumps({k_str: v_val}, separators=(",", ":")).encode("utf-8")
+        # Subtract enclosing "{}" (2 bytes); add 1 byte for comma if not first entry.
+        added_bytes = (len(item_json) - 2) + (1 if capped else 0)
+        if current_size + added_bytes > max_bytes:
+            break
+        capped[k_str] = v_val
+        current_size += added_bytes
+    return capped
+
+
+async def _reserve_duplicate_stub_slot(endpoint_id: str) -> bool:
+    """Return True if a duplicate stub row may still be persisted today for ``endpoint_id``."""
+    max_stubs = int(getattr(settings, "INGEST_MAX_DUPLICATE_STUBS_PER_DAY", 100))
+    if max_stubs <= 0:
+        return False
+
+    day_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    counter_key = f"dup_stub:{endpoint_id}:{day_str}"
+
+    if settings.STATE_BACKEND == "redis":
+        try:
+            from app.services.redis_client import get_redis_client
+            redis_client = get_redis_client()
+            if redis_client is not None:
+                redis_key = f"deadhook:{counter_key}"
+                count = int(await redis_client.incr(redis_key))
+                if count == 1:
+                    await redis_client.expire(redis_key, 90000)
+                return count <= max_stubs
+            if not settings.DEBUG:
+                return False
+        except Exception as exc:
+            logger.warning("Duplicate stub Redis counter error for %s: %s", endpoint_id, exc)
+            if not settings.DEBUG:
+                return False
+
+    current = _DUP_STUB_COUNTS.get(counter_key, 0) + 1
+    _DUP_STUB_COUNTS[counter_key] = current
+    _DUP_STUB_COUNTS.move_to_end(counter_key)
+    while len(_DUP_STUB_COUNTS) > _DUP_STUB_MAX_KEYS:
+        _DUP_STUB_COUNTS.popitem(last=False)
+    return current <= max_stubs
 
 
 @dataclass(slots=True, frozen=True)
@@ -376,7 +464,8 @@ async def ingest_webhook(
     query_params_dict = dict(request.query_params)
     # Reuse the pre-auth client IP from the rate-limit step above.
     source_ip = client_ip
-    content_type = request.headers.get("content-type")
+    raw_content_type = request.headers.get("content-type")
+    content_type = raw_content_type[:255] if raw_content_type else raw_content_type
 
     # Read endpoint from TTL cache before querying the database.
     endpoint = get_cached_endpoint(token_or_slug)
@@ -497,13 +586,26 @@ async def ingest_webhook(
     if endpoint_secret:
         effective_url = _build_effective_url(request)
 
-        is_valid = verify_provider_signature(
-            provider=endpoint.provider,
-            payload=raw_payload,
-            headers=headers_dict,
-            secret=endpoint_secret,
-            url=effective_url,
-        )
+        if (
+            (endpoint.provider or "").lower() == "twilio"
+            and len(raw_payload) > TWILIO_THREAD_OFFLOAD_THRESHOLD_BYTES
+        ):
+            is_valid = await asyncio.to_thread(
+                verify_provider_signature,
+                provider=endpoint.provider,
+                payload=raw_payload,
+                headers=headers_dict,
+                secret=endpoint_secret,
+                url=effective_url,
+            )
+        else:
+            is_valid = verify_provider_signature(
+                provider=endpoint.provider,
+                payload=raw_payload,
+                headers=headers_dict,
+                secret=endpoint_secret,
+                url=effective_url,
+            )
         if not is_valid:
             record_ingest(
                 provider_name,
@@ -660,41 +762,49 @@ async def ingest_webhook(
             )
             if is_dup:
                 record_event_duplicate(provider_name)
-                # Store duplicate events as empty stubs to limit storage.
-                # The idempotency key links the stub to the original event.
-                dup_event = WebhookEvent(
-                    id=event_id,
-                    endpoint_id=endpoint.id,
-                    destination_id=None,
-                    destination_name=None,
-                    parent_event_id=None,
-                    http_method=request.method,
-                    headers=stored_headers,
-                    raw_payload=b"",
-                    content_type=content_type,
-                    query_params=stored_query_params,
-                    source_ip=source_ip,
-                    status=EventStatus.FILTERED,
-                    idempotency_key=idempotency_key,
-                    is_duplicate=True,
-                    event_type=extracted_event_type,
-                    last_error=(
-                        "Duplicate webhook ignored "
-                        f"(idempotency key: {idempotency_key})"
-                    ),
-                )
-                db.add(dup_event)
-                try:
-                    await db.commit()
-                except Exception:
-                    # Release daily quota unit when stub storage fails.
-                    if quota_result.consumed:
-                        await daily_quota.release(
-                            user_id=endpoint.user_id,
-                            endpoint_id=endpoint.id,
-                            day_key=quota_result.day_key,
-                        )
-                    raise
+                persist_stub = await _reserve_duplicate_stub_slot(endpoint.id)
+                if persist_stub:
+                    # Store duplicate events as bounded empty stubs to limit storage (H-5).
+                    # The idempotency key links the stub to the original event.
+                    dup_headers = _cap_json_dict(
+                        stored_headers, MAX_DUPLICATE_STUB_HEADERS_BYTES
+                    )
+                    dup_query_params = _cap_json_dict(
+                        stored_query_params, MAX_DUPLICATE_STUB_QUERY_PARAMS_BYTES
+                    )
+                    dup_event = WebhookEvent(
+                        id=event_id,
+                        endpoint_id=endpoint.id,
+                        destination_id=None,
+                        destination_name=None,
+                        parent_event_id=None,
+                        http_method=request.method,
+                        headers=dup_headers,
+                        raw_payload=b"",
+                        content_type=content_type,
+                        query_params=dup_query_params,
+                        source_ip=source_ip,
+                        status=EventStatus.FILTERED,
+                        idempotency_key=idempotency_key,
+                        is_duplicate=True,
+                        event_type=extracted_event_type,
+                        last_error=(
+                            "Duplicate webhook ignored "
+                            f"(idempotency key: {idempotency_key})"
+                        ),
+                    )
+                    db.add(dup_event)
+                    try:
+                        await db.commit()
+                    except Exception:
+                        # Release daily quota unit when stub storage fails.
+                        if quota_result.consumed:
+                            await daily_quota.release(
+                                user_id=endpoint.user_id,
+                                endpoint_id=endpoint.id,
+                                day_key=quota_result.day_key,
+                            )
+                        raise
 
                 # Release daily quota unit because duplicates skip delivery.
                 if quota_result.consumed:
@@ -707,36 +817,37 @@ async def ingest_webhook(
                         min(quota_result.limit, quota_result.remaining + 1),
                     )
 
-                await broadcaster.broadcast_event(
-                    user_id=endpoint.user_id,
-                    event_data={
-                        "type": "event_ingested",
-                        "event": {
-                            "id": event_id,
-                            "endpoint_id": endpoint.id,
-                            "endpoint_name": endpoint.name or endpoint.slug,
-                            "endpoint_slug": endpoint_slug,
-                            "destination_name": None,
-                            "provider": provider_name,
-                            "event_type": extracted_event_type,
-                            "status": "filtered",
-                            "is_duplicate": True,
-                            "idempotency_key": idempotency_key,
-                            "http_method": request.method,
-                            "attempts_count": 0,
-                            "max_retries": (
-                                getattr(endpoint, "max_retries", 5) or 5
-                            ),
-                            "created_at": (
-                                dup_event.created_at.strftime(
-                                    "%Y-%m-%d %H:%M:%S UTC",
-                                )
-                                if dup_event.created_at
-                                else None
-                            ),
+                if persist_stub:
+                    await broadcaster.broadcast_event(
+                        user_id=endpoint.user_id,
+                        event_data={
+                            "type": "event_ingested",
+                            "event": {
+                                "id": event_id,
+                                "endpoint_id": endpoint.id,
+                                "endpoint_name": endpoint.name or endpoint.slug,
+                                "endpoint_slug": endpoint_slug,
+                                "destination_name": None,
+                                "provider": provider_name,
+                                "event_type": extracted_event_type,
+                                "status": "filtered",
+                                "is_duplicate": True,
+                                "idempotency_key": idempotency_key,
+                                "http_method": request.method,
+                                "attempts_count": 0,
+                                "max_retries": (
+                                    getattr(endpoint, "max_retries", 5) or 5
+                                ),
+                                "created_at": (
+                                    dup_event.created_at.strftime(
+                                        "%Y-%m-%d %H:%M:%S UTC",
+                                    )
+                                    if dup_event.created_at
+                                    else None
+                                ),
+                            },
                         },
-                    },
-                )
+                    )
 
                 record_ingest(
                     provider_name,
@@ -796,10 +907,13 @@ async def ingest_webhook(
         )
         db.add(event)
 
-        # Create atomic fan-out child events for up to 10 active destinations.
+        # Create atomic fan-out child events gated by active user plan (M-4):
+        # Pro plan allows up to 10 active fan-out destinations; Free plan allows 1.
+        max_fanout = 10 if endpoint.user_plan == "pro" else 1
+        fanout_destinations = endpoint.destinations[:max_fanout]
         child_ids: list[str] = []
         child_events: list[WebhookEvent] = []
-        for dest in endpoint.destinations[:10]:
+        for dest in fanout_destinations:
             cid = generate_id("evt")
             child_ids.append(cid)
             child_evt = WebhookEvent(
@@ -873,7 +987,7 @@ async def ingest_webhook(
     )
 
     # Send real-time notifications for each fan-out destination event.
-    for dest, cid in zip(endpoint.destinations, child_ids):
+    for dest, cid in zip(fanout_destinations, child_ids):
         await broadcaster.broadcast_event(
             user_id=endpoint.user_id,
             event_data={

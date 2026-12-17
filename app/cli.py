@@ -7,6 +7,7 @@ server connectivity, and sends webhook payloads over WebSocket tunnels.
 import argparse
 import asyncio
 import base64
+import ipaddress
 import json
 import logging
 import os
@@ -21,6 +22,95 @@ import httpx
 import websockets
 
 from app import __version__
+
+# Hop-by-hop framing headers that must not be forwarded to the local target (L-18).
+_CLI_HOP_BY_HOP_HEADERS = frozenset({
+    "host",
+    "content-length",
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+})
+
+# Allowed HTTP methods when forwarding tunnel frames to the local target (L-18).
+_CLI_ALLOWED_HTTP_METHODS = frozenset({
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "HEAD",
+    "OPTIONS",
+})
+
+# Accommodates 1 MiB webhook payloads after base64 expansion (~1.33 MiB + JSON).
+_CLI_WS_MAX_SIZE = 2 * 1024 * 1024
+
+
+def _is_loopback_host(hostname: Optional[str]) -> bool:
+    """Return True when hostname refers to a local loopback address."""
+    if not hostname:
+        return False
+    h = hostname.strip().lower().strip("[]")
+    if h in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(h).is_loopback
+    except ValueError:
+        return False
+
+
+def _build_tunnel_ws_url(
+    server_url: str,
+    endpoint: str,
+    mode: str,
+    *,
+    allow_insecure: bool = False,
+) -> tuple[str, str]:
+    """Build a safe WebSocket tunnel URL from a CLI --server argument.
+
+    Defaults scheme-less non-localhost hosts to ``wss://`` and refuses plaintext
+    ``ws://`` connections to non-loopback hosts unless ``allow_insecure=True``.
+
+    Returns:
+        Tuple of ``(ws_scheme, ws_url)``.
+    """
+    raw = (server_url or "").strip()
+    if not raw:
+        raise ValueError("Server URL must not be empty.")
+
+    if "://" in raw:
+        parsed = urlparse(raw)
+        scheme = parsed.scheme.lower()
+        if scheme not in ("http", "https", "ws", "wss"):
+            raise ValueError(f"Unsupported tunnel server scheme: '{scheme}'.")
+        ws_scheme = "wss" if scheme in ("https", "wss") else "ws"
+        host = parsed.hostname
+        ws_netloc = parsed.netloc
+    else:
+        parsed = urlparse(f"//{raw}")
+        host = parsed.hostname
+        ws_netloc = parsed.netloc
+        ws_scheme = "ws" if _is_loopback_host(host) else "wss"
+
+    if not ws_netloc or not host:
+        raise ValueError(f"Invalid tunnel server URL: '{server_url}'.")
+
+    if ws_scheme == "ws" and not _is_loopback_host(host) and not allow_insecure:
+        raise ValueError(
+            f"Refusing plaintext ws:// connection to non-loopback host '{host}'. "
+            "Use https:// or wss://, or pass --insecure to override."
+        )
+
+    encoded_endpoint = quote(endpoint, safe="")
+    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{encoded_endpoint}?mode={mode}"
+    return ws_scheme, ws_url
 
 # ANSI escape codes for terminal output.
 CLR_RESET = "\033[0m"
@@ -109,16 +199,37 @@ async def forward_webhook(
     """
     delivery_id = frame.get("delivery_id")
     event_id = frame.get("event_id")
-    http_method = frame.get("http_method", "POST")
-    headers = dict(frame.get("headers", {}))
+    http_method = str(frame.get("http_method", "POST") or "POST").strip().upper()
+    if http_method not in _CLI_ALLOWED_HTTP_METHODS:
+        return {
+            "type": "delivery_result",
+            "delivery_id": delivery_id,
+            "status_code": None,
+            "response_body": None,
+            "error": f"Disallowed HTTP method: {http_method}",
+            "latency_ms": 0.0,
+        }
+
+    raw_headers = frame.get("headers") or {}
+    connection_nominated: set[str] = set()
+    for k, v in raw_headers.items():
+        if str(k).lower() == "connection" and isinstance(v, str):
+            for tok in v.split(","):
+                t_clean = tok.strip().lower()
+                if t_clean:
+                    connection_nominated.add(t_clean)
+
+    # Delete hop-by-hop framing headers case-insensitively so the local server
+    # reads its own host and recomputes body length.
+    headers = {
+        k: v
+        for k, v in raw_headers.items()
+        if str(k).lower() not in _CLI_HOP_BY_HOP_HEADERS
+        and str(k).lower() not in connection_nominated
+    }
     query_params = dict(frame.get("query_params", {}))
     raw_b64 = frame.get("payload_base64", "")
     raw_payload = base64.b64decode(raw_b64) if raw_b64 else b""
-
-    # Delete hop-by-hop framing headers so the local server reads its own host
-    # and recomputes body length.
-    headers.pop("host", None)
-    headers.pop("content-length", None)
 
     ts = time.strftime("%H:%M:%S")
     size_bytes = len(raw_payload)
@@ -216,12 +327,13 @@ async def run_tunnel(
         timeout_sec: Timeout limit in seconds for local delivery requests.
         verify_tls: Whether to verify TLS certificates for server and target calls.
     """
-    # Convert the server base URL into a WebSocket tunnel URL.
-    parsed = urlparse(server_url)
-    ws_scheme = "wss" if parsed.scheme in ("https", "wss") else "ws"
-    ws_netloc = parsed.netloc or parsed.path
-    encoded_endpoint = quote(endpoint, safe="")
-    ws_url = f"{ws_scheme}://{ws_netloc}/api/ws/tunnel/{encoded_endpoint}?mode={mode}"
+    # Convert the server base URL into a validated WebSocket tunnel URL (L-18).
+    ws_scheme, ws_url = _build_tunnel_ws_url(
+        server_url,
+        endpoint,
+        mode,
+        allow_insecure=not verify_tls,
+    )
 
     print_banner(server_url, endpoint, forward_to, mode)
     print(f"Connecting to DeadHook tunnel stream...")
@@ -234,6 +346,7 @@ async def run_tunnel(
         "ping_interval": 20,
         "ping_timeout": 20,
         "open_timeout": 10,
+        "max_size": _CLI_WS_MAX_SIZE,
     }
     # Disable TLS certificate verification only when the caller passes --insecure.
     if ws_scheme == "wss" and not verify_tls:
@@ -675,6 +788,7 @@ def main(args: Optional[list[str]] = None):
             "port": parsed_args.port,
             "reload": parsed_args.reload,
             "ws_max_size": 65536,
+            "proxy_headers": False,
         }
         # Omit workers when reload is enabled because Uvicorn rejects both together.
         if parsed_args.workers and parsed_args.workers > 1 and not parsed_args.reload:
@@ -752,6 +866,9 @@ def main(args: Optional[list[str]] = None):
 
     try:
         asyncio.run(run_tunnel(**tunnel_kwargs))
+    except ValueError as exc:
+        print(f"{CLR_RED}Error: {exc}{CLR_RESET}")
+        sys.exit(1)
     except KeyboardInterrupt:
         print(f"\n{CLR_BOLD}DeadHook tunnel closed. Goodbye!{CLR_RESET}")
         sys.exit(0)

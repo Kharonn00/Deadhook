@@ -20,6 +20,9 @@ PROVIDER_SHOPIFY = "shopify"
 PROVIDER_GITHUB = "github"
 PROVIDER_TWILIO = "twilio"
 
+# Bound Twilio form parameter parsing to prevent pre-auth event-loop CPU DoS (H-6).
+MAX_TWILIO_FORM_FIELDS = 1000
+
 SUPPORTED_PROVIDERS = {
     PROVIDER_GENERIC,
     PROVIDER_STRIPE,
@@ -86,9 +89,10 @@ def verify_twilio_signature(
 
     from urllib.parse import parse_qs, parse_qsl, urlsplit
 
-    content_type = (_get_header(headers, "content-type") or "").lower()
-    is_form = "application/x-www-form-urlencoded" in content_type or (
-        not content_type
+    raw_content_type = _get_header(headers, "content-type") or ""
+    media_type = raw_content_type.split(";", 1)[0].strip().lower()
+    is_form = media_type == "application/x-www-form-urlencoded" or (
+        not media_type
         and bool(payload)
         and not payload.strip().startswith((b"{", b"["))
         and b"=" in payload
@@ -100,13 +104,20 @@ def verify_twilio_signature(
     params = []
     if payload:
         if is_form:
+            # Reject excessive form fields before parse_qsl/sorted to prevent CPU DoS.
+            if payload.count(b"&") > MAX_TWILIO_FORM_FIELDS:
+                logger.warning("Twilio signature rejected: form parameter count exceeds limit")
+                return False
             try:
                 params = parse_qsl(
                     payload.decode("utf-8", errors="replace"),
                     keep_blank_values=True,
+                    max_num_fields=MAX_TWILIO_FORM_FIELDS,
                 )
             except Exception:
-                params = []
+                return False
+            if len(params) > MAX_TWILIO_FORM_FIELDS:
+                return False
         else:
             query_vals = parse_qs(urlsplit(url).query, keep_blank_values=True).get(
                 "bodySHA256"
@@ -282,9 +293,12 @@ def extract_event_type(
 
     elif norm_provider == PROVIDER_TWILIO:
         try:
-            if payload:
+            if payload and payload.count(b"&") <= MAX_TWILIO_FORM_FIELDS:
                 from urllib.parse import parse_qs
-                form_data = parse_qs(payload.decode("utf-8", errors="replace"))
+                form_data = parse_qs(
+                    payload.decode("utf-8", errors="replace"),
+                    max_num_fields=MAX_TWILIO_FORM_FIELDS,
+                )
                 for key in ["MessageStatus", "CallStatus", "SmsStatus", "EventType"]:
                     if key in form_data and form_data[key]:
                         return f"twilio.{key.lower()}.{form_data[key][0]}"

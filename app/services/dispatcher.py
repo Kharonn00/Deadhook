@@ -128,9 +128,62 @@ def _origin_tuple(url: str) -> Tuple[str, str, int]:
     """Return (scheme, hostname, effective_port) for origin/downgrade comparison."""
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
-    host = (parts.hostname or "").lower()
+    host = (parts.hostname or "").lower().rstrip(".")
     port = parts.port or (443 if scheme == "https" else 80)
     return (scheme, host, port)
+
+
+def _normalize_egress_domain(url: str) -> str:
+    """Normalize target hostname for egress rate/concurrency keys (strip trailing dot)."""
+    return (urlsplit(url).hostname or "").lower().rstrip(".")
+
+
+class _EgressThrottleError(Exception):
+    """Internal signal when a resolved IP hits egress rate or concurrency caps."""
+
+
+# Bounded background tasks for DLQ alerts so slow/throttled alert webhooks
+# never hold the global delivery dispatch semaphore (M-10).
+_DLQ_ALERT_MAX_IN_FLIGHT = 16
+_dlq_alert_tasks: set[asyncio.Task] = set()
+
+
+def _schedule_dead_letter_alert(
+    event_id: str,
+    endpoint_name: str,
+    target_url: str,
+    attempts: int,
+    status_code: Optional[int],
+    error_message: Optional[str],
+) -> Optional[asyncio.Task]:
+    """Schedule a DLQ alert on a bounded background task outside the dispatch semaphore."""
+    if len(_dlq_alert_tasks) >= _DLQ_ALERT_MAX_IN_FLIGHT:
+        logger.warning(
+            "Dropping DLQ alert for event %s: max in-flight alerts (%d) reached",
+            event_id,
+            _DLQ_ALERT_MAX_IN_FLIGHT,
+        )
+        return None
+
+    coro = send_dead_letter_alert(
+        event_id,
+        endpoint_name,
+        target_url,
+        attempts,
+        status_code,
+        error_message,
+    )
+
+    async def _run() -> None:
+        try:
+            await coro
+        except Exception as exc:
+            logger.debug("Background DLQ alert failed for event %s: %s", event_id, exc)
+
+    task = asyncio.create_task(_run())
+    _dlq_alert_tasks.add(task)
+    task.add_done_callback(_dlq_alert_tasks.discard)
+    return task
 
 
 @dataclass
@@ -249,7 +302,7 @@ async def _fail_closed_dead_letter(
         latency_sec=latency_ms / 1000.0,
     )
     record_dead_letter(reason=reason)
-    await send_dead_letter_alert(
+    _schedule_dead_letter_alert(
         event.id,
         endpoint.name,
         endpoint.target_url,
@@ -347,12 +400,12 @@ async def _load_dispatch_snapshot(
         A `_DispatchSnapshot` when outbound I/O must run, or an `_EarlyOutcome`
         when the dispatch resolved without it.
     """
-    # Query event and related endpoint and destination
+    # Query event and related endpoint (including owner user for plan gating) and destination
     query = (
         select(WebhookEvent)
         .where(WebhookEvent.id == event_id)
         .options(
-            selectinload(WebhookEvent.endpoint),
+            selectinload(WebhookEvent.endpoint).selectinload(Endpoint.user),
             selectinload(WebhookEvent.destination),
         )
     )
@@ -444,7 +497,7 @@ async def _load_dispatch_snapshot(
             latency_sec=latency_ms / 1000.0,
         )
         record_dead_letter(reason="integrity_error")
-        await send_dead_letter_alert(
+        _schedule_dead_letter_alert(
             event.id,
             endpoint.name,
             endpoint.target_url,
@@ -497,7 +550,7 @@ async def _load_dispatch_snapshot(
                 latency_sec=latency_ms / 1000.0,
             )
             record_dead_letter(reason="proxy_integrity_error")
-            await send_dead_letter_alert(
+            _schedule_dead_letter_alert(
                 event.id,
                 endpoint.name,
                 endpoint.target_url,
@@ -545,16 +598,28 @@ async def _load_dispatch_snapshot(
         )
         return _EarlyOutcome(False, f"Rate limited: retry in {retry_after:.1f}s")
 
-    # Resolve target URL and custom headers (destination overrides endpoint defaults if fan-out event)
+    # Resolve target URL and custom headers.
+    # For fan-out destinations, only inherit primary endpoint custom headers when
+    # the destination shares the exact same origin (scheme, host, port) (H-3).
     try:
-        ep_custom_headers = endpoint.decrypt_custom_headers_strict()
-        if event.destination:
+        if event.destination is not None:
             target_url = event.destination.target_url
             dest_custom_headers = event.destination.decrypt_custom_headers_strict()
-            merged_custom_headers = {**ep_custom_headers, **dest_custom_headers} if dest_custom_headers else ep_custom_headers
+            ep_origin = _origin_tuple(endpoint.target_url)
+            dest_origin = _origin_tuple(target_url)
+            same_origin = bool(ep_origin[0] and ep_origin[1] and ep_origin == dest_origin)
+            if same_origin:
+                ep_custom_headers = endpoint.decrypt_custom_headers_strict()
+                merged_custom_headers = (
+                    {**ep_custom_headers, **dest_custom_headers}
+                    if dest_custom_headers
+                    else ep_custom_headers
+                )
+            else:
+                merged_custom_headers = dest_custom_headers
         else:
             target_url = endpoint.target_url
-            merged_custom_headers = ep_custom_headers
+            merged_custom_headers = endpoint.decrypt_custom_headers_strict()
     except PayloadIntegrityError as pie:
         fail_closed_res = await _fail_closed_dead_letter(
             session=session,
@@ -574,7 +639,7 @@ async def _load_dispatch_snapshot(
     # Destination Domain Global Egress Rate Limiting (Track 27: DDoS Defense)
     target_domain = ""
     if not (has_forwarder or is_tunnel_target):
-        target_domain = (urlsplit(target_url).hostname or "").lower()
+        target_domain = _normalize_egress_domain(target_url)
         if target_domain and getattr(settings, "EGRESS_DOMAIN_THROTTLING_ENABLED", True):
             egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
             egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
@@ -659,12 +724,18 @@ async def _load_dispatch_snapshot(
         # records this attempt number. The egress concurrency guard decrements
         # the counter again when it refuses a connection slot.
 
-        # Resolve payload transformation rules (destination rules take priority if present)
+        # Resolve payload transformation rules gated on Pro plan at runtime (M-4)
+        user_plan = (
+            (endpoint.user.plan or "free").lower()
+            if getattr(endpoint, "user", None) is not None
+            else "free"
+        )
         active_rules = None
-        if event.destination and event.destination.parsed_transformation_rules:
-            active_rules = event.destination.parsed_transformation_rules
-        elif endpoint.parsed_transformation_rules:
-            active_rules = endpoint.parsed_transformation_rules
+        if user_plan == "pro":
+            if event.destination and event.destination.parsed_transformation_rules:
+                active_rules = event.destination.parsed_transformation_rules
+            elif endpoint.parsed_transformation_rules:
+                active_rules = endpoint.parsed_transformation_rules
 
         # Apply transformations if configured without altering raw payload stored in DB
         dispatch_payload = decrypted_content
@@ -773,16 +844,18 @@ async def _load_dispatch_snapshot(
         mtls_required = False
         mtls_error_detail: Optional[str] = None
         try:
-            if event.destination and event.destination.mtls_enabled:
-                mtls_required = True
-                dest = event.destination
-                ssl_ctx = await mtls_manager.get_ssl_context_for_target(
-                    target_key=f"dst_{dest.id}",
-                    cert_pem=dest.mtls_certificate_pem,
-                    encrypted_key=dest.mtls_private_key_encrypted,
-                    ca_pem=dest.mtls_ca_cert_pem,
-                    decrypt_fn=lambda: dest.mtls_private_key,
-                )
+            if event.destination is not None:
+                # Never fall back to primary endpoint mTLS credentials for a fan-out destination (H-3).
+                if event.destination.mtls_enabled:
+                    mtls_required = True
+                    dest = event.destination
+                    ssl_ctx = await mtls_manager.get_ssl_context_for_target(
+                        target_key=f"dst_{dest.id}",
+                        cert_pem=dest.mtls_certificate_pem,
+                        encrypted_key=dest.mtls_private_key_encrypted,
+                        ca_pem=dest.mtls_ca_cert_pem,
+                        decrypt_fn=lambda: dest.mtls_private_key,
+                    )
             elif endpoint.mtls_enabled:
                 mtls_required = True
                 ssl_ctx = await mtls_manager.get_ssl_context_for_target(
@@ -953,6 +1026,8 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                 "timeout": timeout,
                 "follow_redirects": False,
                 "verify": client_verify,
+                "limits": httpx.Limits(max_keepalive_connections=0),
+                "trust_env": False,
             }
             try:
                 if proxy_url:
@@ -970,6 +1045,25 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
 
                         async def _execute_hop():
                             resolved = await resolve_and_validate(current_target)
+                            # Enforce egress rate and concurrency guard on resolved IP as well (M-8).
+                            resolved_ip = (resolved.ip or "").strip().lower()
+                            if throttling_enabled and resolved_ip and resolved_ip not in acquired_domains:
+                                egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
+                                egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
+                                ip_allowed, _ = await limiter.acquire(
+                                    f"egress_ip_{resolved_ip}", egress_rpm, egress_burst
+                                )
+                                if not ip_allowed:
+                                    record_egress_domain_rate_limit(resolved_ip)
+                                    raise _EgressThrottleError(
+                                        f"Destination IP '{resolved_ip}' egress rate limit exceeded ({egress_rpm} req/min)"
+                                    )
+                                if not await egress_guard.acquire(resolved_ip):
+                                    raise _EgressThrottleError(
+                                        f"Destination IP '{resolved_ip}' concurrent connection cap reached"
+                                    )
+                                acquired_domains.append(resolved_ip)
+
                             hop_headers = forward_headers
                             hop_extensions: Dict[str, Any] = {}
                             if proxy_url:
@@ -1024,9 +1118,13 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                             finally:
                                 await response.aclose()
 
-                        status_code, resp_headers, resp_body_snippet, reason_phrase = (
-                            await asyncio.wait_for(_execute_hop(), timeout=hop_timeout)
-                        )
+                        try:
+                            status_code, resp_headers, resp_body_snippet, reason_phrase = (
+                                await asyncio.wait_for(_execute_hop(), timeout=hop_timeout)
+                            )
+                        except _EgressThrottleError as throttle_err:
+                            error_msg = str(throttle_err)
+                            break
 
                         # Validate redirects explicitly with per-hop SSRF check
                         location = next(
@@ -1054,7 +1152,7 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                                 break
 
                             # Enforce domain rate limit and concurrency guard on redirect target domain
-                            next_domain = (urlsplit(next_target).hostname or "").lower()
+                            next_domain = _normalize_egress_domain(next_target)
                             if next_domain and throttling_enabled:
                                 egress_rpm = getattr(settings, "EGRESS_DOMAIN_RATE_LIMIT_PER_MINUTE", 1200)
                                 egress_burst = getattr(settings, "EGRESS_DOMAIN_BURST", 50)
@@ -1344,7 +1442,7 @@ async def _persist_dispatch_outcome(
     )
 
     if dead_letter_alert_args is not None:
-        await send_dead_letter_alert(*dead_letter_alert_args)
+        _schedule_dead_letter_alert(*dead_letter_alert_args)
 
     if retry_execute_at is not None:
         broker = get_queue_broker()

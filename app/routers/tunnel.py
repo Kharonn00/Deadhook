@@ -1,10 +1,11 @@
 """WebSocket routes for CLI webhook tunnels and live dashboard event streams."""
 
+import asyncio
 import json
 import logging
 import time
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Tuple
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import select
@@ -14,7 +15,7 @@ from app.config import settings
 import app.database as db_module
 from app.models import ApiKey, Endpoint, User
 from app.services.auth import extract_host_name, hash_api_key, verify_session_token, is_allowed_host
-from app.services.client_ip import _is_trusted_proxy
+from app.services.client_ip import _is_trusted_proxy, get_client_ip
 from app.services.tunnel import tunnel_manager
 from app.services.broadcaster import broadcaster
 
@@ -22,6 +23,8 @@ logger = logging.getLogger(__name__)
 
 _MAX_TUNNEL_WS_BYTES = 65536
 _MAX_DASHBOARD_WS_BYTES = 4096
+WS_CONNECT_RATE_LIMIT_PER_MINUTE = 60
+WS_CONNECT_BURST = 20
 
 
 def _exceeds_ws_limit(raw_text: str, limit_bytes: int) -> bool:
@@ -31,22 +34,98 @@ def _exceeds_ws_limit(raw_text: str, limit_bytes: int) -> bool:
 router = APIRouter(tags=["Tunnel"])
 
 
-def _origin_parts(url: str) -> tuple[str, str, int]:
+def _origin_parts(url: str) -> Optional[tuple[str, str, int]]:
     """Extract normalized scheme, host, and port from a URL.
 
     Args:
         url: Raw HTTP or WebSocket origin URL.
 
     Returns:
-        tuple[str, str, int]: Lowercased `(scheme, host, port)` tuple.
+        Optional[tuple[str, str, int]]: Lowercased `(scheme, host, port)` tuple,
+            or None if the URL or port is malformed.
     """
     from urllib.parse import urlparse
 
-    parsed = urlparse(url.rstrip("/").lower())
-    scheme = parsed.scheme
-    host = (parsed.hostname or "").lower()
-    port = parsed.port or (443 if scheme == "https" else 80)
+    try:
+        parsed = urlparse(url.rstrip("/").lower())
+        scheme = parsed.scheme
+        host = (parsed.hostname or "").lower()
+        port = parsed.port
+    except ValueError:
+        return None
+    if port is None:
+        port = 443 if scheme in ("https", "wss") else 80
     return (scheme, host, port)
+
+
+def _get_header_list(headers, name: str) -> list[str]:
+    """Read all values of a header from Starlette Headers or a plain mapping."""
+    if hasattr(headers, "getlist"):
+        return list(headers.getlist(name))
+    val = headers.get(name)
+    return [val] if val else []
+
+
+def _extract_rightmost_header_token(headers, name: str) -> Optional[str]:
+    """Return the rightmost non-empty comma-separated value for a forwarded header."""
+    vals = _get_header_list(headers, name)
+    if not vals:
+        return None
+    raw = vals[-1]
+    if not raw:
+        return None
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    return parts[-1] if parts else None
+
+
+def _extract_host_and_port(
+    host_header: str, default_scheme: str
+) -> Optional[tuple[str, int]]:
+    """Parse a Host or X-Forwarded-Host header into (normalized_host, port).
+
+    Guards against non-ASCII digits (e.g. '\\xb2') and out-of-range ports.
+    """
+    if not host_header:
+        return None
+    h = host_header.strip().lower()
+    if not h or any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "/?@#"
+        for ch in h
+    ):
+        return None
+
+    default_port = 443 if default_scheme in ("https", "wss") else 80
+    port: Optional[int] = None
+
+    if h.startswith("["):
+        end = h.find("]")
+        if end == -1:
+            return None
+        rest = h[end + 1 :]
+        if rest:
+            if not rest.startswith(":"):
+                return None
+            port_str = rest[1:]
+            if not (port_str.isascii() and port_str.isdigit()):
+                return None
+            port = int(port_str)
+            if not (1 <= port <= 65535):
+                return None
+    elif h.count(":") == 1:
+        _, port_str = h.rsplit(":", 1)
+        if not (port_str.isascii() and port_str.isdigit()):
+            return None
+        port = int(port_str)
+        if not (1 <= port <= 65535):
+            return None
+
+    try:
+        req_host = extract_host_name(h)
+    except ValueError:
+        return None
+    if not req_host:
+        return None
+    return (req_host, port if port is not None else default_port)
 
 
 def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
@@ -74,27 +153,58 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
     parsed = urlparse(origin_clean)
     origin_tuple = _origin_parts(origin_clean)
     base_tuple = _origin_parts(base_clean)
+    if origin_tuple is None or base_tuple is None:
+        return False
 
     if not settings.DEBUG and origin_tuple == base_tuple:
         return True
 
-    # Trust X-Forwarded-Host only when the peer IP is a configured trusted proxy.
+    # Trust X-Forwarded-Host / X-Forwarded-Proto only when the peer IP is a configured trusted proxy.
     host_header = None
     peer_host = websocket.client.host if websocket.client else ""
-    if settings.TRUST_PROXY_HEADERS and peer_host and _is_trusted_proxy(peer_host):
-        host_header = (
-            websocket.headers.get("x-forwarded-host")
-            or websocket.headers.get("host")
+    trusted_proxy = bool(
+        settings.TRUST_PROXY_HEADERS and peer_host and _is_trusted_proxy(peer_host)
+    )
+    req_scheme: Optional[str] = None
+    if trusted_proxy:
+        host_header = _extract_rightmost_header_token(
+            websocket.headers, "x-forwarded-host"
+        ) or websocket.headers.get("host")
+        fwd_proto = _extract_rightmost_header_token(
+            websocket.headers, "x-forwarded-proto"
         )
+        if fwd_proto and fwd_proto.lower() in ("http", "https"):
+            req_scheme = fwd_proto.lower()
     else:
         host_header = websocket.headers.get("host")
 
-    # Prevent CSWSH by matching the Origin host against the validated request host.
+    if not req_scheme:
+        scope = getattr(websocket, "scope", None)
+        raw_scope_scheme = scope.get("scheme") if isinstance(scope, dict) else None
+        if raw_scope_scheme in ("wss", "https"):
+            req_scheme = "https"
+        elif raw_scope_scheme in ("ws", "http"):
+            req_scheme = "http"
+        else:
+            req_scheme = base_tuple[0]
+
+    # Prevent CSWSH by matching the Origin host and port against the validated request host.
     if host_header:
-        req_host = extract_host_name(host_header)
-        if req_host and is_allowed_host(host_header):
-            origin_host = extract_host_name(parsed.hostname)
-            if origin_host and origin_host == req_host:
+        parsed_req = _extract_host_and_port(host_header, req_scheme)
+        if parsed_req is not None:
+            req_host, req_port = parsed_req
+            try:
+                host_allowed = is_allowed_host(host_header)
+                origin_host = extract_host_name(parsed.hostname)
+            except ValueError:
+                host_allowed = False
+                origin_host = None
+            if (
+                host_allowed
+                and origin_host
+                and origin_host == req_host
+                and origin_tuple[2] == req_port
+            ):
                 if settings.DEBUG or origin_tuple[0] == base_tuple[0]:
                     return True
 
@@ -105,9 +215,28 @@ def _is_valid_websocket_origin(websocket: WebSocket) -> bool:
     return False
 
 
+async def _enforce_ws_pre_auth_rate_limit(websocket: WebSocket) -> bool:
+    """Apply per-IP pre-auth rate limiting before websocket.accept() or DB access."""
+    from app.routers.auth import auth_limiter
+
+    client_ip = get_client_ip(websocket)
+    allowed, _ = await auth_limiter.acquire(
+        f"ws_connect:{client_ip}",
+        rate_per_minute=WS_CONNECT_RATE_LIMIT_PER_MINUTE,
+        burst=WS_CONNECT_BURST,
+    )
+    if not allowed:
+        await websocket.close(
+            code=status.WS_1008_POLICY_VIOLATION,
+            reason="Too many WebSocket connection attempts. Retry later.",
+        )
+        return False
+    return True
+
+
 async def _authenticate_websocket(
     websocket: WebSocket, db: AsyncSession
-) -> Optional[User]:
+) -> Tuple[Optional[User], Optional[float]]:
     """Authenticate a WebSocket client using an API key or session cookie.
 
     Args:
@@ -115,7 +244,9 @@ async def _authenticate_websocket(
         db: Async database session.
 
     Returns:
-        Optional[User]: Active `User` record when authentication succeeds, or `None`.
+        Tuple of `(User, session_exp)` when authentication succeeds, or `(None, None)`.
+        `session_exp` is the Unix timestamp when a cookie-authenticated session
+        expires, or `None` for API-key authentication.
     """
     secret_key: Optional[str] = None
     api_key_header = websocket.headers.get("x-api-key")
@@ -138,6 +269,8 @@ async def _authenticate_websocket(
             if payload:
                 user_id = payload.get("sub")
                 token_ver = payload.get("ver", 1)
+                raw_exp = payload.get("exp")
+                session_exp = float(raw_exp) if isinstance(raw_exp, (int, float)) else None
                 result = await db.execute(
                     select(User).where(
                         User.id == user_id,
@@ -145,7 +278,10 @@ async def _authenticate_websocket(
                         User.session_version == token_ver,
                     )
                 )
-                return result.scalar_one_or_none()
+                user = result.scalar_one_or_none()
+                if user is not None:
+                    return user, session_exp
+                return None, None
 
     if secret_key:
         key_hash = hash_api_key(secret_key)
@@ -184,9 +320,9 @@ async def _authenticate_websocket(
                     .values(last_used_at=now)
                 )
                 await db.commit()
-            return user
+            return user, None
 
-    return None
+    return None, None
 
 
 @router.websocket("/api/ws/tunnel/{endpoint_identifier}")
@@ -200,6 +336,9 @@ async def websocket_tunnel_endpoint(
         websocket: Incoming WebSocket connection from the CLI client.
         endpoint_identifier: Target endpoint ID or slug.
     """
+    if not await _enforce_ws_pre_auth_rate_limit(websocket):
+        return
+
     await websocket.accept()
 
     # Reject cross-origin browser connections before reading credentials.
@@ -217,9 +356,10 @@ async def websocket_tunnel_endpoint(
     # Authenticate the client and verify endpoint ownership in a scoped session.
     endpoint_id: Optional[str] = None
     endpoint_slug: Optional[str] = None
+    session_exp: Optional[float] = None
 
     async with db_module.AsyncSessionLocal() as db:
-        user = await _authenticate_websocket(websocket, db)
+        user, session_exp = await _authenticate_websocket(websocket, db)
         if not user:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
@@ -233,12 +373,13 @@ async def websocket_tunnel_endpoint(
             select(Endpoint).where(
                 (Endpoint.id == endpoint_identifier)
                 | (Endpoint.slug == endpoint_identifier),
+                Endpoint.user_id == user.id,
                 Endpoint.is_active.is_(True),
             )
         )
         endpoint = result.scalar_one_or_none()
 
-        if not endpoint or endpoint.user_id != user.id:
+        if not endpoint:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
                 reason="Endpoint not found or permission denied.",
@@ -277,7 +418,29 @@ async def websocket_tunnel_endpoint(
         msg_window_start = time.monotonic()
         msg_count = 0
         while True:
-            raw_text = await websocket.receive_text()
+            if session_exp is not None:
+                remaining = session_exp - time.time()
+                if remaining <= 0:
+                    await websocket.close(
+                        code=status.WS_1008_POLICY_VIOLATION,
+                        reason="Session expired.",
+                    )
+                    break
+                try:
+                    raw_text = await asyncio.wait_for(
+                        websocket.receive_text(),
+                        timeout=min(remaining, 30.0),
+                    )
+                except asyncio.TimeoutError:
+                    continue
+                if time.time() >= session_exp:
+                    await websocket.close(
+                        code=status.WS_1008_POLICY_VIOLATION,
+                        reason="Session expired.",
+                    )
+                    break
+            else:
+                raw_text = await websocket.receive_text()
             if _exceeds_ws_limit(raw_text, _MAX_TUNNEL_WS_BYTES):
                 await websocket.close(
                     code=status.WS_1009_MESSAGE_TOO_BIG,
@@ -316,6 +479,9 @@ async def websocket_dashboard_events(websocket: WebSocket):
     Args:
         websocket: Incoming WebSocket connection from the browser dashboard.
     """
+    if not await _enforce_ws_pre_auth_rate_limit(websocket):
+        return
+
     await websocket.accept()
 
     # Reject cross-origin browser connections before reading credentials.
@@ -327,8 +493,9 @@ async def websocket_dashboard_events(websocket: WebSocket):
         return
 
     user_id: Optional[str] = None
+    session_exp: Optional[float] = None
     async with db_module.AsyncSessionLocal() as db:
-        user = await _authenticate_websocket(websocket, db)
+        user, session_exp = await _authenticate_websocket(websocket, db)
         if not user:
             await websocket.close(
                 code=status.WS_1008_POLICY_VIOLATION,
@@ -360,7 +527,29 @@ async def websocket_dashboard_events(websocket: WebSocket):
         msg_window_start = time.monotonic()
         msg_count = 0
         while True:
-            raw_text = await websocket.receive_text()
+            if session_exp is not None:
+                remaining = session_exp - time.time()
+                if remaining <= 0:
+                    await websocket.close(
+                        code=status.WS_1008_POLICY_VIOLATION,
+                        reason="Session expired.",
+                    )
+                    break
+                try:
+                    raw_text = await asyncio.wait_for(
+                        websocket.receive_text(),
+                        timeout=min(remaining, 30.0),
+                    )
+                except asyncio.TimeoutError:
+                    continue
+                if time.time() >= session_exp:
+                    await websocket.close(
+                        code=status.WS_1008_POLICY_VIOLATION,
+                        reason="Session expired.",
+                    )
+                    break
+            else:
+                raw_text = await websocket.receive_text()
             if _exceeds_ws_limit(raw_text, _MAX_DASHBOARD_WS_BYTES):
                 await websocket.close(
                     code=status.WS_1009_MESSAGE_TOO_BIG,

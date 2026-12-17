@@ -30,6 +30,7 @@ async def get_saas_http_client(
             timeout=timeout,
             follow_redirects=follow_redirects,
             verify=get_default_ssl_context(),
+            trust_env=False,
         ) as patched_client:
             yield patched_client
         return
@@ -43,6 +44,7 @@ async def get_saas_http_client(
             timeout=timeout,
             follow_redirects=follow_redirects,
             verify=get_default_ssl_context(),
+            trust_env=False,
             limits=httpx.Limits(
                 max_connections=10,
                 max_keepalive_connections=5,

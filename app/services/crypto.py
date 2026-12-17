@@ -21,7 +21,7 @@ NONCE_LENGTH = 12
 TAG_LENGTH = 16
 
 
-class PayloadIntegrityError(Exception):
+class PayloadIntegrityError(ValueError):
     """Raised when an encrypted payload fails authentication or cannot be decrypted."""
     pass
 
@@ -74,23 +74,68 @@ def _get_cipher(purpose: Optional[str] = None) -> AESGCM:
     return cipher
 
 
-def _is_authentic_envelope(blob: bytes, purpose: Optional[str] = None) -> bool:
+def _effective_plaintext_fallback(allow_plaintext_fallback: Optional[bool]) -> bool:
+    """Resolve whether unprefixed plaintext blobs may be returned as-is.
+
+    When encryption at rest is enabled in production (DEBUG=False), plaintext
+    fallback is disabled by default so unauthenticated plaintext cannot be
+    injected into encrypted columns.
+    """
+    if allow_plaintext_fallback is not None:
+        return bool(allow_plaintext_fallback)
+    if not settings.ENCRYPT_PAYLOADS_AT_REST:
+        return True
+    return bool(settings.DEBUG)
+
+
+def _effective_legacy_purpose_fallback(
+    allow_legacy_purpose_fallback: Optional[bool],
+) -> bool:
+    """Resolve whether decryption may retry with purpose=None when purpose is set."""
+    if allow_legacy_purpose_fallback is not None:
+        return bool(allow_legacy_purpose_fallback)
+    return bool(settings.DEBUG)
+
+
+def _candidate_purposes(
+    purpose: Optional[str],
+    allow_legacy_purpose_fallback: Optional[bool] = None,
+) -> Tuple[Optional[str], ...]:
+    if not purpose:
+        return (None,)
+    if _effective_legacy_purpose_fallback(allow_legacy_purpose_fallback):
+        return (purpose, None)
+    return (purpose,)
+
+
+def _is_authentic_envelope(
+    blob: bytes,
+    purpose: Optional[str] = None,
+    *,
+    aad: Optional[bytes] = None,
+    allow_legacy_purpose_fallback: Optional[bool] = None,
+) -> bool:
     """Return True only when the blob is an authentic DHG1 envelope under the active key."""
     min_len = len(MAGIC_PREFIX) + NONCE_LENGTH + TAG_LENGTH
     if not blob or not blob.startswith(MAGIC_PREFIX) or len(blob) < min_len:
         return False
     nonce = blob[len(MAGIC_PREFIX):len(MAGIC_PREFIX) + NONCE_LENGTH]
     ct = blob[len(MAGIC_PREFIX) + NONCE_LENGTH:]
-    for candidate_purpose in ((purpose, None) if purpose else (None,)):
+    for candidate_purpose in _candidate_purposes(purpose, allow_legacy_purpose_fallback):
         try:
-            _get_cipher(candidate_purpose).decrypt(nonce, ct, None)
+            _get_cipher(candidate_purpose).decrypt(nonce, ct, aad)
             return True
         except Exception:
             continue
     return False
 
 
-def encrypt_payload(payload: bytes, *, purpose: Optional[str] = None) -> bytes:
+def encrypt_payload(
+    payload: bytes,
+    *,
+    purpose: Optional[str] = None,
+    aad: Optional[bytes] = None,
+) -> bytes:
     """
     Encrypts raw bytes using AES-256-GCM authenticated encryption.
     Returns format: MAGIC_PREFIX (4B) + Nonce (12B) + Ciphertext + Tag (16B).
@@ -106,7 +151,7 @@ def encrypt_payload(payload: bytes, *, purpose: Optional[str] = None) -> bytes:
         # GCM loses its security guarantee when a nonce repeats under one
         # key. Each encryption must draw a fresh nonce from os.urandom().
         nonce = os.urandom(NONCE_LENGTH)
-        ciphertext = cipher.encrypt(nonce, payload, None)
+        ciphertext = cipher.encrypt(nonce, payload, aad)
         return MAGIC_PREFIX + nonce + ciphertext
     except Exception as exc:
         logger.critical(f"Failed to encrypt payload at rest: {exc}", exc_info=True)
@@ -114,11 +159,18 @@ def encrypt_payload(payload: bytes, *, purpose: Optional[str] = None) -> bytes:
         raise RuntimeError("Payload encryption failed. Refusing to store cleartext data.") from exc
 
 
-def decrypt_payload(payload: bytes, *, purpose: Optional[str] = None) -> bytes:
+def decrypt_payload(
+    payload: bytes,
+    *,
+    purpose: Optional[str] = None,
+    aad: Optional[bytes] = None,
+    allow_plaintext_fallback: Optional[bool] = None,
+    allow_legacy_purpose_fallback: Optional[bool] = None,
+) -> bytes:
     """
     Decrypts an AES-256-GCM encrypted payload.
-    If the payload is not encrypted (e.g. legacy row), returns it untouched.
-    Raises PayloadIntegrityError if ciphertext or authentication tag has been tampered with.
+    Raises PayloadIntegrityError (a ValueError subclass) if authentication fails
+    or if an unprefixed plaintext blob is encountered when plaintext fallback is disallowed.
     """
     if not payload:
         return b""
@@ -126,7 +178,12 @@ def decrypt_payload(payload: bytes, *, purpose: Optional[str] = None) -> bytes:
     # Check if this blob has the DeadHook GCM envelope
     min_length = len(MAGIC_PREFIX) + NONCE_LENGTH + TAG_LENGTH
     if payload.startswith(MAGIC_PREFIX):
-        if not settings.ENCRYPT_PAYLOADS_AT_REST and not _is_authentic_envelope(payload, purpose=purpose):
+        if not settings.ENCRYPT_PAYLOADS_AT_REST and not _is_authentic_envelope(
+            payload,
+            purpose=purpose,
+            aad=aad,
+            allow_legacy_purpose_fallback=allow_legacy_purpose_fallback,
+        ):
             # Encryption disabled: a DHG1-looking plaintext body is not an envelope.
             return payload
         if len(payload) < min_length:
@@ -134,20 +191,29 @@ def decrypt_payload(payload: bytes, *, purpose: Optional[str] = None) -> bytes:
         nonce = payload[len(MAGIC_PREFIX):len(MAGIC_PREFIX) + NONCE_LENGTH]
         ciphertext = payload[len(MAGIC_PREFIX) + NONCE_LENGTH:]
         last_exc: Optional[Exception] = None
-        for candidate_purpose in ((purpose, None) if purpose else (None,)):
+        for candidate_purpose in _candidate_purposes(purpose, allow_legacy_purpose_fallback):
             try:
-                return _get_cipher(candidate_purpose).decrypt(nonce, ciphertext, None)
+                return _get_cipher(candidate_purpose).decrypt(nonce, ciphertext, aad)
             except Exception as exc:
                 last_exc = exc
         logger.critical(f"Integrity check failed for stored encrypted payload: {last_exc}")
         # Fail closed: never return corrupted or raw ciphertext downstream
         raise PayloadIntegrityError("Payload integrity check failed (corrupted or tampered ciphertext)") from last_exc
 
-    # Legacy or plaintext payload
+    # Unprefixed non-DHG1 blob: fail closed unless plaintext fallback is explicitly permitted.
+    if not _effective_plaintext_fallback(allow_plaintext_fallback):
+        raise PayloadIntegrityError(
+            "Payload integrity check failed (missing DHG1 encryption envelope)"
+        )
     return payload
 
 
-def encrypt_value(value: Optional[str], *, purpose: Optional[str] = None) -> Optional[str]:
+def encrypt_value(
+    value: Optional[str],
+    *,
+    purpose: Optional[str] = None,
+    aad: Optional[bytes] = None,
+) -> Optional[str]:
     """
     Encrypts a plaintext string value using AES-256-GCM.
     Returns hex-encoded encrypted payload envelope, or None if value is None/empty.
@@ -160,15 +226,23 @@ def encrypt_value(value: Optional[str], *, purpose: Optional[str] = None) -> Opt
     if not settings.ENCRYPT_PAYLOADS_AT_REST:
         # Stored as plaintext; decrypt_value returns non-envelope strings unchanged.
         return val_str
-    encrypted_bytes = encrypt_payload(val_str.encode("utf-8"), purpose=purpose)
+    encrypted_bytes = encrypt_payload(val_str.encode("utf-8"), purpose=purpose, aad=aad)
     return encrypted_bytes.hex()
 
 
-def decrypt_value(value: Optional[Union[str, bytes]], *, purpose: Optional[str] = None) -> Optional[str]:
+def decrypt_value(
+    value: Optional[Union[str, bytes]],
+    *,
+    purpose: Optional[str] = None,
+    aad: Optional[bytes] = None,
+    allow_plaintext_fallback: Optional[bool] = None,
+    allow_legacy_purpose_fallback: Optional[bool] = None,
+) -> Optional[str]:
     """
     Decrypts an AES-256-GCM encrypted value (hex-encoded string or raw bytes).
     Returns the decrypted UTF-8 plaintext string.
-    Raises PayloadIntegrityError if decryption fails or authentication tag is invalid (fail-closed).
+    Raises PayloadIntegrityError (a ValueError subclass) if decryption fails or
+    authentication tag is invalid (fail-closed).
     Returns None if value is None.
     """
     if value is None:
@@ -187,6 +261,10 @@ def decrypt_value(value: Optional[Union[str, bytes]], *, purpose: Optional[str] 
             except ValueError as exc:
                 raise PayloadIntegrityError(f"Corrupted hex encoding in encrypted envelope: {exc}") from exc
         else:
+            if not _effective_plaintext_fallback(allow_plaintext_fallback):
+                raise PayloadIntegrityError(
+                    "Value integrity check failed (missing DHG1 encryption envelope)"
+                )
             # Legacy plaintext (even if it happens to look like hex): unchanged.
             return val_str
     else:
@@ -196,7 +274,13 @@ def decrypt_value(value: Optional[Union[str, bytes]], *, purpose: Optional[str] 
         return ""
 
     try:
-        decrypted_bytes = decrypt_payload(raw_bytes, purpose=purpose)
+        decrypted_bytes = decrypt_payload(
+            raw_bytes,
+            purpose=purpose,
+            aad=aad,
+            allow_plaintext_fallback=allow_plaintext_fallback,
+            allow_legacy_purpose_fallback=allow_legacy_purpose_fallback,
+        )
         return decrypted_bytes.decode("utf-8")
     except PayloadIntegrityError:
         raise
