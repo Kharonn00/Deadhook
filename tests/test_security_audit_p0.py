@@ -192,7 +192,7 @@ async def test_p0_4_unverified_user_blocked_from_oauth_link_and_api_keys(
     monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "gh_id")
     monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "gh_secret")
 
-    link_resp = await auth_client.get("/auth/oauth/github/link", follow_redirects=False)
+    link_resp = await auth_client.post("/auth/oauth/github/link", follow_redirects=False)
     assert link_resp.status_code == 403
 
     key_resp = await auth_client.post("/api/keys", json={"name": "squatter-key"})

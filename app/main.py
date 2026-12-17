@@ -759,6 +759,19 @@ _IDLE_EXCLUDED_PATHS = frozenset(
 )
 
 
+def _is_idle_refresh_excluded(path: str, scope: Scope) -> bool:
+    """Return True for routes and background polls that must not slide idle expiry."""
+    if path in _IDLE_EXCLUDED_PATHS:
+        return True
+    if path == "/api/stats":
+        qs = scope.get("query_string", b"").decode("latin-1")
+        if qs:
+            vals = parse_qs(qs, keep_blank_values=False).get("summary_only")
+            if vals and any(v.lower() in ("true", "1", "yes", "on") for v in vals):
+                return True
+    return False
+
+
 def _maybe_append_sliding_session_cookie(
     *,
     scope: Scope,
@@ -767,7 +780,7 @@ def _maybe_append_sliding_session_cookie(
     headers: MutableHeaders,
 ) -> None:
     """Refresh the sliding idle deadline for active cookie-authenticated users."""
-    if status_code >= 400 or path in _IDLE_EXCLUDED_PATHS:
+    if status_code >= 400 or _is_idle_refresh_excluded(path, scope):
         return
     state = scope.get("state")
     if not isinstance(state, dict):
@@ -821,8 +834,23 @@ def _maybe_append_sliding_session_cookie(
         remember_me=remember_me,
         max_age_seconds=max(1, abs_exp - now),
     )
-    for cookie_header in tmp_response.headers.getlist("set-cookie"):
-        headers.append("set-cookie", cookie_header)
+    set_cookie_headers = tmp_response.headers.getlist("set-cookie")
+    if set_cookie_headers:
+        for cookie_header in set_cookie_headers:
+            headers.append("set-cookie", cookie_header)
+        # Defensively prevent any shared or private cache from storing a response
+        # carrying a refreshed session cookie.
+        headers["Cache-Control"] = "no-store"
+        headers.setdefault("Pragma", "no-cache")
+        existing_vary = headers.get("vary")
+        if not existing_vary:
+            headers["Vary"] = "Cookie"
+        else:
+            vary_tokens = {
+                tok.strip().lower() for tok in existing_vary.split(",") if tok.strip()
+            }
+            if "cookie" not in vary_tokens and "*" not in vary_tokens:
+                headers["Vary"] = f"{existing_vary}, Cookie"
 
 
 app.add_middleware(SecurityHeadersMiddleware)
@@ -854,15 +882,22 @@ class VersionedStaticFiles(StaticFiles):
         response = await super().get_response(path, scope)
         if response.status_code >= 400:
             return response
-        if path.replace("\\", "/").startswith("fonts/"):
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        elif any(
-            part.startswith(b"v=")
-            for part in scope.get("query_string", b"").split(b"&")
-        ):
+        normalized_path = path.replace("\\", "/").lstrip("/")
+        if normalized_path.startswith("fonts/"):
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         else:
-            response.headers["Cache-Control"] = "public, max-age=3600"
+            qs = scope.get("query_string", b"").decode("latin-1")
+            v_vals = parse_qs(qs, keep_blank_values=False).get("v") if qs else None
+            version_param = v_vals[0] if v_vals else None
+            expected_version = dashboard._static_version(normalized_path)
+            if (
+                version_param
+                and expected_version != "0"
+                and version_param == expected_version
+            ):
+                response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            else:
+                response.headers["Cache-Control"] = "public, max-age=3600"
         return response
 
 

@@ -365,8 +365,9 @@ async def test_aud14_oauth_reclaims_unverified_squatter_and_refuses_verified(cli
         assert reclaimed.session_version == 2
         sq_key = await session.get(ApiKey, "key_squatter")
         assert sq_key.is_active is False
+        # L-7: reclaiming an unverified account must delete squatter endpoints.
         ep = await session.get(Endpoint, "ep_squatter")
-        assert ep is not None
+        assert ep is None
         oa = await session.scalar(
             select(OAuthAccount).where(OAuthAccount.user_id == "usr_squatter")
         )
@@ -545,8 +546,14 @@ async def test_oauth_link_requires_matching_session_and_links_provider(
     monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "gh_id_test")
     monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "gh_secret_test")
 
-    unauth_resp = await client.get("/auth/oauth/github/link", follow_redirects=False)
+    # M-3: link initiation is a CSRF-protected POST, never a GET.
+    csrf_headers = {"X-Requested-With": "XMLHttpRequest"}
+    unauth_resp = await client.post(
+        "/auth/oauth/github/link", headers=csrf_headers, follow_redirects=False
+    )
     assert unauth_resp.status_code == 401
+    legacy_get = await client.get("/auth/oauth/github/link", follow_redirects=False)
+    assert legacy_get.status_code == 405
 
     async with TestSessionLocal() as session:
         owner = User(
@@ -581,14 +588,17 @@ async def test_oauth_link_requires_matching_session_and_links_provider(
 
     monkeypatch.setattr("app.routers.auth.exchange_github_code", fake_exchange)
 
-    # Initiate link as owner
+    # Initiate link as owner via CSRF-protected POST; the JSON carries the URL.
     client.cookies.set(settings.SESSION_COOKIE_NAME, owner_token)
-    init_resp = await client.get("/auth/oauth/github/link", follow_redirects=False)
-    assert init_resp.status_code == 302
-    assert "github.com/login/oauth/authorize" in init_resp.headers["location"]
+    init_resp = await client.post(
+        "/auth/oauth/github/link", headers=csrf_headers, follow_redirects=False
+    )
+    assert init_resp.status_code == 200
+    auth_url = init_resp.json()["authorization_url"]
+    assert "github.com/login/oauth/authorize" in auth_url
 
     from urllib.parse import parse_qs, urlparse
-    qs = parse_qs(urlparse(init_resp.headers["location"]).query)
+    qs = parse_qs(urlparse(auth_url).query)
     state_token = qs["state"][0]
     nonce_cookie = init_resp.cookies.get("deadhook_oauth_nonce")
     assert nonce_cookie
@@ -638,7 +648,7 @@ async def test_oauth_link_requires_matching_session_and_links_provider(
         follow_redirects=False,
     )
     assert dup_resp.status_code == 302
-    assert "already%20linked%20to%20another" in dup_resp.headers["location"]
+    assert "error=oauth_already_linked_other_github" in dup_resp.headers["location"]
 
 
 @pytest.mark.asyncio

@@ -25,6 +25,7 @@ def _production_settings(**overrides):
         PAYLOAD_ENCRYPTION_KEY="k" * 64,
         METRICS_SECRET_TOKEN="metrics-token",
         ALLOWED_HOSTS=["deadhook.test"],
+        BASE_URL="https://deadhook.test",
     )
     values.update(overrides)
     return Settings(**values)

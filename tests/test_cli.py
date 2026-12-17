@@ -151,4 +151,5 @@ def test_cli_server_command_invokes_uvicorn():
             port=9000,
             reload=True,
             ws_max_size=65536,
+            proxy_headers=False,
         )

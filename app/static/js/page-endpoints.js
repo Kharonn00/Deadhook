@@ -53,18 +53,37 @@
             });
         }
 
-        const params = new URLSearchParams(window.location.search);
-        const linkedProvider = params.get('oauth_linked');
-        const oauthErr = params.get('error');
+        const flashConfigEl = document.getElementById('dh-endpoints-config');
+        let flashConfig = {};
+        if (flashConfigEl && flashConfigEl.textContent) {
+            try {
+                flashConfig = JSON.parse(flashConfigEl.textContent) || {};
+            } catch (_) {
+                flashConfig = {};
+            }
+        }
+        const allowedOauthProviders = new Set(['github', 'google']);
+        const linkedProvider = typeof flashConfig.flashOauthLinked === 'string'
+            && allowedOauthProviders.has(flashConfig.flashOauthLinked.toLowerCase())
+            ? flashConfig.flashOauthLinked.toLowerCase()
+            : null;
+        const oauthErr = typeof flashConfig.flashError === 'string' && flashConfig.flashError.trim()
+            ? flashConfig.flashError.trim()
+            : null;
+
         if (linkedProvider) {
             showToast(_epT('client_app.endpoints.oauth_linked_toast', { provider: linkedProvider.toUpperCase() }, `${linkedProvider.toUpperCase()} account linked successfully`));
-            window.history.replaceState({}, '', window.location.pathname + window.location.hash);
         } else if (oauthErr) {
-            const friendlyErr = oauthErr === 'verify_email_required'
-                ? _epT('errors.api.verify_email_required', null, 'Verify your email address before performing this action.')
-                : oauthErr;
-            showToast(friendlyErr, 'error');
-            window.history.replaceState({}, '', window.location.pathname + window.location.hash);
+            showToast(oauthErr, 'error');
+        }
+
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('oauth_linked') || params.has('error')) {
+            params.delete('oauth_linked');
+            params.delete('error');
+            const nextQs = params.toString();
+            const nextUrl = window.location.pathname + (nextQs ? `?${nextQs}` : '') + window.location.hash;
+            window.history.replaceState({}, '', nextUrl);
         }
 
         ['delete-ep-modal', 'delete-account-modal', 'dest-modal', 'transform-modal', 'schema-modal'].forEach((id) => {
@@ -245,6 +264,9 @@
                     break;
                 case 'print-2fa-backup':
                     printTwoFactorBackupCodes();
+                    break;
+                case 'link-oauth':
+                    linkOAuthProvider(btn.dataset.provider, btn);
                     break;
                 case 'unlink-oauth':
                     unlinkOAuthProvider(btn.dataset.provider);
@@ -576,6 +598,36 @@
         } finally {
             twofaDisableInFlight = false;
             if (submitBtn) submitBtn.disabled = false;
+        }
+    }
+
+    let oauthLinkInFlight = false;
+    async function linkOAuthProvider(provider, triggerBtn = null) {
+        if (!provider || oauthLinkInFlight) return;
+        const normalized = String(provider).trim().toLowerCase();
+        if (normalized !== 'github' && normalized !== 'google') return;
+        oauthLinkInFlight = true;
+        if (triggerBtn) triggerBtn.disabled = true;
+        try {
+            const res = await fetch(`/auth/oauth/${encodeURIComponent(normalized)}/link`, {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (res.ok) {
+                const data = await res.json().catch(() => ({}));
+                if (typeof data.authorization_url === 'string' && /^https?:\/\//i.test(data.authorization_url)) {
+                    window.location.href = data.authorization_url;
+                    return;
+                }
+                showToast(_epT('client_app.endpoints.oauth_link_failed', null, 'Failed to start OAuth linking'), 'error');
+            } else {
+                showToast(await readApiError(res, _epT('client_app.endpoints.oauth_link_failed', null, 'Failed to start OAuth linking')), 'error');
+            }
+        } catch (err) {
+            showToast(_epT('client_app.endpoints.oauth_link_network_error', null, 'Network error starting OAuth linking'), 'error');
+        } finally {
+            oauthLinkInFlight = false;
+            if (triggerBtn) triggerBtn.disabled = false;
         }
     }
 

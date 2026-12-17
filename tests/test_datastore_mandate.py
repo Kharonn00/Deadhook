@@ -22,6 +22,7 @@ PROD_OVERRIDES: dict[str, Any] = dict(
     DEBUG=False,
     SECRET_KEY="a" * 40,
     ALLOWED_HOSTS=["api.deadhook.test"],
+    BASE_URL="https://api.deadhook.test",
     PAYLOAD_ENCRYPTION_KEY="b" * 40,
     METRICS_SECRET_TOKEN="metrics-token",
 )

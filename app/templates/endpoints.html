@@ -784,7 +784,7 @@
                             <span class="dh-badge dh-badge--cyan shrink-0">{{ t('endpoints.security.badge_linked') }}</span>
                             {% endif %}
                         {% else %}
-                        <a href="/auth/oauth/github/link" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_link_github') }}</a>
+                        <button type="button" data-action="link-oauth" data-provider="github" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_link_github') }}</button>
                         {% endif %}
                     </div>
                     {% endif %}
@@ -803,7 +803,7 @@
                             <span class="dh-badge dh-badge--cyan shrink-0">{{ t('endpoints.security.badge_linked') }}</span>
                             {% endif %}
                         {% else %}
-                        <a href="/auth/oauth/google/link" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_link_google') }}</a>
+                        <button type="button" data-action="link-oauth" data-provider="google" class="dh-btn-ghost dh-btn-micro dh-touch shrink-0">{{ t('endpoints.security.btn_link_google') }}</button>
                         {% endif %}
                     </div>
                     {% endif %}
@@ -1229,6 +1229,8 @@
 {% endblock %}
 
 {% block page_scripts %}
+{# Non-executable JSON config island exposes allowlisted server-resolved flash notices. #}
+<script id="dh-endpoints-config" type="application/json">{{ (endpoints_flash_config | default({})) | tojson }}</script>
 {# Page logic loads after i18n and core scripts at the end of base.html. #}
 <script defer src="{{ static_url('js/page-endpoints.js') }}"></script>
 {% endblock %}

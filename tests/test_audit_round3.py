@@ -28,6 +28,7 @@ def test_partial_stripe_config_rejected_in_production():
         PAYLOAD_ENCRYPTION_KEY="b" * 40,
         METRICS_SECRET_TOKEN="m" * 20,
         ALLOWED_HOSTS=["deadhook.dev"],
+        BASE_URL="https://deadhook.dev",
         COOKIE_SECURE=True,
         ENCRYPT_PAYLOADS_AT_REST=True,
         ALLOW_PRIVATE_TARGETS=False,
@@ -356,14 +357,13 @@ async def test_oauth_state_plan_pro_and_unverified_link_redirect(client, auth_cl
         user.email_verified = False
         await db.commit()
 
-    res = await auth_client.get(
+    res = await auth_client.post(
         "/auth/oauth/github/link",
-        headers={"Accept": "text/html"},
+        headers={"Accept": "application/json"},
         follow_redirects=False,
     )
-    assert res.status_code == 302
-    assert "/endpoints-ui" in res.headers["location"]
-    assert "verify_email_required" in res.headers["location"]
+    assert res.status_code == 403
+    assert "verify_email_required" in res.text
 
 
 @pytest.mark.asyncio
