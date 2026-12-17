@@ -90,10 +90,20 @@ async def analyze_event_schema(
     if extracted is None:
         return []
 
+    max_total_fields = max(
+        1,
+        int(getattr(settings, "SCHEMA_DRIFT_MAX_TOTAL_FIELDS", 2000) or 2000),
+    )
+
     # 4. Empty baseline: initialize schema fields
     # The first webhook payload defines the baseline and produces no drifts.
     if not existing_fields:
+        inserted = 0
+        skipped_baseline = 0
         for path, types_set in extracted.items():
+            if inserted >= max_total_fields:
+                skipped_baseline += 1
+                continue
             new_field = PayloadSchemaField(
                 endpoint_id=event.endpoint_id,
                 field_path=path,
@@ -106,6 +116,15 @@ async def analyze_event_schema(
                 is_active=True,
             )
             session.add(new_field)
+            inserted += 1
+        if skipped_baseline:
+            logger.warning(
+                "Endpoint %s reached SCHEMA_DRIFT_MAX_TOTAL_FIELDS (%d) during baseline init; "
+                "skipped %d new field(s).",
+                event.endpoint_id,
+                max_total_fields,
+                skipped_baseline,
+            )
         return []
 
     # 5. Query recent drifts for cooldown filtering
@@ -145,8 +164,12 @@ async def analyze_event_schema(
         new_drifts.append(drift)
 
     # 6. Process current payload paths
+    skipped_new_fields = 0
     for path, current_types_set in extracted.items():
         if path not in existing_fields:
+            if len(existing_fields) >= max_total_fields:
+                skipped_new_fields += 1
+                continue
             # New path observed
             new_field = PayloadSchemaField(
                 endpoint_id=event.endpoint_id,
@@ -210,6 +233,15 @@ async def analyze_event_schema(
                     previous_types=None,
                     current_types=_types_to_str(current_types_set),
                 )
+
+    if skipped_new_fields:
+        logger.warning(
+            "Endpoint %s reached SCHEMA_DRIFT_MAX_TOTAL_FIELDS (%d); "
+            "skipped inserting %d new field(s).",
+            event.endpoint_id,
+            max_total_fields,
+            skipped_new_fields,
+        )
 
     # 7. Process missing fields
     # A field stays active until the missing streak passes the drop threshold.

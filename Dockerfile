@@ -47,4 +47,4 @@ USER appuser
 EXPOSE 8000
 
 # Dispatch to worker mode when PROCESS_MODE=worker, else serve HTTP on $PORT.
-CMD ["sh", "-c", "mode=$(printf '%s' \"${PROCESS_MODE:-server}\" | tr '[:upper:]' '[:lower:]'); if [ \"$mode\" = \"worker\" ]; then exec deadhook worker; else exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --ws-max-size 65536; fi"]
+CMD ["sh", "-c", "mode=$(printf '%s' \"${PROCESS_MODE:-server}\" | tr '[:upper:]' '[:lower:]'); if [ \"$mode\" = \"worker\" ]; then exec deadhook worker; else exec uvicorn app.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-proxy-headers --ws-max-size 65536; fi"]

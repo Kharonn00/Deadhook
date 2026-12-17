@@ -387,6 +387,7 @@ class Settings(BaseSettings):
     INGEST_QUOTA_ENABLED: bool = True
     INGEST_DAILY_QUOTA_FREE: int = 1000
     INGEST_DAILY_QUOTA_PRO: int = 50000
+    INGEST_MAX_DUPLICATE_STUBS_PER_DAY: int = 100
 
     # Optional webhook URL for dead-letter queue and SLA alerts.
     ALERT_WEBHOOK_URL: Optional[str] = None
@@ -421,6 +422,7 @@ class Settings(BaseSettings):
     SCHEMA_DRIFT_DROP_MIN_SEEN: int = 3
     SCHEMA_DRIFT_COOLDOWN_SEC: float = 3600.0
     SCHEMA_DRIFT_MAX_FIELDS: int = 500
+    SCHEMA_DRIFT_MAX_TOTAL_FIELDS: int = 2000
     SCHEMA_DRIFT_MAX_DEPTH: int = 8
     SCHEMA_DRIFT_MAX_PAYLOAD_BYTES: int = 262144
     SCHEMA_DRIFT_LOOKBACK_DAYS: int = 7
@@ -693,6 +695,20 @@ class Settings(BaseSettings):
                     "Refusing to start with partial Stripe configuration: "
                     "STRIPE_SECRET_KEY, STRIPE_PRO_PRICE_ID, and STRIPE_WEBHOOK_SECRET "
                     "must all be set when Stripe billing is enabled."
+                )
+            parsed_base = urlparse(self.BASE_URL)
+            base_host = (parsed_base.hostname or "").strip().lower().rstrip(".")
+            is_loopback_base = base_host in ("localhost", "localhost.localdomain")
+            if not is_loopback_base and base_host:
+                try:
+                    base_ip = ipaddress.ip_address(base_host)
+                    is_loopback_base = base_ip.is_loopback or base_ip.is_unspecified
+                except ValueError:
+                    is_loopback_base = False
+            if parsed_base.scheme != "https" or not base_host or is_loopback_base:
+                raise ValueError(
+                    "Refusing to start in production environment: BASE_URL must use "
+                    "https:// with a non-loopback public host."
                 )
         return self
 

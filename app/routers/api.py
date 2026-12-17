@@ -53,10 +53,11 @@ from app.services.dispatcher import dispatch_event
 from app.services.circuit_breaker import circuit_breaker, CircuitState
 from app.services.latency_sla import latency_sla
 from app.services.mtls import mtls_manager, validate_mtls_credentials
-from app.services.redaction import is_sensitive_key
+from app.services.redaction import is_sensitive_key, redact_url_query
 from app.services.auth import get_current_user
+from app.services.email import is_email_configured
 from app.services.client_ip import get_client_ip
-from app.services.archival import execute_retention_sweep
+from app.services.archival import execute_retention_sweep, purge_endpoint_archives
 from app.services.audit import record_audit_event, AuditEventType
 from app.services.tunnel import tunnel_manager
 from app.services.limiter import TokenBucketLimiter, limiter
@@ -180,25 +181,59 @@ def _mask_proxy_url(proxy_url: Optional[str]) -> Optional[str]:
         return "********"
 
 
-def _validate_effective_mtls(
+async def _validate_effective_mtls(
     mtls_enabled: bool,
     cert_pem: Optional[str],
     key_pem: Optional[str],
     ca_pem: Optional[str],
+    *,
+    user_id: Optional[str] = None,
+    locale: str = DEFAULT_LOCALE,
 ) -> None:
-    """Validate mTLS PEM credentials when mTLS is enabled for a target."""
+    """Validate mTLS PEM credentials off the event loop with per-user rate limiting."""
     if not mtls_enabled:
         return
-    valid, err = validate_mtls_credentials(
+    if user_id:
+        allowed, retry_after = await limiter.acquire(
+            f"mtls_mutate:{user_id}",
+            rate_per_minute=30,
+            burst=10,
+        )
+        if not allowed:
+            wait_sec = int(retry_after) + 1
+            raise LocalizedHTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                error_code="errors.api.sandbox_rate_limited",
+                error_params={"seconds": wait_sec},
+                headers={"Retry-After": str(wait_sec)},
+            )
+    valid, err = await asyncio.to_thread(
+        validate_mtls_credentials,
         cert_pem=cert_pem or "",
         key_pem=key_pem or "",
         ca_pem=ca_pem,
+        locale=locale,
     )
     if not valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=err or "Invalid mTLS credentials.",
         )
+
+
+async def _disconnect_endpoint_tunnels(endpoint_id: str) -> int:
+    """Close and unregister all active CLI tunnel clients for a deleted endpoint."""
+    if hasattr(tunnel_manager, "disconnect_endpoint"):
+        return await tunnel_manager.disconnect_endpoint(endpoint_id)
+    async with tunnel_manager._lock:
+        clients_snapshot = list(tunnel_manager._clients.get(endpoint_id, {}).values())
+    for client in clients_snapshot:
+        await tunnel_manager.unregister_client(endpoint_id, client.client_id)
+        try:
+            await client.websocket.close(code=1008, reason="Endpoint deleted")
+        except Exception:
+            pass
+    return len(clients_snapshot)
 
 
 def _format_endpoint(
@@ -453,7 +488,9 @@ def _require_verified_email(user: User) -> None:
     Raises:
         HTTPException: If email verification is enforced and the user is unverified.
     """
-    if settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS and not user.email_verified:
+    if (
+        settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()
+    ) and not user.email_verified:
         raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             error_code="errors.api.verify_email_required",
@@ -580,11 +617,13 @@ async def create_endpoint(
             error_code="errors.api.pro_transforms_required",
         )
 
-    _validate_effective_mtls(
+    await _validate_effective_mtls(
         bool(payload.mtls_enabled),
         payload.mtls_certificate_pem,
         payload.mtls_private_key,
         payload.mtls_ca_cert_pem,
+        user_id=user.id,
+        locale=locale,
     )
 
     endpoint = Endpoint(
@@ -651,7 +690,7 @@ async def create_endpoint(
         resource_name=endpoint.name,
         details={
             "slug": endpoint.slug,
-            "target_url": endpoint.target_url,
+            "target_url": redact_url_query(endpoint.target_url),
             "provider": endpoint.provider,
         },
     )
@@ -865,7 +904,7 @@ async def update_endpoint(
     locale = _request_locale(request)
     update_data = payload.model_dump(exclude_unset=True)
 
-    if "target_url" in update_data and update_data["target_url"]:
+    if "target_url" in update_data and update_data["target_url"] is not None:
         try:
             await resolve_and_validate_target_url(update_data["target_url"])
         except ValueError as exc:
@@ -967,11 +1006,13 @@ async def update_endpoint(
     for field, value in update_data.items():
         setattr(endpoint, field, value)
 
-    _validate_effective_mtls(
+    await _validate_effective_mtls(
         bool(endpoint.mtls_enabled),
         endpoint.mtls_certificate_pem,
         endpoint.mtls_private_key,
         endpoint.mtls_ca_cert_pem,
+        user_id=user.id,
+        locale=locale,
     )
 
     await db.commit()
@@ -988,7 +1029,7 @@ async def update_endpoint(
         resource_name=endpoint.name,
         details={
             "slug": endpoint.slug,
-            "target_url": endpoint.target_url,
+            "target_url": redact_url_query(endpoint.target_url),
             "is_active": endpoint.is_active,
         },
     )
@@ -1059,6 +1100,11 @@ async def delete_endpoint(
     secret = endpoint.secret_token
     ep_id = endpoint.id
 
+    dst_ids_res = await db.execute(
+        select(EndpointDestination.id).where(EndpointDestination.endpoint_id == ep_id)
+    )
+    dst_ids = list(dst_ids_res.scalars().all())
+
     # Delete child events in bulk before deleting the endpoint so ORM cascades
     # do not load large payload histories into memory. Delivery attempts cascade
     # from the event foreign key.
@@ -1091,9 +1137,15 @@ async def delete_endpoint(
     )
 
     invalidate_endpoint_cache(slug=slug, secret_token=secret)
+    await _disconnect_endpoint_tunnels(ep_id)
     mtls_manager.invalidate(f"ep_{ep_id}")
     await circuit_breaker.remove(f"ep_{ep_id}")
     await latency_sla.reset_async(f"ep_{ep_id}")
+    for dst_id in dst_ids:
+        mtls_manager.invalidate(f"dst_{dst_id}")
+        await circuit_breaker.remove(f"dst_{dst_id}")
+        await latency_sla.reset_async(f"dst_{dst_id}")
+    await asyncio.to_thread(purge_endpoint_archives, ep_id, slug)
 
     return None
 
@@ -1155,6 +1207,8 @@ _SCHEMA_CHANGE_TYPES = {
 async def get_endpoint_schema(
     id_or_slug: str,
     response: Response,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     drifts_limit: Optional[int] = Query(None, ge=1, le=200),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1164,20 +1218,34 @@ async def get_endpoint_schema(
     Args:
         id_or_slug: Endpoint ID or slug.
         response: HTTP response for cache-control headers.
+        limit: Maximum number of schema fields to return per page (1-500).
+        offset: Number of schema fields to skip.
         user: Authenticated user.
         db: Async database session.
 
     Returns:
-        Endpoint schema summary and field list.
+        Endpoint schema summary and paginated field list.
     """
     endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    agg_stmt = select(
+        func.count(PayloadSchemaField.field_path),
+        func.sum(case((PayloadSchemaField.is_active.is_(True), 1), else_=0)),
+        func.max(PayloadSchemaField.last_seen),
+    ).where(PayloadSchemaField.endpoint_id == endpoint.id)
+    agg_row = (await db.execute(agg_stmt)).one()
+    total_field_count = int(agg_row[0] or 0)
+    active_field_count = int(agg_row[1] or 0)
+    last_observed = agg_row[2]
+
     result = await db.execute(
         select(PayloadSchemaField)
         .where(PayloadSchemaField.endpoint_id == endpoint.id)
         .order_by(
             PayloadSchemaField.is_active.desc(),
             PayloadSchemaField.field_path.asc(),
-        ),
+        )
+        .offset(offset)
+        .limit(limit),
     )
     fields = list(result.scalars().all())
     recent_drifts = None
@@ -1206,12 +1274,11 @@ async def get_endpoint_schema(
             )
             for drift in drift_rows
         ]
-    last_observed = max((field.last_seen for field in fields), default=None)
     response.headers["Cache-Control"] = "no-store"
     return EndpointSchemaResponse(
         endpoint_id=endpoint.id,
-        field_count=len(fields),
-        active_field_count=sum(1 for field in fields if field.is_active),
+        field_count=total_field_count,
+        active_field_count=active_field_count,
         last_observed_at=last_observed,
         fields=[
             PayloadSchemaFieldResponse(
@@ -1781,11 +1848,13 @@ async def create_destination(
             error_code="errors.api.pro_transforms_required",
         )
 
-    _validate_effective_mtls(
+    await _validate_effective_mtls(
         bool(payload.mtls_enabled),
         payload.mtls_certificate_pem,
         payload.mtls_private_key,
         payload.mtls_ca_cert_pem,
+        user_id=user.id,
+        locale=locale,
     )
 
     dest = EndpointDestination(
@@ -1819,7 +1888,7 @@ async def create_destination(
         details={
             "endpoint_id": endpoint.id,
             "endpoint_slug": endpoint.slug,
-            "target_url": dest.target_url,
+            "target_url": redact_url_query(dest.target_url),
         },
     )
 
@@ -1944,11 +2013,13 @@ async def update_destination(
     if payload.mtls_ca_cert_pem is not None:
         dest.mtls_ca_cert_pem = payload.mtls_ca_cert_pem
 
-    _validate_effective_mtls(
+    await _validate_effective_mtls(
         bool(dest.mtls_enabled),
         dest.mtls_certificate_pem,
         dest.mtls_private_key,
         dest.mtls_ca_cert_pem,
+        user_id=user.id,
+        locale=locale,
     )
 
     dest.updated_at = utcnow()
@@ -1965,7 +2036,7 @@ async def update_destination(
         resource_name=dest.name,
         details={
             "endpoint_id": dest.endpoint_id,
-            "target_url": dest.target_url,
+            "target_url": redact_url_query(dest.target_url),
             "is_active": dest.is_active,
         },
     )
@@ -2197,7 +2268,7 @@ async def get_event_detail(
     )
 
 
-replay_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+replay_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0, prefix="limiter:replay")
 
 
 @router.post("/events/{event_id}/replay", response_model=ReplayResponse)

@@ -85,18 +85,23 @@ def get_metrics(
         )
 
     data = generate_latest()
+    base_headers = {
+        "Vary": "Accept-Encoding",
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex",
+    }
     if len(data) > 1024 and _accepts_gzip(accept_encoding):
         compressed = gzip.compress(data, compresslevel=6)
         return Response(
             content=compressed,
             media_type=CONTENT_TYPE_LATEST,
             headers={
+                **base_headers,
                 "Content-Encoding": "gzip",
-                "Vary": "Accept-Encoding",
             },
         )
     return Response(
         content=data,
         media_type=CONTENT_TYPE_LATEST,
-        headers={"Vary": "Accept-Encoding"},
+        headers=base_headers,
     )

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 from app.config import settings
+from app.services.redaction import redact_url_query
 
 logger = logging.getLogger("deadhook.audit")
 
@@ -91,6 +92,8 @@ def redact_sensitive_data(val: Any) -> Any:
                 redacted[k] = redact_sensitive_data(v)
             elif any(p in k_lower for p in _SENSITIVE_FIELD_PATTERNS):
                 redacted[k] = "[redacted]"
+            elif (k_lower == "url" or k_lower.endswith("_url")) and isinstance(v, str):
+                redacted[k] = redact_url_query(v)
             else:
                 redacted[k] = redact_sensitive_data(v)
         return redacted

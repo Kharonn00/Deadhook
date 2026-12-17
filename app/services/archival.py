@@ -66,22 +66,44 @@ def _append_jsonl_records_sync(file_path: Path, lines: List[str]) -> None:
         pass
 
 
+def _validate_archive_token(value: str, label: str) -> str:
+    """Validate an archive filename segment against path traversal or glob injection."""
+    if (
+        not value
+        or "/" in value
+        or "\\" in value
+        or ".." in value
+        or "\x00" in value
+        or any(ch in value for ch in "*?[]")
+    ):
+        raise ValueError(f"Invalid archive {label} '{value}'.")
+    return value
+
+
 async def export_events_to_jsonl(
     events: List[WebhookEvent],
     endpoint_slug: str,
     archive_dir_path: str,
+    endpoint_id: Optional[str] = None,
 ) -> Path:
     """Writes event records and delivery attempts to daily JSONL files.
 
+    Filenames include endpoint_id (archive_{endpoint_id}_{date}.jsonl) so same-day
+    slug reuse by another tenant can never append to a deleted tenant's archive.
     The record redacts sensitive headers before the write. Append mode can
     duplicate lines if a later delete fails and the sweep reruns.
     Raises an exception if the file write fails.
     """
     date_str = utcnow().strftime("%Y-%m-%d")
-    clean_slug = endpoint_slug or "unknown"
-    if "/" in clean_slug or "\\" in clean_slug or ".." in clean_slug:
-        raise ValueError(f"Invalid archive slug '{clean_slug}'.")
-    file_name = f"archive_{clean_slug}_{date_str}.jsonl"
+    clean_slug = _validate_archive_token(endpoint_slug or "unknown", "slug")
+    effective_endpoint_id = endpoint_id or (
+        getattr(events[0], "endpoint_id", None) if events else None
+    )
+    if effective_endpoint_id:
+        clean_ep_id = _validate_archive_token(str(effective_endpoint_id), "endpoint_id")
+        file_name = f"archive_{clean_ep_id}_{date_str}.jsonl"
+    else:
+        file_name = f"archive_{clean_slug}_{date_str}.jsonl"
     base_dir = Path(archive_dir_path).resolve()
     target_path = (base_dir / file_name).resolve()
     if target_path.parent != base_dir or not target_path.is_relative_to(base_dir):
@@ -126,6 +148,60 @@ async def export_events_to_jsonl(
 
     await asyncio.to_thread(_append_jsonl_records_sync, target_path, lines)
     return target_path
+
+
+def purge_endpoint_archives(
+    endpoint_id: str,
+    slug: Optional[str] = None,
+    archive_dir_path: Optional[str] = None,
+) -> int:
+    """Safely delete cold-storage JSONL archive files for an endpoint.
+
+    Deletes `archive_{endpoint_id}_*.jsonl` (and legacy `archive_{slug}_*.jsonl`
+    when `slug` is provided) strictly inside `RETENTION_ARCHIVE_DIR` with
+    resolved-path containment checks.
+    """
+    prefixes: List[str] = []
+    if endpoint_id:
+        try:
+            clean_id = _validate_archive_token(str(endpoint_id), "endpoint_id")
+            prefixes.append(f"archive_{clean_id}_")
+        except ValueError:
+            logger.warning("Skipping archive purge for invalid endpoint_id %r", endpoint_id)
+    if slug:
+        try:
+            clean_slug = _validate_archive_token(str(slug), "slug")
+            legacy_prefix = f"archive_{clean_slug}_"
+            if legacy_prefix not in prefixes:
+                prefixes.append(legacy_prefix)
+        except ValueError:
+            logger.warning("Skipping legacy archive purge for invalid slug %r", slug)
+
+    if not prefixes:
+        return 0
+
+    base_dir = Path(archive_dir_path or settings.RETENTION_ARCHIVE_DIR).resolve()
+    if not base_dir.exists() or not base_dir.is_dir():
+        return 0
+
+    deleted = 0
+    for entry in base_dir.iterdir():
+        name = entry.name
+        if not name.endswith(".jsonl"):
+            continue
+        if not any(name.startswith(prefix) for prefix in prefixes):
+            continue
+        try:
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            resolved = entry.resolve()
+            if resolved.parent != base_dir or not resolved.is_relative_to(base_dir):
+                continue
+            resolved.unlink(missing_ok=True)
+            deleted += 1
+        except OSError as exc:
+            logger.warning("Failed to purge archive file %s: %s", entry, exc)
+    return deleted
 
 
 def decode_archived_payload(payload_encrypted_hex: Optional[str]) -> bytes:
@@ -269,6 +345,7 @@ async def execute_retention_sweep(
                     events=events_batch,
                     endpoint_slug=ep.slug,
                     archive_dir_path=settings.RETENTION_ARCHIVE_DIR,
+                    endpoint_id=ep.id,
                 )
                 summary.total_archived += len(events_batch)
                 path_str = str(archive_path)

@@ -47,14 +47,14 @@ def parse_path(path_str: str) -> List[Union[str, int]]:
     if not path_str or not isinstance(path_str, str):
         return []
     
-    # Normalize array brackets 'items[0]' to 'items.0'
-    normalized = re.sub(r"\[(\d+)\]", r".\1", path_str.strip())
+    # Normalize array brackets 'items[0]' to 'items.0' (ASCII digits only)
+    normalized = re.sub(r"\[([0-9]+)\]", r".\1", path_str.strip())
     parts: List[Union[str, int]] = []
     for token in normalized.split("."):
         token = token.strip()
         if not token:
             continue
-        if token.isdigit():
+        if token.isascii() and token.isdigit():
             if len(token) > 7:
                 raise TransformValidationError(
                     f"Path index '{token}' exceeds maximum of {MAX_PATH_INDEX}",
@@ -230,11 +230,11 @@ def apply_transformations(
 
     # Parse payload if bytes or str
     if isinstance(payload, (bytes, str)):
-        raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
         try:
+            raw_text = payload.decode("utf-8") if isinstance(payload, bytes) else payload
             data = json.loads(raw_text)
         except Exception:
-            # Non-JSON payloads cannot be safely mutated; return raw bytes
+            # Non-JSON or non-UTF-8 payloads cannot be safely mutated; return raw bytes
             raw_bytes = payload if isinstance(payload, bytes) else payload.encode("utf-8")
             return raw_bytes, False, t(locale, "errors.api.transform_not_json")
     else:

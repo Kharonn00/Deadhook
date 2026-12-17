@@ -141,6 +141,8 @@ def _prune_old_backups(out_dir: pathlib.Path, keep: int) -> None:
     The prune runs after the new manifest is written. A failed prune then
     leaves disk usage high but never damages a complete backup.
     """
+    if keep < 1:
+        raise ValueError("keep must be at least 1")
     backups = sorted(
         (p for p in out_dir.iterdir() if p.is_dir() and p.name.startswith("prod-")),
         key=lambda p: p.name,
@@ -174,6 +176,10 @@ async def run_backup(
     Returns:
         0 when the backup completes, otherwise 2.
     """
+    if keep < 1:
+        print("REFUSED: --keep must be at least 1")
+        return 2
+
     if not dsn_path.exists():
         print("MISSING_FILE", dsn_path)
         return 2
@@ -190,10 +196,12 @@ async def run_backup(
     stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
     target = out_dir / f"prod-{stamp}"
     try:
+        # Create parent and target directories with restrictive 0o700 mode.
         # exist_ok=False stops a second run in the same second. It prevents a
         # second backup from writing into a partially filled directory.
-        target.mkdir(parents=True, exist_ok=False)
+        out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         _chmod_best_effort(out_dir, 0o700)
+        target.mkdir(parents=False, exist_ok=False, mode=0o700)
         _chmod_best_effort(target, 0o700)
     except FileExistsError:
         print("REFUSED: backup directory already exists:", target.name)
@@ -241,7 +249,14 @@ async def run_backup(
                     )
                 ]
                 dest = target / f"{table}.copy"
-                with open(dest, "wb") as fh:
+                copy_flags = (
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | getattr(os, "O_BINARY", 0)
+                )
+                copy_fd = os.open(str(dest), copy_flags, 0o600)
+                with os.fdopen(copy_fd, "wb") as fh:
                     # COPY (SELECT ...) TO also covers partitioned parents,
                     # which refuse the plain COPY <table> TO form.
                     await conn.copy_from_query(
@@ -274,9 +289,13 @@ async def run_backup(
         "tables": manifest_tables,
     }
     manifest_path = target / "manifest.json"
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    manifest_fd = os.open(
+        str(manifest_path),
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+        0o600,
     )
+    with os.fdopen(manifest_fd, "w", encoding="utf-8") as mfh:
+        mfh.write(json.dumps(manifest, indent=2) + "\n")
     _chmod_best_effort(manifest_path, 0o600)
     print("backup complete:", target)
     _prune_old_backups(out_dir, keep)
@@ -304,6 +323,8 @@ def main() -> int:
         help="Allow insecure sslmode values (disable, allow, prefer).",
     )
     args = parser.parse_args()
+    if args.keep < 1:
+        parser.error("--keep must be at least 1")
     return asyncio.run(
         run_backup(
             args.dsn_file,

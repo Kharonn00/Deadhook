@@ -244,5 +244,5 @@ class TokenBucketLimiter:
             self._buckets.clear()
 
 
-# Global singleton limiter
-limiter = TokenBucketLimiter()
+# Global singleton limiter with dedicated Redis namespace prefix.
+limiter = TokenBucketLimiter(prefix="limiter:endpoint")

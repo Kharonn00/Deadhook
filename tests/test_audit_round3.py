@@ -28,6 +28,7 @@ def test_partial_stripe_config_rejected_in_production():
         PAYLOAD_ENCRYPTION_KEY="b" * 40,
         METRICS_SECRET_TOKEN="m" * 20,
         ALLOWED_HOSTS=["deadhook.dev"],
+        BASE_URL="https://deadhook.dev",
         COOKIE_SECURE=True,
         ENCRYPT_PAYLOADS_AT_REST=True,
         ALLOW_PRIVATE_TARGETS=False,
