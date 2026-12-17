@@ -36,11 +36,19 @@ _SENSITIVE_PARTS = (
     "signature",
     "private_key",
     "access_key",
+    "auth",
+    "bearer",
+    "cookie",
+    "hmac",
 )
+
+# Underscore-delimited segments that indicate a signature without matching benign
+# words such as "design" or "assign".
+_SENSITIVE_TOKENS = frozenset({"sig"})
 
 
 def is_sensitive_key(key: str) -> bool:
-    """Return True when a query parameter name can carry a credential."""
+    """Return True when a header or query parameter name can carry a credential."""
     # Header and query names vary in case and separator. The match
     # normalizes hyphens and ignores case, so one list covers both.
     # The substring test also matches benign keys. A false positive hides
@@ -50,7 +58,17 @@ def is_sensitive_key(key: str) -> bool:
         return False
     if normalized in _SENSITIVE_KEYS:
         return True
-    return any(part in normalized for part in _SENSITIVE_PARTS)
+    # Preserve benign "author" keys (e.g. ?author=alice) while still matching
+    # authorization/oauth/x_auth/auth_code/authkey/etc.
+    for part in _SENSITIVE_PARTS:
+        if part == "auth":
+            if "authorization" in normalized or "oauth" in normalized:
+                return True
+            if "auth" in normalized and "author" not in normalized:
+                return True
+        elif part in normalized:
+            return True
+    return any(tok in _SENSITIVE_TOKENS for tok in normalized.split("_"))
 
 
 def redact_query_params(params: Mapping[str, Any] | None) -> dict[str, Any]:

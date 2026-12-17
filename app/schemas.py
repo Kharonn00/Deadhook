@@ -453,6 +453,12 @@ class EndpointCreate(EndpointBase):
         """
         return _validate_non_blank_text(v) or ""
 
+    @field_validator("target_url", mode="after")
+    @classmethod
+    def validate_target_url_non_blank(cls, v: str) -> str:
+        """Trim target_url and reject empty or whitespace-only values."""
+        return _validate_non_blank_text(v) or ""
+
 
 _ENDPOINT_NON_NULLABLE_FIELDS = {
     "name",
@@ -561,6 +567,12 @@ class EndpointUpdate(BaseModel):
         Returns:
             Trimmed endpoint name, or None when omitted.
         """
+        return _validate_non_blank_text(v)
+
+    @field_validator("target_url", mode="after")
+    @classmethod
+    def validate_target_url_non_blank(cls, v: Optional[str]) -> Optional[str]:
+        """Trim the optional target_url and reject empty or whitespace-only values."""
         return _validate_non_blank_text(v)
 
     @model_validator(mode="after")
@@ -718,6 +730,12 @@ class DestinationCreate(DestinationBase):
         """
         return _validate_non_blank_text(v) or ""
 
+    @field_validator("target_url", mode="after")
+    @classmethod
+    def validate_target_url_non_blank(cls, v: str) -> str:
+        """Trim target_url and reject empty or whitespace-only values."""
+        return _validate_non_blank_text(v) or ""
+
 
 _DESTINATION_NON_NULLABLE_FIELDS = {"name", "target_url", "is_active", "mtls_enabled"}
 
@@ -776,6 +794,12 @@ class DestinationUpdate(BaseModel):
         Returns:
             Trimmed destination name, or None when omitted.
         """
+        return _validate_non_blank_text(v)
+
+    @field_validator("target_url", mode="after")
+    @classmethod
+    def validate_target_url_non_blank(cls, v: Optional[str]) -> Optional[str]:
+        """Trim the optional target_url and reject empty or whitespace-only values."""
         return _validate_non_blank_text(v)
 
     @model_validator(mode="after")

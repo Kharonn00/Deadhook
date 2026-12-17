@@ -23,6 +23,7 @@ PROD_KWARGS: dict[str, Any] = dict(
     METRICS_SECRET_TOKEN="metrics-token",
     DATABASE_URL="postgresql+asyncpg://u:p@localhost:5432/deadhook",
     ALLOWED_HOSTS=["api.deadhook.test"],
+    BASE_URL="https://api.deadhook.test",
 )
 
 
@@ -97,6 +98,7 @@ async def test_production_docs_disabled_and_metrics_gated(client, auth_client, m
         "SECRET_KEY": "s" * 40,
         "PAYLOAD_ENCRYPTION_KEY": "k" * 40,
         "ALLOWED_HOSTS": "prod.deadhook.test",
+        "BASE_URL": "https://prod.deadhook.test",
         "METRICS_SECRET_TOKEN": "prod_metrics_secret_123",
         "ALLOW_PRIVATE_TARGETS": "false",
         "COOKIE_SECURE": "true",

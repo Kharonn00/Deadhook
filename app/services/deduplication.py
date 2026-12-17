@@ -14,6 +14,8 @@ import time
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs
 
+from fastapi import HTTPException, status
+
 from app.config import settings
 from app.services.provider import (
     PROVIDER_GITHUB,
@@ -29,6 +31,19 @@ logger = logging.getLogger(__name__)
 # grow Redis keys and process memory without limit.
 MAX_KEY_LENGTH = 255
 DEFAULT_MAX_CACHE_ENTRIES = 50000
+DEFAULT_MAX_ENTRIES_PER_ENDPOINT = 2000
+
+
+class DeduplicationUnavailableError(HTTPException, RuntimeError):
+    """Raised when distributed Redis deduplication fails closed outside DEBUG."""
+
+    def __init__(self, detail: str = "Deduplication backend temporarily unavailable.") -> None:
+        HTTPException.__init__(
+            self,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
+        )
+        RuntimeError.__init__(self, detail)
 
 # Removes a reservation only when it still belongs to the calling event.
 # This prevents a failed request from deleting another request's reservation.
@@ -83,7 +98,7 @@ def _extract_json_path(data: Any, path: str) -> Optional[str]:
     for part in parts:
         if isinstance(curr, dict) and part in curr:
             curr = curr[part]
-        elif isinstance(curr, list) and part.isdigit():
+        elif isinstance(curr, list) and part.isascii() and part.isdigit():
             idx = int(part)
             if 0 <= idx < len(curr):
                 curr = curr[idx]
@@ -221,11 +236,50 @@ class DeduplicationStore:
     Supports distributed Redis SET NX EX when the Redis queue broker is active.
     """
 
-    def __init__(self, max_entries: int = DEFAULT_MAX_CACHE_ENTRIES):
+    def __init__(
+        self,
+        max_entries: int = DEFAULT_MAX_CACHE_ENTRIES,
+        max_entries_per_endpoint: int = DEFAULT_MAX_ENTRIES_PER_ENDPOINT,
+    ):
         self._max_entries = max(100, max_entries)
+        self._max_entries_per_endpoint = max(
+            1, min(int(max_entries_per_endpoint), self._max_entries)
+        )
         self._entries: OrderedDict[str, Tuple[float, str]] = OrderedDict()
+        self._endpoint_keys: Dict[str, OrderedDict[str, None]] = {}
         self._lock = asyncio.Lock()
         self._ops_count = 0
+
+    def _remove_entry_locked(
+        self,
+        composite_key: str,
+        endpoint_id: Optional[str] = None,
+    ) -> None:
+        """Remove a key from both global and per-endpoint maps under self._lock."""
+        self._entries.pop(composite_key, None)
+        ep_id = (
+            endpoint_id
+            if endpoint_id is not None
+            else composite_key.split(":", 1)[0]
+        )
+        ep_bucket = self._endpoint_keys.get(ep_id)
+        if ep_bucket is not None:
+            ep_bucket.pop(composite_key, None)
+            if not ep_bucket:
+                self._endpoint_keys.pop(ep_id, None)
+
+    def _evict_expired_for_endpoint_locked(self, endpoint_id: str, now: float) -> None:
+        """Remove expired entries belonging to one endpoint under self._lock."""
+        ep_bucket = self._endpoint_keys.get(endpoint_id)
+        if not ep_bucket:
+            return
+        expired = []
+        for k in list(ep_bucket.keys()):
+            entry = self._entries.get(k)
+            if entry is None or now >= entry[0]:
+                expired.append(k)
+        for k in expired:
+            self._remove_entry_locked(k, endpoint_id=endpoint_id)
 
     async def check_and_record(
         self,
@@ -242,10 +296,9 @@ class DeduplicationStore:
         safe_window = max(1, int(window_sec or 300))
 
         # Check Redis if distributed state or queue broker is enabled
-        if (
-            getattr(settings, "STATE_BACKEND", "memory").lower() == "redis"
-            or getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis"
-        ):
+        state_is_redis = getattr(settings, "STATE_BACKEND", "memory").lower() == "redis"
+        queue_is_redis = getattr(settings, "QUEUE_BACKEND", "builtin").lower() == "redis"
+        if state_is_redis or queue_is_redis:
             try:
                 redis_client = await _get_dedup_redis_client()
                 if redis_client is not None:
@@ -259,7 +312,21 @@ class DeduplicationStore:
                     if isinstance(existing_id, bytes):
                         existing_id = existing_id.decode("utf-8", errors="replace")
                     return True, str(existing_id) if existing_id else None
+                if state_is_redis and not getattr(settings, "DEBUG", False):
+                    raise DeduplicationUnavailableError(
+                        "Distributed deduplication backend is unavailable."
+                    )
+            except DeduplicationUnavailableError:
+                raise
             except Exception as exc:
+                if state_is_redis and not getattr(settings, "DEBUG", False):
+                    logger.error(
+                        "Redis deduplication check failed outside DEBUG (failing closed): %s",
+                        exc,
+                    )
+                    raise DeduplicationUnavailableError(
+                        "Distributed deduplication backend is unavailable."
+                    ) from exc
                 logger.warning(f"Redis deduplication check failed, falling back to local memory: {exc}")
 
         composite_key = f"{endpoint_id}:{idempotency_key}"
@@ -278,18 +345,44 @@ class DeduplicationStore:
                 if now < expiry:
                     return True, original_event_id
                 # Expired entry: remove it
-                self._entries.pop(composite_key, None)
+                self._remove_entry_locked(composite_key, endpoint_id=endpoint_id)
 
-            # Enforce hard capacity limit. Audit RES-3: sweep expired entries
-            # first so a live reservation survives whenever possible. FIFO
-            # eviction of a live reservation stays the last resort; its
-            # residual replay gap equals the entry's remaining TTL.
+            # Enforce per-endpoint capacity first so one noisy tenant cannot
+            # FIFO-evict another tenant's live deduplication reservations.
+            ep_bucket = self._endpoint_keys.get(endpoint_id)
+            if ep_bucket is not None and len(ep_bucket) >= self._max_entries_per_endpoint:
+                self._evict_expired_for_endpoint_locked(endpoint_id, now)
+                ep_bucket = self._endpoint_keys.get(endpoint_id)
+                while (
+                    ep_bucket is not None
+                    and len(ep_bucket) >= self._max_entries_per_endpoint
+                ):
+                    oldest_key, _ = ep_bucket.popitem(last=False)
+                    self._entries.pop(oldest_key, None)
+                    if not ep_bucket:
+                        self._endpoint_keys.pop(endpoint_id, None)
+                        ep_bucket = None
+
+            # Enforce hard global capacity limit. Sweep expired entries first;
+            # if still full, fairly evict the oldest entry from the endpoint
+            # holding the largest share of keys.
             if len(self._entries) >= self._max_entries:
                 self._evict_expired(now)
             while len(self._entries) >= self._max_entries:
-                self._entries.popitem(last=False)
+                if self._endpoint_keys:
+                    heaviest_ep, heaviest_bucket = max(
+                        self._endpoint_keys.items(),
+                        key=lambda item: len(item[1]),
+                    )
+                    oldest_key, _ = heaviest_bucket.popitem(last=False)
+                    self._entries.pop(oldest_key, None)
+                    if not heaviest_bucket:
+                        self._endpoint_keys.pop(heaviest_ep, None)
+                else:
+                    self._entries.popitem(last=False)
 
             self._entries[composite_key] = (now + float(safe_window), event_id)
+            self._endpoint_keys.setdefault(endpoint_id, OrderedDict())[composite_key] = None
             return False, None
 
     async def release(self, endpoint_id: str, idempotency_key: str, event_id: str) -> None:
@@ -320,7 +413,7 @@ class DeduplicationStore:
         async with self._lock:
             existing = self._entries.get(composite_key)
             if existing is not None and existing[1] == event_id:
-                self._entries.pop(composite_key, None)
+                self._remove_entry_locked(composite_key, endpoint_id=endpoint_id)
 
     def _evict_expired(self, now: float) -> None:
         """Removes expired entries from the in-memory sliding window."""
@@ -329,7 +422,7 @@ class DeduplicationStore:
             if now >= expiry
         ]
         for k in expired_keys:
-            self._entries.pop(k, None)
+            self._remove_entry_locked(k)
 
     async def clear(self, endpoint_id: Optional[str] = None) -> None:
         """Clears cached idempotency keys globally or for a specific endpoint."""
@@ -356,7 +449,12 @@ class DeduplicationStore:
         async with self._lock:
             if endpoint_id is None:
                 self._entries.clear()
+                self._endpoint_keys.clear()
             else:
+                ep_bucket = self._endpoint_keys.pop(endpoint_id, None)
+                if ep_bucket:
+                    for k in ep_bucket:
+                        self._entries.pop(k, None)
                 prefix = f"{endpoint_id}:"
                 to_remove = [k for k in self._entries if k.startswith(prefix)]
                 for k in to_remove:
