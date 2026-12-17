@@ -218,12 +218,14 @@
         }, 5000);
 
         let wsRetryAttempt = 0;
+        let wsExpiryRetried = false;
 
         function connectWebSocket() {
             const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
             const ws = new WebSocket(`${protocol}//${window.location.host}/api/ws/events`);
             ws.onopen = () => {
                 wsRetryAttempt = 0;
+                wsExpiryRetried = false;
                 if (dot) dot.setAttribute('data-state', 'live');
                 if (statusText) statusText.textContent = t('client_app.index.ws_connected', null, 'Live telemetry connected');
             };
@@ -252,6 +254,15 @@
             ws.onclose = (event) => {
                 if (dot) dot.setAttribute('data-state', 'error');
                 if (event && event.code === 1008) {
+                    if (!wsExpiryRetried) {
+                        // The socket expired on its handshake idle deadline. An
+                        // active session has a slid cookie, so one retry reopens
+                        // the stream; a still-expired session closes 1008 again.
+                        wsExpiryRetried = true;
+                        if (statusText) statusText.textContent = t('client_app.index.ws_reconnecting', null, 'Stream disconnected — reconnecting...');
+                        window.setTimeout(connectWebSocket, 2000);
+                        return;
+                    }
                     if (window.DeadHookHud && typeof window.DeadHookHud.showSessionBanner === 'function') {
                         window.DeadHookHud.showSessionBanner();
                     } else {
