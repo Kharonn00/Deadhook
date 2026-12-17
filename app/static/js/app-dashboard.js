@@ -215,13 +215,75 @@ async function openPortal(triggerBtn = null) {
     }
 }
 
+function showProUpgradeBanner() {
+    if (document.getElementById('pro-upgrade-banner')) return;
+    // Do not prompt already-Pro accounts (whose sidebar renders open-portal without start-checkout).
+    const hasPortalOnly = Boolean(
+        document.querySelector('[data-action="open-portal"]')
+        && !document.querySelector('[data-action="start-checkout"]')
+    );
+    if (hasPortalOnly) return;
+
+    const host = document.getElementById('main') || document.body;
+    if (!host) return;
+
+    const banner = document.createElement('div');
+    banner.id = 'pro-upgrade-banner';
+    banner.setAttribute('role', 'region');
+    banner.setAttribute(
+        'aria-label',
+        _dashT('client_app.dashboard.pro_banner_aria', null, 'Pro plan upgrade confirmation')
+    );
+    banner.className = 'mb-4 dh-card p-4 border-cyan-400/30 bg-cyan-500/10 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono text-cyan-300';
+
+    const message = document.createElement('span');
+    message.textContent = _dashT(
+        'client_app.dashboard.pro_banner_msg',
+        null,
+        'Ready to upgrade to DeadHook Pro? Click below to continue to Stripe checkout.'
+    );
+
+    const actions = document.createElement('div');
+    actions.className = 'flex flex-wrap items-center gap-2 shrink-0';
+
+    const confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
+    confirmBtn.id = 'pro-upgrade-confirm-btn';
+    confirmBtn.setAttribute('data-action', 'start-checkout');
+    confirmBtn.className = 'dh-btn-primary dh-btn-micro dh-touch';
+    confirmBtn.textContent = _dashT(
+        'client_app.dashboard.pro_banner_cta',
+        null,
+        'Continue to Checkout'
+    );
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.id = 'pro-upgrade-dismiss-btn';
+    dismissBtn.className = 'dh-btn-ghost dh-btn-micro dh-touch';
+    dismissBtn.textContent = _dashT(
+        'client_app.dashboard.pro_banner_dismiss',
+        null,
+        'Dismiss'
+    );
+    dismissBtn.addEventListener('click', () => {
+        banner.remove();
+    });
+
+    actions.appendChild(confirmBtn);
+    actions.appendChild(dismissBtn);
+    banner.appendChild(message);
+    banner.appendChild(actions);
+    host.prepend(banner);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const params = new URLSearchParams(window.location.search);
     if (params.get('plan') === 'pro') {
         params.delete('plan');
         const nextUrl = window.location.pathname + (params.toString() ? `?${params.toString()}` : '') + window.location.hash;
         window.history.replaceState(null, '', nextUrl);
-        startCheckout();
+        showProUpgradeBanner();
     }
 });
 

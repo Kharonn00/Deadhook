@@ -64,7 +64,53 @@ from app.config import LEGAL_EFFECTIVE_DATE, settings
 
 router = APIRouter(include_in_schema=False)
 
-locale_pref_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+locale_pref_limiter = TokenBucketLimiter(
+    idle_ttl_seconds=300.0,
+    prefix="limiter:locale",
+)
+
+# Strict allowlist of short redirect `?error=` codes mapped to localized i18n keys.
+# Arbitrary URL-supplied strings are rejected to prevent reflected content spoofing.
+AUTH_REDIRECT_ERROR_CODES: dict[str, tuple[str, dict[str, str]]] = {
+    "oauth_not_configured_github": ("errors.auth.oauth_not_configured", {"provider": "GitHub"}),
+    "oauth_not_configured_google": ("errors.auth.oauth_not_configured", {"provider": "Google"}),
+    "oauth_unsupported_short": ("errors.auth.oauth_unsupported_short", {}),
+    "oauth_provider_cancelled": ("errors.auth.oauth_provider_cancelled", {}),
+    "oauth_missing_code_or_state": ("errors.auth.oauth_missing_code_or_state", {}),
+    "oauth_session_expired": ("errors.auth.oauth_session_expired", {}),
+    "oauth_nonce_mismatch": ("errors.auth.oauth_nonce_mismatch", {}),
+    "oauth_exchange_failed": ("errors.auth.oauth_exchange_failed", {}),
+    "oauth_email_exists_password": ("errors.auth.oauth_email_exists_password", {}),
+    "account_inactive": ("errors.auth.account_inactive", {}),
+    "verify_email_required": ("errors.api.verify_email_required", {}),
+    "oauth_link_sign_in_required": ("errors.auth.oauth_link_sign_in_required", {}),
+    "oauth_already_linked_other_github": ("errors.auth.oauth_already_linked_other", {"provider": "GitHub"}),
+    "oauth_already_linked_other_google": ("errors.auth.oauth_already_linked_other", {"provider": "Google"}),
+    "oauth_already_linked_self_github": ("errors.auth.oauth_already_linked_self", {"provider": "GitHub"}),
+    "oauth_already_linked_self_google": ("errors.auth.oauth_already_linked_self", {"provider": "Google"}),
+}
+OAUTH_LINKED_PROVIDERS: frozenset[str] = frozenset({"github", "google"})
+
+
+def _resolve_auth_redirect_error(raw_code: Optional[str], locale: str) -> Optional[str]:
+    """Resolve an allowlisted `?error=` code to a localized message, or None."""
+    if not raw_code:
+        return None
+    spec = AUTH_REDIRECT_ERROR_CODES.get(raw_code.strip())
+    if spec is None:
+        return None
+    key, params = spec
+    return i18n_t(locale, key, **params)
+
+
+def _resolve_oauth_linked_provider(raw_provider: Optional[str]) -> Optional[str]:
+    """Return the canonical OAuth provider name if allowlisted, otherwise None."""
+    if not raw_provider:
+        return None
+    normalized = raw_provider.strip().lower()
+    if normalized in OAUTH_LINKED_PROVIDERS:
+        return normalized
+    return None
 
 
 class LocalePreferenceRequest(BaseModel):
@@ -1027,7 +1073,9 @@ async def login_page(
             "user": None,
             "github_oauth_enabled": is_oauth_configured("github"),
             "google_oauth_enabled": is_oauth_configured("google"),
-            "error_msg": request.query_params.get("error"),
+            "error_msg": _resolve_auth_redirect_error(
+                request.query_params.get("error"), locale
+            ),
         },
     )
     _persist_query_lang_cookie(request, resp)
@@ -1041,7 +1089,9 @@ def _render_register(
 ) -> Response:
     """Render the registration page locked to a Tier 1 locale."""
     if user:
-        return RedirectResponse(url="/dashboard")
+        return _mark_no_store(
+            RedirectResponse(url="/dashboard", headers={"Vary": "Cookie"})
+        )
     loc = validate_locale(locale)
     request.state.locale = loc
     request.state.is_tier1 = True
@@ -1054,7 +1104,9 @@ def _render_register(
             "user": None,
             "github_oauth_enabled": is_oauth_configured("github"),
             "google_oauth_enabled": is_oauth_configured("google"),
-            "error_msg": request.query_params.get("error"),
+            "error_msg": _resolve_auth_redirect_error(
+                request.query_params.get("error"), loc
+            ),
         },
     )
     resp.headers["Vary"] = "Cookie"
@@ -1373,12 +1425,22 @@ async def endpoints_page(
         select(ApiKey)
         .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
         .order_by(ApiKey.created_at.desc())
+        .limit(100)
     )
     api_keys = keys_res.scalars().all()
 
     locale = validate_locale(getattr(request.state, "locale", DEFAULT_LOCALE))
     request.state.is_tier1 = False
     request.state.i18n_bundle = "app"
+
+    endpoints_flash_config = {
+        "flashError": _resolve_auth_redirect_error(
+            request.query_params.get("error"), locale
+        ),
+        "flashOauthLinked": _resolve_oauth_linked_provider(
+            request.query_params.get("oauth_linked")
+        ),
+    }
 
     return _mark_no_store(
         templates.TemplateResponse(
@@ -1401,6 +1463,7 @@ async def endpoints_page(
                 "google_oauth_enabled": is_oauth_configured("google"),
                 "has_password": bool(user.hashed_password),
                 "tunnel_manager": tunnel_manager,
+                "endpoints_flash_config": endpoints_flash_config,
                 "nav_active": "endpoints",
             },
         )
