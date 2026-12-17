@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
 import hmac
+import inspect
 import ipaddress
 import json
 import logging
@@ -63,7 +64,13 @@ def extract_host_name(host: Optional[str]) -> Optional[str]:
             if not rest.startswith(":"):
                 return None
             port_str = rest[1:]
-            if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+            if not (port_str.isascii() and port_str.isdigit()):
+                return None
+            try:
+                port_num = int(port_str)
+            except ValueError:
+                return None
+            if not (1 <= port_num <= 65535):
                 return None
         try:
             return ipaddress.IPv6Address(addr).compressed
@@ -78,7 +85,13 @@ def extract_host_name(host: Optional[str]) -> Optional[str]:
 
     if ":" in h:
         name, port_str = h.rsplit(":", 1)
-        if not name or not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+        if not name or not (port_str.isascii() and port_str.isdigit()):
+            return None
+        try:
+            port_num = int(port_str)
+        except ValueError:
+            return None
+        if not (1 <= port_num <= 65535):
             return None
         h = name
 
@@ -429,6 +442,108 @@ def set_session_cookie(
         )
 
 
+TWO_FA_PENDING_COOKIE_BASE_NAME = "deadhook_2fa_pending"
+OAUTH_NONCE_COOKIE_BASE_NAME = "deadhook_oauth_nonce"
+
+
+def get_2fa_pending_cookie_name() -> str:
+    """Return the active 2FA pending cookie name (`__Host-` prefixed when Secure)."""
+    if settings.cookie_secure:
+        return f"__Host-{TWO_FA_PENDING_COOKIE_BASE_NAME}"
+    return TWO_FA_PENDING_COOKIE_BASE_NAME
+
+
+def get_oauth_nonce_cookie_name() -> str:
+    """Return the active OAuth nonce cookie name (`__Host-` prefixed when Secure)."""
+    if settings.cookie_secure:
+        return f"__Host-{OAUTH_NONCE_COOKIE_BASE_NAME}"
+    return OAUTH_NONCE_COOKIE_BASE_NAME
+
+
+def set_2fa_pending_cookie(
+    response: Response,
+    token: str,
+    *,
+    max_age: int = 300,
+) -> None:
+    """Set the 2FA pending challenge cookie with `__Host-` prefix when Secure."""
+    cookie_name = get_2fa_pending_cookie_name()
+    response.set_cookie(
+        key=cookie_name,
+        value=token,
+        max_age=max_age,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+    if cookie_name != TWO_FA_PENDING_COOKIE_BASE_NAME:
+        response.delete_cookie(
+            key=TWO_FA_PENDING_COOKIE_BASE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
+def delete_2fa_pending_cookie(response: Response) -> None:
+    """Delete the active (and any legacy unprefixed) 2FA pending challenge cookie."""
+    names = [get_2fa_pending_cookie_name()]
+    if TWO_FA_PENDING_COOKIE_BASE_NAME not in names:
+        names.append(TWO_FA_PENDING_COOKIE_BASE_NAME)
+    for cookie_name in names:
+        response.delete_cookie(
+            key=cookie_name,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
+def set_oauth_nonce_cookie(
+    response: Response,
+    nonce: str,
+    *,
+    max_age: int = 600,
+) -> None:
+    """Set the OAuth state-binding nonce cookie with `__Host-` prefix when Secure."""
+    cookie_name = get_oauth_nonce_cookie_name()
+    response.set_cookie(
+        key=cookie_name,
+        value=nonce,
+        max_age=max_age,
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=settings.cookie_secure,
+    )
+    if cookie_name != OAUTH_NONCE_COOKIE_BASE_NAME:
+        response.delete_cookie(
+            key=OAUTH_NONCE_COOKIE_BASE_NAME,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
+def delete_oauth_nonce_cookie(response: Response) -> None:
+    """Delete the active (and any legacy unprefixed) OAuth nonce cookie."""
+    names = [get_oauth_nonce_cookie_name()]
+    if OAUTH_NONCE_COOKIE_BASE_NAME not in names:
+        names.append(OAUTH_NONCE_COOKIE_BASE_NAME)
+    for cookie_name in names:
+        response.delete_cookie(
+            key=cookie_name,
+            path="/",
+            httponly=True,
+            samesite="lax",
+            secure=settings.cookie_secure,
+        )
+
+
 def clear_auth_cookies(
     response: Response,
     *,
@@ -438,9 +553,17 @@ def clear_auth_cookies(
     names = [settings.session_cookie_name]
     if settings.SESSION_COOKIE_NAME not in names:
         names.append(settings.SESSION_COOKIE_NAME)
-    names.append("deadhook_2fa_pending")
+    pending_name = get_2fa_pending_cookie_name()
+    if pending_name not in names:
+        names.append(pending_name)
+    if TWO_FA_PENDING_COOKIE_BASE_NAME not in names:
+        names.append(TWO_FA_PENDING_COOKIE_BASE_NAME)
     if include_oauth_nonce:
-        names.append("deadhook_oauth_nonce")
+        oauth_name = get_oauth_nonce_cookie_name()
+        if oauth_name not in names:
+            names.append(oauth_name)
+        if OAUTH_NONCE_COOKIE_BASE_NAME not in names:
+            names.append(OAUTH_NONCE_COOKIE_BASE_NAME)
     for cookie_name in names:
         response.delete_cookie(
             key=cookie_name,
@@ -811,7 +934,7 @@ def verify_totp_code(
         A tuple of (is valid, matched step). The step is None when invalid.
     """
     code_clean = code.strip()
-    if len(code_clean) != 6 or not code_clean.isdigit():
+    if len(code_clean) != 6 or not (code_clean.isascii() and code_clean.isdigit()):
         return False, None
 
     current_step = int(time.time() // 30)
@@ -1063,6 +1186,8 @@ async def verify_email_otp(
             return False, None, uniform_error
 
         was_unverified = not user.email_verified
+        purged_endpoints: list[tuple[str, Optional[str], Optional[str]]] = []
+        purged_dst_ids: list[str] = []
         if was_unverified:
             from app.models import ApiKey, OAuthAccount
             from sqlalchemy import delete
@@ -1084,9 +1209,16 @@ async def verify_email_otp(
             await session.execute(
                 delete(OAuthAccount).where(OAuthAccount.user_id == user.id)
             )
+            purged_endpoints, purged_dst_ids = await purge_user_endpoints(
+                session, user.id
+            )
             setattr(user, "_reclaimed_from_unverified", True)
 
         await session.commit()
+        if was_unverified:
+            await cleanup_deleted_endpoint_runtime_state(
+                user.id, purged_endpoints, purged_dst_ids
+            )
         return True, user, "Success"
     else:
         if otp_record.attempts_count >= otp_record.max_attempts:
@@ -1253,3 +1385,116 @@ async def consume_email_action_token(
         return None
 
     return user
+
+
+async def purge_user_endpoints(
+    db: AsyncSession,
+    user_id: str,
+) -> Tuple[List[Tuple[str, Optional[str], Optional[str]]], List[str]]:
+    """Delete all endpoints and associated child rows owned by `user_id`.
+
+    Returns `(ep_rows, dst_ids)` where each entry in `ep_rows` is
+    `(endpoint_id, slug, secret_token)` for post-commit cache/archive cleanup.
+    """
+    from sqlalchemy import delete
+    from app.models import (
+        DeliveryAttempt,
+        Endpoint,
+        EndpointDestination,
+        PayloadSchemaDrift,
+        PayloadSchemaField,
+        WebhookEvent,
+    )
+
+    ep_rows_raw = (
+        await db.execute(
+            select(Endpoint.id, Endpoint.slug, Endpoint.secret_token).where(
+                Endpoint.user_id == user_id
+            )
+        )
+    ).all()
+    ep_rows: List[Tuple[str, Optional[str], Optional[str]]] = [
+        (row[0], row[1], row[2]) for row in ep_rows_raw
+    ]
+    ep_ids = [row[0] for row in ep_rows]
+    dst_ids: List[str] = []
+
+    if ep_ids:
+        dst_ids = list(
+            (
+                await db.execute(
+                    select(EndpointDestination.id).where(
+                        EndpointDestination.endpoint_id.in_(ep_ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        event_id_subq = select(WebhookEvent.id).where(
+            WebhookEvent.endpoint_id.in_(ep_ids)
+        )
+        await db.execute(
+            delete(DeliveryAttempt).where(
+                DeliveryAttempt.event_id.in_(event_id_subq)
+            )
+        )
+        await db.execute(
+            delete(WebhookEvent).where(WebhookEvent.endpoint_id.in_(ep_ids))
+        )
+        await db.execute(
+            delete(PayloadSchemaField).where(
+                PayloadSchemaField.endpoint_id.in_(ep_ids)
+            )
+        )
+        await db.execute(
+            delete(PayloadSchemaDrift).where(
+                PayloadSchemaDrift.endpoint_id.in_(ep_ids)
+            )
+        )
+        await db.execute(
+            delete(EndpointDestination).where(
+                EndpointDestination.endpoint_id.in_(ep_ids)
+            )
+        )
+        await db.execute(delete(Endpoint).where(Endpoint.id.in_(ep_ids)))
+
+    return ep_rows, dst_ids
+
+
+async def cleanup_deleted_endpoint_runtime_state(
+    user_id: str,
+    ep_rows: List[Tuple[str, Optional[str], Optional[str]]],
+    dst_ids: List[str],
+) -> None:
+    """Evict runtime caches, mTLS/CB/SLA state, and cold-storage archives for deleted endpoints."""
+    from app.routers.ingest import (
+        invalidate_endpoint_cache,
+        invalidate_user_endpoint_cache,
+    )
+    from app.services.circuit_breaker import circuit_breaker
+    from app.services.latency_sla import latency_sla
+    from app.services.mtls import mtls_manager
+    from app.services import archival
+
+    invalidate_user_endpoint_cache(user_id)
+    for ep_id, slug, secret_token in ep_rows:
+        invalidate_endpoint_cache(slug=slug, secret_token=secret_token)
+        mtls_manager.invalidate(f"ep_{ep_id}")
+        await circuit_breaker.remove(f"ep_{ep_id}")
+        await latency_sla.reset_async(f"ep_{ep_id}")
+        if hasattr(archival, "purge_endpoint_archives"):
+            try:
+                purge_res = archival.purge_endpoint_archives(ep_id, slug)
+                if inspect.isawaitable(purge_res):
+                    await purge_res
+            except Exception as exc:
+                logger.warning(
+                    "Failed to purge cold-storage archives for endpoint %s: %s",
+                    ep_id,
+                    exc,
+                )
+    for dst_id in dst_ids:
+        mtls_manager.invalidate(f"dst_{dst_id}")
+        await circuit_breaker.remove(f"dst_{dst_id}")
+        await latency_sla.reset_async(f"dst_{dst_id}")
