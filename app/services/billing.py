@@ -26,11 +26,28 @@ from app.services.provider import PROVIDER_STRIPE, verify_provider_signature
 
 logger = logging.getLogger("billing")
 
-# The dedup cache lives in one process. Multi-worker deploys rely on the plan
-# writes being idempotent, because each worker keeps its own cache.
-_EVENT_IDEMPOTENCY_MAX_SIZE = 2048
-_EVENT_IDEMPOTENCY_TTL_SEC = 3600.0
+# The dedup cache lives in one process and is backed by Redis when configured.
+# TTL matches Stripe's 72-hour webhook retry window (259,200 seconds).
+_EVENT_IDEMPOTENCY_MAX_SIZE = 4096
+_EVENT_IDEMPOTENCY_TTL_SEC = 259200.0
+_REDIS_EVENT_IDEMPOTENCY_TTL_SEC = 259200
+_TERMINAL_SUB_MAX_SIZE = 4096
+_TERMINAL_SUB_TTL_SEC = 604800.0  # 7 days
+_REDIS_TERMINAL_SUB_TTL_SEC = 604800
+_LAST_EVENT_TS_MAX_SIZE = 4096
+_LAST_EVENT_TS_TTL_SEC = 604800.0  # 7 days
+_REDIS_LAST_EVENT_TS_TTL_SEC = 604800
+
 _processed_stripe_events: OrderedDict[str, float] = OrderedDict()
+_terminated_stripe_subs: OrderedDict[str, float] = OrderedDict()
+_stripe_last_event_ts: OrderedDict[str, tuple[int, float]] = OrderedDict()
+
+
+def reset_billing_state() -> None:
+    """Clear in-memory Stripe dedup, terminal subscription, and timestamp caches."""
+    _processed_stripe_events.clear()
+    _terminated_stripe_subs.clear()
+    _stripe_last_event_ts.clear()
 
 
 def _prune_processed_events(now: float) -> None:
@@ -126,9 +143,184 @@ async def _mark_stripe_event_processed_async(event_id: Optional[str]) -> None:
 
             client = get_redis_client()
             if client is not None:
-                await client.set(f"dh:stripe_evt:{event_id}", "1", ex=86400)
+                await client.set(
+                    f"dh:stripe_evt:{event_id}",
+                    "1",
+                    ex=_REDIS_EVENT_IDEMPOTENCY_TTL_SEC,
+                )
         except Exception as exc:
             logger.warning("Redis Stripe dedup write failed: %s", exc)
+
+
+def _prune_terminated_subs(now: float) -> None:
+    """Evict expired or excess entries from the terminal subscription cache."""
+    while _terminated_stripe_subs:
+        oldest_sub, expires_at = next(iter(_terminated_stripe_subs.items()))
+        if expires_at <= now or len(_terminated_stripe_subs) > _TERMINAL_SUB_MAX_SIZE:
+            _terminated_stripe_subs.pop(oldest_sub)
+        else:
+            break
+
+
+async def _is_subscription_terminated_async(sub_id: Optional[str]) -> bool:
+    """Return True when `sub_id` was previously canceled/terminated."""
+    if not sub_id or not isinstance(sub_id, str):
+        return False
+    now = time.monotonic()
+    _prune_terminated_subs(now)
+    expires_at = _terminated_stripe_subs.get(sub_id)
+    if expires_at is not None and expires_at > now:
+        return True
+    if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
+        try:
+            from app.services.redis_client import get_redis_client
+
+            client = get_redis_client()
+            if client is not None:
+                return bool(await client.exists(f"dh:stripe_term_sub:{sub_id}"))
+        except Exception as exc:
+            logger.warning("Redis Stripe terminal-sub check failed: %s", exc)
+    return False
+
+
+async def _mark_subscription_terminated_async(sub_id: Optional[str]) -> None:
+    """Record a terminal canceled subscription ID in memory and optional Redis (7d TTL)."""
+    if not sub_id or not isinstance(sub_id, str):
+        return
+    now = time.monotonic()
+    _terminated_stripe_subs[sub_id] = now + _TERMINAL_SUB_TTL_SEC
+    _terminated_stripe_subs.move_to_end(sub_id)
+    _prune_terminated_subs(now)
+    if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
+        try:
+            from app.services.redis_client import get_redis_client
+
+            client = get_redis_client()
+            if client is not None:
+                await client.set(
+                    f"dh:stripe_term_sub:{sub_id}",
+                    "1",
+                    ex=_REDIS_TERMINAL_SUB_TTL_SEC,
+                )
+        except Exception as exc:
+            logger.warning("Redis Stripe terminal-sub write failed: %s", exc)
+
+
+def _prune_last_event_ts(now: float) -> None:
+    """Evict expired or excess entries from the per-user Stripe event timestamp cache."""
+    while _stripe_last_event_ts:
+        oldest_uid, (_, expires_at) = next(iter(_stripe_last_event_ts.items()))
+        if expires_at <= now or len(_stripe_last_event_ts) > _LAST_EVENT_TS_MAX_SIZE:
+            _stripe_last_event_ts.pop(oldest_uid)
+        else:
+            break
+
+
+async def _get_last_event_ts_async(user_id: str) -> Optional[int]:
+    """Return the latest processed Stripe `event.created` timestamp for `user_id`."""
+    if not user_id:
+        return None
+    now = time.monotonic()
+    _prune_last_event_ts(now)
+    mem_ts: Optional[int] = None
+    entry = _stripe_last_event_ts.get(user_id)
+    if entry is not None and entry[1] > now:
+        mem_ts = entry[0]
+
+    redis_ts: Optional[int] = None
+    if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
+        try:
+            from app.services.redis_client import get_redis_client
+
+            client = get_redis_client()
+            if client is not None:
+                raw = await client.get(f"dh:stripe_last_ts:{user_id}")
+                if raw is not None:
+                    redis_ts = int(raw)
+        except Exception as exc:
+            logger.warning("Redis Stripe last-ts read failed: %s", exc)
+
+    if mem_ts is not None and redis_ts is not None:
+        return max(mem_ts, redis_ts)
+    return redis_ts if redis_ts is not None else mem_ts
+
+
+async def _record_last_event_ts_async(
+    user_id: str,
+    created_ts: Optional[int],
+) -> None:
+    """Persist the monotonic max Stripe `event.created` timestamp for `user_id`."""
+    if not user_id or not isinstance(created_ts, int) or isinstance(created_ts, bool) or created_ts <= 0:
+        return
+    now = time.monotonic()
+    prev = await _get_last_event_ts_async(user_id)
+    effective_ts = max(created_ts, prev) if prev is not None else created_ts
+    _stripe_last_event_ts[user_id] = (effective_ts, now + _LAST_EVENT_TS_TTL_SEC)
+    _stripe_last_event_ts.move_to_end(user_id)
+    _prune_last_event_ts(now)
+    if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
+        try:
+            from app.services.redis_client import get_redis_client
+
+            client = get_redis_client()
+            if client is not None:
+                await client.set(
+                    f"dh:stripe_last_ts:{user_id}",
+                    str(effective_ts),
+                    ex=_REDIS_LAST_EVENT_TS_TTL_SEC,
+                )
+        except Exception as exc:
+            logger.warning("Redis Stripe last-ts write failed: %s", exc)
+
+
+async def _is_stale_event_for_user_async(
+    user_id: str,
+    event_created: Optional[int],
+) -> bool:
+    """Return True when `event_created` is strictly older than the last processed event."""
+    if event_created is None:
+        return False
+    last_ts = await _get_last_event_ts_async(user_id)
+    return last_ts is not None and event_created < last_ts
+
+
+def _extract_stripe_price_ids(data_obj: Dict[str, Any]) -> list[str]:
+    """Extract Stripe price/plan IDs from checkout `line_items` or subscription `items`."""
+    price_ids: list[str] = []
+    for container_key in ("items", "line_items"):
+        container = data_obj.get(container_key)
+        rows = None
+        if isinstance(container, dict):
+            rows = container.get("data")
+        elif isinstance(container, list):
+            rows = container
+        if isinstance(rows, list):
+            for item in rows:
+                if not isinstance(item, dict):
+                    continue
+                price_obj = item.get("price")
+                if isinstance(price_obj, dict) and isinstance(price_obj.get("id"), str):
+                    price_ids.append(price_obj["id"])
+                elif isinstance(price_obj, str):
+                    price_ids.append(price_obj)
+                plan_obj = item.get("plan")
+                if isinstance(plan_obj, dict) and isinstance(plan_obj.get("id"), str):
+                    price_ids.append(plan_obj["id"])
+    top_plan = data_obj.get("plan")
+    if isinstance(top_plan, dict) and isinstance(top_plan.get("id"), str):
+        price_ids.append(top_plan["id"])
+    return price_ids
+
+
+def _matches_expected_pro_price(data_obj: Dict[str, Any]) -> bool:
+    """Return False when STRIPE_PRO_PRICE_ID is configured and present items do not match."""
+    expected_price = (settings.STRIPE_PRO_PRICE_ID or "").strip()
+    if not expected_price:
+        return True
+    price_ids = _extract_stripe_price_ids(data_obj)
+    if not price_ids:
+        return True
+    return expected_price in price_ids
 
 
 def verify_stripe_signature(
@@ -284,14 +476,16 @@ async def create_checkout_session(
         if user.stripe_customer_id:
             data["customer_update[address]"] = "auto"
 
+    minute_bucket = int(time.time() // 60)
+    idempotency_key = f"dh_checkout_{user.id}_{minute_bucket}"
     async with get_saas_http_client("billing", timeout=10.0) as client:
         response = await client.post(
             endpoint,
             data=data,
             auth=(settings.STRIPE_SECRET_KEY, ""),
-            # Retry-safe: a network retry cannot create a duplicate session
-            # that charges twice.
-            headers={"Idempotency-Key": f"dh_checkout_{uuid.uuid4()}"},
+            # Deterministic per (user_id, minute_bucket) so concurrent clicks
+            # or network retries reuse the same Stripe Checkout Session.
+            headers={"Idempotency-Key": idempotency_key},
         )
 
         if response.status_code != 200:
@@ -439,6 +633,12 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
 
     event_type = event_data.get("type")
     data_obj = event_data.get("data", {}).get("object", {})
+    raw_created = event_data.get("created")
+    event_created: Optional[int] = (
+        raw_created
+        if isinstance(raw_created, int) and not isinstance(raw_created, bool)
+        else None
+    )
 
     logger.info(f"Processing billing event: {event_type}")
 
@@ -454,14 +654,74 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             )
             return
 
+        # Validate checkout session mode and expected Pro price ID when present.
+        session_mode = data_obj.get("mode")
+        subscription_id = data_obj.get("subscription")
+        if session_mode is not None and session_mode != "subscription":
+            logger.warning(
+                "Ignoring %s with non-subscription mode=%s",
+                event_type,
+                session_mode,
+            )
+            await _mark_stripe_event_processed_async(event_id)
+            return
+        if session_mode is None and not subscription_id:
+            logger.warning(
+                "Ignoring %s missing both mode='subscription' and subscription id",
+                event_type,
+            )
+            await _mark_stripe_event_processed_async(event_id)
+            return
+        if not _matches_expected_pro_price(data_obj):
+            logger.warning(
+                "Ignoring %s whose line items do not match STRIPE_PRO_PRICE_ID",
+                event_type,
+            )
+            await _mark_stripe_event_processed_async(event_id)
+            return
+
         user_id = data_obj.get("client_reference_id") or data_obj.get("metadata", {}).get("user_id")
         customer_id = data_obj.get("customer")
-        subscription_id = data_obj.get("subscription")
 
         if user_id:
             result = await db.execute(select(User).where(User.id == user_id))
             user = result.scalar_one_or_none()
             if user:
+                if subscription_id and await _is_subscription_terminated_async(subscription_id):
+                    logger.info(
+                        "Ignoring %s for already-terminated subscription %s (user=%s)",
+                        event_type,
+                        subscription_id,
+                        user.id,
+                    )
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
+                if await _is_stale_event_for_user_async(user.id, event_created):
+                    logger.info(
+                        "Ignoring out-of-order %s (created=%s) for user %s",
+                        event_type,
+                        event_created,
+                        user.id,
+                    )
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
+                if (
+                    user.stripe_subscription_id
+                    and subscription_id
+                    and subscription_id != user.stripe_subscription_id
+                    and (user.subscription_status or "").lower()
+                    not in ("", "canceled", "incomplete_expired")
+                ):
+                    logger.warning(
+                        "Ignoring %s with subscription %s for user %s (active=%s)",
+                        event_type,
+                        subscription_id,
+                        user.id,
+                        user.stripe_subscription_id,
+                    )
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
+
                 user.plan = "pro"
                 user.subscription_status = "active"
                 if customer_id:
@@ -469,6 +729,7 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 if subscription_id:
                     user.stripe_subscription_id = subscription_id
                 await _commit_plan_change(db, user.id)
+                await _record_last_event_ts_async(user.id, event_created)
                 record_audit_event(
                     event_type="billing.subscription_upgraded",
                     actor_user_id=user.id,
@@ -486,6 +747,14 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
         )
 
     elif event_type in ("customer.subscription.updated", "customer.subscription.created"):
+        if not _matches_expected_pro_price(data_obj):
+            logger.warning(
+                "Ignoring %s whose items do not match STRIPE_PRO_PRICE_ID",
+                event_type,
+            )
+            await _mark_stripe_event_processed_async(event_id)
+            return
+
         customer_id = data_obj.get("customer")
         sub_status = data_obj.get("status", "active")
         sub_id = data_obj.get("id")
@@ -502,6 +771,31 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 user.stripe_customer_id = customer_id
 
         if user:
+            # Reject stale/replayed events for already-terminated subscriptions.
+            if (
+                sub_id
+                and sub_status in ("active", "trialing", "past_due")
+                and await _is_subscription_terminated_async(sub_id)
+            ):
+                logger.info(
+                    "Ignoring %s for already-terminated subscription %s (user=%s)",
+                    event_type,
+                    sub_id,
+                    user.id,
+                )
+                await _mark_stripe_event_processed_async(event_id)
+                return
+
+            if await _is_stale_event_for_user_async(user.id, event_created):
+                logger.info(
+                    "Ignoring out-of-order %s (created=%s) for user %s",
+                    event_type,
+                    event_created,
+                    user.id,
+                )
+                await _mark_stripe_event_processed_async(event_id)
+                return
+
             # A subscription renewal gets a new id. The guard applies to
             # updated AND created events, so a stale or second subscription
             # cannot overwrite an active one; terminal statuses allow replacement.
@@ -528,6 +822,9 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             elif sub_status in ("canceled", "unpaid", "incomplete_expired", "paused"):
                 user.plan = "free"
             await _commit_plan_change(db, user.id)
+            if sub_status in ("canceled", "incomplete_expired") and sub_id:
+                await _mark_subscription_terminated_async(sub_id)
+            await _record_last_event_ts_async(user.id, event_created)
             record_audit_event(
                 event_type="billing.subscription_status_changed",
                 actor_user_id=user.id,
@@ -552,13 +849,19 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                         user.id,
                         user.stripe_subscription_id,
                     )
+                    await _mark_subscription_terminated_async(sub_id)
                     await _mark_stripe_event_processed_async(event_id)
                     return
 
+                prev_sub_id = user.stripe_subscription_id
                 user.plan = "free"
                 user.subscription_status = "canceled"
                 user.stripe_subscription_id = None
                 await _commit_plan_change(db, user.id)
+                await _mark_subscription_terminated_async(sub_id)
+                if prev_sub_id and prev_sub_id != sub_id:
+                    await _mark_subscription_terminated_async(prev_sub_id)
+                await _record_last_event_ts_async(user.id, event_created)
                 record_audit_event(
                     event_type="billing.subscription_downgraded",
                     actor_user_id=user.id,
@@ -576,6 +879,12 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user:
+                if invoice_sub and await _is_subscription_terminated_async(invoice_sub):
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
+                if await _is_stale_event_for_user_async(user.id, event_created):
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
                 if (
                     user.stripe_subscription_id
                     and invoice_sub
@@ -588,6 +897,7 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                     return
                 user.subscription_status = "past_due"
                 await _commit_plan_change(db, user.id)
+                await _record_last_event_ts_async(user.id, event_created)
                 record_audit_event(
                     event_type="billing.payment_failed",
                     actor_user_id=user.id,
@@ -605,11 +915,18 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user and (not user.stripe_subscription_id or not invoice_sub or invoice_sub == user.stripe_subscription_id):
+                if invoice_sub and await _is_subscription_terminated_async(invoice_sub):
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
+                if await _is_stale_event_for_user_async(user.id, event_created):
+                    await _mark_stripe_event_processed_async(event_id)
+                    return
                 if (user.subscription_status or "").lower() == "past_due":
                     old_plan = user.plan
                     user.subscription_status = "active"
                     user.plan = "pro"
                     await _commit_plan_change(db, user.id)
+                    await _record_last_event_ts_async(user.id, event_created)
                     record_audit_event(
                         event_type="billing.subscription_status_changed",
                         actor_user_id=user.id,
@@ -627,10 +944,75 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user and is_full_refund:
-                user.plan = "free"
-                user.subscription_status = "canceled"
-                user.stripe_subscription_id = None
-                await _commit_plan_change(db, user.id)
+                charge_invoice = data_obj.get("invoice")
+                charge_meta = data_obj.get("metadata") or {}
+                charge_sub = (
+                    data_obj.get("subscription")
+                    or (charge_invoice.get("subscription") if isinstance(charge_invoice, dict) else None)
+                    or charge_meta.get("subscription_id")
+                )
+                invoice_customer = (
+                    charge_invoice.get("customer")
+                    if isinstance(charge_invoice, dict)
+                    else None
+                )
+                meta_user_id = charge_meta.get("user_id")
+
+                ownership_valid = True
+                if meta_user_id and meta_user_id != user.id:
+                    logger.warning(
+                        "Ignoring charge.refunded %s: metadata user_id=%s != user %s",
+                        data_obj.get("id"),
+                        meta_user_id,
+                        user.id,
+                    )
+                    ownership_valid = False
+                elif invoice_customer and invoice_customer != user.stripe_customer_id:
+                    logger.warning(
+                        "Ignoring charge.refunded %s: invoice customer=%s != user customer=%s",
+                        data_obj.get("id"),
+                        invoice_customer,
+                        user.stripe_customer_id,
+                    )
+                    ownership_valid = False
+                elif "invoice" in data_obj and charge_invoice is None and not charge_sub:
+                    logger.info(
+                        "Ignoring charge.refunded %s without subscription or invoice binding",
+                        data_obj.get("id"),
+                    )
+                    ownership_valid = False
+                elif (
+                    user.stripe_subscription_id
+                    and charge_sub
+                    and charge_sub != user.stripe_subscription_id
+                ):
+                    logger.info(
+                        "Ignoring charge.refunded %s for non-active subscription %s (active=%s)",
+                        data_obj.get("id"),
+                        charge_sub,
+                        user.stripe_subscription_id,
+                    )
+                    ownership_valid = False
+                elif await _is_stale_event_for_user_async(user.id, event_created):
+                    logger.info(
+                        "Ignoring stale charge.refunded %s (created=%s) for user %s",
+                        data_obj.get("id"),
+                        event_created,
+                        user.id,
+                    )
+                    ownership_valid = False
+
+                if ownership_valid:
+                    prev_sub_id = user.stripe_subscription_id
+                    user.plan = "free"
+                    user.subscription_status = "canceled"
+                    user.stripe_subscription_id = None
+                    await _commit_plan_change(db, user.id)
+                    if prev_sub_id:
+                        await _mark_subscription_terminated_async(prev_sub_id)
+                    if charge_sub and charge_sub != prev_sub_id:
+                        await _mark_subscription_terminated_async(charge_sub)
+                    await _record_last_event_ts_async(user.id, event_created)
             record_audit_event(
                 event_type="billing.charge_refunded",
                 actor_user_id=user.id if user else None,

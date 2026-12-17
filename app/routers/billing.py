@@ -33,7 +33,7 @@ from app.services.limiter import TokenBucketLimiter
 logger = logging.getLogger("billing")
 
 router = APIRouter(prefix="/api/billing", tags=["Stripe Billing"])
-billing_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+billing_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0, prefix="limiter:billing")
 
 
 async def _enforce_billing_rate_limit(user_id: str, locale: str) -> None:

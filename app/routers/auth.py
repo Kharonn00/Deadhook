@@ -7,14 +7,15 @@ API key management, and GitHub or Google OAuth sign-in and linking.
 import asyncio
 import logging
 import secrets
+import time
 from contextlib import nullcontext
 from typing import List, Optional
-from urllib.parse import quote, quote_plus, urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -54,9 +55,17 @@ from app.schemas import (
     PasswordResetConfirmRequest,
 )
 from app.services.auth import (
+    cleanup_deleted_endpoint_runtime_state,
     clear_auth_cookies,
     create_session_token,
     create_2fa_pending_token,
+    delete_2fa_pending_cookie,
+    delete_oauth_nonce_cookie,
+    get_2fa_pending_cookie_name,
+    get_oauth_nonce_cookie_name,
+    purge_user_endpoints,
+    set_2fa_pending_cookie,
+    set_oauth_nonce_cookie,
     set_session_cookie,
     verify_2fa_pending_payload,
     verify_2fa_pending_token,
@@ -116,11 +125,14 @@ router = APIRouter(tags=["Authentication & API Keys"])
 logger = logging.getLogger(__name__)
 
 # Rate limiter for authentication and credential-stuffing defense.
-auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0)
+auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0, prefix="limiter:auth")
 _sqlite_oauth_unlink_lock = asyncio.Lock()
 
 # Dummy hash used to equalize password verification timing for unknown emails.
 DUMMY_PASSWORD_HASH = hash_password("dummy_password_timing_mitigation_pad")
+
+# Per-user cap on active API keys to prevent unbounded key accumulation.
+MAX_ACTIVE_API_KEYS_PER_USER = 25
 
 
 def _request_locale(
@@ -150,8 +162,8 @@ async def _reclaim_unverified_account(
     *,
     clear_password: bool,
     preserve_2fa: bool = False,
-) -> None:
-    """Purge squatter credentials before transferring an unverified account."""
+) -> tuple[list[tuple[str, Optional[str], Optional[str]]], list[str]]:
+    """Purge squatter credentials and endpoints before transferring an unverified account."""
     if clear_password:
         user.hashed_password = None
     if not preserve_2fa:
@@ -171,6 +183,8 @@ async def _reclaim_unverified_account(
     await db.execute(
         delete(OAuthAccount).where(OAuthAccount.user_id == user.id)
     )
+    ep_rows, dst_ids = await purge_user_endpoints(db, user.id)
+    return ep_rows, dst_ids
 
 
 def _enforce_csrf(request: Request) -> None:
@@ -196,6 +210,10 @@ def _reissue_session_cookie_if_cookie_auth(
 ) -> None:
     """Update the session cookie after session_version changes for cookie callers.
 
+    Preserves the original `issued_at`, `absolute_exp`, and remaining
+    `max_age_seconds` from the active session payload and refuses to reissue
+    if the session has already reached its absolute expiry.
+
     Args:
         request: Incoming HTTP request, if available.
         response: Outgoing HTTP response, if available.
@@ -209,14 +227,138 @@ def _reissue_session_cookie_if_cookie_auth(
         or (request.headers.get("authorization") or "").lower().startswith("bearer ")
     )
     if request.cookies.get(settings.session_cookie_name) and not has_api_key:
-        existing_payload = getattr(request.state, "session_payload", None) or {}
+        existing_payload = getattr(request.state, "session_payload", None)
+        if not isinstance(existing_payload, dict):
+            scope = getattr(request, "scope", None)
+            scope_state = scope.get("state") if isinstance(scope, dict) else None
+            if isinstance(scope_state, dict):
+                existing_payload = scope_state.get("session_payload")
+        if not isinstance(existing_payload, dict):
+            return
+
+        abs_exp = existing_payload.get("exp")
+        issued_at = existing_payload.get("iat")
+        now = int(time.time())
+        if not isinstance(abs_exp, int) or abs_exp <= now:
+            # Never extend an expired session past SESSION_EXPIRY_SECONDS.
+            return
+
+        remaining_seconds = max(1, abs_exp - now)
         remember_me = bool(existing_payload.get("rem", False))
         token = create_session_token(
             user.id,
             session_version=user.session_version,
             remember_me=remember_me,
+            issued_at=issued_at if isinstance(issued_at, int) else None,
+            absolute_exp=abs_exp,
         )
-        set_session_cookie(response, token, remember_me=remember_me)
+        set_session_cookie(
+            response,
+            token,
+            remember_me=remember_me,
+            max_age_seconds=remaining_seconds,
+        )
+
+
+async def _verify_and_consume_2fa_code_atomic(
+    db: AsyncSession,
+    user: User,
+    code: str,
+) -> bool:
+    """Atomically verify and consume a TOTP code or backup recovery code."""
+    cleaned = (code or "").strip()
+    if not cleaned:
+        return False
+
+    if user.totp_secret:
+        totp_ok, matched_step = verify_totp_code(
+            user.totp_secret,
+            cleaned,
+            last_used_step=user.totp_last_used_step,
+        )
+        if totp_ok and matched_step is not None:
+            step_res = await db.execute(
+                update(User)
+                .where(
+                    User.id == user.id,
+                    or_(
+                        User.totp_last_used_step.is_(None),
+                        User.totp_last_used_step < matched_step,
+                    ),
+                )
+                .values(totp_last_used_step=matched_step)
+            )
+            if step_res.rowcount == 1:
+                await db.commit()
+                await db.refresh(user)
+                return True
+
+    prev_backup_blob = user.backup_codes_encrypted
+    if prev_backup_blob is not None and verify_and_consume_backup_code(user, cleaned):
+        new_backup_blob = user.backup_codes_encrypted
+        user.backup_codes_encrypted = prev_backup_blob
+        backup_res = await db.execute(
+            update(User)
+            .where(
+                User.id == user.id,
+                User.backup_codes_encrypted == prev_backup_blob,
+            )
+            .values(backup_codes_encrypted=new_backup_blob)
+        )
+        if backup_res.rowcount == 1:
+            await db.commit()
+            await db.refresh(user)
+            return True
+
+    return False
+
+
+async def _record_2fa_failure_and_maybe_lockout(
+    *,
+    db: AsyncSession,
+    user: User,
+    client_ip: str,
+    locale: str,
+    clear_session_cookies: bool = False,
+) -> Optional[JSONResponse]:
+    """Record a failed 2FA attempt and lock out after 4 failures across 2FA routes."""
+    record_audit_event(
+        event_type=AuditEventType.TWO_FACTOR_FAILED,
+        actor_user_id=user.id,
+        actor_ip=client_ip,
+        resource_type="user",
+        resource_id=user.id,
+        status="failure",
+        details={"reason": "invalid_code_or_pin"},
+    )
+    failures_ok, failures_retry_after = await auth_limiter.acquire(
+        f"2fa_fail:{user.id}",
+        rate_per_minute=1,
+        burst=4,
+    )
+    if failures_ok:
+        return None
+
+    user.session_version = (user.session_version or 1) + 1
+    await db.commit()
+    await _disconnect_user_sockets(user.id)
+    lock_resp = JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content={
+            "detail": t(locale, "errors.auth.rate_limit_2fa_locked"),
+            "error_code": "errors.auth.rate_limit_2fa_locked",
+            "error_params": {},
+        },
+        headers={
+            "Retry-After": str(max(1, int(failures_retry_after) + 1)),
+            "Cache-Control": "no-store",
+        },
+    )
+    if clear_session_cookies:
+        clear_auth_cookies(lock_resp)
+    else:
+        delete_2fa_pending_cookie(lock_resp)
+    return lock_resp
 
 
 async def _disconnect_user_sockets(user_id: str, code: int = 1008) -> None:
@@ -498,8 +640,8 @@ async def login(
         db.expunge(user)
     await db.rollback()
 
-    # Verify against a dummy hash when the user is absent to equalize timing.
-    if user:
+    # Verify against a dummy hash when the user is absent or passwordless to equalize timing.
+    if user and user.hashed_password:
         is_valid = await verify_password_async(
             payload.password, user.hashed_password, verify_fn=verify_password
         )
@@ -521,14 +663,7 @@ async def login(
             session_version=user.session_version or 1,
             remember_me=bool(payload.remember_me),
         )
-        response.set_cookie(
-            key="deadhook_2fa_pending",
-            value=pending_token,
-            max_age=300,
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
-        )
+        set_2fa_pending_cookie(response, pending_token)
         return UserResponse(
             id=user.id,
             email=user.email,
@@ -568,7 +703,7 @@ async def verify_2fa_challenge(
         HTTPException: On missing, expired, rate-limited, or invalid 2FA data.
     """
     _enforce_csrf(request)
-    pending_token = request.cookies.get("deadhook_2fa_pending")
+    pending_token = request.cookies.get(get_2fa_pending_cookie_name())
     if not pending_token:
         raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -621,104 +756,25 @@ async def verify_2fa_challenge(
             error_code="errors.auth.twofa_challenge_expired",
         )
 
-    # Update totp_last_used_step atomically to prevent concurrent TOTP replay.
-    is_valid = False
-    if user.totp_secret:
-        totp_ok, matched_step = verify_totp_code(
-            user.totp_secret,
-            payload.code,
-            last_used_step=user.totp_last_used_step,
-        )
-        if totp_ok and matched_step is not None:
-            step_res = await db.execute(
-                update(User)
-                .where(
-                    User.id == user.id,
-                    or_(
-                        User.totp_last_used_step.is_(None),
-                        User.totp_last_used_step < matched_step,
-                    ),
-                )
-                .values(totp_last_used_step=matched_step)
-            )
-            if step_res.rowcount == 1:
-                await db.commit()
-                await db.refresh(user)
-                is_valid = True
-
-    # Consume a backup code with an optimistic compare-and-swap on the blob.
-    if not is_valid:
-        prev_backup_blob = user.backup_codes_encrypted
-        if prev_backup_blob is not None and verify_and_consume_backup_code(
-            user, payload.code
-        ):
-            new_backup_blob = user.backup_codes_encrypted
-            user.backup_codes_encrypted = prev_backup_blob
-            backup_res = await db.execute(
-                update(User)
-                .where(
-                    User.id == user.id,
-                    User.backup_codes_encrypted == prev_backup_blob,
-                )
-                .values(backup_codes_encrypted=new_backup_blob)
-            )
-            if backup_res.rowcount == 1:
-                await db.commit()
-                await db.refresh(user)
-                is_valid = True
+    # Update totp_last_used_step or consume a backup code atomically to prevent concurrent replay.
+    is_valid = await _verify_and_consume_2fa_code_atomic(db, user, payload.code)
 
     if not is_valid:
-        record_audit_event(
-            event_type=AuditEventType.TWO_FACTOR_FAILED,
-            actor_user_id=user_id,
-            actor_ip=client_ip,
-            resource_type="user",
-            resource_id=user_id,
-            status="failure",
-            details={"reason": "invalid_code_or_pin"},
+        lock_resp = await _record_2fa_failure_and_maybe_lockout(
+            db=db,
+            user=user,
+            client_ip=client_ip,
+            locale=locale,
+            clear_session_cookies=False,
         )
-        failures_ok, failures_retry_after = await auth_limiter.acquire(
-            f"2fa_fail:{user_id}",
-            rate_per_minute=1,
-            burst=4,
-        )
-        if not failures_ok:
-            user.session_version = (user.session_version or 1) + 1
-            await db.commit()
-            locale = _request_locale(request)
-            # Keep the lockout copy but expose Retry-After so the client can
-            # disable the form for the exact wait window.
-            lock_resp = JSONResponse(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                content={
-                    "detail": t(locale, "errors.auth.rate_limit_2fa_locked"),
-                    "error_code": "errors.auth.rate_limit_2fa_locked",
-                    "error_params": {},
-                },
-                headers={
-                    "Retry-After": str(max(1, int(failures_retry_after) + 1)),
-                    "Cache-Control": "no-store",
-                },
-            )
-            lock_resp.delete_cookie(
-                key="deadhook_2fa_pending",
-                httponly=True,
-                samesite="lax",
-                secure=settings.cookie_secure,
-            )
+        if lock_resp is not None:
             return lock_resp
         raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             error_code="errors.auth.invalid_2fa_code",
         )
 
-    response.delete_cookie(
-        key="deadhook_2fa_pending",
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
+    delete_2fa_pending_cookie(response)
 
     record_audit_event(
         event_type=AuditEventType.TWO_FACTOR_VERIFIED,
@@ -1003,14 +1059,20 @@ async def confirm_password_reset(
             error_code="errors.auth.invalid_password_reset_link",
         )
 
+    reclaimed_ep_rows: list[tuple[str, Optional[str], Optional[str]]] = []
+    reclaimed_dst_ids: list[str] = []
     if not user.email_verified:
-        await _reclaim_unverified_account(
+        reclaimed_ep_rows, reclaimed_dst_ids = await _reclaim_unverified_account(
             db, user, clear_password=False, preserve_2fa=True
         )
     else:
         user.session_version = (user.session_version or 1) + 1
     user.hashed_password = new_hashed_pw
     await db.commit()
+    if reclaimed_ep_rows or reclaimed_dst_ids:
+        await cleanup_deleted_endpoint_runtime_state(
+            user.id, reclaimed_ep_rows, reclaimed_dst_ids
+        )
     await invalidate_email_otps(db, email=user.email, purpose="login")
     await invalidate_email_otps(db, email=user.email, purpose="verify_email")
     await _disconnect_user_sockets(user.id)
@@ -1067,6 +1129,11 @@ async def setup_two_factor(
         prefix_key="errors.auth.rate_limit_2fa_setup",
         locale=locale,
     )
+    if user.is_totp_enabled:
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code="errors.auth.2fa_already_enabled",
+        )
     if (
         settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()
     ) and not user.email_verified:
@@ -1134,6 +1201,11 @@ async def enable_two_factor(
         prefix_key="errors.auth.rate_limit_2fa_verify",
         locale=locale,
     )
+    if user.is_totp_enabled:
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            error_code="errors.auth.2fa_already_enabled",
+        )
     if (
         settings.REQUIRE_VERIFIED_EMAIL_FOR_ENDPOINTS or is_email_configured()
     ) and not user.email_verified:
@@ -1252,17 +1324,18 @@ async def disable_two_factor(
                 error_code="errors.auth.incorrect_password",
             )
 
-    is_valid = False
-    if user.totp_secret:
-        is_valid, _ = verify_totp_code(
-            user.totp_secret,
-            payload.code,
-            last_used_step=user.totp_last_used_step,
-        )
-    if not is_valid:
-        is_valid = verify_and_consume_backup_code(user, payload.code)
+    is_valid = await _verify_and_consume_2fa_code_atomic(db, user, payload.code)
 
     if not is_valid:
+        lock_resp = await _record_2fa_failure_and_maybe_lockout(
+            db=db,
+            user=user,
+            client_ip=client_ip,
+            locale=locale,
+            clear_session_cookies=True,
+        )
+        if lock_resp is not None:
+            return lock_resp
         raise LocalizedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             error_code="errors.auth.invalid_2fa_code",
@@ -1427,14 +1500,7 @@ async def verify_email_otp_login(
             session_version=user.session_version or 1,
             remember_me=bool(payload.remember_me),
         )
-        response.set_cookie(
-            key="deadhook_2fa_pending",
-            value=pending_token,
-            max_age=300,
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
-        )
+        set_2fa_pending_cookie(response, pending_token)
         return UserResponse(
             id=user.id,
             email=user.email,
@@ -1594,27 +1660,26 @@ async def delete_account(
             )
 
     if user.is_totp_enabled:
-        code = (payload.totp_code or "").strip()
-        is_valid = False
-        if code and user.totp_secret:
-            is_valid, _ = verify_totp_code(
-                user.totp_secret,
-                code,
-                last_used_step=user.totp_last_used_step,
-            )
-        if not is_valid and code:
-            is_valid = verify_and_consume_backup_code(user, code)
+        is_valid = await _verify_and_consume_2fa_code_atomic(
+            db, user, payload.totp_code or ""
+        )
         if not is_valid:
+            lock_resp = await _record_2fa_failure_and_maybe_lockout(
+                db=db,
+                user=user,
+                client_ip=client_ip,
+                locale=locale,
+                clear_session_cookies=True,
+            )
+            if lock_resp is not None:
+                return lock_resp
             raise LocalizedHTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 error_code="errors.auth.invalid_2fa_code",
             )
 
-    # Persist any pending step-up mutations (e.g. a consumed backup code) and
-    # end the transaction so the Stripe HTTP call runs without pinning a
-    # database pool connection. `expire_on_commit=False` keeps the loaded
-    # `user` scalars usable; a rollback here would resurrect a consumed
-    # backup code, so this must be a commit.
+    # End the read/step-up transaction before the Stripe HTTP call so no
+    # database pool connection is pinned during outbound I/O.
     await db.commit()
 
     stripe_canceled = False
@@ -1645,56 +1710,8 @@ async def delete_account(
     user_id = user.id
     user_email = user.email
 
-    ep_rows = (
-        await db.execute(
-            select(Endpoint.id, Endpoint.slug, Endpoint.secret_token).where(
-                Endpoint.user_id == user_id
-            )
-        )
-    ).all()
+    ep_rows, dst_ids = await purge_user_endpoints(db, user_id)
     ep_ids = [row[0] for row in ep_rows]
-    ep_cache_keys = [(row[1], row[2]) for row in ep_rows]
-
-    dst_ids: List[str] = []
-    if ep_ids:
-        dst_ids = list(
-            (
-                await db.execute(
-                    select(EndpointDestination.id).where(
-                        EndpointDestination.endpoint_id.in_(ep_ids)
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        event_id_subq = select(WebhookEvent.id).where(
-            WebhookEvent.endpoint_id.in_(ep_ids)
-        )
-        await db.execute(
-            delete(DeliveryAttempt).where(
-                DeliveryAttempt.event_id.in_(event_id_subq)
-            )
-        )
-        await db.execute(
-            delete(WebhookEvent).where(WebhookEvent.endpoint_id.in_(ep_ids))
-        )
-        await db.execute(
-            delete(PayloadSchemaField).where(
-                PayloadSchemaField.endpoint_id.in_(ep_ids)
-            )
-        )
-        await db.execute(
-            delete(PayloadSchemaDrift).where(
-                PayloadSchemaDrift.endpoint_id.in_(ep_ids)
-            )
-        )
-        await db.execute(
-            delete(EndpointDestination).where(
-                EndpointDestination.endpoint_id.in_(ep_ids)
-            )
-        )
-        await db.execute(delete(Endpoint).where(Endpoint.id.in_(ep_ids)))
 
     await db.execute(
         delete(EmailOtp).where(
@@ -1707,20 +1724,7 @@ async def delete_account(
     await db.commit()
 
     await _disconnect_user_sockets(user_id)
-    invalidate_user_endpoint_cache(user_id)
-    for slug, secret_token in ep_cache_keys:
-        invalidate_endpoint_cache(slug=slug, secret_token=secret_token)
-    from app.services.circuit_breaker import circuit_breaker
-    from app.services.latency_sla import latency_sla
-
-    for ep_id in ep_ids:
-        mtls_manager.invalidate(f"ep_{ep_id}")
-        await circuit_breaker.remove(f"ep_{ep_id}")
-        await latency_sla.reset_async(f"ep_{ep_id}")
-    for dst_id in dst_ids:
-        mtls_manager.invalidate(f"dst_{dst_id}")
-        await circuit_breaker.remove(f"dst_{dst_id}")
-        await latency_sla.reset_async(f"dst_{dst_id}")
+    await cleanup_deleted_endpoint_runtime_state(user_id, ep_rows, dst_ids)
 
     # Clear auth cookies only; keep deadhook_locale intact for the browser UI.
     clear_auth_cookies(response, include_oauth_nonce=True)
@@ -1800,10 +1804,44 @@ async def create_new_api_key(
     Returns:
         Created API key metadata including the one-time raw secret.
     """
+    locale = _request_locale(request)
+    client_ip = get_client_ip(request) if request else "unknown"
+    await _enforce_rate_limit(
+        f"api_key_create_user:{user.id}",
+        rate_per_minute=20,
+        burst=10,
+        prefix_key="errors.api.rate_limit_requests",
+        locale=locale,
+        wait_key="errors.auth.rate_limit_try_again",
+    )
+    await _enforce_rate_limit(
+        f"api_key_create_ip:{client_ip}",
+        rate_per_minute=30,
+        burst=15,
+        prefix_key="errors.api.rate_limit_requests",
+        locale=locale,
+        wait_key="errors.auth.rate_limit_try_again",
+    )
+
     if _email_verification_required_for_user(user):
         raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             error_code="errors.api.verify_email_required",
+        )
+
+    active_key_count = (
+        await db.execute(
+            select(func.count(ApiKey.id)).where(
+                ApiKey.user_id == user.id,
+                ApiKey.is_active.is_(True),
+            )
+        )
+    ).scalar_one()
+    if active_key_count >= MAX_ACTIVE_API_KEYS_PER_USER:
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="errors.api.api_key_limit_reached",
+            error_params={"limit": MAX_ACTIVE_API_KEYS_PER_USER},
         )
 
     secret_key, key_hash, key_prefix = generate_api_key()
@@ -1928,13 +1966,8 @@ async def oauth_redirect(
         )
 
     if not is_oauth_configured(p):
-        err_msg = t(
-            locale,
-            "errors.auth.oauth_not_configured",
-            provider=p.capitalize(),
-        )
         res = RedirectResponse(
-            url=f"/login?error={quote(err_msg)}",
+            url=f"/login?error=oauth_not_configured_{p}",
             status_code=status.HTTP_302_FOUND,
         )
         if valid_lang:
@@ -1961,14 +1994,7 @@ async def oauth_redirect(
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
     auth_url = get_oauth_authorization_url(p, state, redirect_uri)
     res = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
-    res.set_cookie(
-        key="deadhook_oauth_nonce",
-        value=nonce,
-        max_age=600,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-    )
+    set_oauth_nonce_cookie(res, nonce)
     if valid_lang:
         # Persist the selected locale across the external OAuth redirect hop.
         res.set_cookie(
@@ -1983,38 +2009,33 @@ async def oauth_redirect(
     return res
 
 
-@router.get("/auth/oauth/{provider}/link")
+@router.post("/auth/oauth/{provider}/link")
 async def oauth_link_redirect(
     provider: str,
     request: Request,
     user: User = Depends(require_cookie_session),
-) -> RedirectResponse:
-    """Redirect an authenticated user to link an OAuth provider.
+) -> JSONResponse:
+    """Initiate CSRF-protected OAuth account linking and return the authorization URL.
 
     Args:
         provider: OAuth provider name (`github` or `google`).
         request: Incoming HTTP request.
-        user: Authenticated user.
+        user: Authenticated cookie-session user.
 
     Returns:
-        Redirect response to the OAuth provider or endpoints security section.
+        JSONResponse with `{"authorization_url": ...}` and the OAuth nonce cookie.
 
     Raises:
-        LocalizedHTTPException: With status 400 for an unsupported OAuth provider.
+        LocalizedHTTPException: On unverified email (403) or unsupported/unconfigured provider (400).
     """
+    _enforce_csrf(request)
     if _email_verification_required_for_user(user):
-        if "text/html" in request.headers.get("accept", ""):
-            return RedirectResponse(
-                url="/endpoints-ui?error=verify_email_required#sec-security",
-                status_code=status.HTTP_302_FOUND,
-            )
         raise LocalizedHTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             error_code="errors.api.verify_email_required",
         )
 
     p = provider.lower().strip()
-    locale = _request_locale(request)
     if p not in ("github", "google"):
         raise LocalizedHTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -2023,14 +2044,10 @@ async def oauth_link_redirect(
         )
 
     if not is_oauth_configured(p):
-        err_msg = t(
-            locale,
-            "errors.auth.oauth_not_configured",
-            provider=p.capitalize(),
-        )
-        return RedirectResponse(
-            url=f"/endpoints-ui?error={quote(err_msg)}#sec-security",
-            status_code=status.HTTP_302_FOUND,
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code="errors.auth.oauth_not_configured",
+            error_params={"provider": p.capitalize()},
         )
 
     nonce = secrets.token_hex(16)
@@ -2042,15 +2059,12 @@ async def oauth_link_redirect(
     )
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
     auth_url = get_oauth_authorization_url(p, state, redirect_uri)
-    res = RedirectResponse(url=auth_url, status_code=status.HTTP_302_FOUND)
-    res.set_cookie(
-        key="deadhook_oauth_nonce",
-        value=nonce,
-        max_age=600,
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
+    res = JSONResponse(
+        content={"authorization_url": auth_url},
+        status_code=status.HTTP_200_OK,
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, private"},
     )
+    set_oauth_nonce_cookie(res, nonce)
     return res
 
 
@@ -2211,13 +2225,7 @@ async def _handle_oauth_link_callback(
             url=f"/endpoints-ui?{query}#sec-security",
             status_code=status.HTTP_302_FOUND,
         )
-        res.delete_cookie(
-            key="deadhook_oauth_nonce",
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
-            path="/",
-        )
+        delete_oauth_nonce_cookie(res)
         return res
 
     if (
@@ -2225,16 +2233,10 @@ async def _handle_oauth_link_callback(
         or current_user.id != link_user_id
         or not current_user.is_active
     ):
-        return _redirect(
-            "error="
-            + quote(t(locale, "errors.auth.oauth_link_sign_in_required"))
-        )
+        return _redirect("error=oauth_link_sign_in_required")
 
     if _email_verification_required_for_user(current_user):
-        return _redirect(
-            "error="
-            + quote(t(locale, "errors.api.verify_email_required"))
-        )
+        return _redirect("error=verify_email_required")
 
     existing_res = await db.execute(
         select(OAuthAccount).where(
@@ -2245,16 +2247,7 @@ async def _handle_oauth_link_callback(
     existing_link = existing_res.scalar_one_or_none()
     if existing_link:
         if existing_link.user_id != current_user.id:
-            return _redirect(
-                "error="
-                + quote(
-                    t(
-                        locale,
-                        "errors.auth.oauth_already_linked_other",
-                        provider=provider.capitalize(),
-                    )
-                )
-            )
+            return _redirect(f"error=oauth_already_linked_other_{provider}")
         return _redirect(f"oauth_linked={provider}")
 
     same_provider_res = await db.execute(
@@ -2264,16 +2257,7 @@ async def _handle_oauth_link_callback(
         )
     )
     if same_provider_res.scalar_one_or_none():
-        return _redirect(
-            "error="
-            + quote(
-                t(
-                    locale,
-                    "errors.auth.oauth_already_linked_self",
-                    provider=provider.capitalize(),
-                )
-            )
-        )
+        return _redirect(f"error=oauth_already_linked_self_{provider}")
 
     new_link = OAuthAccount(
         user_id=current_user.id,
@@ -2282,7 +2266,14 @@ async def _handle_oauth_link_callback(
         provider_email=email,
     )
     db.add(new_link)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        err_msg = str(exc).lower()
+        if "idx_provider_user_id" in err_msg or "provider_user_id" in err_msg:
+            return _redirect(f"error=oauth_already_linked_other_{provider}")
+        return _redirect(f"error=oauth_already_linked_self_{provider}")
     record_audit_event(
         AuditEventType.OAUTH_LINKED,
         actor_user_id=current_user.id,
@@ -2322,38 +2313,37 @@ async def oauth_callback(
     """
     locale = _request_locale(request)
 
-    def _login_error_redirect(error_key: str) -> RedirectResponse:
-        # Keep the legacy ?error= query parameter and localize its message.
-        err_msg = t(locale, error_key)
+    def _login_error_redirect(error_code: str) -> RedirectResponse:
+        # Pass only allowlisted short error codes; dashboard renders the localized text.
         return RedirectResponse(
-            url=f"/login?error={quote_plus(err_msg)}",
+            url=f"/login?error={quote(error_code, safe='')}",
             status_code=status.HTTP_302_FOUND,
         )
 
     p = provider.lower().strip()
     if p not in ("github", "google"):
-        return _login_error_redirect("errors.auth.oauth_unsupported_short")
+        return _login_error_redirect("oauth_unsupported_short")
 
     if error:
         logger.warning(f"OAuth provider {p} reported error: {error}")
-        return _login_error_redirect("errors.auth.oauth_provider_cancelled")
+        return _login_error_redirect("oauth_provider_cancelled")
 
     if not code or not state:
-        return _login_error_redirect("errors.auth.oauth_missing_code_or_state")
+        return _login_error_redirect("oauth_missing_code_or_state")
 
     # Verify the signed OAuth state and match it against the browser nonce cookie.
     state_data = verify_oauth_state(state, p)
     if not state_data:
-        return _login_error_redirect("errors.auth.oauth_session_expired")
+        return _login_error_redirect("oauth_session_expired")
 
-    cookie_nonce = request.cookies.get("deadhook_oauth_nonce")
+    cookie_nonce = request.cookies.get(get_oauth_nonce_cookie_name())
     expected_nonce = str(state_data.get("nonce") or "")
     if (
         not cookie_nonce
         or not expected_nonce
         or not secrets.compare_digest(cookie_nonce, expected_nonce)
     ):
-        return _login_error_redirect("errors.auth.oauth_nonce_mismatch")
+        return _login_error_redirect("oauth_nonce_mismatch")
 
     redirect_target = sanitize_redirect_path(state_data.get("redirect"))
     redirect_uri = f"{settings.BASE_URL.rstrip('/')}/auth/oauth/{p}/callback"
@@ -2373,7 +2363,7 @@ async def oauth_callback(
             profile = await exchange_google_code(code, redirect_uri)
     except Exception as exc:
         logger.warning(f"OAuth exchange failed for {p}: {exc}")
-        return _login_error_redirect("errors.auth.oauth_exchange_failed")
+        return _login_error_redirect("oauth_exchange_failed")
 
     provider_user_id = profile["provider_user_id"]
     email = profile["email"].lower().strip()
@@ -2404,6 +2394,8 @@ async def oauth_callback(
 
     user = None
     reclaimed_unverified_user_id: Optional[str] = None
+    reclaimed_ep_rows: list[tuple[str, Optional[str], Optional[str]]] = []
+    reclaimed_dst_ids: list[str] = []
     if oa:
         user = oa.user
     else:
@@ -2412,12 +2404,17 @@ async def oauth_callback(
         existing_user = u_res.scalar_one_or_none()
 
         if existing_user:
+            # Check active state before mutating or linking the account.
+            if not existing_user.is_active:
+                return _login_error_redirect("account_inactive")
             if not existing_user.email_verified:
                 # Reclaim an unverified local squatter account when a verified
-                # OAuth provider proves email ownership. Keep endpoints intact
-                # while clearing the password, 2FA state, OAuth links, and API keys.
-                await _reclaim_unverified_account(
-                    db, existing_user, clear_password=True
+                # OAuth provider proves email ownership, purging squatter
+                # credentials, API keys, OAuth links, and endpoints.
+                reclaimed_ep_rows, reclaimed_dst_ids = (
+                    await _reclaim_unverified_account(
+                        db, existing_user, clear_password=True
+                    )
                 )
                 existing_user.terms_accepted_at = utcnow()
                 existing_user.terms_version = LEGAL_EFFECTIVE_DATE.isoformat()
@@ -2426,9 +2423,7 @@ async def oauth_callback(
             elif existing_user.hashed_password and existing_user.email_verified:
                 # Reject automatic OAuth linking to a verified password account
                 # to prevent pre-hijack attacks.
-                return _login_error_redirect(
-                    "errors.auth.oauth_email_exists_password"
-                )
+                return _login_error_redirect("oauth_email_exists_password")
             else:
                 user = existing_user
         else:
@@ -2453,8 +2448,20 @@ async def oauth_callback(
             provider_email=email,
         )
         db.add(new_oa)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError as exc:
+            await db.rollback()
+            err_msg = str(exc).lower()
+            if "idx_provider_user_id" in err_msg or "provider_user_id" in err_msg:
+                return _login_error_redirect(f"oauth_already_linked_other_{p}")
+            return _login_error_redirect(f"oauth_already_linked_self_{p}")
         if reclaimed_unverified_user_id:
+            await cleanup_deleted_endpoint_runtime_state(
+                reclaimed_unverified_user_id,
+                reclaimed_ep_rows,
+                reclaimed_dst_ids,
+            )
             await invalidate_email_otps(db, email=user.email, purpose="login")
             await invalidate_email_otps(db, email=user.email, purpose="verify_email")
             await invalidate_email_otps(
@@ -2463,7 +2470,7 @@ async def oauth_callback(
             await _disconnect_user_sockets(reclaimed_unverified_user_id)
 
     if not user or not user.is_active:
-        return _login_error_redirect("errors.auth.account_inactive")
+        return _login_error_redirect("account_inactive")
 
     if state_data.get("plan") == "pro" and (user.plan or "free") != "pro":
         sep = "&" if "?" in redirect_target else "?"
@@ -2493,21 +2500,8 @@ async def oauth_callback(
                 url="/auth/2fa",
                 status_code=status.HTTP_302_FOUND,
             )
-        redir_res.delete_cookie(
-            key="deadhook_oauth_nonce",
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
-            path="/",
-        )
-        redir_res.set_cookie(
-            key="deadhook_2fa_pending",
-            value=pending_token,
-            max_age=300,
-            httponly=True,
-            samesite="lax",
-            secure=settings.cookie_secure,
-        )
+        delete_oauth_nonce_cookie(redir_res)
+        set_2fa_pending_cookie(redir_res, pending_token)
         return redir_res
 
     token = create_session_token(
@@ -2519,12 +2513,6 @@ async def oauth_callback(
         url=redirect_target,
         status_code=status.HTTP_302_FOUND,
     )
-    redir_res.delete_cookie(
-        key="deadhook_oauth_nonce",
-        httponly=True,
-        samesite="lax",
-        secure=settings.cookie_secure,
-        path="/",
-    )
+    delete_oauth_nonce_cookie(redir_res)
     set_session_cookie(redir_res, token, remember_me=False)
     return redir_res
