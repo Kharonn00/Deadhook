@@ -65,6 +65,8 @@ def _make_request(
         "/\\evil.com",
         "\\evil.com",
         "//evil.com",
+        "///evil.com",
+        "/\\/evil.com",
         "http://evil.com",
         "https://evil.com/path",
         "javascript:alert(1)",
@@ -79,6 +81,11 @@ def test_aud02_sanitize_redirect_path_rejects_control_chars_and_external(bad_tar
 def test_aud02_sanitize_redirect_path_allows_valid_relative():
     assert sanitize_redirect_path("/dashboard?tab=events#top") == "/dashboard?tab=events#top"
     assert sanitize_redirect_path("/endpoints/ep_123") == "/endpoints/ep_123"
+    # Accepted paths are always re-anchored to exactly one leading slash.
+    for target in ("/dashboard", "/endpoints/ep_123?x=1", "/billing#plan"):
+        out = sanitize_redirect_path(target)
+        assert out == target
+        assert out.startswith("/") and not out.startswith("//")
 
 
 # --- AUD-11: Concurrent OTP verify, inactive user, password reset invalidation ---

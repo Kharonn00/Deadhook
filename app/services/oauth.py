@@ -50,7 +50,10 @@ def sanitize_redirect_path(target: Optional[str]) -> str:
     parsed = urlparse(cleaned)
     if parsed.scheme or parsed.netloc:
         return "/dashboard"
-    return cleaned
+    # Re-anchor to a constant root prefix. Accepted paths already have exactly
+    # one leading slash, so this is identity for valid inputs. It also makes
+    # the result always a single same-origin relative path.
+    return "/" + cleaned.lstrip("/")
 
 
 def create_oauth_state(
