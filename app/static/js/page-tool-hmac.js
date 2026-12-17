@@ -121,12 +121,26 @@
         return pairs.map(([k, v]) => k + v).join('');
     }
 
+    function stripControlChars(s) {
+        return String(s ?? '').replace(/[\x00-\x1f\x7f]/g, '');
+    }
+
+    function shellSingleQuote(s) {
+        return "'" + String(s ?? '').replace(/'/g, "'\\''") + "'";
+    }
+
     function parseTimestampedHeader(raw) {
         const out = { t: null, v1: [] };
         for (const part of String(raw || '').split(',')) {
             const item = part.trim();
-            if (item.startsWith('t=')) out.t = item.slice(2);
-            else if (item.startsWith('v1=')) out.v1.push(item.slice(3));
+            if (item.startsWith('t=')) {
+                const rawTs = item.slice(2).trim();
+                if (/^\d+$/.test(rawTs)) {
+                    out.t = rawTs;
+                }
+            } else if (item.startsWith('v1=')) {
+                out.v1.push(item.slice(3).trim());
+            }
         }
         return out;
     }
@@ -166,8 +180,9 @@
         let skewWarn = false;
 
         if (currentProvider === 'stripe' || currentProvider === 'deadhook') {
-            const ts = (currentMode === 'verify' && !seedSampleHeader && parseTimestampedHeader(headerInput.value).t)
-                ? parseTimestampedHeader(headerInput.value).t
+            const parsedHeader = parseTimestampedHeader(headerInput.value);
+            const ts = (currentMode === 'verify' && !seedSampleHeader && parsedHeader.t && /^\d+$/.test(parsedHeader.t))
+                ? parsedHeader.t
                 : String(nowSec);
             const prefix = currentProvider === 'deadhook' ? `t=${ts}.` : `${ts}.`;
             const mac = await hmacBytes('SHA-256', secret, enc.encode(prefix + body));
@@ -215,11 +230,16 @@
         const ct = currentProvider === 'twilio' ? 'application/x-www-form-urlencoded' : 'application/json';
         // Sign and send the EXACT same bytes: --data-binary preserves
         // newlines, and the curl URL matches the URL that was signed.
-        const shellBody = body.replace(/'/g, "'\\''");
-        const curlUrl = currentProvider === 'twilio' && (urlInput.value || '').trim()
+        // Single-quote all shell arguments and strip ASCII control chars from
+        // URL and header inputs to prevent copy-paste shell injection.
+        const rawCurlUrl = currentProvider === 'twilio' && (urlInput.value || '').trim()
             ? (urlInput.value || '').trim()
             : `https://deadhook.dev/wh/${currentProvider}-test`;
-        curlOut.textContent = `curl -X POST "${curlUrl}" \\\n  -H "Content-Type: ${ct}" \\\n  -H "${SAMPLES[currentProvider].headerName}: ${expectedHeader}" \\\n  --data-binary '${shellBody}'`;
+        const curlUrl = stripControlChars(rawCurlUrl);
+        const safeContentType = stripControlChars(`Content-Type: ${ct}`);
+        const safeSigHeader = stripControlChars(`${SAMPLES[currentProvider].headerName}: ${expectedHeader}`);
+        const safeBody = String(body).replace(/\0/g, '');
+        curlOut.textContent = `curl -X POST ${shellSingleQuote(curlUrl)} \\\n  -H ${shellSingleQuote(safeContentType)} \\\n  -H ${shellSingleQuote(safeSigHeader)} \\\n  --data-binary ${shellSingleQuote(safeBody)}`;
 
         if (currentMode === 'generate') {
             setStatus('ok', t('client_tools.hmac.generated', null, 'GENERATED // READY TO SEND'));
