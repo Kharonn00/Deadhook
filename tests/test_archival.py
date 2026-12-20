@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app.models import Endpoint, WebhookEvent, EventStatus, User, DeliveryAttempt, utcnow
 from app.services import archival as archival_module
-from app.services.archival import execute_retention_sweep
+from app.services.archival import execute_retention_sweep, purge_endpoint_archives
 from app.services.auth import hash_password, create_session_token
 from app.config import settings
 from tests.conftest import TestSessionLocal
@@ -263,3 +263,97 @@ async def test_sweeper_runs_maintenance_before_first_sleep(monkeypatch):
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+
+def test_purge_endpoint_archives_blocks_prefix_and_id_namespace_collisions(tmp_path):
+    """Ensure slug prefix matching and endpoint-ID-shaped slugs cannot delete other tenants' archives."""
+    victim_a = tmp_path / "archive_ep_deadbeef12345678_2026-12-19.jsonl"
+    victim_b = tmp_path / "archive_ep_0123456789abcdef_2026-12-19.jsonl"
+    legacy_other = tmp_path / "archive_stripe_prod_2026-12-18.jsonl"
+    own_modern = tmp_path / "archive_ep_aaaaaaaaaaaaaaaa_2026-12-19.jsonl"
+    own_legacy = tmp_path / "archive_stripe_2026-12-18.jsonl"
+
+    for p in (victim_a, victim_b, legacy_other, own_modern, own_legacy):
+        p.write_text('{"ok":true}\n', encoding="utf-8")
+
+    # slug="ep" must delete only own modern archive, never other tenants' archive_ep_* files.
+    assert purge_endpoint_archives("ep_aaaaaaaaaaaaaaaa", slug="ep", archive_dir_path=str(tmp_path)) == 1
+    assert not own_modern.exists()
+    assert victim_a.exists()
+    assert victim_b.exists()
+
+    # Endpoint-ID-shaped slugs (lower or upper case) must never act as legacy archive prefixes.
+    assert purge_endpoint_archives("ep_bbbbbbbbbbbbbbbb", slug="ep_deadbeef12345678", archive_dir_path=str(tmp_path)) == 0
+    assert purge_endpoint_archives("ep_bbbbbbbbbbbbbbbb", slug="EP_DEADBEEF12345678", archive_dir_path=str(tmp_path)) == 0
+    assert victim_a.exists()
+
+    # slug="stripe" must delete only archive_stripe_<YYYY-MM-DD>.jsonl, not archive_stripe_prod_*.jsonl.
+    assert purge_endpoint_archives("ep_cccccccccccccccc", slug="stripe", archive_dir_path=str(tmp_path)) == 1
+    assert not own_legacy.exists()
+    assert legacy_other.exists()
+
+
+@pytest.mark.asyncio
+async def test_delete_endpoint_slug_ep_and_victim_id_preserve_other_tenants_archives(
+    auth_client, auth_user, tmp_path, monkeypatch
+):
+    """End-to-end API regression test for cross-tenant archive deletion via slug='ep' or victim endpoint_id."""
+    monkeypatch.setattr(settings, "RETENTION_ARCHIVE_DIR", str(tmp_path))
+    now = utcnow()
+
+    async with TestSessionLocal() as session:
+        victim_user = User(
+            email="victim_archive_pro@example.com",
+            hashed_password=hash_password("VictimPass123!"),
+            plan="pro",
+        )
+        session.add(victim_user)
+        await session.commit()
+        await session.refresh(victim_user)
+
+        victim_ep = Endpoint(
+            user_id=victim_user.id,
+            name="Victim Pro EP",
+            slug="victim-pro-ep",
+            target_url="https://example.com/victim",
+            retention_days_delivered=1,
+            archive_cold_storage=True,
+        )
+        session.add(victim_ep)
+        await session.commit()
+        await session.refresh(victim_ep)
+
+        victim_evt = WebhookEvent(
+            endpoint_id=victim_ep.id,
+            raw_payload=b'{"secret": "victim"}',
+            status=EventStatus.DELIVERED,
+            created_at=now - timedelta(days=5),
+        )
+        session.add(victim_evt)
+        await session.commit()
+
+        summary = await execute_retention_sweep(session=session, dry_run=False, endpoint_id=victim_ep.id)
+        assert summary.total_archived == 1
+        victim_archive = Path(summary.archive_files[0])
+        assert victim_archive.exists()
+        victim_ep_id = victim_ep.id
+
+    # Vector 1: create & delete endpoint with slug="ep"
+    res_ep = await auth_client.post(
+        "/api/endpoints",
+        json={"name": "Prefix Test", "slug": "ep", "target_url": "https://example.com/hook"},
+    )
+    assert res_ep.status_code == 201
+    del_ep = await auth_client.delete("/api/endpoints/ep")
+    assert del_ep.status_code == 204
+    assert victim_archive.exists()
+
+    # Vector 2: create & delete endpoint with slug matching victim's endpoint_id
+    res_id = await auth_client.post(
+        "/api/endpoints",
+        json={"name": "ID Collision Test", "slug": victim_ep_id, "target_url": "https://example.com/hook"},
+    )
+    assert res_id.status_code == 201
+    del_id = await auth_client.delete(f"/api/endpoints/{res_id.json()['id']}")
+    assert del_id.status_code == 204
+    assert victim_archive.exists()

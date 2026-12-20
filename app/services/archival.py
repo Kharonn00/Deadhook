@@ -12,6 +12,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import time
 from typing import List, Optional, Dict, Any
 
@@ -64,6 +65,10 @@ def _append_jsonl_records_sync(file_path: Path, lines: List[str]) -> None:
         file_path.chmod(0o600)
     except Exception:
         pass
+
+
+_ARCHIVE_DATE_SUFFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
+_ENDPOINT_ID_SHAPE_RE = re.compile(r"^ep_[0-9a-f]{16}$", re.IGNORECASE)
 
 
 def _validate_archive_token(value: str, label: str) -> str:
@@ -171,9 +176,10 @@ def purge_endpoint_archives(
     if slug:
         try:
             clean_slug = _validate_archive_token(str(slug), "slug")
-            legacy_prefix = f"archive_{clean_slug}_"
-            if legacy_prefix not in prefixes:
-                prefixes.append(legacy_prefix)
+            if not _ENDPOINT_ID_SHAPE_RE.fullmatch(clean_slug):
+                legacy_prefix = f"archive_{clean_slug}_"
+                if legacy_prefix not in prefixes:
+                    prefixes.append(legacy_prefix)
         except ValueError:
             logger.warning("Skipping legacy archive purge for invalid slug %r", slug)
 
@@ -187,9 +193,11 @@ def purge_endpoint_archives(
     deleted = 0
     for entry in base_dir.iterdir():
         name = entry.name
-        if not name.endswith(".jsonl"):
-            continue
-        if not any(name.startswith(prefix) for prefix in prefixes):
+        if not any(
+            name.startswith(prefix)
+            and _ARCHIVE_DATE_SUFFIX_RE.fullmatch(name[len(prefix):])
+            for prefix in prefixes
+        ):
             continue
         try:
             if entry.is_symlink() or not entry.is_file():
