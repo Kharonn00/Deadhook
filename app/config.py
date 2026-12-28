@@ -151,6 +151,26 @@ class Settings(BaseSettings):
     PROCESS_MODE: str = "server"
     WEB_CONCURRENCY: int = 1
 
+    @property
+    def effective_web_concurrency(self) -> int:
+        """Return the worker process count for this deployment.
+
+        Uvicorn reads `UVICORN_WORKERS` from the environment when no
+        `--workers` flag is given. Counting only `WEB_CONCURRENCY` would let
+        that variable spawn several processes with process-local backends.
+
+        Returns:
+            The larger of `WEB_CONCURRENCY` and `UVICORN_WORKERS` (minimum 1).
+        """
+        uvicorn_workers = 1
+        raw = (os.getenv("UVICORN_WORKERS") or "").strip()
+        if raw:
+            try:
+                uvicorn_workers = max(1, int(raw))
+            except ValueError:
+                uvicorn_workers = 1
+        return max(int(self.WEB_CONCURRENCY or 1), uvicorn_workers)
+
     @field_validator("QUEUE_BACKEND", mode="before")
     @classmethod
     def validate_queue_backend(cls, v: Any) -> str:
@@ -547,6 +567,10 @@ class Settings(BaseSettings):
             raise ValueError(
                 "MAX_BODY_BYTES must not exceed 10 MB (10485760 bytes)."
             )
+        if self.MAX_BODY_BYTES < 1024:
+            raise ValueError(
+                "MAX_BODY_BYTES must be at least 1024 bytes; a smaller limit refuses every request body."
+            )
         if self.INGEST_DAILY_QUOTA_FREE < 1:
             raise ValueError("INGEST_DAILY_QUOTA_FREE must be at least 1.")
         if self.INGEST_DAILY_QUOTA_PRO < 1:
@@ -677,11 +701,12 @@ class Settings(BaseSettings):
                     "must be set (at least 12 characters) to protect the /metrics "
                     "endpoint (audit NET-1)."
                 )
-            if self.WEB_CONCURRENCY > 1 and (
+            if self.effective_web_concurrency > 1 and (
                 self.QUEUE_BACKEND == "builtin" or self.STATE_BACKEND == "memory"
             ):
                 raise ValueError(
-                    f"Refusing to start with WEB_CONCURRENCY={self.WEB_CONCURRENCY} and "
+                    f"Refusing to start with {self.effective_web_concurrency} worker process(es) "
+                    "(WEB_CONCURRENCY / UVICORN_WORKERS) and "
                     "local memory/builtin backends. Set QUEUE_BACKEND='redis' and "
                     "STATE_BACKEND='redis' for multi-process deployments."
                 )

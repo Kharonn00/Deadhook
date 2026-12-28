@@ -27,6 +27,10 @@ from app.services.redaction import redact_headers, redact_query_params, redact_u
 
 logger = logging.getLogger(__name__)
 
+# Cold-storage archival loads full payloads and hex-serializes them. Bound the
+# rows per batch so one sweep does not hold hundreds of megabytes in memory.
+ARCHIVE_BATCH_MAX_ROWS = 50
+
 
 @dataclass
 class SweepSummary:
@@ -114,7 +118,25 @@ async def export_events_to_jsonl(
     if target_path.parent != base_dir or not target_path.is_relative_to(base_dir):
         raise ValueError(f"Invalid archive target path for slug '{clean_slug}'.")
 
-    lines = []
+    lines = await asyncio.to_thread(_build_jsonl_lines, events, clean_slug)
+    await asyncio.to_thread(_append_jsonl_records_sync, target_path, lines)
+    return target_path
+
+
+def _build_jsonl_lines(events: List[WebhookEvent], clean_slug: str) -> List[str]:
+    """Serialize event records to JSONL lines. Runs in a worker thread.
+
+    The hex encoding and JSON dump of full payloads use CPU and memory, so
+    they never run on the event loop.
+
+    Args:
+        events: Loaded events with their attempts.
+        clean_slug: Validated endpoint slug for the record header.
+
+    Returns:
+        One JSON line per event.
+    """
+    lines: List[str] = []
     for event in events:
         record = {
             "event_id": event.id,
@@ -150,9 +172,7 @@ async def export_events_to_jsonl(
             ],
         }
         lines.append(json.dumps(record, ensure_ascii=False))
-
-    await asyncio.to_thread(_append_jsonl_records_sync, target_path, lines)
-    return target_path
+    return lines
 
 
 def purge_endpoint_archives(
@@ -333,12 +353,15 @@ async def execute_retention_sweep(
                 break
 
             if should_archive:
+                # Full payloads are loaded and hex-serialized for archival.
+                # Cap the batch so the peak memory of one sweep stays small.
+                archive_batch_size = min(actual_batch_size, ARCHIVE_BATCH_MAX_ROWS)
                 stmt = (
                     select(WebhookEvent)
                     .options(selectinload(WebhookEvent.attempts))
                     .where(endpoint_filter)
                     .order_by(WebhookEvent.created_at.asc())
-                    .limit(actual_batch_size)
+                    .limit(archive_batch_size)
                 )
                 batch_result = await session.execute(stmt)
                 events_batch = batch_result.scalars().all()

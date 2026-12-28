@@ -266,5 +266,8 @@
   "errors.server_error.meta": "Ocurrió un error inesperado.",
   "errors.server_error.heading": "500 — Error del servidor",
   "errors.server_error.body": "Se produjo un error inesperado al procesar tu solicitud. El incidente ha sido registrado. Inténtalo de nuevo en unos momentos.",
-  "errors.server_error.return_home": "Volver a la página de inicio"
+  "errors.server_error.return_home": "Volver a la página de inicio",
+  "errors.api.ssrf_url_control_chars": "La URL no debe contener caracteres de control.",
+  "errors.api.ssrf_url_invalid_port": "La URL tiene un número de puerto no válido.",
+  "errors.api.ssrf_proxy_credentials_require_https": "Las URL de proxy HTTP sin cifrar con credenciales integradas no se permiten en producción. Usa una URL de proxy HTTPS."
 }

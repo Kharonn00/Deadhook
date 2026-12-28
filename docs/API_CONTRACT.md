@@ -43,7 +43,7 @@ erDiagram
         string content_type "e.g., application/json"
         json query_params "Inbound URL query params"
         string source_ip "Sender IP address"
-        enum status "pending | delivered | retrying | dead_letter | manually_resolved"
+        enum status "pending | delivered | retrying | dead_letter | manually_resolved | filtered"
         int attempts_count "Total attempts executed"
         datetime next_retry_at "Scheduled time for next retry"
         string last_error "Error message snippet"
@@ -57,7 +57,7 @@ erDiagram
         string id PK "att_{uuid16}"
         string event_id FK "References webhook_events.id"
         int attempt_number "1, 2, 3..."
-        string target_url "URL attempted"
+        string target_url "URL attempted (secret query values redacted)"
         datetime started_at
         datetime finished_at
         float latency_ms "Execution duration in ms"
@@ -88,12 +88,13 @@ To prevent invalidating HMAC signatures:
 3. Payloads are forwarded using `httpx.AsyncClient.request(..., content=event.raw_payload)`.
 
 ### 3.2 Header Sanitization & Tracing
-Hop-by-hop headers are removed before forwarding to prevent protocol errors:
-- Stripped: `host`, `content-length`, `connection`, `keep-alive`, `proxy-authenticate`, `proxy-authorization`, `te`, `trailers`, `transfer-encoding`, `upgrade`.
+Hop-by-hop, auth, and spoofable headers are removed before forwarding to prevent protocol errors and credential leaks:
+- Stripped: `host`, `content-length`, `connection`, `keep-alive`, `proxy-authenticate`, `proxy-authorization`, `authorization`, `cookie`, `set-cookie`, `te`, `trailer`, `trailers`, `transfer-encoding`, `upgrade`, `x-api-key`, `x-amz-security-token`, `x-forwarded-for`, `x-forwarded-host`, `x-forwarded-proto`, `x-real-ip`, `forwarded`, `cf-connecting-ip`, `true-client-ip`, `x-client-ip`, `via`, `x-deadhook-secret`, and `accept-encoding` (the dispatcher requests `Accept-Encoding: identity` and reads the response body raw).
 - Injected DeadHook Tracing Headers:
   - `X-DeadHook-Event-ID`: Unique event tracking ID (e.g. `evt_9f2...`).
   - `X-DeadHook-Attempt`: Attempt number (e.g. `1`, `2`).
   - `X-DeadHook-Delivery`: Delivery mode (`live` vs `manual_replay`).
+- Injected Outbound Signature: `X-DeadHook-Signature` is an HMAC-SHA256 signature over the timestamp and delivery body, computed with the endpoint `signing_secret` (never the ingest `secret_token`).
 
 ---
 
@@ -131,7 +132,8 @@ Default parameters:
 | Status Code / Condition | Classification | Action |
 |---|---|---|
 | `200` - `299` | Success | Mark `DELIVERED`, clear retry schedule |
-| `300` - `399` | Redirect | Follow redirects up to client limit |
+| `301`, `302`, `303`, `307`, `308` | Redirect | Re-validate each hop (SSRF check, egress limits); strip credentials on cross-origin or https-to-http hops; stop at the redirect hop limit |
+| Other `3xx` | Not a success | Treated like a failed response (retry per the codes above) |
 | `400`, `401`, `403`, `404`, `422` | Permanent Client Error | Mark `DEAD_LETTER` immediately (prevents thrashing) |
 | `429 Too Many Requests` | Downstream Throttled | Mark `RETRYING` with exponential backoff |
 | `500`, `502`, `503`, `504` | Server Fault | Mark `RETRYING` with exponential backoff |
@@ -150,6 +152,10 @@ Stripe-Signature: t=...,v1=...
 
 { ...webhook payload... }
 ```
+- **Authentication:** the URL carries the endpoint `secret_token` or `slug`; when the endpoint has a `provider`, the matching provider signature header (e.g. `Stripe-Signature`, `X-Hub-Signature-256`, `X-Shopify-Hmac-Sha256`, `X-Twilio-Signature`) is verified in constant time.
+- **Limits:** the raw request body is capped at 1 MB (`413` when exceeded). Per-endpoint rate limits and the daily quota return `429`.
+- **Duplicates:** a duplicate event returns `202` with `X-DeadHook-Duplicate: true` and stores no new row.
+
 **Response: `202 Accepted` (< 15ms latency)**
 ```json
 {

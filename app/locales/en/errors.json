@@ -266,5 +266,8 @@
   "errors.server_error.meta": "An unexpected error occurred.",
   "errors.server_error.heading": "500 — Server error",
   "errors.server_error.body": "An unexpected error occurred while handling your request. The incident has been logged. Please try again in a moment.",
-  "errors.server_error.return_home": "Return to homepage"
+  "errors.server_error.return_home": "Return to homepage",
+  "errors.api.ssrf_url_control_chars": "URL must not contain control characters.",
+  "errors.api.ssrf_url_invalid_port": "URL has an invalid port number.",
+  "errors.api.ssrf_proxy_credentials_require_https": "Plain HTTP proxy URLs with embedded credentials are not permitted in production. Use an HTTPS proxy URL."
 }

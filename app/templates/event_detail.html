@@ -284,7 +284,7 @@
                             {% if att.is_manual_replay %}
                             <span class="dh-badge dh-badge--violet">{{ t('event_detail.attempts.badge_manual_replay') }}</span>
                             {% endif %}
-                            <span class="font-mono text-xs text-slate-300 break-all">-&gt; {{ att.target_url }}</span>
+                            <span class="font-mono text-xs text-slate-300 break-all">-&gt; {{ att.target_url | redact_url }}</span>
                         </div>
 
                         <div class="flex items-center gap-3 flex-wrap font-mono text-xs tabular-nums">

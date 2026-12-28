@@ -18,7 +18,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import secrets
+import threading
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
@@ -172,24 +175,87 @@ def record_audit_event(
     # Log to dedicated logger
     logger.info(json_line)
 
-    # Append to dedicated audit file if configured. The append never raises; a
-    # broken audit sink must not fail the user action that produced the record.
+    # Append to dedicated audit file if configured. The write runs on one
+    # background writer thread so file syscalls never block the event loop.
+    # The append never raises; a broken audit sink must not fail the user
+    # action that produced the record.
     if settings.AUDIT_LOG_FILE:
-        try:
-            log_path = Path(settings.AUDIT_LOG_FILE)
-            log_path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(
-                str(log_path),
-                os.O_WRONLY | os.O_CREAT | os.O_APPEND,
-                0o600,
-            )
-            with os.fdopen(fd, mode="a", encoding="utf-8") as f:
-                f.write(json_line + "\n")
-            try:
-                os.chmod(log_path, 0o600)
-            except OSError:
-                pass
-        except Exception as exc:
-            logger.error(f"Failed writing audit record to {settings.AUDIT_LOG_FILE}: {exc}")
+        _enqueue_audit_line(Path(settings.AUDIT_LOG_FILE), json_line)
 
     return record
+
+
+# Single background writer for the audit file. The queue is bounded; a full
+# queue drops the file copy and keeps the JSON log line already emitted.
+_AUDIT_FILE_QUEUE_MAX = 1000
+_audit_file_queue: "queue.Queue[tuple[Path, str]]" = queue.Queue(
+    maxsize=_AUDIT_FILE_QUEUE_MAX
+)
+_audit_writer_started = False
+_audit_writer_lock = threading.Lock()
+
+
+def _write_audit_line(log_path: Path, json_line: str) -> None:
+    """Append one audit line with owner-only permissions."""
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(
+            str(log_path),
+            os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+            0o600,
+        )
+        with os.fdopen(fd, mode="a", encoding="utf-8") as f:
+            f.write(json_line + "\n")
+        try:
+            os.chmod(log_path, 0o600)
+        except OSError:
+            pass
+    except Exception as exc:
+        logger.error(f"Failed writing audit record to {log_path}: {exc}")
+
+
+def _audit_file_writer() -> None:
+    """Drain the audit file queue until the process exits."""
+    while True:
+        log_path, json_line = _audit_file_queue.get()
+        try:
+            _write_audit_line(log_path, json_line)
+        finally:
+            _audit_file_queue.task_done()
+
+
+def _enqueue_audit_line(log_path: Path, json_line: str) -> None:
+    """Queue one audit line for the background writer thread."""
+    global _audit_writer_started
+    if not _audit_writer_started:
+        with _audit_writer_lock:
+            if not _audit_writer_started:
+                threading.Thread(
+                    target=_audit_file_writer,
+                    name="audit-file-writer",
+                    daemon=True,
+                ).start()
+                _audit_writer_started = True
+    try:
+        _audit_file_queue.put_nowait((log_path, json_line))
+    except queue.Full:
+        logger.error("Audit file queue is full; dropping one audit file record.")
+
+
+def flush_audit_file_queue(timeout: float = 2.0) -> bool:
+    """Wait until the background writer drains the queue.
+
+    Args:
+        timeout: Seconds to wait.
+
+    Returns:
+        True when the queue drained within the timeout.
+    """
+    if not _audit_writer_started:
+        return True
+    deadline = time.monotonic() + timeout
+    while not _audit_file_queue.empty():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+    return True

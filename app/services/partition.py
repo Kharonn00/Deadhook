@@ -162,21 +162,31 @@ async def drop_expired_partitions(
             start_dt, end_dt = get_month_bounds(year, month)
 
             if end_dt < cutoff_dt:
-                inflight_res = await session.execute(
-                    text(
-                        f"SELECT 1 FROM {tbl_name} "
-                        "WHERE status IN ('pending', 'retrying') LIMIT 1;"
-                    )
-                )
-                if inflight_res.scalar_one_or_none() is not None:
-                    logger.warning(
-                        f"Skipping drop of expired partition {tbl_name}: "
-                        "active pending or retrying events remain."
-                    )
-                    continue
-
                 logger.info(f"Partition {tbl_name} is older than retention cutoff ({cutoff_dt.isoformat()}). Purging.")
                 try:
+                    # Bound the wait for table locks on the shared parent table.
+                    await session.execute(text("SET LOCAL lock_timeout = '5s'"))
+                    # Lock the partition first, then re-check for active rows
+                    # and delete attempts under the same lock. This keeps the
+                    # lock order aligned with dispatch (webhook_events, then
+                    # delivery_attempts) and closes the check-then-drop race.
+                    await session.execute(
+                        text(f"LOCK TABLE {tbl_name} IN ACCESS EXCLUSIVE MODE")
+                    )
+                    inflight_res = await session.execute(
+                        text(
+                            f"SELECT 1 FROM {tbl_name} "
+                            "WHERE status IN ('pending', 'retrying') LIMIT 1;"
+                        )
+                    )
+                    if inflight_res.scalar_one_or_none() is not None:
+                        await session.rollback()
+                        logger.warning(
+                            f"Skipping drop of expired partition {tbl_name}: "
+                            "active pending or retrying events remain."
+                        )
+                        continue
+
                     await session.execute(
                         text(
                             "DELETE FROM delivery_attempts "

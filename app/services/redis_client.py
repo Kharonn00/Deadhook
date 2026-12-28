@@ -76,6 +76,12 @@ async def init_redis_client() -> None:
         safe_url = redact_redis_url(settings.REDIS_URL)
         logger.info(f"Connected to shared Redis state plane at {safe_url}.")
     except (RedisError, OSError) as exc:
+        # Close the failed client so its connection pool does not leak.
+        if _redis_client is not None:
+            try:
+                await _redis_client.aclose()
+            except Exception:
+                pass
         _redis_client = None
         safe_url = redact_redis_url(settings.REDIS_URL)
         msg = f"Failed to connect to Redis at {safe_url}: {exc}"

@@ -54,6 +54,28 @@ def get_shared_dispatch_semaphore() -> asyncio.Semaphore:
     return entry[1]
 
 
+def free_dispatch_slots(max_slots: int) -> int:
+    """Return how many shared dispatch permits are free right now.
+
+    The builtin broker, the Redis fallback, and the retry worker share one
+    semaphore. A sweep that counts only its own in-flight tasks claims rows
+    that then wait on the semaphore; their leases expire before any HTTP
+    starts, so the next sweep re-claims and dispatches a duplicate.
+
+    Args:
+        max_slots: Maximum number of slots the caller may use.
+
+    Returns:
+        Free permit count, capped at `max_slots`.
+    """
+    sem = get_shared_dispatch_semaphore()
+    free = getattr(sem, "_value", None)
+    if not isinstance(free, int):
+        # Unknown semaphore shape: report no free slots (fail closed).
+        return 0
+    return max(0, min(free, int(max_slots)))
+
+
 async def _dispatch_in_background(event_id: str, is_manual_replay: bool = False) -> None:
     """Fallback executor when running in-process or when Redis is unavailable."""
     from app.services.dispatcher import dispatch_event_detached
@@ -368,7 +390,8 @@ class BuiltinQueueBroker(BaseQueueBroker):
 
 # One Lua script promotes due retries. The script runs without interruption,
 # so no two workers can promote the same event twice. Plain ZREM plus LPUSH
-# calls would allow that duplicate promotion.
+# calls would allow that duplicate promotion. The script appends with RPUSH
+# while dequeue_dispatches pops from the head with LPOP, so the queue is FIFO.
 LUA_PROMOTE_DUE_RETRIES = """
 local zset_key = KEYS[1]
 local queue_key = KEYS[2]
@@ -379,7 +402,7 @@ local items = redis.call('ZRANGEBYSCORE', zset_key, 0, max_score, 'LIMIT', 0, li
 if #items > 0 then
     for i, item in ipairs(items) do
         redis.call('ZREM', zset_key, item)
-        redis.call('LPUSH', queue_key, item)
+        redis.call('RPUSH', queue_key, item)
     end
 end
 return items
@@ -488,7 +511,7 @@ class RedisQueueBroker(BaseQueueBroker):
         """
         if self._client:
             try:
-                await self._client.lpush(self.dispatch_queue, event_id)
+                await self._client.rpush(self.dispatch_queue, event_id)
                 record_queue_enqueue("redis", True)
                 return True
             except (RedisError, OSError) as exc:

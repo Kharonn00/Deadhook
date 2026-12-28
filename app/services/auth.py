@@ -599,6 +599,29 @@ def hash_api_key(secret_key: str) -> str:
     return hashlib.sha256(secret_key.strip().encode("utf-8")).hexdigest()
 
 
+def _origin_port_matches(parsed_origin, host_header: str) -> bool:
+    """Return True when the Origin and the Host header agree on the port.
+
+    Cookies are shared across ports of one hostname, so a page on another
+    port of the same host is a different origin. A missing port on either
+    side uses the origin scheme's default port, because TLS can end at a
+    reverse proxy that forwards plain HTTP.
+    """
+    if parsed_origin.username or parsed_origin.password:
+        return False
+    if parsed_origin.path not in ("", "/"):
+        return False
+    try:
+        host_port = urlparse(f"//{host_header}").port
+    except ValueError:
+        return False
+    default_port = 443 if parsed_origin.scheme == "https" else 80
+    origin_port = parsed_origin.port if parsed_origin.port is not None else default_port
+    if host_port is None:
+        host_port = default_port
+    return origin_port == host_port
+
+
 def validate_csrf_request(request: Request) -> bool:
     """Verify CSRF protection with the X-Requested-With header or the Origin.
 
@@ -629,7 +652,11 @@ def validate_csrf_request(request: Request) -> bool:
             req_host = extract_host_name(host_header)
             if req_host and is_allowed_host(host_header):
                 origin_host = extract_host_name(parsed.hostname)
-                if origin_host and origin_host == req_host:
+                if (
+                    origin_host
+                    and origin_host == req_host
+                    and _origin_port_matches(parsed, host_header)
+                ):
                     return True
         if settings.DEBUG and parsed.hostname in (
             "localhost",
@@ -1201,6 +1228,13 @@ async def verify_email_otp(
             user.totp_last_used_step = None
             user.session_version = (user.session_version or 1) + 1
             user.email_verified = True
+            # Sever any Stripe binding the squatter created so the real
+            # owner does not inherit the squatter's customer or subscription.
+            user.stripe_customer_id = None
+            user.stripe_subscription_id = None
+            user.plan = "free"
+            user.subscription_status = "active"
+            user.full_name = None
             await session.execute(
                 update(ApiKey)
                 .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
@@ -1485,7 +1519,13 @@ async def cleanup_deleted_endpoint_runtime_state(
         await latency_sla.reset_async(f"ep_{ep_id}")
         if hasattr(archival, "purge_endpoint_archives"):
             try:
-                purge_res = archival.purge_endpoint_archives(ep_id, slug)
+                # The archive purge does blocking filesystem calls. Run it in
+                # a worker thread so the event loop stays free.
+                purge_fn = archival.purge_endpoint_archives
+                if inspect.iscoroutinefunction(purge_fn):
+                    purge_res = purge_fn(ep_id, slug)
+                else:
+                    purge_res = await asyncio.to_thread(purge_fn, ep_id, slug)
                 if inspect.isawaitable(purge_res):
                     await purge_res
             except Exception as exc:

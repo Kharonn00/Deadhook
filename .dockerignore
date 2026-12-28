@@ -1,11 +1,11 @@
 .git
 .gitignore
 .dockerignore
-.env
-.env*
+**/.env
+**/.env.*
 .venv
-__pycache__
-*.py[cod]
+**/__pycache__/
+**/*.py[cod]
 
 # Exclude simulation harness and test suite from production containers
 simulation/
@@ -13,20 +13,27 @@ tests/
 
 # Documentation, caches, and databases
 docs/
-*.md
+**/*.md
 !README.md
-gemini.md
-GEMINI.md
-.pytest_cache/
-*.db
-*.db-wal
-*.db-shm
-*.db-*
-*.log
-archives/
-*.jsonl
-*.copy
+**/gemini.md
+**/GEMINI.md
+**/.pytest_cache/
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.db-*
+**/*.sqlite*
+**/*.log
+**/logs/
+**/archives/
+**/*.jsonl
+**/*.copy
+**/*.bak
 
-# Local Node packages and temporary files
+# Local Node packages, build output, and temporary files
 node_modules/
 tmp/
+**/tmp/
+build/
+dist/
+**/*.egg-info/

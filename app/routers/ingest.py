@@ -227,7 +227,10 @@ _ENDPOINT_CACHE_MAX_ENTRIES: int = 10_000
 def _is_multi_process_redis_mode() -> bool:
     return (
         settings.STATE_BACKEND == "redis"
-        and (settings.WEB_CONCURRENCY > 1 or settings.PROCESS_MODE == "api")
+        and (
+            settings.effective_web_concurrency > 1
+            or settings.PROCESS_MODE == "api"
+        )
     )
 
 
@@ -511,6 +514,10 @@ async def ingest_webhook(
                 db_endpoint.slug,
             )
         endpoint = set_cached_endpoint(db_endpoint)
+        # The remaining work uses only the cached snapshot. End the read
+        # transaction now so Redis checks and to_thread verification do not
+        # pin a pool connection.
+        await db.rollback()
 
     provider_name = endpoint.provider or "generic"
 

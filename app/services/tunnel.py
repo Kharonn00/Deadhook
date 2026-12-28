@@ -20,6 +20,16 @@ logger = logging.getLogger(__name__)
 
 # The cap bounds memory and sockets for one user across all endpoints.
 MAX_WS_CONNECTIONS_PER_USER = 10
+# Upper bound for one tunnel frame write. A client that stops reading blocks
+# send_text on TCP backpressure; the dispatch path holds a shared dispatch
+# permit, so the write must never wait without a deadline.
+TUNNEL_SEND_TIMEOUT_SEC: float = 5.0
+
+
+async def _send_text_locked(client: "TunnelClient", text: str) -> None:
+    """Send one text frame to a client while holding its send lock."""
+    async with client.send_lock:
+        await client.websocket.send_text(text)
 
 
 class TunnelClient:
@@ -132,8 +142,7 @@ class TunnelManager:
             client = self._clients.get(endpoint_id, {}).get(client_id)
         if client is None:
             raise ConnectionResetError("Tunnel client not registered")
-        async with client.send_lock:
-            await client.websocket.send_text(json.dumps(frame))
+        await _send_text_locked(client, json.dumps(frame))
 
     async def stop(self) -> None:
         """Close all active tunnel sockets and fail pending deliveries on shutdown."""
@@ -273,8 +282,14 @@ class TunnelManager:
 
         try:
             try:
-                async with client.send_lock:
-                    await client.websocket.send_text(json.dumps(frame))
+                # Bound the frame write. Lock wait and send both count
+                # against the deadline, so a stalled client cannot hold a
+                # shared dispatch permit.
+                write_timeout = min(max(float(timeout_sec), 0.1), TUNNEL_SEND_TIMEOUT_SEC)
+                await asyncio.wait_for(
+                    _send_text_locked(client, json.dumps(frame)),
+                    timeout=write_timeout,
+                )
             except Exception:
                 await self.unregister_client(endpoint_id, client.client_id)
                 raise
@@ -338,8 +353,10 @@ class TunnelManager:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
                 try:
-                    async with client.send_lock:
-                        await client.websocket.send_text(json.dumps(pong))
+                    await asyncio.wait_for(
+                        _send_text_locked(client, json.dumps(pong)),
+                        timeout=1.0,
+                    )
                 except Exception:
                     pass
 
@@ -359,11 +376,11 @@ class TunnelManager:
 
         for client in monitor_clients:
             try:
-                async with client.send_lock:
-                    await asyncio.wait_for(
-                        client.websocket.send_text(raw_text),
-                        timeout=1.0,
-                    )
+                # The deadline covers the lock wait and the write together.
+                await asyncio.wait_for(
+                    _send_text_locked(client, raw_text),
+                    timeout=1.0,
+                )
             except Exception:
                 pass
 

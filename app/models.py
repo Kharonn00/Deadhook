@@ -919,6 +919,12 @@ class WebhookEvent(Base):
     last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     last_status_code: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     manual_replay_count: Mapped[int] = mapped_column(Integer, default=0)
+    # Set on manual replay. `updated_at` bumps on every lease claim, so it
+    # cannot age a replayed event out of the retry window.
+    last_replayed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     idempotency_key: Mapped[Optional[str]] = mapped_column(
         String(255),
         nullable=True,

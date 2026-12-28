@@ -266,5 +266,8 @@
   "errors.server_error.meta": "Er is een onverwachte fout opgetreden.",
   "errors.server_error.heading": "500 — Serverfout",
   "errors.server_error.body": "Er is een onverwachte fout opgetreden bij het verwerken van je verzoek. Het incident is geregistreerd. Probeer het over een ogenblik opnieuw.",
-  "errors.server_error.return_home": "Terug naar de homepage"
+  "errors.server_error.return_home": "Terug naar de homepage",
+  "errors.api.ssrf_url_control_chars": "De URL mag geen stuurtekens bevatten.",
+  "errors.api.ssrf_url_invalid_port": "De URL heeft een ongeldig poortnummer.",
+  "errors.api.ssrf_proxy_credentials_require_https": "Onversleutelde HTTP-proxy-URL's met ingesloten inloggegevens zijn niet toegestaan in productie. Gebruik een HTTPS-proxy-URL."
 }

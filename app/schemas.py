@@ -11,7 +11,7 @@ from pydantic_core import PydanticCustomError
 from typing import Annotated, Dict, Any, List, Optional, Literal
 from datetime import datetime, timezone
 from app.models import EventStatus
-from app.services.redaction import redact_headers, redact_query_params
+from app.services.redaction import redact_headers, redact_query_params, redact_url_query
 from app.services.transform import TransformValidationError, parse_path
 
 _EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -866,6 +866,11 @@ class DeliveryAttemptResponse(BaseModel):
     error_message: Optional[str]
     is_success: bool
     is_manual_replay: bool
+
+    @field_serializer("target_url")
+    def _redact_target_url(self, value: str) -> str:
+        """Mask secret query values, including rows stored before redaction."""
+        return redact_url_query(value) if value else value
 
 
 # --- Event Schemas ---

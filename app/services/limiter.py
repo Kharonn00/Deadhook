@@ -100,18 +100,25 @@ class TokenBucketLimiter:
         self._ops_count = 0
 
     def _evict_for_capacity(self, now: float) -> bool:
-        """Evict expired or unthrottled buckets first; fail closed if all are throttled."""
+        """Evict expired or unthrottled buckets first; fail closed if all are throttled.
+
+        The sweep removes a batch of idle buckets (about 5% of the table) so a
+        table at capacity does not run a full scan on every new key.
+        """
         self._evict_stale_buckets(now)
         if len(self._buckets) < self._max_entries:
             return True
+        evict_batch = max(1, self._max_entries // 20)
+        evicted = 0
         for k in list(self._buckets.keys()):
             b = self._buckets[k]
             elapsed = max(0.0, now - b.last_refill)
             effective_tokens = min(b.burst, b.tokens + elapsed * b.refill_rate)
             if effective_tokens >= max(0.0, b.burst - 1.0):
                 self._buckets.pop(k, None)
-                if len(self._buckets) < self._max_entries:
-                    return True
+                evicted += 1
+                if evicted >= evict_batch:
+                    break
         return len(self._buckets) < self._max_entries
 
     def _redis_key(self, key: str) -> str:

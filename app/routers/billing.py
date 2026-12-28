@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models import User
+from app.routers.auth import _email_verification_required_for_user
 from app.routers.ingest import invalidate_user_endpoint_cache
 from app.services.auth import get_current_user, require_cookie_session
 from app.services.billing import (
@@ -105,6 +106,14 @@ async def create_checkout(
     locale = _request_locale(request)
     await _enforce_billing_rate_limit(user.id, locale)
 
+    # Billing is a write path: an unverified account must not bind a Stripe
+    # customer or subscription that a later squatter reclaim would inherit.
+    if _email_verification_required_for_user(user):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.api.verify_email_required",
+        )
+
     # Reject duplicate checkouts before hitting Stripe: a second completed
     # session would overwrite stripe_subscription_id and orphan the first
     # paid subscription.
@@ -172,6 +181,14 @@ async def create_portal(
     """
     locale = _request_locale(request)
     await _enforce_billing_rate_limit(user.id, locale)
+
+    # Billing is a write path: an unverified account must not bind a Stripe
+    # customer or subscription that a later squatter reclaim would inherit.
+    if _email_verification_required_for_user(user):
+        raise LocalizedHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="errors.api.verify_email_required",
+        )
 
     # Snapshot the scalars, then end the read transaction so the Stripe HTTP
     # call runs without pinning a database pool connection.

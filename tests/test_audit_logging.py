@@ -8,6 +8,7 @@ from app.config import settings
 from app.services.audit import (
     AuditEventType,
     AuditRecord,
+    flush_audit_file_queue,
     record_audit_event,
     redact_sensitive_data,
 )
@@ -101,6 +102,8 @@ def test_record_audit_event_file_write(tmp_path, monkeypatch):
         details={"method": "totp"},
     )
 
+    # The file write runs on a background writer thread; drain before reading.
+    assert flush_audit_file_queue(timeout=2.0) is True
     assert log_file.exists()
     lines = log_file.read_text(encoding="utf-8").strip().split("\n")
     assert len(lines) == 2
