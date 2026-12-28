@@ -127,7 +127,7 @@ async def test_otlp_exporter_batch_export(monkeypatch):
     class DummyResponse:
         status_code = 200
 
-        async def aiter_bytes(self):
+        async def aiter_raw(self):
             yield b"OK"
 
     @asynccontextmanager

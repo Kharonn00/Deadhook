@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.config import LEGAL_EFFECTIVE_DATE, Settings, settings
 from app.main import app
-from app.models import User
+from app.models import OAuthAccount, User
 from app.routers.auth import auth_limiter
 from app.services.auth import create_2fa_pending_token, create_session_token, hash_password
 from app.services.billing import _processed_stripe_events, process_billing_event
@@ -341,6 +341,15 @@ async def test_oauth_state_plan_pro_and_unverified_link_redirect(client, auth_cl
         user.email_verified = True
         user.hashed_password = None
         user.is_totp_enabled = True
+        # Public OAuth login only signs in an already-linked provider.
+        db.add(
+            OAuthAccount(
+                user_id=user.id,
+                provider="github",
+                provider_user_id="gh_round3_totp",
+                provider_email=user.email,
+            )
+        )
         await db.commit()
 
     client.cookies.set("deadhook_oauth_nonce", nonce_cookie)

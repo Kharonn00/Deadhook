@@ -17,6 +17,7 @@ import time
 from datetime import timedelta
 from typing import Optional, Union
 from sqlalchemy import select, update, or_, and_, tuple_, text, func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -443,6 +444,11 @@ class RetryWorker:
                 f"Payload schema analysis failed for event {event_id}: {exc}",
                 exc_info=True,
             )
+            # A transient database or I/O error must leave the event eligible
+            # for the next sweep. Only a deterministic analysis failure is
+            # marked as analyzed.
+            if isinstance(exc, (SQLAlchemyError, OSError, TimeoutError, asyncio.TimeoutError)):
+                return
             try:
                 async with AsyncSessionLocal() as mark_session:
                     async with mark_session.begin():
@@ -561,7 +567,14 @@ class RetryWorker:
                         ),
                         and_(
                             WebhookEvent.manual_replay_count > 0,
-                            WebhookEvent.updated_at <= age_cutoff,
+                            # Age from the last replay. updated_at bumps on
+                            # every lease claim, so a legacy replayed row with
+                            # no recorded replay time keeps the old fallback.
+                            func.coalesce(
+                                WebhookEvent.last_replayed_at,
+                                WebhookEvent.updated_at,
+                            )
+                            <= age_cutoff,
                         ),
                     ),
                     or_(
@@ -673,7 +686,12 @@ class RetryWorker:
             return
 
         # Non-blocking path: bound the batch by free dispatch slots.
-        available = max(0, concurrency - len(self._in_flight_tasks))
+        # Counting only `_in_flight_tasks` ignored permits held by the queue
+        # broker and by other retry tasks, so claimed rows waited on the
+        # semaphore until their lease expired.
+        from app.services.queue import free_dispatch_slots
+
+        available = free_dispatch_slots(concurrency)
         if available == 0:
             record_worker_sweep(time.perf_counter() - start_time, 0)
             return
@@ -697,6 +715,9 @@ class RetryWorker:
         sem = get_shared_dispatch_semaphore()
         async with sem:
             if not self.is_running:
+                # Hand the lease back so the next sweep claims the row now
+                # instead of after the full lease expires.
+                await release_event_lease(event_id)
                 return
             try:
                 await dispatch_event_detached(event_id, is_manual_replay=False)
@@ -705,6 +726,33 @@ class RetryWorker:
                     f"Error executing retry dispatch for event {event_id}: {exc}",
                     exc_info=True,
                 )
+
+
+async def release_event_lease(event_id: str) -> bool:
+    """Clear a delivery lease so the event is due again immediately.
+
+    Used when a claimed retry never starts its dispatch (worker stopping).
+
+    Args:
+        event_id: Event whose lease to release.
+
+    Returns:
+        True when a PENDING or RETRYING row was updated.
+    """
+    from app.database import AsyncSessionLocal as _session_factory
+
+    async with _session_factory() as lease_session:
+        res = await lease_session.execute(
+            update(WebhookEvent)
+            .where(
+                WebhookEvent.id == event_id,
+                WebhookEvent.status.in_([EventStatus.RETRYING, EventStatus.PENDING]),
+            )
+            .values(next_retry_at=utcnow())
+        )
+        await lease_session.commit()
+        rowcount = getattr(res, "rowcount", 0)
+        return isinstance(rowcount, int) and rowcount > 0
 
 
 async def claim_event_lease(
@@ -844,6 +892,9 @@ async def run_worker_daemon(
         await broker.stop()
         await close_redis_client()
         await latency_sla.flush()
+        from app.services.dispatcher import flush_dlq_alerts
+
+        await flush_dlq_alerts()
         from app.services.tracing import otlp_exporter
         await otlp_exporter.stop()
         from app.services.http_pool import close_shared_http_clients

@@ -22,6 +22,7 @@ import httpx
 import websockets
 
 from app import __version__
+from app.services.response_body import read_raw_limited
 
 # Hop-by-hop framing headers that must not be forwarded to the local target (L-18).
 _CLI_HOP_BY_HOP_HEADERS = frozenset({
@@ -226,7 +227,10 @@ async def forward_webhook(
         for k, v in raw_headers.items()
         if str(k).lower() not in _CLI_HOP_BY_HOP_HEADERS
         and str(k).lower() not in connection_nominated
+        and str(k).lower() != "accept-encoding"
     }
+    # The response body is read raw, so ask the local server for no compression.
+    headers["accept-encoding"] = "identity"
     query_params = dict(frame.get("query_params", {}))
     raw_b64 = frame.get("payload_base64", "")
     raw_payload = base64.b64decode(raw_b64) if raw_b64 else b""
@@ -253,19 +257,10 @@ async def forward_webhook(
             timeout=timeout_sec,
         ) as response:
             status_code = response.status_code
-            chunks: list[bytes] = []
-            read_bytes = 0
-            async for chunk in response.aiter_bytes():
-                if read_bytes >= 4096:
-                    break
-                remaining = 4096 - read_bytes
-                part = chunk[:remaining]
-                chunks.append(part)
-                read_bytes += len(part)
-                if read_bytes >= 4096:
-                    break
+            # Read raw bytes only. aiter_bytes() would decode an untrusted
+            # Content-Encoding without a size limit.
+            resp_bytes = await read_raw_limited(response, 4096)
             elapsed_ms = round((time.perf_counter() - start_perf) * 1000, 2)
-            resp_bytes = b"".join(chunks)
             resp_body = resp_bytes.decode("utf-8", errors="replace") if resp_bytes else None
             print(
                 f"           {CLR_BOLD}-> Local Target:{CLR_RESET} "
@@ -428,6 +423,30 @@ async def run_tunnel(
                         if _in_flight:
                             await asyncio.gather(*_in_flight, return_exceptions=True)
 
+                    # An ended iteration with close code 1000 means the server
+                    # replaced this session with a newer one. Reconnecting
+                    # would evict the newer session in an endless loop.
+                    if getattr(ws, "close_code", None) == 1000:
+                        print(
+                            f"\n{CLR_YELLOW}Tunnel session closed by server (WS 1000): "
+                            f"{getattr(ws, 'close_reason', '') or 'Replaced by new tunnel session'}"
+                            f"{CLR_RESET}"
+                        )
+                        return
+
+            except websockets.exceptions.ConnectionClosedOK as err:
+                rcvd = getattr(err, "rcvd", None)
+                if rcvd is not None and rcvd.code == 1000:
+                    print(
+                        f"\n{CLR_YELLOW}Tunnel session closed by server (WS 1000): "
+                        f"{rcvd.reason or 'Replaced by new tunnel session'}"
+                        f"{CLR_RESET}"
+                    )
+                    return
+                print(
+                    f"{CLR_YELLOW}Tunnel connection lost. "
+                    f"Reconnecting in {reconnect_delay:.1f}s...{CLR_RESET}"
+                )
             except websockets.exceptions.InvalidStatus as err:
                 status_code = getattr(getattr(err, "response", None), "status_code", None)
                 if status_code in (401, 403, 404, 4003, 4004):

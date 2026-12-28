@@ -364,7 +364,14 @@ async def test_drop_expired_partitions_skips_inflight_rows():
 
     ok_res = MagicMock()
     session.execute = AsyncMock(
-        side_effect=[table_list_res, ok_res, inflight_present_res, ok_res]
+        side_effect=[
+            table_list_res,
+            ok_res,
+            ok_res,
+            ok_res,
+            inflight_present_res,
+            ok_res,
+        ]
     )
     dropped = await drop_expired_partitions(session, retention_months=4)
     assert dropped == []
@@ -376,6 +383,8 @@ async def test_drop_expired_partitions_skips_inflight_rows():
     session.execute = AsyncMock(
         side_effect=[
             table_list_res,
+            ok_res,
+            ok_res,
             ok_res,
             inflight_empty_res,
             ok_res,

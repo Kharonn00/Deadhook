@@ -175,6 +175,13 @@ async def _reclaim_unverified_account(
     user.backup_codes_pending_encrypted = None
     user.session_version = (user.session_version or 1) + 1
     user.email_verified = True
+    # Sever any Stripe binding the squatter created so the real owner does
+    # not inherit the squatter's customer or subscription.
+    user.stripe_customer_id = None
+    user.stripe_subscription_id = None
+    user.plan = "free"
+    user.subscription_status = "active"
+    user.full_name = None
     await db.execute(
         update(ApiKey)
         .where(ApiKey.user_id == user.id, ApiKey.is_active.is_(True))
@@ -1063,7 +1070,7 @@ async def confirm_password_reset(
     reclaimed_dst_ids: list[str] = []
     if not user.email_verified:
         reclaimed_ep_rows, reclaimed_dst_ids = await _reclaim_unverified_account(
-            db, user, clear_password=False, preserve_2fa=True
+            db, user, clear_password=False, preserve_2fa=False
         )
     else:
         user.session_version = (user.session_version or 1) + 1
@@ -2420,9 +2427,11 @@ async def oauth_callback(
                 existing_user.terms_version = LEGAL_EFFECTIVE_DATE.isoformat()
                 reclaimed_unverified_user_id = existing_user.id
                 user = existing_user
-            elif existing_user.hashed_password and existing_user.email_verified:
-                # Reject automatic OAuth linking to a verified password account
-                # to prevent pre-hijack attacks.
+            elif existing_user.email_verified:
+                # Never auto-link a provider to a verified account on public
+                # login, including a passwordless account. The owner must sign
+                # in and link from settings instead, so an unlinked provider
+                # cannot re-link or merge into the account.
                 return _login_error_redirect("oauth_email_exists_password")
             else:
                 user = existing_user

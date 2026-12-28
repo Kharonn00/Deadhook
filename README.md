@@ -5,7 +5,7 @@
 
 [![Python 3.12](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-578%20passed-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-686%20passed-brightgreen.svg)]()
 [![Live Service](https://img.shields.io/badge/service-live%20on%20railway-brightgreen)](https://deadhook.dev/)
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0%20%2F%20Commercial-purple.svg)](LICENSE)
 
@@ -49,7 +49,7 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 5. **Declarative Payload Mutations**: Modifies outbound payloads on the fly (rename, remove, set, mask, extract root) while keeping stored raw bytes immutable.
 6. **Downstream Circuit Breaker**: Halts dispatches to broken backends (`CLOSED` -> `OPEN` -> `HALF_OPEN`) to stop cascading downstream failure.
 7. **Auto-Retry with Full Jitter**: Retries transient downstream failures (`5xx`, `429`, timeouts) using exponential backoff with randomized jitter.
-8. **Dead-Letter Queue (DLQ)**: Routes non-transient failures (`4xx`) and exhausted retries to the DLQ with Discord and Slack notifications.
+8. **Dead-Letter Queue (DLQ)**: Routes non-transient failures (`4xx`) and exhausted retries to the DLQ and posts operator alerts to `ALERT_WEBHOOK_URL`.
 9. **Enterprise Egress Security**: Supports mutual TLS (mTLS), static egress proxy routing, AES-256-GCM encryption at rest, and DNS pinning against SSRF attacks.
 10. **Developer CLI & Tunneling**: Streams webhooks directly to local development environments (`localhost:3000`) via the `deadhook` CLI.
 
@@ -60,10 +60,10 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 ### 🔀 Multi-Destination Fan-Out & Routing
 - **Atomic Secondary Routing**: Concurrently dispatches incoming events to multiple targets without duplicating payload storage.
 - **Isolated Retry Schedules**: Failures on secondary analytics pipelines do not block primary application delivery.
-- **Per-Destination Rate Limiting & Auth**: Independent token buckets and custom outbound headers per destination.
+- **Per-Destination Auth & Headers**: Independent custom outbound headers and mTLS client certificates per destination. Outbound rate limits and token buckets apply per egress domain.
 
 ### 🔄 Declarative Payload Transformations
-- **Mutation Engine**: Pre-dispatch rules (`extract_root`, `rename`, `remove`, `set`, `mask`).
+- **Mutation Engine**: Pre-dispatch rules (`extract_root`, `rename`, `remove`, `delete`, `set`, `insert`, `mask`), capped at 32 rules per endpoint.
 - **Path Resolution**: Supports nested dot-syntax (`user.profile.email`) and bracket array indexing (`items[0].sku`).
 - **Storage Immutability**: Transforms apply only at outbound dispatch; raw incoming bytes remain unmodified in the database.
 - **Live Preview API**: Validate rules against sample JSON payloads with real-time preview and latency metrics.
@@ -86,9 +86,11 @@ DeadHook operates as an ultra-fast, resilient intermediary between webhook emitt
 ### 🔒 Enterprise Security & Network Boundaries
 - **Mutual TLS (mTLS)**: Authenticates downstream servers using client certificates and private keys encrypted at rest with AES-256-GCM.
 - **Static Egress Proxy**: Dispatches webhooks through static forward proxies with credential masking in logs.
-- **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks.
-- **Multi-Factor, Email & OAuth**: RFC 6238 TOTP authentication with backup codes, Resend HTTPS email transport (`EMAIL_PROVIDER=resend`) for email verification, password reset, and login OTP, GitHub/Google OAuth sign-in and account linking/unlinking, clickwrap `terms_accepted` audit persistence, and instant `session_version` / `POST /api/auth/sessions/revoke-all` invalidation.
-- **Browser & Header Hardening**: Enforces `script-src 'self'` CSP on HTML responses (all executable scripts are external versioned assets — zero inline JavaScript), `Cache-Control: no-store` on authenticated routes and JSON 404s, full security headers on HTML/JSON `404`/`500` error responses, and `Host` header validation on HTTP and WebSocket scopes.
+- **SSRF Hardening**: Resolves DNS before dispatch and pins target IP addresses to eliminate DNS rebinding attacks. Blocks private and cloud metadata networks, rejects control characters and out-of-range ports, and requires an HTTPS egress proxy URL when the proxy URL embeds credentials outside debug mode.
+- **Outbound Request Signing**: An endpoint `signing_secret` adds `X-DeadHook-Signature: t=<timestamp>,v1=<hmac-sha256>` to outbound deliveries. Inbound provider signatures are verified in constant time against the raw request bytes.
+- **Header Stripping**: Inbound `authorization`, `cookie`, `set-cookie`, `x-api-key`, `forwarded`/`x-forwarded-*`, `cf-connecting-ip`, `x-deadhook-secret`, and `accept-encoding` headers are never forwarded to targets.
+- **Multi-Factor, Email & OAuth**: RFC 6238 TOTP authentication with backup codes, Resend HTTPS email transport (`EMAIL_PROVIDER=resend`) for email verification, password reset, and login OTP, GitHub/Google OAuth sign-in and account linking/unlinking, clickwrap `terms_accepted` audit persistence, and instant `session_version` / `POST /api/auth/sessions/revoke-all` invalidation. Public OAuth sign-in never auto-links a provider to an existing verified account (password or passwordless); linking requires a signed-in user.
+- **Browser & Header Hardening**: Enforces `script-src 'self'` CSP on HTML responses (all executable scripts are external versioned assets — zero inline JavaScript), `Cache-Control: no-store` on authenticated routes and JSON 404s, full security headers on HTML/JSON `404`/`500` error responses, `Host` header validation on HTTP and WebSocket scopes, and CSRF Origin checks that compare both hostname and port.
 - **Login Throttling**: Per-IP and per-account token buckets on `/auth/login` resist both single-source and distributed password spraying.
 
 ### ⚡ Distributed State & Process Decoupling
@@ -142,7 +144,7 @@ flowchart TD
     Sweeper --> Dispatcher
 
     DownstreamTarget -->|Non-transient 4xx / Max Retries| DLQ["DEAD LETTER QUEUE (DLQ)"]
-    DLQ --> Alerts["Slack / Discord Webhook Alerts"]
+    DLQ --> Alerts["Operator Alert Webhook (ALERT_WEBHOOK_URL)"]
     DLQ --> Replay["1-Click & Batch Replay Engine"]
     Replay --> Dispatcher
 ```
@@ -195,9 +197,9 @@ deadhook worker --batch-size 50 --poll-interval 1.0 --metrics-port 9100
 
 ### 4. Production Deployment (Docker & Railway)
 
-DeadHook ships with a two-stage [Dockerfile](Dockerfile) (`node:22-slim` Tailwind CSS + `deadhook.min.css` build and `python:3.12-slim` non-root runtime pinned by `@sha256:` digest, installing hash-locked dependencies from `requirements.lock`) and [railway.toml](railway.toml) (`healthcheckPath = "/readyz"`):
+DeadHook ships with a two-stage [Dockerfile](Dockerfile) (`node:22-slim` Tailwind CSS + `deadhook.min.css` build and `python:3.12-slim` non-root runtime pinned by `@sha256:` digest, installing hash-locked dependencies from `requirements.lock`, running uvicorn with `--workers ${WEB_CONCURRENCY:-1}` and `--no-proxy-headers`) and [railway.toml](railway.toml) (`healthcheckPath = "/readyz"`):
 - Set `PROCESS_MODE=server` for a single-replica monolith with PostgreSQL, or run `PROCESS_MODE=worker` on a separate worker service (clear the healthcheck path in Railway settings for worker-only services).
-- Production startup (`ENVIRONMENT=production` or `DEBUG=False`) fails closed if `DATABASE_URL` is not PostgreSQL, `COOKIE_SECURE=false`, `ENCRYPT_PAYLOADS_AT_REST=false`, `ALLOWED_HOSTS=["*"]`, `METRICS_SECRET_TOKEN` is unset, `WEB_CONCURRENCY > 1` uses local queue/state backends, or Stripe billing env vars (`STRIPE_SECRET_KEY`, `STRIPE_PRO_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`) are only partially configured (`STRIPE_AUTOMATIC_TAX` defaults `false` opt-in).
+- Production startup (`ENVIRONMENT=production` or `DEBUG=False`) fails closed if `DATABASE_URL` is not PostgreSQL, `COOKIE_SECURE=false`, `ENCRYPT_PAYLOADS_AT_REST=false`, `ALLOWED_HOSTS` is empty or holds `"*"`, `SECRET_KEY` or `PAYLOAD_ENCRYPTION_KEY` is weak/unset, `BASE_URL` is not `https://` on a public host, `ALLOW_PRIVATE_TARGETS=true`, `PROCESS_MODE` is `api`/`worker` with memory or builtin backends, `METRICS_SECRET_TOKEN` is unset, the effective worker count (the larger of `WEB_CONCURRENCY` and `UVICORN_WORKERS`) is above 1 with local queue/state backends, or Stripe billing env vars (`STRIPE_SECRET_KEY`, `STRIPE_PRO_PRICE_ID`, `STRIPE_WEBHOOK_SECRET`) are only partially configured (`STRIPE_AUTOMATIC_TAX` defaults `false` opt-in). `MAX_BODY_BYTES` must be between 1024 bytes and 10 MB.
 - Create consistent PostgreSQL backups with `scripts/backup_prod_db.py`:
 
 ```bash
@@ -274,7 +276,7 @@ deadhook db current
 | | `POST` | `/auth/otp/request` | Request email OTP (503 until a mail transport is configured) |
 | | `POST` | `/auth/otp/verify` | Verify email OTP and establish session |
 | | `GET` | `/auth/oauth/{provider}` | Start GitHub or Google OAuth sign-in |
-| | `GET` | `/auth/oauth/{provider}/link` | Link GitHub or Google OAuth to current account |
+| | `POST` | `/auth/oauth/{provider}/link` | Link GitHub or Google OAuth to current account |
 | | `POST` | `/api/auth/oauth/{provider}/unlink` | Unlink OAuth provider (guarded against lockout) |
 | | `POST` | `/api/auth/2fa/setup` | Generate TOTP secret and recovery codes |
 | | `POST` | `/api/auth/2fa/enable` | Confirm and activate TOTP 2FA |
@@ -309,9 +311,9 @@ python simulation/traffic_generator.py --provider github --url http://localhost:
 
 ---
 
-## 🧪 Automated Testing & Asset Checks (582 Tests)
+## 🧪 Automated Testing & Asset Checks (686 Tests)
 
-DeadHook maintains comprehensive automated test coverage across 67 test modules, plus Tailwind CSS / minified stylesheet and 4-locale i18n parity checks:
+DeadHook maintains comprehensive automated test coverage across 72 test modules, plus Tailwind CSS / minified stylesheet and 4-locale i18n parity checks:
 
 ```bash
 npm run build
@@ -319,7 +321,7 @@ python scripts/check_i18n_parity.py
 pytest -v
 ```
 
-Current baseline: **578 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
+Current baseline: **686 passed, 4 skipped** (the 4 skips are environment-gated: 3 Redis Lua tests need `DEADHOOK_REDIS_TEST_URL`, 1 PostgreSQL test needs `DEADHOOK_PG_TEST_URL`).
 
 | Test Module | Coverage Scope |
 |---|---|
@@ -343,6 +345,8 @@ Current baseline: **578 passed, 4 skipped** (the 4 skips are environment-gated: 
 | `test_audit_api_billing.py` to `test_audit_redis_state.py` | Independent audit remediation across API/billing, auth, config/data, egress/crypto, frontend, ingest/worker, and Redis state |
 | `test_security_audit_p0.py` to `test_security_audit_p3.py` | P0–P3 security & reliability audit regression coverage (SSRF, crypto, OAuth, leases, partition locks, IP parsing) |
 | `test_audit_round2.py` & `test_audit_round3.py` | External audit rounds 2–3 remediation (Stripe billing/tax lifecycle, OAuth/2FA `?next=` & `?plan=pro`, `500`/`404` handlers, modals/redesign, CSP, UI parity) |
+| `test_security_round4_auth.py` to `test_security_round4_network.py` | Audit round 4 regression coverage (OAuth/2FA, ingest data caps, egress/redirect stripping, WS origin and delivery rules) |
+| `test_security_round5.py` | Audit round 5 regression coverage (raw-body outbound reads, OAuth no auto-link, bounded tunnel writes, replay aging, Stripe fail-closed state, DLQ alert cooldown, partition locks, FIFO Redis queue, audit writer thread, CSRF port check, SSRF proxy/port rules) |
 | `test_seo_aeo_growth.py` | Public `/guide`, `/tools/*`, `/integrations/*`, sitemap, `robots.txt`, `llms.txt`, JSON-LD, and SEO headers |
 | `test_session_security.py` | Session cookie flags (`__Host-`), idle/sliding expiry, `revoke-all`, and WS disconnect |
 | `test_legal_compliance.py` & `test_compliance_fixes.py` | `/privacy` & `/terms` disclosures, effective dates, jurisdiction localization, and `terms_accepted` clickwrap |
@@ -369,6 +373,7 @@ Current baseline: **578 passed, 4 skipped** (the 4 skips are environment-gated: 
 | `test_status_normalization.py` | Legacy status value normalization |
 | `test_backup_prod_db.py` | Production backup script behavior |
 | `test_phase1_security.py` to `test_phase7_hygiene.py` | Security boundaries, ingest hardening, signing, lease ownership, commercial billing, client IP resolution, and code hygiene |
+| `test_phase1_hardening.py`, `test_phase2_ingest_hardening.py`, `test_phase2_security.py`, `test_phase3_signing.py`, `test_phase4_commercial.py`, `test_phase5_client_ip.py`, `test_phase6_endpoint_delete.py` | Focused phase regressions: host header guards, ingest caps, provider signing, billing entitlements, trusted-proxy IP resolution, and endpoint deletion cleanup |
 
 ---
 

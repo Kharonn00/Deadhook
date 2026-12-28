@@ -131,7 +131,7 @@ async def test_p3_3_forward_webhook_and_otlp_bound_response_reads(monkeypatch):
     class LargeStreamResp:
         status_code = 200
 
-        async def aiter_bytes(self):
+        async def aiter_raw(self):
             for c in streamed_chunks:
                 yielded.append(len(c))
                 yield c
@@ -158,7 +158,7 @@ async def test_p3_3_forward_webhook_and_otlp_bound_response_reads(monkeypatch):
     class ErrorStreamResp:
         status_code = 500
 
-        async def aiter_bytes(self):
+        async def aiter_raw(self):
             for c in streamed_chunks:
                 otlp_yielded.append(len(c))
                 yield c

@@ -18,6 +18,7 @@ from fastapi import HTTPException, status
 
 from app.config import settings
 from app.services.provider import (
+    MAX_TWILIO_FORM_FIELDS,
     PROVIDER_GITHUB,
     PROVIDER_SHOPIFY,
     PROVIDER_STRIPE,
@@ -187,9 +188,15 @@ def extract_idempotency_key(
                 return tw_hdr.strip()[:MAX_KEY_LENGTH]
         if payload:
             # Twilio sends application/x-www-form-urlencoded, not JSON. The
-            # SID fields are the provider's idempotency identifiers.
+            # SID fields are the provider's idempotency identifiers. Bound the
+            # field count so a large '&'-packed body cannot stall the loop.
             try:
-                form_data = parse_qs(payload.decode("utf-8", errors="replace"))
+                if payload.count(b"&") > MAX_TWILIO_FORM_FIELDS:
+                    return None
+                form_data = parse_qs(
+                    payload.decode("utf-8", errors="replace"),
+                    max_num_fields=MAX_TWILIO_FORM_FIELDS,
+                )
                 for sid_key in ("MessageSid", "CallSid", "SmsSid"):
                     if sid_key in form_data and form_data[sid_key]:
                         val = form_data[sid_key][0].strip()

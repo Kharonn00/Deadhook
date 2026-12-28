@@ -101,12 +101,12 @@ async def lifespan(app: FastAPI):
     Raises:
         RuntimeError: If `WEB_CONCURRENCY > 1` uses local backends outside `DEBUG`.
     """
-    web_concurrency = settings.WEB_CONCURRENCY
+    web_concurrency = settings.effective_web_concurrency
     if web_concurrency > 1 and (
         settings.QUEUE_BACKEND == "builtin" or settings.STATE_BACKEND == "memory"
     ):
         message = (
-            f"WEB_CONCURRENCY={web_concurrency} with process-local memory settings. "
+            f"WEB_CONCURRENCY/UVICORN_WORKERS={web_concurrency} with process-local memory settings. "
             "Rate limiters, circuit breakers, and deduplication state are not shared "
             "across processes. Set QUEUE_BACKEND='redis' and STATE_BACKEND='redis' "
             "for multi-process deployments."
@@ -159,6 +159,9 @@ async def lifespan(app: FastAPI):
     await close_redis_client()
     # Wait for active latency SLA alert requests and OTLP spans before HTTP pool close.
     await latency_sla.flush()
+    from app.services.dispatcher import flush_dlq_alerts
+
+    await flush_dlq_alerts()
     from app.services.tracing import otlp_exporter
     await otlp_exporter.stop()
     await close_shared_http_clients()
@@ -959,7 +962,10 @@ async def http_exception_handler(
     API clients and tests (no such header) receive the default JSON body, so
     every existing JSON error contract is preserved.
     """
-    wants_html = "text/html" in request.headers.get("accept", "")
+    wants_html = (
+        "text/html" in request.headers.get("accept", "")
+        and not request.url.path.startswith(("/api/", "/wh/"))
+    )
     if exc.status_code == 404 and wants_html:
         from app.routers.dashboard import render_404_page
 
@@ -983,7 +989,7 @@ async def localized_http_exception_handler(
     if (
         exc.status_code == 404
         and "text/html" in request.headers.get("accept", "")
-        and not request.url.path.startswith("/api/")
+        and not request.url.path.startswith(("/api/", "/wh/"))
     ):
         from app.routers.dashboard import render_404_page
 
@@ -1044,7 +1050,10 @@ async def unhandled_exception_handler(
         exc_info=exc,
     )
     locale = getattr(request.state, "locale", DEFAULT_LOCALE)
-    if "text/html" in request.headers.get("accept", ""):
+    if (
+        "text/html" in request.headers.get("accept", "")
+        and not request.url.path.startswith(("/api/", "/wh/"))
+    ):
         from app.routers.dashboard import render_500_page
 
         resp = render_500_page(request)

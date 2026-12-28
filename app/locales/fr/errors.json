@@ -266,5 +266,8 @@
   "errors.server_error.meta": "Une erreur inattendue s'est produite.",
   "errors.server_error.heading": "500 — Erreur du serveur",
   "errors.server_error.body": "Une erreur inattendue s'est produite lors du traitement de votre requête. L'incident a été enregistré. Veuillez réessayer dans un instant.",
-  "errors.server_error.return_home": "Retour à la page d'accueil"
+  "errors.server_error.return_home": "Retour à la page d'accueil",
+  "errors.api.ssrf_url_control_chars": "L'URL ne doit pas contenir de caractères de contrôle.",
+  "errors.api.ssrf_url_invalid_port": "L'URL contient un numéro de port non valide.",
+  "errors.api.ssrf_proxy_credentials_require_https": "Les URL de proxy HTTP en clair avec des identifiants intégrés ne sont pas autorisées en production. Utilisez une URL de proxy HTTPS."
 }

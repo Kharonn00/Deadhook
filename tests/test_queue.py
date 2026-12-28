@@ -54,7 +54,7 @@ async def test_redis_queue_broker_lifecycle_and_operations():
     mock_redis = AsyncMock()
     mock_redis.ping = AsyncMock(return_value=True)
     mock_redis.register_script = MagicMock(return_value=AsyncMock(return_value=["evt_due_1"]))
-    mock_redis.lpush = AsyncMock(return_value=1)
+    mock_redis.rpush = AsyncMock(return_value=1)
     mock_redis.lpop = AsyncMock(return_value=["evt_test_1", "evt_test_2"])
     mock_redis.zadd = AsyncMock(return_value=1)
     mock_redis.llen = AsyncMock(return_value=5)
@@ -71,7 +71,7 @@ async def test_redis_queue_broker_lifecycle_and_operations():
         # Test immediate dispatch enqueue
         ok = await broker.enqueue_dispatch("evt_disp_1")
         assert ok is True
-        mock_redis.lpush.assert_called_once_with(broker.dispatch_queue, "evt_disp_1")
+        mock_redis.rpush.assert_called_once_with(broker.dispatch_queue, "evt_disp_1")
 
         # Test scheduled retry enqueue
         ts = time.time() + 30.0
@@ -103,7 +103,7 @@ async def test_redis_queue_broker_fallback_on_failure():
     mock_redis = AsyncMock()
     mock_redis.ping = AsyncMock(return_value=True)
     mock_redis.register_script = MagicMock()
-    mock_redis.lpush = AsyncMock(side_effect=RedisConnectionError("Connection refused"))
+    mock_redis.rpush = AsyncMock(side_effect=RedisConnectionError("Connection refused"))
     mock_redis.zadd = AsyncMock(side_effect=RedisError("Command failed"))
 
     broker = RedisQueueBroker(redis_url="redis://localhost:6379/0")
@@ -229,7 +229,7 @@ async def test_redis_fallback_respects_pending_ceiling(monkeypatch):
     mock_redis = AsyncMock()
     mock_redis.ping = AsyncMock(return_value=True)
     mock_redis.register_script = MagicMock()
-    mock_redis.lpush = AsyncMock(side_effect=RedisConnectionError("Connection refused"))
+    mock_redis.rpush = AsyncMock(side_effect=RedisConnectionError("Connection refused"))
 
     broker = RedisQueueBroker(redis_url="redis://localhost:6379/0")
     release = asyncio.Event()

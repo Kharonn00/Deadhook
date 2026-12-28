@@ -143,6 +143,32 @@ def _validate_target_scheme(scheme: str, allow_private: bool = False) -> None:
         )
 
 
+def _validate_url_characters_and_port(url: str) -> None:
+    """Reject control characters and an invalid port before any early return.
+
+    Python 3.12 strips CR, LF, and TAB inside urlparse(), and ``parsed.port``
+    raises ValueError only when it is read. An IP-literal URL returns early in
+    the target and proxy validators, so both checks run first, here.
+    """
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise SSRFValidationError(
+            "URL must not contain control characters.",
+            "errors.api.ssrf_url_control_chars",
+        )
+    try:
+        parsed_port = urlparse(url).port
+    except ValueError:
+        raise SSRFValidationError(
+            "URL has an invalid port number.",
+            "errors.api.ssrf_url_invalid_port",
+        )
+    if parsed_port is not None and not (1 <= parsed_port <= 65535):
+        raise SSRFValidationError(
+            "URL has an invalid port number.",
+            "errors.api.ssrf_url_invalid_port",
+        )
+
+
 def validate_target_url(url: str, allow_private: bool = False) -> str:
     """Validates that a destination URL is safe to dispatch to.
     
@@ -158,6 +184,7 @@ def validate_target_url(url: str, allow_private: bool = False) -> str:
     if url == "tunnel" or url.startswith("tunnel://"):
         return url
 
+    _validate_url_characters_and_port(url)
     parsed = urlparse(url)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
@@ -217,6 +244,7 @@ async def resolve_and_validate_target_url(url: str, allow_private: bool = False)
     if url_clean == "tunnel" or url_clean.startswith("tunnel://"):
         return url_clean
 
+    _validate_url_characters_and_port(url_clean)
     parsed = urlparse(url_clean)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
@@ -265,6 +293,7 @@ def _parse_target(url: str, allow_private: bool = False):
         )
 
     parsed = urlparse(url)
+    _validate_url_characters_and_port(url)
     _validate_target_scheme(parsed.scheme, allow_private=allow_private)
 
     if parsed.username is not None or parsed.password is not None:
@@ -505,12 +534,27 @@ def validate_proxy_url(url: str, allow_private: bool = False) -> str:
         )
 
     url_str = url.strip()
+    _validate_url_characters_and_port(url_str)
     parsed = urlparse(url_str)
     if parsed.scheme not in ("http", "https"):
         raise SSRFValidationError(
             f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted.",
             "errors.api.ssrf_proxy_disallowed_scheme",
             scheme=parsed.scheme,
+        )
+
+    # Proxy-Authorization over plain HTTP is readable in transit. In
+    # production, a credentialed proxy URL must use HTTPS.
+    if (
+        parsed.scheme == "http"
+        and (parsed.username is not None or parsed.password is not None)
+        and not (allow_private or settings.ALLOW_PRIVATE_TARGETS)
+        and not settings.DEBUG
+    ):
+        raise SSRFValidationError(
+            "Plain HTTP proxy URLs with embedded credentials are not permitted in production. "
+            "Use an HTTPS proxy URL.",
+            "errors.api.ssrf_proxy_credentials_require_https",
         )
 
     hostname = parsed.hostname
@@ -575,12 +619,27 @@ async def resolve_and_validate_proxy(url: str, allow_private: bool = False) -> s
         )
 
     url_str = url.strip()
+    _validate_url_characters_and_port(url_str)
     parsed = urlparse(url_str)
     if parsed.scheme not in ("http", "https"):
         raise SSRFValidationError(
             f"Disallowed proxy scheme: '{parsed.scheme}'. Only HTTP and HTTPS proxies are permitted.",
             "errors.api.ssrf_proxy_disallowed_scheme",
             scheme=parsed.scheme,
+        )
+
+    # Proxy-Authorization over plain HTTP is readable in transit. In
+    # production, a credentialed proxy URL must use HTTPS.
+    if (
+        parsed.scheme == "http"
+        and (parsed.username is not None or parsed.password is not None)
+        and not (allow_private or settings.ALLOW_PRIVATE_TARGETS)
+        and not settings.DEBUG
+    ):
+        raise SSRFValidationError(
+            "Plain HTTP proxy URLs with embedded credentials are not permitted in production. "
+            "Use an HTTPS proxy URL.",
+            "errors.api.ssrf_proxy_credentials_require_https",
         )
 
     hostname = parsed.hostname

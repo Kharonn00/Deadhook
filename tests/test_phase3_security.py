@@ -148,6 +148,10 @@ async def test_dispatcher_streaming_response_bounds_body(auth_user):
             for chunk in huge_body_chunks:
                 yield chunk
 
+        async def aiter_raw(self):
+            for chunk in huge_body_chunks:
+                yield chunk
+
         async def aclose(self):
             pass
 

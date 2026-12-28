@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 from app.config import settings
 from app.services.mtls import get_default_ssl_context
 from app.services.redaction import redact_url_query
+from app.services.response_body import read_raw_limited
 from app.services.ssrf import resolve_and_validate
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,9 @@ async def _post_alert_webhook(
         )
         return None if return_validation_status else False
 
-    headers = {"host": resolved.host_header} if resolved.pinned else None
+    headers = {"host": resolved.host_header} if resolved.pinned else {}
+    # The alert body is read raw, so ask for an uncompressed response.
+    headers["accept-encoding"] = "identity"
     extensions = (
         {"sni_hostname": resolved.sni_hostname}
         if resolved.pinned and resolved.sni_hostname
@@ -108,12 +111,9 @@ async def _post_alert_webhook(
             )
             resp = await client.send(req, stream=True)
             try:
-                # Drain at most 4 KB to avoid unbounded memory reads.
-                read_bytes = 0
-                async for chunk in resp.aiter_bytes():
-                    read_bytes += len(chunk)
-                    if read_bytes >= 4096:
-                        break
+                # Drain at most 4 KB of raw bytes. aiter_bytes() would decode
+                # an untrusted Content-Encoding without a size limit.
+                await read_raw_limited(resp, 4096)
                 if resp.status_code >= 400:
                     logger.warning(
                         f"Failed to send {alert_label} alert: HTTP {resp.status_code}"

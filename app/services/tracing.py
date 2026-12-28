@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.config import settings
+from app.services.response_body import read_raw_limited
 
 logger = logging.getLogger(__name__)
 
@@ -293,7 +294,11 @@ class OTLPExporter:
         self._queue: Optional[asyncio.Queue[Span]] = None
         self._queue_loop_id: Optional[int] = None
         self._worker_task: Optional[asyncio.Task] = None
-        self._headers: Dict[str, str] = {"Content-Type": "application/json"}
+        self._headers: Dict[str, str] = {
+            "Content-Type": "application/json",
+            # The error preview is read raw, so ask for no compression.
+            "Accept-Encoding": "identity",
+        }
 
         raw_headers = headers_str or settings.OTEL_EXPORTER_OTLP_HEADERS
         if raw_headers:
@@ -441,18 +446,10 @@ class OTLPExporter:
                     json=payload,
                 ) as res:
                     if res.status_code >= 400:
-                        chunks: List[bytes] = []
-                        read_bytes = 0
-                        async for chunk in res.aiter_bytes():
-                            if read_bytes >= 4096:
-                                break
-                            remaining = 4096 - read_bytes
-                            part = chunk[:remaining]
-                            chunks.append(part)
-                            read_bytes += len(part)
-                            if read_bytes >= 4096:
-                                break
-                        err_preview = b"".join(chunks).decode("utf-8", errors="replace")[:200]
+                        # Read raw bytes only. aiter_bytes() would decode an
+                        # untrusted Content-Encoding without a size limit.
+                        err_bytes = await read_raw_limited(res, 4096)
+                        err_preview = err_bytes.decode("utf-8", errors="replace")[:200]
                         logger.warning(
                             f"OTLP span export failed with HTTP {res.status_code}: "
                             f"{err_preview}"

@@ -20,7 +20,12 @@ from pathlib import Path
 
 from app.database import get_db
 from app.models import Endpoint, WebhookEvent, EventStatus, User, OAuthAccount, PayloadSchemaDrift, ApiKey, utcnow
-from app.services.auth import get_optional_user, validate_csrf_request
+from app.services.auth import (
+    get_2fa_pending_cookie_name,
+    get_oauth_nonce_cookie_name,
+    get_optional_user,
+    validate_csrf_request,
+)
 from app.services.client_ip import get_client_ip
 from app.services.email import is_email_configured
 from app.services.i18n import (
@@ -58,7 +63,7 @@ from app.services.oauth import is_oauth_configured
 from app.services.tunnel import tunnel_manager
 from app.services.circuit_breaker import circuit_breaker
 from app.services.latency_sla import latency_sla
-from app.services.redaction import redact_headers, redact_query_params
+from app.services.redaction import redact_headers, redact_query_params, redact_url_query
 from app.routers.api import _format_endpoint, mask_ingest_url
 from app.config import LEGAL_EFFECTIVE_DATE, settings
 
@@ -355,6 +360,14 @@ templates.env.filters["format_currency"] = _filter_format_currency
 templates.env.filters["locale_url"] = _filter_locale_url
 
 
+def _filter_redact_url(value: Any) -> str:
+    """Mask secret query parameter values in a URL for display."""
+    return redact_url_query(str(value)) if value else ""
+
+
+templates.env.filters["redact_url"] = _filter_redact_url
+
+
 @lru_cache(maxsize=64)
 def _static_version(relative_path: str) -> str:
     """Return a short content hash for a static asset.
@@ -488,6 +501,8 @@ def _common_context(locale: str = DEFAULT_LOCALE) -> dict:
         "session_expiry_days": max(1, settings.SESSION_EXPIRY_SECONDS // 86400),
         "session_idle_minutes": max(1, settings.SESSION_IDLE_TIMEOUT_SECONDS // 60),
         "session_cookie_name": settings.session_cookie_name,
+        "two_fa_pending_cookie_name": get_2fa_pending_cookie_name(),
+        "oauth_nonce_cookie_name": get_oauth_nonce_cookie_name(),
         "free_daily_quota": settings.INGEST_DAILY_QUOTA_FREE,
         "pro_daily_quota": settings.INGEST_DAILY_QUOTA_PRO,
     }
@@ -1291,7 +1306,9 @@ async def event_detail_page(
 
         try:
             raw_bytes = decrypt_payload(event.raw_payload, purpose="webhook_payload")
-            mod_bytes, was_mod, _ = apply_transformations(raw_bytes, active_rules)
+            mod_bytes, was_mod, _ = await asyncio.to_thread(
+                apply_transformations, raw_bytes, active_rules
+            )
             if was_mod:
                 transformed_payload_text = mod_bytes.decode("utf-8")
         except Exception:

@@ -26,9 +26,15 @@ def is_oauth_configured(provider: str) -> bool:
     """Check if the given OAuth provider has client credentials configured."""
     p = provider.lower().strip()
     if p == "github":
-        return bool(settings.GITHUB_CLIENT_ID and settings.GITHUB_CLIENT_SECRET)
+        return bool(
+            (settings.GITHUB_CLIENT_ID or "").strip()
+            and (settings.GITHUB_CLIENT_SECRET or "").strip()
+        )
     if p == "google":
-        return bool(settings.GOOGLE_CLIENT_ID and settings.GOOGLE_CLIENT_SECRET)
+        return bool(
+            (settings.GOOGLE_CLIENT_ID or "").strip()
+            and (settings.GOOGLE_CLIENT_SECRET or "").strip()
+        )
     return False
 
 

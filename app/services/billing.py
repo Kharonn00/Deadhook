@@ -42,6 +42,12 @@ _processed_stripe_events: OrderedDict[str, float] = OrderedDict()
 _terminated_stripe_subs: OrderedDict[str, float] = OrderedDict()
 _stripe_last_event_ts: OrderedDict[str, tuple[int, float]] = OrderedDict()
 
+# Subscription states that do not grant Pro. A paid checkout or a live
+# subscription may replace a stored subscription in one of these states.
+_NON_ENTITLED_SUBSCRIPTION_STATUSES = frozenset(
+    {"", "canceled", "incomplete_expired", "incomplete", "unpaid", "paused"}
+)
+
 
 def reset_billing_state() -> None:
     """Clear in-memory Stripe dedup, terminal subscription, and timestamp caches."""
@@ -87,6 +93,28 @@ def _mark_stripe_event_processed(event_id: Optional[str]) -> None:
     _prune_processed_events(now)
 
 
+def _fail_closed_redis_state(message: str, exc: Optional[BaseException] = None) -> None:
+    """Raise in production when the shared Stripe state plane is unavailable.
+
+    Stripe retries a non-2xx webhook response. Raising here keeps a failed
+    Redis read or write from silently falling back to process-local state,
+    which could re-apply an out-of-order event on a sibling worker.
+
+    Args:
+        message: Error text for the raised exception.
+        exc: Optional underlying exception.
+
+    Raises:
+        RuntimeError: When STATE_BACKEND=redis outside DEBUG.
+    """
+    if (
+        settings.STATE_BACKEND.lower() == "redis"
+        and settings.REDIS_URL
+        and not settings.DEBUG
+    ):
+        raise RuntimeError(message) from exc
+
+
 class BillingNotConfiguredError(RuntimeError):
     """Raise when Stripe keys or price IDs are unset outside DEBUG.
 
@@ -121,14 +149,18 @@ async def _is_duplicate_stripe_event_async(event_id: Optional[str]) -> bool:
     if _is_duplicate_stripe_event(event_id):
         return True
     if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
-        try:
-            from app.services.redis_client import get_redis_client
+        from app.services.redis_client import get_redis_client
 
+        try:
             client = get_redis_client()
             if client is not None:
                 return bool(await client.exists(f"dh:stripe_evt:{event_id}"))
+            _fail_closed_redis_state("Redis Stripe dedup check: Redis client is unavailable")
+        except RuntimeError:
+            raise
         except Exception as exc:
             logger.warning("Redis Stripe dedup check failed: %s", exc)
+            _fail_closed_redis_state(f"Redis Stripe dedup check failed: {exc}", exc)
     return False
 
 
@@ -138,9 +170,9 @@ async def _mark_stripe_event_processed_async(event_id: Optional[str]) -> None:
         return
     _mark_stripe_event_processed(event_id)
     if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
-        try:
-            from app.services.redis_client import get_redis_client
+        from app.services.redis_client import get_redis_client
 
+        try:
             client = get_redis_client()
             if client is not None:
                 await client.set(
@@ -148,8 +180,15 @@ async def _mark_stripe_event_processed_async(event_id: Optional[str]) -> None:
                     "1",
                     ex=_REDIS_EVENT_IDEMPOTENCY_TTL_SEC,
                 )
+            else:
+                _fail_closed_redis_state(
+                    "Redis Stripe dedup write: Redis client is unavailable"
+                )
+        except RuntimeError:
+            raise
         except Exception as exc:
             logger.warning("Redis Stripe dedup write failed: %s", exc)
+            _fail_closed_redis_state(f"Redis Stripe dedup write failed: {exc}", exc)
 
 
 def _prune_terminated_subs(now: float) -> None:
@@ -172,14 +211,20 @@ async def _is_subscription_terminated_async(sub_id: Optional[str]) -> bool:
     if expires_at is not None and expires_at > now:
         return True
     if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
-        try:
-            from app.services.redis_client import get_redis_client
+        from app.services.redis_client import get_redis_client
 
+        try:
             client = get_redis_client()
             if client is not None:
                 return bool(await client.exists(f"dh:stripe_term_sub:{sub_id}"))
+            _fail_closed_redis_state(
+                "Redis Stripe terminal-sub check: Redis client is unavailable"
+            )
+        except RuntimeError:
+            raise
         except Exception as exc:
             logger.warning("Redis Stripe terminal-sub check failed: %s", exc)
+            _fail_closed_redis_state(f"Redis Stripe terminal-sub check failed: {exc}", exc)
     return False
 
 
@@ -192,9 +237,9 @@ async def _mark_subscription_terminated_async(sub_id: Optional[str]) -> None:
     _terminated_stripe_subs.move_to_end(sub_id)
     _prune_terminated_subs(now)
     if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
-        try:
-            from app.services.redis_client import get_redis_client
+        from app.services.redis_client import get_redis_client
 
+        try:
             client = get_redis_client()
             if client is not None:
                 await client.set(
@@ -202,8 +247,15 @@ async def _mark_subscription_terminated_async(sub_id: Optional[str]) -> None:
                     "1",
                     ex=_REDIS_TERMINAL_SUB_TTL_SEC,
                 )
+            else:
+                _fail_closed_redis_state(
+                    "Redis Stripe terminal-sub write: Redis client is unavailable"
+                )
+        except RuntimeError:
+            raise
         except Exception as exc:
             logger.warning("Redis Stripe terminal-sub write failed: %s", exc)
+            _fail_closed_redis_state(f"Redis Stripe terminal-sub write failed: {exc}", exc)
 
 
 def _prune_last_event_ts(now: float) -> None:
@@ -229,16 +281,23 @@ async def _get_last_event_ts_async(user_id: str) -> Optional[int]:
 
     redis_ts: Optional[int] = None
     if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
-        try:
-            from app.services.redis_client import get_redis_client
+        from app.services.redis_client import get_redis_client
 
+        try:
             client = get_redis_client()
             if client is not None:
                 raw = await client.get(f"dh:stripe_last_ts:{user_id}")
                 if raw is not None:
                     redis_ts = int(raw)
+            else:
+                _fail_closed_redis_state(
+                    "Redis Stripe last-ts read: Redis client is unavailable"
+                )
+        except RuntimeError:
+            raise
         except Exception as exc:
             logger.warning("Redis Stripe last-ts read failed: %s", exc)
+            _fail_closed_redis_state(f"Redis Stripe last-ts read failed: {exc}", exc)
 
     if mem_ts is not None and redis_ts is not None:
         return max(mem_ts, redis_ts)
@@ -259,9 +318,9 @@ async def _record_last_event_ts_async(
     _stripe_last_event_ts.move_to_end(user_id)
     _prune_last_event_ts(now)
     if settings.STATE_BACKEND.lower() == "redis" and settings.REDIS_URL:
-        try:
-            from app.services.redis_client import get_redis_client
+        from app.services.redis_client import get_redis_client
 
+        try:
             client = get_redis_client()
             if client is not None:
                 await client.set(
@@ -269,8 +328,15 @@ async def _record_last_event_ts_async(
                     str(effective_ts),
                     ex=_REDIS_LAST_EVENT_TS_TTL_SEC,
                 )
+            else:
+                _fail_closed_redis_state(
+                    "Redis Stripe last-ts write: Redis client is unavailable"
+                )
+        except RuntimeError:
+            raise
         except Exception as exc:
             logger.warning("Redis Stripe last-ts write failed: %s", exc)
+            _fail_closed_redis_state(f"Redis Stripe last-ts write failed: {exc}", exc)
 
 
 async def _is_stale_event_for_user_async(
@@ -709,8 +775,8 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                     user.stripe_subscription_id
                     and subscription_id
                     and subscription_id != user.stripe_subscription_id
-                    and (user.subscription_status or "").lower()
-                    not in ("", "canceled", "incomplete_expired")
+                    and (user.subscription_status or "").strip().lower()
+                    not in _NON_ENTITLED_SUBSCRIPTION_STATUSES
                 ):
                     logger.warning(
                         "Ignoring %s with subscription %s for user %s (active=%s)",
@@ -803,7 +869,8 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 user.stripe_subscription_id
                 and sub_id
                 and sub_id != user.stripe_subscription_id
-                and (user.subscription_status or "").lower() not in ("", "canceled", "incomplete_expired")
+                and (user.subscription_status or "").strip().lower()
+                not in _NON_ENTITLED_SUBSCRIPTION_STATUSES
             ):
                 logger.info(
                     "Ignoring stale subscription %s for user %s (active=%s)",

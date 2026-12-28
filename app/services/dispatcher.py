@@ -33,6 +33,7 @@ from app.services.limiter import limiter
 from app.services.egress import egress_guard
 from app.services.crypto import decrypt_payload, decrypt_value, PayloadIntegrityError
 from app.services.redaction import is_sensitive_key, redact_headers, redact_url_query
+from app.services.response_body import read_raw_limited
 from app.services.ssrf import (
     install_ssrf_network_backend,
     resolve_and_validate,
@@ -92,6 +93,9 @@ DISALLOWED_FORWARD_HEADERS = {
     "x-client-ip",
     "via",
     "x-deadhook-secret",
+    # Never forward an inbound Accept-Encoding to the target. A stacked
+    # Content-Encoding response can expand without bound on the event loop.
+    "accept-encoding",
 }
 
 
@@ -155,6 +159,7 @@ def _schedule_dead_letter_alert(
     attempts: int,
     status_code: Optional[int],
     error_message: Optional[str],
+    cooldown_key: Optional[str] = None,
 ) -> Optional[asyncio.Task]:
     """Schedule a DLQ alert on a bounded background task outside the dispatch semaphore."""
     if len(_dlq_alert_tasks) >= _DLQ_ALERT_MAX_IN_FLIGHT:
@@ -172,6 +177,7 @@ def _schedule_dead_letter_alert(
         attempts,
         status_code,
         error_message,
+        cooldown_key=cooldown_key,
     )
 
     async def _run() -> None:
@@ -184,6 +190,26 @@ def _schedule_dead_letter_alert(
     _dlq_alert_tasks.add(task)
     task.add_done_callback(_dlq_alert_tasks.discard)
     return task
+
+
+async def flush_dlq_alerts(timeout: float = 5.0) -> None:
+    """Await pending background DLQ alert tasks on shutdown.
+
+    Args:
+        timeout: Seconds to wait before cancelling the remaining tasks.
+    """
+    tasks = [task for task in _dlq_alert_tasks if not task.done()]
+    if not tasks:
+        return
+    try:
+        await asyncio.wait_for(
+            asyncio.gather(*tasks, return_exceptions=True),
+            timeout=timeout,
+        )
+    except asyncio.TimeoutError:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
 
 
 @dataclass
@@ -229,6 +255,9 @@ class _DispatchSnapshot:
     # Domain concurrency slots acquired in phase 1; phase 2 appends redirect
     # domains and releases every slot in its `finally` block.
     acquired_domains: List[str] = field(default_factory=list)
+    # Lease timestamp read in phase 1 (`next_retry_at`). Phase 3 compares it
+    # with the row so a stale worker cannot overwrite a re-claimed lease.
+    lease_expiry: Optional[datetime] = None
 
 
 @dataclass
@@ -282,7 +311,7 @@ async def _fail_closed_dead_letter(
         event_id=event.id,
         event_created_at=event.created_at,
         attempt_number=attempt_number if attempt_number is not None else (event.attempts_count + 1),
-        target_url=endpoint.target_url,
+        target_url=redact_url_query(endpoint.target_url),
         started_at=started_at,
         finished_at=finished_at,
         latency_ms=latency_ms,
@@ -309,6 +338,7 @@ async def _fail_closed_dead_letter(
         attempt.attempt_number,
         None,
         error_msg,
+        cooldown_key=f"ep_{endpoint.id}",
     )
     return False, error_msg
 
@@ -378,6 +408,10 @@ def prepare_forward_headers(
         for k, v in custom_headers.items():
             if k.lower() not in disallowed_custom and not k.lower().startswith("x-deadhook-"):
                 _set_header(k, str(v))
+
+    # Ask for an uncompressed response. The dispatcher reads the body with
+    # aiter_raw() and never decodes an untrusted Content-Encoding.
+    _set_header("Accept-Encoding", "identity")
 
     return {k: v for k, v in headers_by_lower.values()}
 
@@ -477,7 +511,7 @@ async def _load_dispatch_snapshot(
             event_id=event.id,
             event_created_at=event.created_at,
             attempt_number=event.attempts_count + 1,
-            target_url=endpoint.target_url,
+            target_url=redact_url_query(endpoint.target_url),
             started_at=started_at,
             finished_at=finished_at,
             latency_ms=latency_ms,
@@ -504,6 +538,7 @@ async def _load_dispatch_snapshot(
             attempt.attempt_number,
             None,
             integrity_err,
+            cooldown_key=f"ep_{endpoint.id}",
         )
         return _EarlyOutcome(False, integrity_err)
 
@@ -530,7 +565,7 @@ async def _load_dispatch_snapshot(
                 event_id=event.id,
                 event_created_at=event.created_at,
                 attempt_number=event.attempts_count + 1,
-                target_url=endpoint.target_url,
+                target_url=redact_url_query(endpoint.target_url),
                 started_at=started_at,
                 finished_at=finished_at,
                 latency_ms=latency_ms,
@@ -557,6 +592,7 @@ async def _load_dispatch_snapshot(
                 attempt.attempt_number,
                 None,
                 integrity_err,
+                cooldown_key=f"ep_{endpoint.id}",
             )
             return _EarlyOutcome(False, integrity_err)
 
@@ -747,7 +783,11 @@ async def _load_dispatch_snapshot(
                 for r in active_rules
             )
             try:
-                dispatch_payload, was_transformed, transform_err = apply_transformations(decrypted_content, active_rules)
+                # Transform large JSON payloads in a worker thread so the
+                # event loop stays responsive for other requests.
+                dispatch_payload, was_transformed, transform_err = await asyncio.to_thread(
+                    apply_transformations, decrypted_content, active_rules
+                )
             except Exception as exc:
                 dispatch_payload, was_transformed, transform_err = decrypted_content, False, f"Transform rejected: {exc}"
             if transform_err:
@@ -836,7 +876,11 @@ async def _load_dispatch_snapshot(
                 endpoint.id,
             )
 
-        attempt_target_url = f"tunnel://{endpoint.slug}" if (has_forwarder or is_tunnel_target) else target_url
+        attempt_target_url = (
+            f"tunnel://{endpoint.slug}"
+            if (has_forwarder or is_tunnel_target)
+            else redact_url_query(target_url)
+        )
 
         # Mutual TLS (mTLS) Resolution (Track 19) - fail closed if enabled but the
         # context is unavailable or invalid.
@@ -919,6 +963,7 @@ async def _load_dispatch_snapshot(
             delivery_span=delivery_span,
             attempt_target_url=attempt_target_url,
             acquired_domains=acquired_domains,
+            lease_expiry=event.next_retry_at,
         )
         transferred_to_io = True
         return snapshot
@@ -1105,10 +1150,12 @@ async def _execute_dispatch_io(snapshot: _DispatchSnapshot) -> _DispatchIOResult
                                 sc = response.status_code
                                 rh = dict(response.headers)
                                 body_chunks = bytearray()
-                                async for chunk in response.aiter_bytes():
-                                    body_chunks.extend(chunk)
-                                    if len(body_chunks) >= 4096:
-                                        break
+                                # Read raw bytes only. aiter_bytes() decodes
+                                # Content-Encoding (for example stacked gzip)
+                                # and can expand without bound.
+                                body_chunks.extend(
+                                    await read_raw_limited(response, 4096)
+                                )
                                 snippet = (
                                     body_chunks[:4096].decode("utf-8", errors="replace")
                                     if body_chunks
@@ -1291,12 +1338,16 @@ async def _persist_dispatch_outcome(
         )
         return False, "Event deleted during dispatch"
 
-    if enforce_fence and event.status not in (EventStatus.PENDING, EventStatus.RETRYING):
+    if enforce_fence and (
+        event.status not in (EventStatus.PENDING, EventStatus.RETRYING)
+        or event.next_retry_at != snapshot.lease_expiry
+    ):
         logger.info(
-            "Event %s left the dispatchable state during dispatch (%s); "
+            "Event %s left the dispatchable state during dispatch (%s, lease=%s); "
             "dropping delivery outcome.",
             snapshot.event_id,
             event.status,
+            event.next_retry_at,
         )
         return False, "Event state changed during dispatch"
 
@@ -1378,7 +1429,8 @@ async def _persist_dispatch_outcome(
             record_dead_letter(reason="permanent_4xx")
             logger.warning(f"Event {snapshot.event_id} moved to DEAD_LETTER (non-retryable HTTP {status_code})")
             dead_letter_alert_args = (
-                snapshot.event_id, alert_name, target_url, attempt_num, status_code, error_msg,
+                snapshot.event_id, alert_name, target_url, attempt_num, status_code,
+                error_msg, snapshot.circuit_key,
             )
         elif event.attempts_count >= snapshot.endpoint_max_retries:
             # Retries exhausted
@@ -1389,7 +1441,8 @@ async def _persist_dispatch_outcome(
                 f"Event {snapshot.event_id} moved to DEAD_LETTER (exhausted {snapshot.endpoint_max_retries} retries)"
             )
             dead_letter_alert_args = (
-                snapshot.event_id, alert_name, target_url, attempt_num, status_code, error_msg,
+                snapshot.event_id, alert_name, target_url, attempt_num, status_code,
+                error_msg, snapshot.circuit_key,
             )
         else:
             # Schedule next retry with exponential backoff & jitter

@@ -254,7 +254,11 @@ def apply_transformations(
                 tokens = parse_path(path_str)
                 found, extracted = get_path(data, tokens)
                 if found and extracted is not None:
-                    data = copy.deepcopy(extracted)
+                    # `extracted` already references fresh data: parsed JSON,
+                    # or the single input copy at the top of this function.
+                    # A second deepcopy per rule is redundant and quadratic
+                    # for stacked extract_root rules.
+                    data = extracted
                     was_modified = True
 
         elif action == "rename":

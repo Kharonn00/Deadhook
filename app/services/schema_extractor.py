@@ -13,6 +13,9 @@ import logging
 import urllib.parse
 from typing import Any, Optional
 
+# Bound form parsing. A large '&'-packed body must not stall the worker.
+MAX_FORM_FIELDS = 1000
+
 logger = logging.getLogger(__name__)
 
 
@@ -102,7 +105,13 @@ def extract_payload_schema(
             return None
     elif is_form:
         try:
-            parsed_form = urllib.parse.parse_qs(text, keep_blank_values=True)
+            if text.count("&") > MAX_FORM_FIELDS:
+                return None
+            parsed_form = urllib.parse.parse_qs(
+                text,
+                keep_blank_values=True,
+                max_num_fields=MAX_FORM_FIELDS,
+            )
             if not parsed_form:
                 return None
         except Exception:
@@ -115,7 +124,13 @@ def extract_payload_schema(
         except (json.JSONDecodeError, ValueError, RecursionError):
             if "=" in text:
                 try:
-                    parsed_form = urllib.parse.parse_qs(text, keep_blank_values=True)
+                    if text.count("&") > MAX_FORM_FIELDS:
+                        return None
+                    parsed_form = urllib.parse.parse_qs(
+                        text,
+                        keep_blank_values=True,
+                        max_num_fields=MAX_FORM_FIELDS,
+                    )
                     if not parsed_form:
                         return None
                     is_form = True

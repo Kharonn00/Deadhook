@@ -1387,6 +1387,11 @@ async def reset_endpoint_schema(
         Count of deleted baseline fields and status message.
     """
     endpoint = await _get_owned_endpoint(db, user, id_or_slug)
+    # Serialize against the schema worker, which claims events under the
+    # endpoint row lock, so a concurrent reset and analysis cannot interleave.
+    await db.execute(
+        select(Endpoint.id).where(Endpoint.id == endpoint.id).with_for_update()
+    )
     result = await db.execute(
         delete(PayloadSchemaField).where(
             PayloadSchemaField.endpoint_id == endpoint.id,
@@ -2373,6 +2378,7 @@ async def replay_single_event(
             status=EventStatus.PENDING,
             next_retry_at=enqueue_lease,
             manual_replay_count=WebhookEvent.manual_replay_count + 1,
+            last_replayed_at=utcnow(),
         )
         .execution_options(synchronize_session=False)
     )
@@ -2542,6 +2548,7 @@ async def batch_replay_events(
                 status=EventStatus.PENDING,
                 next_retry_at=next_retry_expr,
                 manual_replay_count=WebhookEvent.manual_replay_count + 1,
+                last_replayed_at=utcnow(),
             )
             .returning(WebhookEvent.id)
             .execution_options(synchronize_session=False)
@@ -2710,7 +2717,8 @@ async def test_transformations(
         if not isinstance(raw_input, (dict, list, str)):
             raw_input = str(raw_input)
 
-        transformed_bytes, was_mod, err = apply_transformations(
+        transformed_bytes, was_mod, err = await asyncio.to_thread(
+            apply_transformations,
             raw_input,
             payload.rules,
             compact=False,

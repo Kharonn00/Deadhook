@@ -277,9 +277,10 @@ async def test_password_reset_flow_revokes_sessions_and_preserves_2fa(client, au
 
     sent = _enable_resend(monkeypatch)
 
-    # Enable TOTP 2FA on auth_user to confirm password reset preserves 2FA.
+    # Enable TOTP 2FA on a verified user to confirm password reset preserves 2FA.
     async with TestSessionLocal() as db:
         user_row = await db.get(User, auth_user.id)
+        user_row.email_verified = True
         user_row.is_totp_enabled = True
         user_row.totp_secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
         await db.commit()
