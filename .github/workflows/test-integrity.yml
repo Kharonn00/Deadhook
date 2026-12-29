@@ -79,7 +79,9 @@ jobs:
             app/services/oauth.py \
             app/services/redaction.py \
             app/services/response_body.py \
-            app/services/ssrf.py)
+            app/services/ssrf.py \
+            pyproject.toml \
+            .github/workflows/test-integrity.yml)
           if [ -n "$CHANGED" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "Trust-boundary modules changed:"
