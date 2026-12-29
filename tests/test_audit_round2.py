@@ -31,7 +31,7 @@ async def test_oauth_redirect_does_not_raise_name_error(client):
     email-verification gate raised NameError -> 500 on every request."""
     for provider in ("github", "google"):
         res = await client.get(f"/auth/oauth/{provider}", follow_redirects=False)
-        assert res.status_code in (302, 307), (
+        assert res.status_code == 302, (
             f"GET /auth/oauth/{provider} returned {res.status_code}, expected a redirect"
         )
 

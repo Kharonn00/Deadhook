@@ -501,3 +501,44 @@ async def test_circuit_flap_fields_and_event_detail_fanout_and_batch_replay_dedu
     async with TestSessionLocal() as db:
         dup_row = (await db.execute(select(WebhookEvent).where(WebhookEvent.id == "evt_dup_dlq"))).scalar_one()
         assert dup_row.status == EventStatus.DEAD_LETTER
+
+
+@pytest.mark.asyncio
+async def test_billing_webhook_rejects_malformed_envelopes_without_500(client, monkeypatch):
+    """Fuzzed malformed Stripe event envelopes return 400/200 cleanly instead of 500."""
+    _processed_stripe_events.clear()
+    secret = "whsec_test_malformed_envelope_secret_123"
+    monkeypatch.setattr(settings, "STRIPE_WEBHOOK_SECRET", secret)
+
+    cases = [
+        ({"type": None}, 400),
+        ({"type": "checkout.session.completed", "data": "bad"}, 400),
+        ({"type": "checkout.session.completed", "data": {"object": "bad"}}, 400),
+        ({"type": "checkout.session.completed", "data": None}, 200),
+        ({"type": "checkout.session.completed", "data": {"object": None}}, 200),
+        (
+            {
+                "id": "evt_bad_types",
+                "type": "checkout.session.completed",
+                "data": {
+                    "object": {
+                        "mode": "subscription",
+                        "metadata": "not-a-dict",
+                        "customer": {"nested": 1},
+                    }
+                },
+            },
+            200,
+        ),
+    ]
+    for payload, expected_status in cases:
+        raw_body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        res = await client.post(
+            "/api/billing/webhook",
+            content=raw_body,
+            headers={
+                "Content-Type": "application/json",
+                "stripe-signature": _sign_stripe(raw_body, secret),
+            },
+        )
+        assert res.status_code == expected_status, f"payload={payload!r} got {res.status_code}: {res.text}"

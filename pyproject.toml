@@ -48,6 +48,10 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
 ]
+audit = [
+    "schemathesis>=4.0.0",
+    "mutmut>=3.8.0; sys_platform != 'win32'",
+]
 
 [project.scripts]
 deadhook = "app.cli:main"
@@ -62,4 +66,45 @@ app = [
     "static/*",
     "static/**/*",
     "locales/**/*",
+]
+
+[tool.mutmut]
+# Copy the full app/ package into mutants/ so imports and locale/template assets resolve,
+# while restricting mutations to DeadHook's core trust-boundary modules.
+source_paths = ["app/"]
+only_mutate = [
+    "app/services/signature.py",
+    "app/services/provider.py",
+    "app/services/crypto.py",
+    "app/services/client_ip.py",
+    "app/services/oauth.py",
+    "app/services/redaction.py",
+    "app/services/response_body.py",
+    "app/services/ssrf.py",
+]
+also_copy = [
+    "pytest.ini",
+    "alembic.ini",
+    "alembic/",
+    "tests/",
+]
+pytest_add_cli_args_test_selection = [
+    "tests/test_phase3_signing.py",
+    "tests/test_phase4_commercial.py",
+    "tests/test_phase5_client_ip.py",
+    "tests/test_phase1_security.py",
+    "tests/test_phase2_ingest_hardening.py",
+    "tests/test_phase3_security.py",
+    "tests/test_secret_handling.py",
+    "tests/test_ssrf_resolution.py",
+    "tests/test_egress_proxy.py",
+    "tests/test_audit_egress_crypto.py",
+    "tests/test_audit_auth.py",
+    "tests/test_security_audit_p0.py",
+    "tests/test_security_audit_p2.py",
+    "tests/test_security_audit_p3.py",
+    "tests/test_security_round4_auth.py",
+    "tests/test_security_round4_data.py",
+    "tests/test_security_round4_network.py",
+    "tests/test_security_round5.py",
 ]

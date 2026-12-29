@@ -26,6 +26,8 @@ ENV/
 .coverage
 htmlcov/
 .tox/
+mutants/
+.mutmut-cache
 
 # Builds & Packages
 dist/

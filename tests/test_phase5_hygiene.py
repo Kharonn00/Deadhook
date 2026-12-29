@@ -173,3 +173,11 @@ def test_cli_listen_insecure_flag(monkeypatch):
                 timeout_sec=10.0,
                 verify_tls=False,
             )
+
+
+@pytest.mark.asyncio
+async def test_oversized_pagination_offset_returns_422_not_500(auth_client):
+    """Huge offset values must fail validation with 422 instead of overflowing SQLite/PG ints."""
+    for path in ("/api/endpoints", "/api/events", "/api/keys"):
+        res = await auth_client.get(f"{path}?offset=99999999999999999999")
+        assert res.status_code == 422, f"{path} returned {res.status_code}: {res.text}"

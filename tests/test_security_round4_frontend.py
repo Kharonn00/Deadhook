@@ -629,7 +629,7 @@ async def test_l4_authenticated_register_redirect_sets_no_store_and_vary_cookie(
             headers={"Cookie": f"{settings.session_cookie_name}={sliding_token}"},
             follow_redirects=False,
         )
-        assert res.status_code in (302, 307)
+        assert res.status_code == 307
         assert res.headers["location"] == "/dashboard"
         assert res.headers.get("cache-control") == "no-store"
         assert res.headers.get("pragma") == "no-cache"
