@@ -86,6 +86,9 @@ also_copy = [
     "pytest.ini",
     "alembic.ini",
     "alembic/",
+    "scripts/",
+    "Dockerfile",
+    ".dockerignore",
     "tests/",
 ]
 pytest_add_cli_args_test_selection = [
