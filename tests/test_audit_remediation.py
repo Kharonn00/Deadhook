@@ -414,7 +414,7 @@ async def test_endpoint_update_rejects_short_signing_secret(auth_client, auth_us
         f"/api/endpoints/{ep_id}",
         json={"signing_secret": "short"},
     )
-    assert short_res.status_code in (400, 422)
+    assert short_res.status_code == 422
 
     ok_res = await auth_client.put(
         f"/api/endpoints/{ep_id}",

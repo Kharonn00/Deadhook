@@ -2,6 +2,7 @@ import json
 import pytest
 from unittest.mock import AsyncMock, patch
 from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from app.main import app
 from app.models import Endpoint, WebhookEvent, EventStatus
@@ -238,12 +239,13 @@ def test_websocket_cswsh_origin_validation(auth_user):
     token = create_session_token(auth_user.id, session_version=auth_user.session_version)
 
     # 1. Untrusted origin is rejected with WS_1008_POLICY_VIOLATION
-    with pytest.raises(Exception):
+    with pytest.raises(WebSocketDisconnect) as exc_info:
         with sync_client.websocket_connect(
             "/api/ws/events",
             headers={"Cookie": f"deadhook_session={token}", "Origin": "https://malicious-cross-origin.com"},
         ) as ws:
             ws.receive_text()
+    assert exc_info.value.code == 1008
 
     # 2. Local origin is accepted
     with sync_client.websocket_connect(
@@ -300,7 +302,7 @@ async def test_batch_replay_strictly_dead_letter_only(auth_client):
         "/api/events/batch-replay",
         json={"status": "delivered"},
     )
-    assert bad_res.status_code in (400, 422)
+    assert bad_res.status_code == 422
 
     # Batch replay for 'dead_letter' is accepted
     ok_res = await auth_client.post(

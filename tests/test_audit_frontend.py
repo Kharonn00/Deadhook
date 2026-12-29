@@ -162,11 +162,11 @@ async def test_duplicate_stub_disables_replay_button_in_dashboard_and_detail(aut
 async def test_unauthenticated_redirects_preserve_next_param(client):
     """AUD-41: /events/{id} and /endpoints-ui redirect to /login with ?next=."""
     r1 = await client.get("/events/evt_abc", follow_redirects=False)
-    assert r1.status_code in (302, 307)
+    assert r1.status_code == 307
     assert r1.headers["location"] == "/login?next=%2Fevents%2Fevt_abc"
 
     r2 = await client.get("/endpoints-ui", follow_redirects=False)
-    assert r2.status_code in (302, 307)
+    assert r2.status_code == 307
     assert r2.headers["location"] == "/login?next=%2Fendpoints-ui"
 
 

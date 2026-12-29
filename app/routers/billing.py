@@ -359,6 +359,34 @@ async def stripe_billing_webhook(
             detail="Malformed JSON payload.",
         )
 
+    if (
+        not isinstance(event_data, dict)
+        or not isinstance(event_data.get("type"), str)
+        or not event_data["type"].strip()
+    ):
+        logger.warning("Rejected Stripe billing event with missing or invalid event type.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook payload missing event type.",
+        )
+    raw_data = event_data.get("data")
+    if raw_data is not None and not isinstance(raw_data, dict):
+        logger.warning("Rejected Stripe billing event with non-object 'data' field.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed Stripe event data.",
+        )
+    if (
+        isinstance(raw_data, dict)
+        and raw_data.get("object") is not None
+        and not isinstance(raw_data.get("object"), dict)
+    ):
+        logger.warning("Rejected Stripe billing event with non-object 'data.object' field.")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed Stripe event data.",
+        )
+
     try:
         await process_billing_event(db, event_data)
         return {"received": True}

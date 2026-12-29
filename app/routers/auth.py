@@ -1762,7 +1762,7 @@ async def delete_account(
 @router.get("/api/keys", response_model=List[ApiKeyResponse])
 async def list_api_keys(
     limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> List[ApiKey]:

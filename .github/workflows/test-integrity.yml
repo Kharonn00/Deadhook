@@ -1,0 +1,109 @@
+name: Test Integrity & Security Fuzzing
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  test-integrity:
+    name: Integrity Scan, i18n Parity & Pytest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Run AST test-integrity scanner
+        run: python scripts/check_test_integrity.py
+
+      - name: Check i18n parity
+        run: python scripts/check_i18n_parity.py
+
+      - name: Run pytest suite
+        run: pytest -q
+
+  openapi-fuzz:
+    name: In-Process OpenAPI & Webhook Fuzzing
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies with audit extras
+        run: pip install -e ".[dev,audit]"
+
+      - name: Run Schemathesis & signed webhook fuzzer
+        run: python scripts/fuzz_openapi.py --max-examples 15
+
+  mutation-audit:
+    name: Scoped Mutation Testing (mutmut)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether trust-boundary modules changed
+        id: filter
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" -- \
+            app/services/signature.py \
+            app/services/provider.py \
+            app/services/crypto.py \
+            app/services/client_ip.py \
+            app/services/oauth.py \
+            app/services/redaction.py \
+            app/services/response_body.py \
+            app/services/ssrf.py)
+          if [ -n "$CHANGED" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Trust-boundary modules changed:"
+            echo "$CHANGED"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "No trust-boundary modules changed; skipping mutmut."
+          fi
+
+      - name: Set up Python 3.12
+        if: github.event_name != 'pull_request' || steps.filter.outputs.run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies with audit extras
+        if: github.event_name != 'pull_request' || steps.filter.outputs.run == 'true'
+        run: pip install -e ".[dev,audit]"
+
+      - name: Run scoped mutmut audit
+        if: github.event_name != 'pull_request' || steps.filter.outputs.run == 'true'
+        shell: bash
+        run: |
+          mutmut run
+          echo "--- Mutation Results ---"
+          mutmut results || true

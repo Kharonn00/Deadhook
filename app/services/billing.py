@@ -690,15 +690,22 @@ async def _commit_plan_change(db: AsyncSession, user_id: str) -> None:
     invalidate_user_endpoint_cache(user_id)
 
 
+def _opt_str(value: Any) -> Optional[str]:
+    """Return value when it is a non-empty string, else None."""
+    return value if isinstance(value, str) and value else None
+
+
 async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) -> None:
     """Process verified Stripe webhook events and update user subscription status."""
-    event_id = event_data.get("id")
+    event_id = _opt_str(event_data.get("id"))
     if await _is_duplicate_stripe_event_async(event_id):
         logger.info("Ignoring duplicate Stripe billing event: %s", event_id)
         return
 
     event_type = event_data.get("type")
-    data_obj = event_data.get("data", {}).get("object", {})
+    raw_data = event_data.get("data")
+    raw_obj = raw_data.get("object") if isinstance(raw_data, dict) else None
+    data_obj: Dict[str, Any] = raw_obj if isinstance(raw_obj, dict) else {}
     raw_created = event_data.get("created")
     event_created: Optional[int] = (
         raw_created
@@ -722,7 +729,7 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
 
         # Validate checkout session mode and expected Pro price ID when present.
         session_mode = data_obj.get("mode")
-        subscription_id = data_obj.get("subscription")
+        subscription_id = _opt_str(data_obj.get("subscription"))
         if session_mode is not None and session_mode != "subscription":
             logger.warning(
                 "Ignoring %s with non-subscription mode=%s",
@@ -746,8 +753,10 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             await _mark_stripe_event_processed_async(event_id)
             return
 
-        user_id = data_obj.get("client_reference_id") or data_obj.get("metadata", {}).get("user_id")
-        customer_id = data_obj.get("customer")
+        raw_meta = data_obj.get("metadata")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        user_id = _opt_str(data_obj.get("client_reference_id")) or _opt_str(meta.get("user_id"))
+        customer_id = _opt_str(data_obj.get("customer"))
 
         if user_id:
             result = await db.execute(select(User).where(User.id == user_id))
@@ -821,10 +830,12 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             await _mark_stripe_event_processed_async(event_id)
             return
 
-        customer_id = data_obj.get("customer")
-        sub_status = data_obj.get("status", "active")
-        sub_id = data_obj.get("id")
-        meta_user_id = (data_obj.get("metadata") or {}).get("user_id")
+        customer_id = _opt_str(data_obj.get("customer"))
+        raw_status = data_obj.get("status")
+        sub_status = raw_status if isinstance(raw_status, str) and raw_status else "active"
+        sub_id = _opt_str(data_obj.get("id"))
+        raw_meta = data_obj.get("metadata")
+        meta_user_id = _opt_str(raw_meta.get("user_id")) if isinstance(raw_meta, dict) else None
 
         user = None
         if customer_id:
@@ -903,8 +914,8 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
             logger.info(f"User {user.id} subscription updated to status: {sub_status}")
 
     elif event_type == "customer.subscription.deleted":
-        customer_id = data_obj.get("customer")
-        sub_id = data_obj.get("id")
+        customer_id = _opt_str(data_obj.get("customer"))
+        sub_id = _opt_str(data_obj.get("id"))
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
@@ -940,8 +951,8 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 logger.info(f"User {user.id} downgraded to Free plan.")
 
     elif event_type == "invoice.payment_failed":
-        customer_id = data_obj.get("customer")
-        invoice_sub = data_obj.get("subscription")
+        customer_id = _opt_str(data_obj.get("customer"))
+        invoice_sub = _opt_str(data_obj.get("subscription"))
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
@@ -976,8 +987,8 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 logger.warning(f"User {user.id} marked past_due after invoice.payment_failed.")
 
     elif event_type in ("invoice.payment_succeeded", "invoice.paid"):
-        customer_id = data_obj.get("customer")
-        invoice_sub = data_obj.get("subscription")
+        customer_id = _opt_str(data_obj.get("customer"))
+        invoice_sub = _opt_str(data_obj.get("subscription"))
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
@@ -1005,25 +1016,31 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                     logger.info(f"User {user.id} subscription restored to active after invoice payment.")
 
     elif event_type == "charge.refunded":
-        customer_id = data_obj.get("customer")
+        customer_id = _opt_str(data_obj.get("customer"))
+        charge_id = _opt_str(data_obj.get("id"))
         is_full_refund = bool(data_obj.get("refunded"))
         if customer_id:
             result = await db.execute(select(User).where(User.stripe_customer_id == customer_id))
             user = result.scalar_one_or_none()
             if user and is_full_refund:
                 charge_invoice = data_obj.get("invoice")
-                charge_meta = data_obj.get("metadata") or {}
+                raw_charge_meta = data_obj.get("metadata")
+                charge_meta = raw_charge_meta if isinstance(raw_charge_meta, dict) else {}
                 charge_sub = (
-                    data_obj.get("subscription")
-                    or (charge_invoice.get("subscription") if isinstance(charge_invoice, dict) else None)
-                    or charge_meta.get("subscription_id")
+                    _opt_str(data_obj.get("subscription"))
+                    or (
+                        _opt_str(charge_invoice.get("subscription"))
+                        if isinstance(charge_invoice, dict)
+                        else None
+                    )
+                    or _opt_str(charge_meta.get("subscription_id"))
                 )
                 invoice_customer = (
-                    charge_invoice.get("customer")
+                    _opt_str(charge_invoice.get("customer"))
                     if isinstance(charge_invoice, dict)
                     else None
                 )
-                meta_user_id = charge_meta.get("user_id")
+                meta_user_id = _opt_str(charge_meta.get("user_id"))
 
                 ownership_valid = True
                 if meta_user_id and meta_user_id != user.id:
@@ -1085,10 +1102,10 @@ async def process_billing_event(db: AsyncSession, event_data: Dict[str, Any]) ->
                 actor_user_id=user.id if user else None,
                 actor_email=user.email if user else None,
                 resource_type="charge",
-                resource_id=data_obj.get("id"),
+                resource_id=charge_id,
                 details={"amount_refunded": data_obj.get("amount_refunded"), "full_refund": is_full_refund},
             )
-            logger.info("Charge %s refunded (full=%s).", data_obj.get("id"), is_full_refund)
+            logger.info("Charge %s refunded (full=%s).", charge_id, is_full_refund)
 
     # Mark processed on every path, so a Stripe retry of a handled event stays
     # a no-op within the cache TTL.

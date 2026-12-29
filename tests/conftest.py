@@ -1,5 +1,8 @@
 import asyncio
+import atexit
 import os
+import tempfile
+from pathlib import Path
 
 # Tests run in development mode by default. Set this BEFORE importing any app
 # module: app.config builds a module-level Settings() at import time and would
@@ -14,6 +17,7 @@ import pytest_asyncio
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
+from sqlalchemy.pool import NullPool
 
 from app.database import Base, get_db
 import app.database as db_module
@@ -22,11 +26,70 @@ from app.models import User, WebhookEvent
 from app.services.auth import hash_password, create_session_token
 from app.config import settings
 
-TEST_DB_FILE = "test_deadhook.db"
-TEST_DB_URL = f"sqlite+aiosqlite:///{TEST_DB_FILE}"
+def _pid_db_path(pid: int) -> Path:
+    override = os.environ.get("DEADHOOK_TEST_DB_FILE")
+    if override:
+        return Path(override)
+    return Path(tempfile.gettempdir()) / f"deadhook_test_{pid}.db"
 
-test_engine = create_async_engine(TEST_DB_URL, echo=False)
-TestSessionLocal = async_sessionmaker(bind=test_engine, class_=AsyncSession, expire_on_commit=False)
+
+def _sqlite_async_url(db_path: Path) -> str:
+    # POSIX paths start with '/', producing 'sqlite+aiosqlite:////tmp/...';
+    # Windows paths start with 'C:/...', producing 'sqlite+aiosqlite:///C:/...'.
+    return f"sqlite+aiosqlite:///{db_path.resolve().as_posix()}"
+
+
+_DB_PID = os.getpid()
+TEST_DB_FILE = str(_pid_db_path(_DB_PID))
+TEST_DB_URL = _sqlite_async_url(Path(TEST_DB_FILE))
+
+test_engine = create_async_engine(TEST_DB_URL, echo=False, poolclass=NullPool)
+TestSessionLocal = async_sessionmaker(
+    bind=test_engine, class_=AsyncSession, expire_on_commit=False
+)
+
+
+def _rebind_test_engine_for_current_pid() -> None:
+    """Ensure forked worker processes get an isolated SQLite file and engine."""
+    global _DB_PID, TEST_DB_FILE, TEST_DB_URL, test_engine
+    current_pid = os.getpid()
+    if current_pid == _DB_PID:
+        return
+    old_engine = test_engine
+    try:
+        # Do not close file descriptors still owned by the parent process.
+        old_engine.sync_engine.dispose(close=False)
+    except Exception:
+        pass
+    _DB_PID = current_pid
+    TEST_DB_FILE = str(_pid_db_path(current_pid))
+    TEST_DB_URL = _sqlite_async_url(Path(TEST_DB_FILE))
+    test_engine = create_async_engine(TEST_DB_URL, echo=False, poolclass=NullPool)
+    # Mutate the existing sessionmaker in-place so modules that ran
+    # `from tests.conftest import TestSessionLocal` receive the new bind.
+    TestSessionLocal.configure(bind=test_engine)
+    db_module.engine = test_engine
+    db_module.AsyncSessionLocal = TestSessionLocal
+
+
+def _cleanup_pid_db() -> None:
+    """Dispose engine handles and delete this process's temporary SQLite files."""
+    try:
+        test_engine.sync_engine.dispose(close=False)
+    except Exception:
+        pass
+    if os.environ.get("DEADHOOK_TEST_DB_FILE"):
+        return
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        try:
+            Path(f"{TEST_DB_FILE}{suffix}").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+atexit.register(_cleanup_pid_db)
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_rebind_test_engine_for_current_pid)
 
 
 def http_response(status_code: int = 200, content: bytes = b"", headers: dict | None = None) -> httpx.Response:
@@ -59,6 +122,7 @@ app.dependency_overrides[get_db] = override_get_db
 
 @pytest_asyncio.fixture(autouse=True)
 async def setup_test_db():
+    _rebind_test_engine_for_current_pid()
     # Point application session factory and engine to test engine
     db_module.AsyncSessionLocal = TestSessionLocal
     db_module.engine = test_engine

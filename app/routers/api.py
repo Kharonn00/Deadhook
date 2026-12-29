@@ -706,7 +706,7 @@ async def create_endpoint(
 @router.get("/endpoints", response_model=List[EndpointResponse])
 async def list_endpoints(
     limit: int = Query(50, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     include_pem: bool = Query(True, description="Include PEM certificate strings in response"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1208,7 +1208,7 @@ async def get_endpoint_schema(
     id_or_slug: str,
     response: Response,
     limit: int = Query(default=200, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=1_000_000),
     drifts_limit: Optional[int] = Query(None, ge=1, le=200),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -1305,7 +1305,7 @@ async def list_endpoint_schema_drifts(
     id_or_slug: str,
     response: Response,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     change_type: Optional[str] = Query(None),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -2133,7 +2133,7 @@ async def list_events(
     endpoint_id: Optional[str] = None,
     status: Optional[EventStatus] = None,
     limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
