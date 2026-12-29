@@ -437,7 +437,7 @@ def _run_webhook_phase(
     return checks, failures
 
 
-def _run_billing_webhook_phase(
+def _run_phase2_webhook_fuzz(
     client: TestClient,
     max_examples: int,
 ) -> tuple[int, list[str]]:
@@ -497,7 +497,7 @@ def _run_billing_webhook_phase(
             "unknown.event.type",
         ]
     )
-    billing_body_strategy = st.one_of(
+    phase2_body_strategy = st.one_of(
         st.fixed_dictionaries(
             {
                 "id": st.text(min_size=1, max_size=32),
@@ -520,8 +520,8 @@ def _run_billing_webhook_phase(
         suppress_health_check=[HealthCheck.too_slow],
         phases=[Phase.generate],
     )
-    @given(raw_body=billing_body_strategy)
-    def _fuzz_billing(raw_body: bytes) -> None:
+    @given(raw_body=phase2_body_strategy)
+    def _fuzz_phase2_webhook(raw_body: bytes) -> None:
         nonlocal checks
         sig_headers = sign_stripe(raw_body, FUZZ_BILLING_SECRET)
         resp = client.post(
@@ -541,7 +541,7 @@ def _run_billing_webhook_phase(
                 )
             )
 
-    _fuzz_billing()
+    _fuzz_phase2_webhook()
     return checks, failures
 
 
@@ -795,7 +795,7 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 all_failures.extend(p1_failures)
 
-                p2_checks, p2_failures = _run_billing_webhook_phase(
+                p2_checks, p2_failures = _run_phase2_webhook_fuzz(
                     client, args.max_examples
                 )
                 print(
