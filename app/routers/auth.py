@@ -126,7 +126,21 @@ logger = logging.getLogger(__name__)
 
 # Rate limiter for authentication and credential-stuffing defense.
 auth_limiter = TokenBucketLimiter(idle_ttl_seconds=300.0, prefix="limiter:auth")
-_sqlite_oauth_unlink_lock = asyncio.Lock()
+_SQLITE_OAUTH_UNLINK_LOCKS: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
+
+
+def _get_sqlite_oauth_unlink_lock() -> asyncio.Lock:
+    """Return the SQLite OAuth unlink lock bound to the active event loop."""
+    current_loop = asyncio.get_running_loop()
+    for loop_id in [
+        k for k, (loop, _) in _SQLITE_OAUTH_UNLINK_LOCKS.items() if loop.is_closed()
+    ]:
+        _SQLITE_OAUTH_UNLINK_LOCKS.pop(loop_id, None)
+    entry = _SQLITE_OAUTH_UNLINK_LOCKS.get(id(current_loop))
+    if entry is None or entry[0] is not current_loop:
+        entry = (current_loop, asyncio.Lock())
+        _SQLITE_OAUTH_UNLINK_LOCKS[id(current_loop)] = entry
+    return entry[1]
 
 # Dummy hash used to equalize password verification timing for unknown emails.
 DUMMY_PASSWORD_HASH = hash_password("dummy_password_timing_mitigation_pad")
@@ -2122,7 +2136,7 @@ async def oauth_unlink_provider(
 
     # Serialize unlink checks with asyncio.Lock on SQLite or FOR UPDATE on PostgreSQL.
     async with (
-        _sqlite_oauth_unlink_lock if dialect_name == "sqlite" else nullcontext()
+        _get_sqlite_oauth_unlink_lock() if dialect_name == "sqlite" else nullcontext()
     ):
         locked_user = (
             await db.execute(
